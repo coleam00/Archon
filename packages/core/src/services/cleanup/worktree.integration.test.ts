@@ -2449,7 +2449,8 @@ describe('a checkout someone holds is never removed', () => {
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
       const [project] = (await sweepStaleCleanup(36500)).projects;
-      expect(project).toMatchObject({ kind: 'swept', ghostsReconciled: 0 });
+      expect(project).toMatchObject({ ghostsReconciled: 0 });
+      expect(project?.error).toBeUndefined();
     } finally {
       racing.mockRestore();
     }

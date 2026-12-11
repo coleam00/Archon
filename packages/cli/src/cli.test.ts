@@ -1044,7 +1044,7 @@ describe('isolation list and cleanup as operator operations', () => {
       ok: true,
       days: 1,
       projects: [],
-      totals: { cleaned: 0, skipped: 0, failed: 0 },
+      totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 },
     });
   });
 
@@ -2269,7 +2269,7 @@ it('CLI cleanup retains historical Telegram workspaces with no adapter credentia
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       totals: { cleaned: 0, failed: 0 },
-      projects: [{ kind: 'swept', worktrees: [] }],
+      projects: [{ worktrees: [], notChecked: [] }],
     });
     expect(existsSync(worktree)).toBe(true);
     const verify = new Database(join(home, 'archon.db'), { readonly: true });
@@ -2643,7 +2643,9 @@ describe('receipt policies in the CLI host', () => {
     try {
       await db.query(
         "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('cb', 'fixture', $1)",
-        [workspace]
+        // The checkout outlives the workspace, so removing the workspace leaves a ghost
+        // record, not a gone repository.
+        [root]
       );
       await db.query(
         `INSERT INTO remote_agent_isolation_environments

@@ -20,6 +20,7 @@ import {
   listContainerEnvironments,
   reapContainerEnvironments,
 } from '../services/cleanup/containers';
+import { checkoutExists } from '../services/cleanup/checkout-presence';
 import { reconcileGhosts } from '../services/cleanup/ghosts';
 import { getLog } from '../services/cleanup/log';
 import { cleanupMergedWorktrees } from '../services/cleanup/merged-sweep';
@@ -241,34 +242,39 @@ export const staleWorktreeCleanupSchema = z.discriminatedUnion('outcome', [
 ]);
 export type StaleWorktreeCleanup = z.infer<typeof staleWorktreeCleanupSchema>;
 
+const goneRecordSchema = z.object({ branchName: z.string(), workingPath: z.string() });
+
 /**
  * One project's stale cleanup: what reconciling its records did (ghosts retired, records
- * kept for an unregistered platform), its stale worktrees and its containers; or the error
- * that stopped it. The next project is swept either way.
+ * kept for an unregistered platform), its stale worktrees and its containers. `notChecked`
+ * lists the worktree records of a project whose checkout is missing: age says nothing about
+ * whether a disk is unplugged, so they are kept and only the merged cleanup releases them,
+ * on `releaseGone`. `error` names the step that stopped the project's pass; what is reported
+ * beside it was done. The next project is swept either way.
  */
-export const staleCleanupProjectSchema = z.intersection(
-  projectSchema,
-  z.union([
-    z.object({
-      kind: z.literal('swept'),
-      ghostsReconciled: z.number(),
-      unknownPlatform: z.array(z.object({ branchName: z.string(), reason: z.string() })),
-      worktrees: z.array(staleWorktreeCleanupSchema),
-      containers: containerCleanupReportSchema,
-    }),
-    z.object({ kind: z.literal('failed'), error: z.string() }),
-  ])
-);
+export const staleCleanupProjectSchema = projectSchema.extend({
+  notChecked: z.array(goneRecordSchema),
+  ghostsReconciled: z.number(),
+  unknownPlatform: z.array(z.object({ branchName: z.string(), reason: z.string() })),
+  worktrees: z.array(staleWorktreeCleanupSchema),
+  containers: containerCleanupReportSchema,
+  error: z.string().optional(),
+});
 export type StaleCleanupProject = z.infer<typeof staleCleanupProjectSchema>;
 
 export const cleanupStaleResultSchema = z.object({
   days: z.number(),
   projects: z.array(staleCleanupProjectSchema),
   /**
-   * Worktrees and containers over every project; `failed` also counts each project whose
-   * sweep stopped.
+   * Worktrees and containers over every project. `failed` also counts each project whose
+   * pass stopped; `notChecked` counts the records of projects whose checkout is missing.
    */
-  totals: z.object({ cleaned: z.number(), skipped: z.number(), failed: z.number() }),
+  totals: z.object({
+    cleaned: z.number(),
+    skipped: z.number(),
+    failed: z.number(),
+    notChecked: z.number(),
+  }),
 });
 export type CleanupStaleResult = z.infer<typeof cleanupStaleResultSchema>;
 
@@ -327,77 +333,102 @@ async function cleanupStaleWorktree(
 }
 
 /**
- * Retire a project's ghosts (worktrees missing on disk that nothing holds), and name the
- * records kept for an unregistered platform.
+ * Reconcile one project's records into its report. A project whose checkout is missing is
+ * not reconciled: its worktree records go to `notChecked`, as the merged sweep reports a
+ * gone repository. Otherwise its ghosts (worktrees missing on disk that nothing holds) are
+ * retired, and the records kept for an unregistered platform are named.
  */
-async function reconcileProject(codebase: EnvironmentCodebase): Promise<{
-  ghostsReconciled: number;
-  unknownPlatform: { branchName: string; reason: string }[];
-}> {
+async function reconcileProject(
+  codebase: EnvironmentCodebase,
+  report: StaleCleanupProject
+): Promise<'present' | 'gone'> {
   const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
+  if (!(await checkoutExists(codebase.defaultCwd))) {
+    getLog().warn(
+      { codebaseId: codebase.codebaseId, repoPath: codebase.defaultCwd },
+      'isolation.stale_cleanup_repository_gone'
+    );
+    report.notChecked = envs
+      .filter(env => env.provider === 'worktree')
+      .map(env => ({ branchName: env.branch_name, workingPath: env.working_path }));
+    return 'gone';
+  }
   const ghosts = await reconcileGhosts(envs);
-  return {
-    ghostsReconciled: ghosts.size,
-    unknownPlatform: envs.flatMap(env => {
-      const reason = ghosts.has(env.id)
-        ? undefined
-        : unknownPlatformReason(env.created_by_platform);
-      return reason === undefined ? [] : [{ branchName: env.branch_name, reason }];
-    }),
-  };
+  report.ghostsReconciled = ghosts.size;
+  report.unknownPlatform = envs.flatMap(env => {
+    const reason = ghosts.has(env.id) ? undefined : unknownPlatformReason(env.created_by_platform);
+    return reason === undefined ? [] : [{ branchName: env.branch_name, reason }];
+  });
+  return 'present';
+}
+
+/** Record the step that stopped a project's pass, beside what it already did. */
+function stopProject(codebase: EnvironmentCodebase, report: StaleCleanupProject, error: unknown) {
+  const err = error as Error;
+  getLog().warn({ err, codebaseId: codebase.codebaseId }, 'stale_cleanup_project_failed');
+  report.error = err.message;
 }
 
 /**
  * Remove worktrees inactive for `days` or more and containers created that long ago, project
- * by project. Each project's records are reconciled first, then the candidates are read, so
- * a retired ghost is not one. Candidates come from findStaleEnvironments(days), which
- * differs from the server sweep's selection; each is decided and removed by the same owners
- * (cleanupStaleWorktree). A project whose reconciliation or container reap throws is
- * reported as failed, and the next project is still swept.
+ * by project. Every project is reconciled first, then the candidates are read, so a retired
+ * ghost is not one. Candidates come from findStaleEnvironments(days), which differs from the
+ * server sweep's selection; each is decided and removed by the same owners
+ * (cleanupStaleWorktree). The worktrees of a project whose checkout is missing are not
+ * candidates; its containers still are. A project whose reconciliation or container reap
+ * throws keeps what it did in its report, with the error, and the next project is swept.
  */
 export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResult> {
   getRegisteredPlatformPolicies();
   const codebases = extractCodebases(await isolationDb.listAllActiveWithCodebase());
-  // Reconciled before the candidates are read; a project that fails here is reported below.
-  const reconciled: (Awaited<ReturnType<typeof reconcileProject>> | Error)[] = [];
-  for (const codebase of codebases)
-    reconciled.push(await reconcileProject(codebase).catch((error: unknown) => error as Error));
+  const reports = codebases.map(
+    (codebase): StaleCleanupProject => ({
+      ...projectOf(codebase),
+      notChecked: [],
+      ghostsReconciled: 0,
+      unknownPlatform: [],
+      worktrees: [],
+      containers: { removed: [], skipped: [], errors: [] },
+    })
+  );
+  const checkouts: ('present' | 'gone' | 'stopped')[] = [];
+  for (const [index, codebase] of codebases.entries()) {
+    const report = reports[index] as StaleCleanupProject;
+    checkouts.push(
+      await reconcileProject(codebase, report).catch((error: unknown) => {
+        stopProject(codebase, report, error);
+        return 'stopped' as const;
+      })
+    );
+  }
 
   const stale = (await isolationDb.findStaleEnvironments(days)).filter(
     env => env.provider === 'worktree'
   );
   const remoteTips = sweepRemoteTips();
-  const projects: StaleCleanupProject[] = [];
   for (const [index, codebase] of codebases.entries()) {
-    const project = projectOf(codebase);
-    const reconciliation = reconciled[index];
+    const report = reports[index] as StaleCleanupProject;
+    if (checkouts[index] === 'stopped') continue;
     try {
-      if (reconciliation === undefined || reconciliation instanceof Error) throw reconciliation;
-      const worktrees: StaleWorktreeCleanup[] = [];
-      for (const env of stale.filter(candidate => candidate.codebase_id === codebase.codebaseId))
-        worktrees.push(await cleanupStaleWorktree(env, days, remoteTips));
+      if (checkouts[index] === 'present')
+        for (const env of stale.filter(candidate => candidate.codebase_id === codebase.codebaseId))
+          report.worktrees.push(await cleanupStaleWorktree(env, days, remoteTips));
       // A paused run's container is awaited state, never reaped.
-      const containers = await reapContainerEnvironments(days, codebase.codebaseId);
-      projects.push({ ...project, kind: 'swept', ...reconciliation, worktrees, containers });
+      report.containers = await reapContainerEnvironments(days, codebase.codebaseId);
     } catch (error) {
-      const err = error as Error;
-      getLog().warn({ err, codebaseId: codebase.codebaseId }, 'stale_cleanup_project_failed');
-      projects.push({ ...project, kind: 'failed', error: err.message });
+      stopProject(codebase, report, error);
     }
   }
 
-  const totals = { cleaned: 0, skipped: 0, failed: 0 };
-  for (const project of projects) {
-    if (project.kind === 'failed') {
-      totals.failed += 1;
-      continue;
-    }
-    for (const env of project.worktrees) totals[env.outcome] += 1;
-    totals.cleaned += project.containers.removed.length;
-    totals.skipped += project.containers.skipped.length;
-    totals.failed += project.containers.errors.length;
+  const totals = { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 };
+  for (const report of reports) {
+    for (const env of report.worktrees) totals[env.outcome] += 1;
+    totals.cleaned += report.containers.removed.length;
+    totals.skipped += report.containers.skipped.length;
+    totals.failed += report.containers.errors.length + (report.error === undefined ? 0 : 1);
+    totals.notChecked += report.notChecked.length;
   }
-  return { days, projects, totals };
+  return { days, projects: reports, totals };
 }
 
 /** Remove eligible worktrees and containers by age. */

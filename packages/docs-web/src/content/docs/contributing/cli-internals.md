@@ -276,11 +276,13 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 ```text
 archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
-  ├─ For each project: reconcile missing worktrees (preserve container rows);
-  │    a project whose records cannot be read is reported failed
+  ├─ For each project: when its checkout is missing (checkoutExists), report its
+  │    worktree records as notChecked and reconcile nothing; otherwise reconcile
+  │    missing worktrees (preserve container rows). A throw stops the project; its
+  │    report keeps what it did, with the error
   │
   ├─ findStaleEnvironments(days), read after reconciliation, grouped by project
-  │    └─ Filter provider = 'worktree'
+  │    └─ Filter provider = 'worktree'; none of a project whose checkout is missing
   │         └─ For each stale worktree, the same owners as the server's stale sweep:
   │              ├─ checkRemoval (stale settlement)
   │              │    ├─ Skip any with uncommitted changes
@@ -295,7 +297,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
   │                   incomplete or a thrown check is failed; the next one still runs
   │
   └─ For each project: reapContainerEnvironments(days, project), even when no worktrees
-     are stale; a throw fails that project only, and the next one is still swept
+     are stale, or its checkout is missing; a throw stops that project only, beside what it
+     did, and the next one is still swept
        ├─ Skip containers owned by resumable runs
        └─ Container backend removes container and volume
             └─ Mark destroyed only after successful removal

@@ -96,9 +96,23 @@ function containerCleanupLines({ removed, skipped, errors }: ContainerCleanupRep
   ];
 }
 
+/** A gone repository's records, kept unchecked, and the one command that releases them. */
+function goneRepositoryLines(
+  path: string,
+  environments: readonly { branchName: string; workingPath: string }[]
+): string[] {
+  return [
+    `  Repository gone: ${path} does not exist; its environments were not checked.`,
+    ...environments.map(({ branchName, workingPath }) => `    ${branchName}: ${workingPath}`),
+    "  To release these records and delete their directories inside Archon's worktree base, " +
+      'run: archon isolation cleanup --merged --release-gone',
+  ];
+}
+
 function staleProjectLines(project: StaleCleanupProject): string[] {
   const lines = [`\nChecking ${projectName(project)}...`];
-  if (project.kind === 'failed') return [...lines, `  Error processing codebase: ${project.error}`];
+  if (project.notChecked.length > 0)
+    lines.push(...goneRepositoryLines(project.path, project.notChecked));
   if (project.ghostsReconciled > 0)
     lines.push(
       `  Reconciled ${String(project.ghostsReconciled)} ghost environment(s) (missing from disk).`
@@ -107,6 +121,7 @@ function staleProjectLines(project: StaleCleanupProject): string[] {
     lines.push(`  Skipped: ${branchName} (${reason})`);
   for (const env of project.worktrees) lines.push(...staleWorktreeLines(env));
   lines.push(...containerCleanupLines(project.containers));
+  if (project.error !== undefined) lines.push(`  Error processing codebase: ${project.error}`);
   return lines.length === 1 ? [...lines, '  Nothing stale.'] : lines;
 }
 
@@ -115,8 +130,12 @@ function cleanupStaleText({ days, projects, totals }: CleanupStaleResult): strin
   return [
     `Worktrees inactive for ${String(days)}+ days and containers created ${String(days)}+ days ago:`,
     ...projects.flatMap(staleProjectLines),
-    `\nCleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed`,
+    `\nCleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notCheckedText(totals.notChecked)}`,
   ].join('\n');
+}
+
+function notCheckedText(notChecked: number): string {
+  return notChecked > 0 ? `, ${String(notChecked)} not checked (repository gone)` : '';
 }
 
 function goneReleaseLine(release: GoneCheckoutRelease): string {
@@ -159,14 +178,7 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
         lines.push(...project.releases.map(goneReleaseLine));
         break;
       }
-      lines.push(
-        `  Repository gone: ${project.path} does not exist; its environments were not checked.`,
-        ...project.environments.map(
-          ({ branchName, workingPath }) => `    ${branchName}: ${workingPath}`
-        ),
-        "  To release these records and delete their directories inside Archon's worktree base, " +
-          'run: archon isolation cleanup --merged --release-gone'
-      );
+      lines.push(...goneRepositoryLines(project.path, project.environments));
       break;
     case 'failed':
       lines.push(`  Error processing codebase: ${project.error}`);
@@ -176,11 +188,9 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
 
 function cleanupMergedText({ projects, totals }: CleanupMergedResult): string {
   if (projects.length === 0) return 'No codebases with active worktrees found.';
-  const notChecked =
-    totals.notChecked > 0 ? `, ${String(totals.notChecked)} not checked (repository gone)` : '';
   return [
     ...projects.flatMap(mergedProjectLines),
-    `\nMerged cleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notChecked}`,
+    `\nMerged cleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notCheckedText(totals.notChecked)}`,
   ]
     .join('\n')
     .replace(/^\n/, '');

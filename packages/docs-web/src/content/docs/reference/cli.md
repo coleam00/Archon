@@ -2922,7 +2922,8 @@ archon isolation list --json
 Groups by codebase, shows branch, workflow type, platform, and days since activity. Listing
 changes nothing: a record whose worktree directory is gone is listed as it is, so a disk
 that is not mounted cannot cost a record. `isolation cleanup --days <n>` retires such a
-record, and `--merged` releases a gone repository's records only with `--release-gone`.
+record when its project's checkout is there, and `--merged` releases the records of a project
+whose checkout is gone only with `--release-gone`.
 
 `isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are
 operator operations: the same operations answer `GET /api/isolation/environments`,
@@ -3136,13 +3137,18 @@ without `--json`.
 
 `--days <n>` runs project by project. It first retires each project's ghosts (records whose
 worktree directory is gone and that nothing holds), then removes that project's stale
-worktrees and containers. A project whose records cannot be read, or whose containers cannot
-be listed, is reported as failed, and the next project is still swept. With `--json` it
-prints `{ "ok": true, "days", "projects": [...], "totals" }`. `totals` counts `cleaned`,
-`skipped` and `failed` over every project. Each entry of `projects` carries `codebaseId`,
-`repositoryUrl`, `path` and a `kind`: `failed` with `error`, or `swept` with
-`ghostsReconciled`, `unknownPlatform` (records kept because their platform is not
-registered, each `branchName` and `reason`), `worktrees` and `containers`. Each worktree
+worktrees and containers. A project whose checkout directory does not exist is not checked:
+age says nothing about whether a disk is unplugged, so its worktree records are kept and
+listed as not checked, with the command that releases them,
+`archon isolation cleanup --merged --release-gone`. Its containers are still reaped. A
+project whose records cannot be read, or whose containers cannot be listed, stops there: its
+report keeps what was already done, adds the `error`, and the next project is still swept.
+With `--json` it prints `{ "ok": true, "days", "projects": [...], "totals" }`. `totals`
+counts `cleaned`, `skipped`, `failed` and `notChecked` over every project. Each entry of
+`projects` carries `codebaseId`, `repositoryUrl`, `path`, `notChecked` (each `branchName`
+and `workingPath`), `ghostsReconciled`, `unknownPlatform` (records kept because their
+platform is not registered, each `branchName` and `reason`), `worktrees`, `containers` and,
+when the project's pass stopped, `error`. Each worktree
 carries `envId`, `codebaseId`, `branchName`, `workingPath`, `warnings` and an `outcome`:
 `cleaned` (with `released`, the failed run whose lock the age released, when one held it),
 `skipped` or `failed` with `reason`. `containers` holds `removed` (environment ids),

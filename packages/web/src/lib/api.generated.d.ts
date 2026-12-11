@@ -8660,77 +8660,73 @@ export interface components {
     };
     CleanupStaleEnvironmentsResponse: {
       days: number;
-      projects: ({
+      projects: {
         codebaseId: string;
         repositoryUrl: string | null;
         path: string;
-      } & (
-        | {
-            /** @enum {string} */
-            kind: 'swept';
-            ghostsReconciled: number;
-            unknownPlatform: {
+        notChecked: {
+          branchName: string;
+          workingPath: string;
+        }[];
+        ghostsReconciled: number;
+        unknownPlatform: {
+          branchName: string;
+          reason: string;
+        }[];
+        worktrees: (
+          | {
+              envId: string;
+              codebaseId: string;
               branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'cleaned';
+              released?: {
+                runId: string;
+                /** @enum {string} */
+                reason: 'merged' | 'PR closed' | 'stale';
+              };
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'skipped';
               reason: string;
-            }[];
-            worktrees: (
-              | {
-                  envId: string;
-                  codebaseId: string;
-                  branchName: string;
-                  workingPath: string;
-                  warnings: string[];
-                  /** @enum {string} */
-                  outcome: 'cleaned';
-                  released?: {
-                    runId: string;
-                    /** @enum {string} */
-                    reason: 'merged' | 'PR closed' | 'stale';
-                  };
-                }
-              | {
-                  envId: string;
-                  codebaseId: string;
-                  branchName: string;
-                  workingPath: string;
-                  warnings: string[];
-                  /** @enum {string} */
-                  outcome: 'skipped';
-                  reason: string;
-                }
-              | {
-                  envId: string;
-                  codebaseId: string;
-                  branchName: string;
-                  workingPath: string;
-                  warnings: string[];
-                  /** @enum {string} */
-                  outcome: 'failed';
-                  reason: string;
-                }
-            )[];
-            containers: {
-              removed: string[];
-              skipped: {
-                id: string;
-                reason: string;
-              }[];
-              errors: {
-                id: string;
-                error: string;
-              }[];
-            };
-          }
-        | {
-            /** @enum {string} */
-            kind: 'failed';
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'failed';
+              reason: string;
+            }
+        )[];
+        containers: {
+          removed: string[];
+          skipped: {
+            id: string;
+            reason: string;
+          }[];
+          errors: {
+            id: string;
             error: string;
-          }
-      ))[];
+          }[];
+        };
+        error?: string;
+      }[];
       totals: {
         cleaned: number;
         skipped: number;
         failed: number;
+        notChecked: number;
       };
     };
     CleanupStaleEnvironmentsBody: {

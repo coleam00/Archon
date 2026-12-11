@@ -35,49 +35,61 @@ export function isolationConformance(host: ConformanceHost): void {
       });
     }
 
+    /**
+     * A project of the test's own, so no case reads another's records whatever order the
+     * cases run in. Its checkout is a directory that exists, or, with `gone`, one that does not.
+     */
+    async function project(name: string, checkout: 'present' | 'gone' = 'present') {
+      const { createCodebase } = await import('../db/codebases');
+      const path = join(host.home, 'projects', name);
+      if (checkout === 'present') await mkdir(path, { recursive: true });
+      return (await createCodebase({ name, default_cwd: path })).id;
+    }
+
+    /** A worktree record of `codebaseId` whose directory exists. */
+    async function liveWorktree(codebaseId: string, branch: string) {
+      const path = join(host.home, 'worktrees', branch);
+      await mkdir(path, { recursive: true });
+      return worktree(codebaseId, branch, path);
+    }
+
     beforeAll(() => {
       // The sweeps read each record's platform policy, as a server or CLI registers them.
       setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
     });
 
     test('environments lists every project with an active worktree', async () => {
-      const workingPath = join(host.home, 'worktrees', 'listed');
-      await mkdir(workingPath, { recursive: true });
-      const env = await worktree(host.codebaseId, 'listed', workingPath);
+      const codebaseId = await project('listed');
+      const env = await liveWorktree(codebaseId, 'listed');
 
       const listed = resultOf<{
         projects: { codebaseId: string; environments: { id: string }[] }[];
       }>(await call('environments', {}));
-      const project = listed.projects.find(entry => entry.codebaseId === host.codebaseId);
-      expect(project?.environments.map(entry => entry.id)).toEqual([env.id]);
+      const entry = listed.projects.find(listedProject => listedProject.codebaseId === codebaseId);
+      expect(entry?.environments.map(environment => environment.id)).toEqual([env.id]);
     });
 
     // One test owns the gone project, so the no-opt-in and opt-in calls cannot be split apart.
     test('cleanupMerged reports every project, and releases a gone repository only on releaseGone', async () => {
-      const { createCodebase } = await import('../db/codebases');
-      const gonePath = join(host.home, 'gone-checkout');
-      const gone = await createCodebase({ name: 'gone', default_cwd: gonePath });
-      await worktree(gone.id, 'gone-branch', join(host.home, 'gone-worktree'));
-      // The conformance project needs a worktree to be swept; it is no Git checkout.
-      await mkdir(join(host.home, 'worktrees', 'merged'), { recursive: true });
-      await worktree(host.codebaseId, 'merged', join(host.home, 'worktrees', 'merged'));
+      // A project whose checkout is no Git repository: its sweep fails.
+      const broken = await project('merged-broken');
+      await liveWorktree(broken, 'merged-broken');
+      const gone = await project('merged-gone', 'gone');
+      await worktree(gone, 'gone-branch', join(host.home, 'worktrees', 'merged-gone-missing'));
 
       const unasked = resultOf<CleanupMergedResult>(await call('cleanupMerged', {}));
-      // The conformance project's sweep fails; the next project is still swept.
-      expect(unasked.projects.find(entry => entry.codebaseId === host.codebaseId)?.kind).toBe(
-        'failed'
-      );
-      expect(unasked.projects.find(entry => entry.codebaseId === gone.id)).toMatchObject({
+      // The failing project does not stop the next one.
+      expect(unasked.projects.find(entry => entry.codebaseId === broken)?.kind).toBe('failed');
+      expect(unasked.projects.find(entry => entry.codebaseId === gone)).toMatchObject({
         kind: 'repository-gone',
         released: false,
         environments: [{ branchName: 'gone-branch' }],
       });
-      expect(unasked.totals).toMatchObject({ failed: 1, notChecked: 1 });
 
       const asked = resultOf<CleanupMergedResult>(
         await call('cleanupMerged', { releaseGone: true })
       );
-      expect(asked.projects.find(entry => entry.codebaseId === gone.id)).toMatchObject({
+      expect(asked.projects.find(entry => entry.codebaseId === gone)).toMatchObject({
         kind: 'repository-gone',
         released: true,
         releases: [{ branchName: 'gone-branch', kind: 'released', directory: 'already-gone' }],
@@ -93,18 +105,44 @@ export function isolationConformance(host: ConformanceHost): void {
     );
 
     test('cleanupStale sweeps every project by the days it was given', async () => {
-      // A worktree created now, so the project is swept and nothing in it is a day old.
-      const workingPath = join(host.home, 'worktrees', 'fresh');
-      await mkdir(workingPath, { recursive: true });
-      await worktree(host.codebaseId, 'fresh', workingPath);
+      const codebaseId = await project('stale-fresh');
+      // Created now, so nothing in the project is a day old.
+      await liveWorktree(codebaseId, 'stale-fresh');
       const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
       expect(result.days).toBe(1);
-      expect(result.totals).toEqual({ cleaned: 0, skipped: 0, failed: 0 });
-      expect(result.projects.find(entry => entry.codebaseId === host.codebaseId)).toMatchObject({
-        kind: 'swept',
+      expect(result.projects.find(entry => entry.codebaseId === codebaseId)).toEqual({
+        codebaseId,
+        repositoryUrl: null,
+        path: join(host.home, 'projects', 'stale-fresh'),
+        notChecked: [],
+        ghostsReconciled: 0,
+        unknownPlatform: [],
         worktrees: [],
         containers: { removed: [], skipped: [], errors: [] },
       });
+    });
+
+    // Age says nothing about whether a disk is unplugged: only the merged cleanup releases a
+    // gone repository's records, on releaseGone.
+    test("cleanupStale keeps and reports a gone repository's records", async () => {
+      const codebaseId = await project('stale-gone', 'gone');
+      const env = await worktree(
+        codebaseId,
+        'stale-gone',
+        join(host.home, 'worktrees', 'stale-gone-missing')
+      );
+
+      const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
+      expect(result.projects.find(entry => entry.codebaseId === codebaseId)).toMatchObject({
+        notChecked: [{ branchName: 'stale-gone' }],
+        ghostsReconciled: 0,
+      });
+      const listed = resultOf<{
+        projects: { codebaseId: string; environments: { id: string }[] }[];
+      }>(await call('environments', {}));
+      expect(
+        listed.projects.find(entry => entry.codebaseId === codebaseId)?.environments
+      ).toMatchObject([{ id: env.id }]);
     });
   });
 }

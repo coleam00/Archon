@@ -132,9 +132,8 @@ test('a stale checkout with uncommitted edits is skipped', async () => {
 
   const sweep = await staleSweep(home);
 
-  expect(sweep.totals).toEqual({ cleaned: 0, skipped: 1, failed: 0 });
-  expect(sweep.projects[0]).toMatchObject({ kind: 'swept' });
-  expect(sweep.projects[0]?.kind === 'swept' && sweep.projects[0].worktrees[0]).toMatchObject({
+  expect(sweep.totals).toEqual({ cleaned: 0, skipped: 1, failed: 0, notChecked: 0 });
+  expect(sweep.projects[0]?.worktrees[0]).toMatchObject({
     outcome: 'skipped',
     reason: 'has uncommitted changes',
   });
@@ -156,7 +155,7 @@ test('a failed run resumed after the stale read and before the claim keeps its c
   const sweep = await staleSweep(home);
 
   expect(beforeClaim).toBeUndefined();
-  expect(sweep.projects[0]?.kind === 'swept' && sweep.projects[0].worktrees[0]).toMatchObject({
+  expect(sweep.projects[0]?.worktrees[0]).toMatchObject({
     outcome: 'skipped',
     reason: expect.stringContaining(`run ${runId.slice(0, 8)} is running`),
   });
