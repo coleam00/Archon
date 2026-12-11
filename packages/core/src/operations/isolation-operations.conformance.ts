@@ -70,16 +70,13 @@ export function isolationConformance(host: ConformanceHost): void {
     });
 
     // One test owns the gone project, so the no-opt-in and opt-in calls cannot be split apart.
-    test('cleanupMerged reports every project, and releases a gone repository only on releaseGone', async () => {
-      // A project whose checkout is no Git repository: its sweep fails.
-      const broken = await project('merged-broken');
-      await liveWorktree(broken, 'merged-broken');
+    // That one failing project does not stop the next is the core unit tests' to prove, over
+    // projects in an order they set.
+    test('cleanupMerged releases a gone repository only on releaseGone', async () => {
       const gone = await project('merged-gone', 'gone');
       await worktree(gone, 'gone-branch', join(host.home, 'worktrees', 'merged-gone-missing'));
 
       const unasked = resultOf<CleanupMergedResult>(await call('cleanupMerged', {}));
-      // The failing project does not stop the next one.
-      expect(unasked.projects.find(entry => entry.codebaseId === broken)?.kind).toBe('failed');
       expect(unasked.projects.find(entry => entry.codebaseId === gone)).toMatchObject({
         kind: 'repository-gone',
         released: false,
@@ -114,7 +111,6 @@ export function isolationConformance(host: ConformanceHost): void {
         codebaseId,
         repositoryUrl: null,
         path: join(host.home, 'projects', 'stale-fresh'),
-        notChecked: [],
         ghostsReconciled: 0,
         unknownPlatform: [],
         worktrees: [],
@@ -122,9 +118,9 @@ export function isolationConformance(host: ConformanceHost): void {
       });
     });
 
-    // Age says nothing about whether a disk is unplugged: only the merged cleanup releases a
-    // gone repository's records, on releaseGone.
-    test("cleanupStale keeps and reports a gone repository's records", async () => {
+    // Age says nothing about whether a disk is unplugged: the result says why the records were
+    // kept, and the merged cleanup call it names releases them.
+    test("cleanupStale keeps a gone repository's records, with the reason and the call that releases them", async () => {
       const codebaseId = await project('stale-gone', 'gone');
       const env = await worktree(
         codebaseId,
@@ -133,8 +129,13 @@ export function isolationConformance(host: ConformanceHost): void {
       );
 
       const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
-      expect(result.projects.find(entry => entry.codebaseId === codebaseId)).toMatchObject({
-        notChecked: [{ branchName: 'stale-gone' }],
+      const kept = result.projects.find(entry => entry.codebaseId === codebaseId);
+      expect(kept).toMatchObject({
+        repositoryGone: {
+          reason: `${join(host.home, 'projects', 'stale-gone')} does not exist; its environments were not checked`,
+          release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+          environments: [{ branchName: 'stale-gone' }],
+        },
         ghostsReconciled: 0,
       });
       const listed = resultOf<{
@@ -143,6 +144,15 @@ export function isolationConformance(host: ConformanceHost): void {
       expect(
         listed.projects.find(entry => entry.codebaseId === codebaseId)?.environments
       ).toMatchObject([{ id: env.id }]);
+
+      // The call the result names is one this surface serves, and it releases the records.
+      const release = kept?.repositoryGone?.release;
+      if (!release) throw new Error('no release call reported');
+      const released = resultOf<CleanupMergedResult>(await call(release.operation, release.input));
+      expect(released.projects.find(entry => entry.codebaseId === codebaseId)).toMatchObject({
+        kind: 'repository-gone',
+        released: true,
+      });
     });
   });
 }

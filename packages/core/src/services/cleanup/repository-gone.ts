@@ -1,7 +1,7 @@
 /**
- * Releasing the worktree records of a codebase whose repository is gone. The merged sweep
- * decides that the repository is gone (checkoutExists) and calls this only on the
- * operator's explicit `releaseGone`.
+ * The worktree records of a codebase whose repository is gone: kept and reported by default,
+ * released only on the operator's explicit `releaseGone` to the merged sweep. The sweeps
+ * decide that the repository is gone (checkoutExists).
  */
 import { rm, stat } from 'fs/promises';
 import { getWorktreeBase, toRepoPath } from '@archon/git';
@@ -13,7 +13,26 @@ import { unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
 import { getLog } from './log';
-import type { GoneCheckoutRelease } from './reports';
+import type { GoneCheckoutRelease, KeptGoneCheckouts } from './reports';
+
+/**
+ * A gone repository's records as kept: why they were not checked, and the merged cleanup
+ * call that releases them. Every sweep reports a gone repository through this, so the
+ * reason and the release action have one owner.
+ */
+export function keptGoneCheckouts(
+  mainRepoPath: string,
+  environments: readonly Pick<IsolationEnvironmentRow, 'branch_name' | 'working_path'>[]
+): KeptGoneCheckouts {
+  return {
+    reason: `${mainRepoPath} does not exist; its environments were not checked`,
+    release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+    environments: environments.map(env => ({
+      branchName: env.branch_name,
+      workingPath: env.working_path,
+    })),
+  };
+}
 
 /**
  * Release each worktree record of a codebase whose repository is gone, through the checkout

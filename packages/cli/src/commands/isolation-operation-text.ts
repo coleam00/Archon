@@ -14,8 +14,11 @@ import type {
 import type {
   ContainerCleanupReport,
   GoneCheckoutRelease,
+  KeptGoneCheckouts,
 } from '@archon/core/services/cleanup/reports';
 import type { ResultOf } from '@archon/core/operations/operation';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { inputFlag } from '../args';
 import type { OperationText } from './operator-operations';
 
 type IsolationEntries = typeof isolationOperationEntries;
@@ -96,23 +99,26 @@ function containerCleanupLines({ removed, skipped, errors }: ContainerCleanupRep
   ];
 }
 
-/** A gone repository's records, kept unchecked, and the one command that releases them. */
-function goneRepositoryLines(
-  path: string,
-  environments: readonly { branchName: string; workingPath: string }[]
-): string[] {
+/** The command line of the release call a kept gone repository names, from its declaration. */
+function releaseCommand({ operation, input }: KeptGoneCheckouts['release']): string {
+  const { command, modeFlag } = operatorDeclarations[operation].cli;
+  const flags = [modeFlag, ...Object.keys(input).map(inputFlag)].map(flag => `--${flag}`);
+  return ['archon', ...command, ...flags].join(' ');
+}
+
+/** A gone repository's records, kept unchecked, and the command that releases them. */
+function goneRepositoryLines({ reason, release, environments }: KeptGoneCheckouts): string[] {
   return [
-    `  Repository gone: ${path} does not exist; its environments were not checked.`,
+    `  Repository gone: ${reason}.`,
     ...environments.map(({ branchName, workingPath }) => `    ${branchName}: ${workingPath}`),
     "  To release these records and delete their directories inside Archon's worktree base, " +
-      'run: archon isolation cleanup --merged --release-gone',
+      `run: ${releaseCommand(release)}`,
   ];
 }
 
 function staleProjectLines(project: StaleCleanupProject): string[] {
   const lines = [`\nChecking ${projectName(project)}...`];
-  if (project.notChecked.length > 0)
-    lines.push(...goneRepositoryLines(project.path, project.notChecked));
+  if (project.repositoryGone) lines.push(...goneRepositoryLines(project.repositoryGone));
   if (project.ghostsReconciled > 0)
     lines.push(
       `  Reconciled ${String(project.ghostsReconciled)} ghost environment(s) (missing from disk).`
@@ -178,7 +184,7 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
         lines.push(...project.releases.map(goneReleaseLine));
         break;
       }
-      lines.push(...goneRepositoryLines(project.path, project.environments));
+      lines.push(...goneRepositoryLines(project));
       break;
     case 'failed':
       lines.push(`  Error processing codebase: ${project.error}`);

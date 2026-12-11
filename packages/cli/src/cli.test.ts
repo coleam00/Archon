@@ -2269,8 +2269,9 @@ it('CLI cleanup retains historical Telegram workspaces with no adapter credentia
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       totals: { cleaned: 0, failed: 0 },
-      projects: [{ worktrees: [], notChecked: [] }],
+      projects: [{ worktrees: [] }],
     });
+    expect(JSON.parse(result.stdout).projects[0].repositoryGone).toBeUndefined();
     expect(existsSync(worktree)).toBe(true);
     const verify = new Database(join(home, 'archon.db'), { readonly: true });
     try {

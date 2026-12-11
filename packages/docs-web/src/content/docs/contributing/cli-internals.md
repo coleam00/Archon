@@ -277,7 +277,7 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
   ├─ For each project: when its checkout is missing (checkoutExists), report its
-  │    worktree records as notChecked and reconcile nothing; otherwise reconcile
+  │    worktree records in repositoryGone and reconcile nothing; otherwise reconcile
   │    missing worktrees (preserve container rows). A throw stops the project; its
   │    report keeps what it did, with the error
   │

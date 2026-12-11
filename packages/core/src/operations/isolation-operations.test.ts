@@ -257,6 +257,8 @@ describe('sweepMergedCleanup', () => {
     mockCleanupMergedWorktrees.mockResolvedValueOnce({
       kind: 'repository-gone',
       released: false,
+      reason: '/repo does not exist; its environments were not checked',
+      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/worktrees/x' },
         { branchName: 'probe/y', workingPath: '/worktrees/y' },
@@ -483,7 +485,11 @@ describe('sweepStaleCleanup', () => {
     const { project, totals } = await sweptProject();
 
     expect(project).toMatchObject({
-      notChecked: [{ branchName: 'gone', workingPath: '/w/gone' }],
+      repositoryGone: {
+        reason: '/repo does not exist; its environments were not checked',
+        release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+        environments: [{ branchName: 'gone', workingPath: '/w/gone' }],
+      },
       ghostsReconciled: 0,
       worktrees: [],
     });

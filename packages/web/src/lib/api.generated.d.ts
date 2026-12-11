@@ -8664,10 +8664,21 @@ export interface components {
         codebaseId: string;
         repositoryUrl: string | null;
         path: string;
-        notChecked: {
-          branchName: string;
-          workingPath: string;
-        }[];
+        repositoryGone?: {
+          reason: string;
+          release: {
+            /** @enum {string} */
+            operation: 'cleanupMerged';
+            input: {
+              /** @enum {boolean} */
+              releaseGone: true;
+            };
+          };
+          environments: {
+            branchName: string;
+            workingPath: string;
+          }[];
+        };
         ghostsReconciled: number;
         unknownPlatform: {
           branchName: string;
@@ -8764,14 +8775,23 @@ export interface components {
             };
           }
         | {
-            /** @enum {string} */
-            kind: 'repository-gone';
-            /** @enum {boolean} */
-            released: false;
+            reason: string;
+            release: {
+              /** @enum {string} */
+              operation: 'cleanupMerged';
+              input: {
+                /** @enum {boolean} */
+                releaseGone: true;
+              };
+            };
             environments: {
               branchName: string;
               workingPath: string;
             }[];
+            /** @enum {string} */
+            kind: 'repository-gone';
+            /** @enum {boolean} */
+            released: false;
           }
         | {
             /** @enum {string} */

@@ -25,9 +25,11 @@ import { reconcileGhosts } from '../services/cleanup/ghosts';
 import { getLog } from '../services/cleanup/log';
 import { cleanupMergedWorktrees } from '../services/cleanup/merged-sweep';
 import { removeEnvironment } from '../services/cleanup/remove-environment';
+import { keptGoneCheckouts } from '../services/cleanup/repository-gone';
 import {
   containerCleanupReportSchema,
   containerEnvSummarySchema,
+  keptGoneCheckoutsSchema,
   mergedCleanupOutcomeSchema,
   releasedFailedRunSchema,
 } from '../services/cleanup/reports';
@@ -242,18 +244,16 @@ export const staleWorktreeCleanupSchema = z.discriminatedUnion('outcome', [
 ]);
 export type StaleWorktreeCleanup = z.infer<typeof staleWorktreeCleanupSchema>;
 
-const goneRecordSchema = z.object({ branchName: z.string(), workingPath: z.string() });
-
 /**
  * One project's stale cleanup: what reconciling its records did (ghosts retired, records
- * kept for an unregistered platform), its stale worktrees and its containers. `notChecked`
- * lists the worktree records of a project whose checkout is missing: age says nothing about
- * whether a disk is unplugged, so they are kept and only the merged cleanup releases them,
- * on `releaseGone`. `error` names the step that stopped the project's pass; what is reported
+ * kept for an unregistered platform), its stale worktrees and its containers.
+ * `repositoryGone` holds the worktree records of a project whose checkout is missing: age
+ * says nothing about whether a disk is unplugged, so they are kept, with the reason and the
+ * merged cleanup call that releases them. `error` names the step that stopped the project's pass; what is reported
  * beside it was done. The next project is swept either way.
  */
 export const staleCleanupProjectSchema = projectSchema.extend({
-  notChecked: z.array(goneRecordSchema),
+  repositoryGone: keptGoneCheckoutsSchema.optional(),
   ghostsReconciled: z.number(),
   unknownPlatform: z.array(z.object({ branchName: z.string(), reason: z.string() })),
   worktrees: z.array(staleWorktreeCleanupSchema),
@@ -334,8 +334,8 @@ async function cleanupStaleWorktree(
 
 /**
  * Reconcile one project's records into its report. A project whose checkout is missing is
- * not reconciled: its worktree records go to `notChecked`, as the merged sweep reports a
- * gone repository. Otherwise its ghosts (worktrees missing on disk that nothing holds) are
+ * not reconciled: its worktree records are kept in `repositoryGone`, as the merged sweep
+ * reports a gone repository. Otherwise its ghosts (worktrees missing on disk that nothing holds) are
  * retired, and the records kept for an unregistered platform are named.
  */
 async function reconcileProject(
@@ -348,9 +348,10 @@ async function reconcileProject(
       { codebaseId: codebase.codebaseId, repoPath: codebase.defaultCwd },
       'isolation.stale_cleanup_repository_gone'
     );
-    report.notChecked = envs
-      .filter(env => env.provider === 'worktree')
-      .map(env => ({ branchName: env.branch_name, workingPath: env.working_path }));
+    report.repositoryGone = keptGoneCheckouts(
+      codebase.defaultCwd,
+      envs.filter(env => env.provider === 'worktree')
+    );
     return 'gone';
   }
   const ghosts = await reconcileGhosts(envs);
@@ -384,7 +385,6 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
   const reports = codebases.map(
     (codebase): StaleCleanupProject => ({
       ...projectOf(codebase),
-      notChecked: [],
       ghostsReconciled: 0,
       unknownPlatform: [],
       worktrees: [],
@@ -426,7 +426,7 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
     totals.cleaned += report.containers.removed.length;
     totals.skipped += report.containers.skipped.length;
     totals.failed += report.containers.errors.length + (report.error === undefined ? 0 : 1);
-    totals.notChecked += report.notChecked.length;
+    totals.notChecked += report.repositoryGone?.environments.length ?? 0;
   }
   return { days, projects: reports, totals };
 }

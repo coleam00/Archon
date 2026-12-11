@@ -36,6 +36,21 @@ export const goneCheckoutReleaseSchema = z.discriminatedUnion('kind', [
 ]);
 export type GoneCheckoutRelease = z.infer<typeof goneCheckoutReleaseSchema>;
 
+/**
+ * The records of a repository whose checkout is missing, kept and not checked: code cannot
+ * tell a deleted repository from an unmounted disk. `reason` says why; `release` is the one
+ * operation call, with its input, that releases them on the operator's request.
+ */
+export const keptGoneCheckoutsSchema = z.object({
+  reason: z.string(),
+  release: z.object({
+    operation: z.literal('cleanupMerged'),
+    input: z.object({ releaseGone: z.literal(true) }),
+  }),
+  environments: z.array(z.object(goneRecord)),
+});
+export type KeptGoneCheckouts = z.infer<typeof keptGoneCheckoutsSchema>;
+
 /** What a merged sweep of one codebase did, by branch. */
 export const cleanupOperationResultSchema = z.object({
   errors: z.array(z.object({ branchName: z.string(), error: z.string() })),
@@ -53,10 +68,9 @@ export type CleanupOperationResult = z.infer<typeof cleanupOperationResultSchema
  */
 export const mergedCleanupOutcomeSchema = z.union([
   z.object({ kind: z.literal('swept'), result: cleanupOperationResultSchema }),
-  z.object({
+  keptGoneCheckoutsSchema.extend({
     kind: z.literal('repository-gone'),
     released: z.literal(false),
-    environments: z.array(z.object(goneRecord)),
   }),
   z.object({
     kind: z.literal('repository-gone'),

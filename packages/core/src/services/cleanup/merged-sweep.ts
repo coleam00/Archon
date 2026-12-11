@@ -20,7 +20,7 @@ import {
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
 import { reconcileGhosts } from './ghosts';
-import { releaseGoneCheckouts } from './repository-gone';
+import { keptGoneCheckouts, releaseGoneCheckouts } from './repository-gone';
 import { getLog } from './log';
 import type { CleanupOperationResult, MergedCleanupOutcome, ReleasedFailedRun } from './reports';
 
@@ -98,14 +98,7 @@ export async function cleanupMergedWorktrees(
         releases: await releaseGoneCheckouts(codebaseId, mainRepoPath, listed),
       };
     }
-    return {
-      kind: 'repository-gone',
-      released: false,
-      environments: listed.map(env => ({
-        branchName: env.branch_name,
-        workingPath: env.working_path,
-      })),
-    };
+    return { kind: 'repository-gone', released: false, ...keptGoneCheckouts(mainRepoPath, listed) };
   }
   // The repository is there, so a worktree whose own directory is missing is a ghost: one
   // nothing holds is retired through the lease here, before merge judgment could keep it.

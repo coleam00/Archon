@@ -468,6 +468,8 @@ describe('cleanupMergedWorktrees', () => {
     expect(outcome).toEqual({
       kind: 'repository-gone',
       released: false,
+      reason: '/workspace/gone does not exist; its environments were not checked',
+      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },
