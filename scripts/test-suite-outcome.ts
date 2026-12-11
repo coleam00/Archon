@@ -37,6 +37,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The terms of the gate in a staged job's `if`; undefined when it is not `STAGE_RULE` and a gate. */
+function gateTerms(condition: unknown): string[] | undefined {
+  if (typeof condition !== 'string') return undefined;
+  const expression = /^\$\{\{ (.+) \}\}$/.exec(condition)?.[1];
+  if (!expression?.startsWith(STAGE_RULE)) return undefined;
+  return expression
+    .slice(STAGE_RULE.length)
+    .replace(/^\((.+)\)$/, '$1')
+    .split(' || ');
+}
+
 /** Each job the aggregate needs that runs only when a `changes` output says so, to those outputs. */
 export function jobGates(workflowYaml: string): Map<string, readonly string[]> {
   const parsed: unknown = Bun.YAML.parse(workflowYaml);
@@ -52,12 +63,8 @@ export function jobGates(workflowYaml: string): Map<string, readonly string[]> {
   const gates = new Map<string, readonly string[]>();
   for (const id of needs) {
     const job = typeof id === 'string' ? jobs[id] : undefined;
-    if (!isRecord(job) || typeof job.if !== 'string') continue;
-    const condition = /^\$\{\{ (.+) \}\}$/.exec(job.if)?.[1];
-    if (!condition?.startsWith(STAGE_RULE)) continue;
-    const decision = condition.slice(STAGE_RULE.length).replace(/^\((.+)\)$/, '$1');
-    const gate = decision.split(' || ').map(term => outputOf.get(term));
-    if (gate.every((output): output is string => output !== undefined)) gates.set(id, gate);
+    const gate = isRecord(job) ? gateTerms(job.if)?.map(term => outputOf.get(term)) : undefined;
+    if (gate?.every((output): output is string => output !== undefined)) gates.set(id, gate);
   }
   return gates;
 }
