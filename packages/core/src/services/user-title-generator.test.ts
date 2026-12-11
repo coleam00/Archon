@@ -32,7 +32,11 @@ mock.module('../db/user-provider-key-store', () => ({
   },
 }));
 const update = mock(async (_id: string, _title: string) => {});
-mock.module('../db/conversations', () => ({ updateConversationTitle: update }));
+mock.module('../db/conversations', () => ({
+  updateConversationTitle: update,
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+}));
 const send = mock(async function* (
   _prompt: string,
   _cwd: string,

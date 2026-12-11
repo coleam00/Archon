@@ -70,6 +70,8 @@ mock.module('@archon/core', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   softDeleteConversation: mockSoftDeleteConversation,
   updateConversationTitle: mockUpdateConversationTitle,

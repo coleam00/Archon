@@ -99,6 +99,8 @@ mock.module('@archon/core/services/run-live-owner', () => ({
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
   getConversationById: mockGetConversationById,
 }));
 mock.module('@archon/paths', () => ({

@@ -336,6 +336,8 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
     mockFindConversationByPlatformId(id),

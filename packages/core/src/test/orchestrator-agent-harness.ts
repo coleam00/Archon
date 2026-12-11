@@ -50,6 +50,7 @@ import {
   mockTransitionSession,
   mockUpdateCodebase,
   mockUpdateConversation,
+  mockBindConversationCheckout,
   mockUpdateSession,
   mockUpdateWorkflowRun,
   mockCancelWorkflowRun,
@@ -169,9 +170,11 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationById: async (id: string) => makeConversation({ id }),
+  // The fixture conversation holds no checkout, so the binding for any project is none.
+  getConversationCheckoutFor: async (id: string) => makeConversation({ id }),
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
   touchConversation: mock(() => Promise.resolve()),
 }));
 mock.module('../db/codebases', () => ({
@@ -787,6 +790,7 @@ export function resetDispatchMocks(): void {
   });
   mockResolveWorkflowAdoption.mockClear();
   mockUpdateConversation.mockClear();
+  mockBindConversationCheckout.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
   mockDiscoverWorkflowsWithConfig.mockReset();

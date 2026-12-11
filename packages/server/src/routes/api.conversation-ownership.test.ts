@@ -140,6 +140,8 @@ const mockSoftDeleteConversation = mock(async (_id: string) => {});
 const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => {});
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: mockGetConversationByPlatformId,
   getConversationById: mockGetConversationById,

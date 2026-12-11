@@ -38,6 +38,9 @@ export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
 );
+export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
+  () => Promise.resolve(true)
+);
 export const mockDetachConversationProject =
   mock<typeof ConversationDb.detachConversationProject>();
 export const mockGetConversationByPlatformId = mock<

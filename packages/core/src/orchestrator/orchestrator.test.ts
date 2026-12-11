@@ -103,10 +103,11 @@ const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =
 );
 
 mock.module('../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // A thread start reads its conversation again when it resolves the run's checkout.
-  getConversationById: () => mockGetOrCreateConversation('', ''),
+  // A thread start reads its binding again when it resolves the run's checkout.
+  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
   touchConversation: mockTouchConversation,
 }));

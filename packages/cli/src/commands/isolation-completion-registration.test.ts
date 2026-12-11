@@ -64,7 +64,10 @@ mock.module('@archon/isolation', () => ({
   ...isolation,
   getIsolationProvider: () => ({ destroy }),
 }));
-mock.module('@archon/core/db/conversations', () => ({}));
+mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+}));
 mock.module('@archon/core/db/sessions', () => ({ SessionNotFoundError: class extends Error {} }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),

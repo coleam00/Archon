@@ -30,7 +30,7 @@ import {
   mockResolveWorkflowSourceRoot,
   mockUpdateWorkflowRun,
   mockStartRunLiveOwner,
-  mockUpdateConversation,
+  mockBindConversationCheckout,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
@@ -204,7 +204,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     };
     expect(opts.adoptedFromRunId).toBe('11111111-1111-4111-8111-111111111111');
     expect(opts.continuationMode).toBe('adopt');
-    expect(mockUpdateConversation).toHaveBeenCalledWith('conv-1-db', {
+    expect(mockBindConversationCheckout).toHaveBeenCalledWith('conv-1-db', 'codebase-1', {
       cwd: '/wt/adopted',
       isolation_env_id: 'env-1',
     });

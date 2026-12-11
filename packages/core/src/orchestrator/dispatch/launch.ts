@@ -282,6 +282,7 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
     undefined,
     scope.userId
   );
+  // The worker's own new record, written in this turn: not a late checkout binding.
   await db.updateConversation(worker.id, {
     cwd: scope.codebase.default_cwd,
     codebase_id: scope.codebase.id,
