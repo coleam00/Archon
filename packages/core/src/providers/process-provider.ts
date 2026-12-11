@@ -7,6 +7,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
+import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
 import {
   buildProviderSubprocessEnv,
   providerCredentialInputSchema,
@@ -89,7 +90,12 @@ function startProcess(
   // would outlive any test that replaces createLogger to observe these diagnostics.
   const log = createLogger('core.provider-process');
   // `userCredentials` travel to the plugin as request data, never in its process env.
-  const env = buildProviderSubprocessEnv(options.execContext?.kind === 'container' ? {} : options);
+  // A container turn's request env is for the container, not this host process, except an
+  // agent node's home handoff (agentArchonHomeEnv): the plugin is the agent's provider, so
+  // it must not see the install's ARCHON_HOME either.
+  const env = buildProviderSubprocessEnv(
+    options.execContext?.kind === 'container' ? { env: agentHomeHandoff(options.env) } : options
+  );
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
     ...collectCredentialValues(
@@ -421,4 +427,11 @@ export class ProcessAgentProvider implements IAgentProvider {
       await process.dispose(true);
     }
   }
+}
+
+/** The agent home handoff keys `env` carries, and nothing else from it. */
+function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
+  );
 }

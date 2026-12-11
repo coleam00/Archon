@@ -30,6 +30,7 @@ describe('hostCliEnvironment', () => {
     const shim = installArchonCliShim(command);
     expect(hostCliEnvironment(host, { PATH: '/project/bin' })).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
+      ARCHON_HOME: process.env.ARCHON_HOME ?? '',
       PATH: shim + delimiter + '/project/bin',
     });
     // With no node PATH, the process's own is used, under the key the process spells it with
@@ -48,6 +49,7 @@ describe('hostCliEnvironment', () => {
     delete process.env.PATH;
     expect(hostCliEnvironment(host, {})).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
+      ARCHON_HOME: process.env.ARCHON_HOME ?? '',
       PATH: installArchonCliShim(command),
     });
   });
@@ -60,8 +62,15 @@ describe('hostCliEnvironment', () => {
 
   it('gives no shim when the host published no usable command', () => {
     delete process.env.ARCHON_CLI_COMMAND;
-    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: '' });
+    const home = process.env.ARCHON_HOME ?? '';
+    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
+      ARCHON_CLI_COMMAND: '',
+      ARCHON_HOME: home,
+    });
     process.env.ARCHON_CLI_COMMAND = 'not json';
-    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: 'not json' });
+    expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({
+      ARCHON_CLI_COMMAND: 'not json',
+      ARCHON_HOME: home,
+    });
   });
 });

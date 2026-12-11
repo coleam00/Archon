@@ -1466,6 +1466,14 @@ describe('CodexProvider', () => {
       expect(env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
     });
 
+    // An AI node withholds the install's home from its agent by blanking it in request env.
+    test("the agent gets the request's blank ARCHON_HOME over the host's", async () => {
+      expect(process.env.ARCHON_HOME).toBeTruthy();
+      const { provider, server } = providerWith();
+      await run(provider, { env: { ARCHON_HOME: '' } });
+      expect(server.processes[0].env.ARCHON_HOME).toBe('');
+    });
+
     // #3562 renamed Archon's setup variables instead of stripping Codex's own names
     // here. This fails if the provider starts filtering CODEX_ACCESS_TOKEN out.
     test('the Codex env is not stripped of a user’s own CODEX_ACCESS_TOKEN (#3562)', async () => {
