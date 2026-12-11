@@ -132,17 +132,33 @@ export async function buildWaitResumeAttempt(
 }
 
 /**
- * The `already_continuing` refusal in a resume attempt's cause chain, when the attempt lost
- * the run to another owner rather than failing. Another process is executing the run: it
- * won the claim or holds its endpoint, so this process says so and stops instead of
- * reporting a failure. A claim lost to a cancel, failure or completion is not that: nothing
- * continues the run, so it stays an error.
+ * The refusal in a resume attempt's cause chain that means another actor took the run, so
+ * this process says so and stops instead of reporting a failure.
+ *
+ * `already_continuing` always counts: another process won the claim or holds the endpoint.
+ *
+ * `ownWaitRunId` names the run whose durable wait this process's own loop is continuing (none
+ * on the first attempt). For that continuation, a lost compare-and-swap on that run at any
+ * status also counts: another actor completed, failed, cancelled or re-paused the run after
+ * this loop's last poll. The poll returns `'stop'` for the same moved row, and the loop must
+ * exit the same way whichever of the two notices first. An attempt the operator asked for
+ * (a fresh run, a hand `workflow resume`, an approve) has no own wait: a claim lost to a
+ * cancel, failure or completion leaves nothing continuing it, so it stays an error.
  */
-export function supersedingRefusal(error: unknown): ResumeRefusal | undefined {
+export function supersedingRefusal(
+  error: unknown,
+  ownWaitRunId?: string
+): ResumeRefusal | undefined {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
     const refusal = resumeRefusalOf(current);
     if (refusal?.kind === 'already_continuing') return refusal;
+    if (
+      ownWaitRunId !== undefined &&
+      refusal?.kind === 'not_resumable' &&
+      refusal.lostClaim?.runId === ownWaitRunId
+    )
+      return refusal;
     if (depth >= MAX_CAUSE_DEPTH) return undefined;
     current = current.cause;
   }
