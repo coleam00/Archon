@@ -31,6 +31,7 @@ import {
   mockUpdateWorkflowRun,
   mockStartRunLiveOwner,
   mockBindConversationCheckout,
+  mockGetConversationCheckoutFor,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
@@ -398,8 +399,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
   // checkout-branch adoption must neutralize the conversation's stale env and key
   // its reuse lookup with a unique per-dispatch workflow id.
   test('adopt checkout-branch ignores a stale isolation env and keys a unique worktree', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeDispatchConversation({ isolation_env_id: 'env-stale' }))
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    // The detached checkout read finds the thread bound, on the start's project, to a stale env.
+    mockGetConversationCheckoutFor.mockResolvedValueOnce(
+      makeDispatchConversation({ isolation_env_id: 'env-stale' })
     );
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(

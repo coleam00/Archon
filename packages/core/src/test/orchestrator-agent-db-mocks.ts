@@ -39,6 +39,10 @@ export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
 );
+// The fixture conversation holds no checkout, so its binding for any project is none.
+export const mockGetConversationCheckoutFor = mock<
+  typeof ConversationDb.getConversationCheckoutFor
+>(async id => makeConversation({ id }));
 export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
   () => Promise.resolve(true)
 );
@@ -218,14 +222,11 @@ export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );
 
-/**
- * The conversations module as the harness registers it. The fixture conversation holds no
- * checkout, so its binding for any project is none.
- */
+/** The conversations module as the harness registers it. */
 export const conversationsModuleMock = {
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationCheckoutFor: async (id: string) => makeConversation({ id }),
+  getConversationCheckoutFor: mockGetConversationCheckoutFor,
   selectConversationProject: mockSelectConversationProject,
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
