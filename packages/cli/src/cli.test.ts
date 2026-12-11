@@ -844,6 +844,7 @@ describe('workflow run config argument', () => {
           WORKSPACE_PATH: '/workspace',
           HOME: '/root',
           USERPROFILE: '',
+          ARCHON_INSTALL_HOME: '',
         },
       });
     } finally {
