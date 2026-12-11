@@ -71,6 +71,6 @@ test('a hand start refused a worktree a trigger reserved by branch names the che
   // Refused as a start without a resource is: by the run that holds the checkout.
   expect(refused).toMatchObject({
     success: false,
-    error: `Workflow already active on this path (pending): triggered, run ${reserved}. Start again once it ends, or stop it: \`/workflow abandon ${reserved}\``,
+    error: `Workflow already active on this path (pending): triggered, run ${reserved}. Start again once it ends, or stop it: \`archon workflow abandon ${reserved}\``,
   });
 });

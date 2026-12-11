@@ -5,13 +5,13 @@ description: Design and write an Archon workflow: outcome-first decomposition, g
 
 # Authoring Workflows
 
-Design and write an Archon workflow — for code work, business operations, or any
+Design and write an Archon workflow for code work, business operations, or any
 governed process. The method is outcome-first; the mechanics follow from it.
 Exemplars: the bundled SDLC pack
-(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc) — read a pack
+(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc). Read a pack
 YAML before writing your own.
 Archon is not code-only: triage an inbox of tickets, reconcile accounts,
-screen applicants, keep CRM records honest — the same node types, gates, and
+screen applicants, keep CRM records honest: the same node types, gates, and
 discipline apply. What changes per domain is where the gates come from (below).
 
 ## The design sequence
@@ -23,13 +23,13 @@ Work through these questions in order, with the user where marked:
 2. **Specificity (with the user).** Is this workflow written against ONE project
    or outcome, or meant to be generally reusable? This changes everything
    downstream: a project-specific workflow may hardcode that repo's real gates,
-   real commands, real rules, and speak in its vocabulary — which makes it far
+   real commands, real rules, and speak in its vocabulary, which makes it far
    more powerful than any generic equivalent. Ask before designing.
 3. **Reuse check.** Which of the USER'S OWN workflows already do part of this?
    (`archon workflow list`, then read their YAML.) Compose those via `include:`.
 
    **The bundled sdlc pack is NOT a component library.** Its workflows exist to
-   teach how good workflows are written — read them as worked examples of gate
+   teach how good workflows are written. Read them as worked examples of gate
    placement, prompt contracts, and fixture discipline, never `include:` them
    into a user workflow by default. Their prompts and gates are deliberately
    general so they fit any project; a user workflow composed out of them inherits
@@ -37,7 +37,7 @@ Work through these questions in order, with the user where marked:
    asks for "something like archon-ship but for my repo", write a new workflow in
    their project's terms, using the pack only as the craft reference.
 4. **Primitives.** Thinking in primitives is right: name the small jobs that
-   compose into the outcome — investigate, decide, implement, verify, publish;
+   compose into the outcome: investigate, decide, implement, verify, publish;
    or intake, enrich, judge, route, notify for an ops queue.
    Package each coherent reusable primitive as a workflow folder with declared
    `inputs:` and `returns:`. It can then run alone or compose into a parent with
@@ -48,25 +48,25 @@ Work through these questions in order, with the user where marked:
 5. **Gate placement (with the user).** Where must the run stop before
    continuing, and what decides? Three gate kinds, all first-class:
 
-   - **Deterministic gates** — a `bash:`/`script:` node owning an exit code or a
-     `when:` on a declared field. Use wherever a checkable fact settles it —
-     in code work: tests pass, file exists; in ops: totals reconcile, every
+   - **Deterministic gates**: a `bash:`/`script:` node owning an exit code or a
+     `when:` on a declared field. Use wherever a checkable fact settles it:
+     in code work tests pass, file exists; in ops: totals reconcile, every
      row has an owner, the export count matches the source. Cheapest and least
      arguable.
-   - **Prompt command gates** — an independent verifier judging another agent's
+   - **Prompt command gates**: an independent verifier judging another agent's
      output against an evidence bar. Start the verifier with `context: fresh`,
      have it read the diff/artifact/entry, check claims and criteria, and return a
      structured boolean that drives the loop or branch. When gate design is
      unknown, START HERE: an agent checking agents is the most powerful
      general-purpose gate and catches what no fixed check anticipated. Keep the
      verdict structured (`output_format` boolean) so a machine consumes it; keep
-     the judgment prose in the prompt. Grounded on an **authored sidecar** — a
-     versioned rubric/directions file in the repo — an agent judgment gate stands
+     the judgment prose in the prompt. Grounded on an **authored sidecar**, a
+     versioned rubric/directions file in the repo, an agent judgment gate stands
      in for a typical human reviewer: same criteria, same questions, recorded
      answers, every run.
-   - **Attention pauses** (`wait: { attention: ..., form: approval }`) — only
+   - **Attention pauses** (`wait: { attention: ..., form: approval }`): only
      two cases justify them: an **interactive** workflow where someone is present
-     at the console and reads each iteration, or a **super load-bearing** action — irreversible,
+     at the console and reads each iteration, or a **super load-bearing** action: irreversible,
      public-facing, or expensive beyond easy rollback (deploy, post publicly,
      delete data, send customer-facing communication). Everything else should be
      decidable by code or by another agent. The pause holds the run durably in the
@@ -77,19 +77,19 @@ Work through these questions in order, with the user where marked:
      `when: "$<id>.output.decision == 'reject'"` where rejecting should end the run.
      The older `approval:` node is deprecated.
 
-   On a project-specific workflow the user often already knows some of these —
+   On a project-specific workflow the user often already knows some of these,
    "never push before I see the diff", "stop if the migration touches billing",
-   "no applicant advances without both scorecards agreeing" — collect them
+   "no applicant advances without both scorecards agreeing". Collect them
    verbatim; they become attention pauses, cancel nodes, or `when:` conditions.
    Everything else defaults to a prompt command gate until a real run proves
    which part can be made deterministic.
 
    **Gates are latent in every domain.** Any process humans govern already
    invented its controls: double-entry, reconciliation, four-eyes review,
-   checklists, read-backs. Elicitation is the authoring work — have a strong
+   checklists, read-backs. Elicitation is the authoring work: have a strong
    model propose candidate gates from domain knowledge, then have the user (the
    domain expert) validate which ones actually bind. A proposed gate earns trust
-   only after it has demonstrably refused a planted bad outcome — prove gates red
+   only after it has demonstrably refused a planted bad outcome. Prove gates red
    the way you prove fixtures red.
 6. **Data flow.** What does each node hand the next? Declared values
    (`$node.output`, `output_format` fields, workflow `inputs:`/`returns:`) carry
@@ -196,7 +196,7 @@ The first version is deliberately under-engineered:
 
 - Use few nodes, short prompts, and key gates. Do not add determinism without evidence;
   before a real run, it is only a guess about where things fail.
-- Dogfood it immediately on something real — a genuine task in the actual repo,
+- Dogfood it immediately on something real: a genuine task in the actual repo,
   not a demo. The run itself is the test.
 - Adapt from evidence, not anticipation: a failure shows which gate was missing;
   a wasted review shows which check earned its place. Add machinery only where a
@@ -207,9 +207,9 @@ The first version is deliberately under-engineered:
 
 All mechanical detail lives in `node-reference.md` (every node type and field,
 when:/trigger_rule wiring, fixtures) with the full substitution semantics in
-`variables.md` — read both when writing YAML.
+`variables.md`. Read both when writing YAML.
 
-## File layout — one folder per workflow
+## File layout: one folder per workflow
 
 Keep each workflow in its own folder. If its scripts use pack-level shared
 modules, copy the pack when moving it between repos. To start a workflow:
@@ -233,9 +233,12 @@ will maintain it. Declare Python dependencies inline (`deps:` for `uv`); keep
 `node_modules` and virtual environments out of the packaged script tree.
 
 Put shared `.ts`, `.js`, or `.py` modules and `.md` documents in
-`<pack>/.shared/` (subfolders are supported). This reserved directory supplies
-modules and documents, never workflow definitions or `script:` targets. Documents
-ship beside the modules in every build. Any node reads one through `$PACK_DIR`, the
+`<pack>/.shared/` (subfolders are supported). This reserved directory never holds
+workflow definitions. Three of its folders are lookups: a `command:` missing from
+the workflow's own `commands/` resolves from `.shared/commands/`, a named `script:`
+missing from its own `scripts/` resolves from `.shared/scripts/`, and a named
+`output_format` schema comes from `.shared/schemas/<name>.yaml`. No lookup
+reaches another pack. Documents ship beside the modules in every build. Any node reads one through `$PACK_DIR`, the
 pack's directory in the run's source: a prompt or command file names
 `$PACK_DIR/.shared/policy/triage.md`, and `bash:`/`script:` nodes also get `PACK_DIR` in
 their environment. No helper script or `with:` hop is needed; an `include:` cannot pass
@@ -251,7 +254,7 @@ project configuration. Use regular module files: the binary generator rejects
 symlinks under `.shared`. Write outputs to `ARTIFACTS_DIR` or `STATE_DIR`, never
 beside a script; Python bytecode caching is disabled in runs and executable fixtures.
 
-## Node types — one per node
+## Node types: one per node
 
 `command` (prompt file) · `prompt` (inline) · `bash` (shell, no AI) · `script`
 (py/ts, no AI) · `loop` (iterate one AI node) · `loop_group` (repeat a sub-DAG) ·
@@ -267,7 +270,7 @@ Selection rules of thumb:
 - Repeated act→verify cycle → `loop_group` with the verify node's structured
   boolean driving completion.
 
-## Loop completion channels — pick by tier
+## Loop completion channels: pick by tier
 
 - Completion externally checkable → `until_bash: "<exit-0 check>"`.
 - Completion is the model's judgment → `output_format` + `until_field: <bool-field>`.
@@ -277,7 +280,7 @@ Selection rules of thumb:
 ## Structured output: only where a machine decides
 
 Declare `output_format` when a `when:`, `until_field`, or script consumes the
-field. Otherwise let output stay whole-string prose — schemas are a reliability
+field. Otherwise let output stay whole-string prose; schemas are a reliability
 tax on non-enforcing providers. Provider-agnostic YAML always: tiers
 (`small|medium|large`) never literal model ids, no `provider:` keys in bundled work.
 

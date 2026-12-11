@@ -366,6 +366,8 @@ describe('run-ended starts', () => {
       expect(first?.unlinked).toMatchObject({
         outcome: 'unmatched',
         receipt: { itemKey: ITEM.key, deliveryId: `${endedRun().id}:unlinked:m1` },
+        // The item it was for, which a retry rebuilds it toward.
+        evaluatedBindings: [{ status: 'rejected', itemKey: 'm1' }],
       });
       expect(first?.unlinked.reason).toContain(
         `item 'm1' is named at linked.items '/start' but holds no active part_of link (holder: from) to '${ITEM.key}'`
@@ -1080,17 +1082,23 @@ describe('the outcomes after which an item stops', () => {
     // starts no step. `review:approve` is bound by a file that starts a missing workflow, so
     // its runs start nothing, and `review` stops its item only when a run leaves no ask.
     // `shadow` observes its item, so none of its outcomes stops it.
+    // Which outcomes stop, not their order: discovery lists a directory in the file system's
+    // order, which is sorted on APFS and hash order on ext4.
     const project = 'acme/widgets';
-    expect(stops).toEqual([
-      { project, workflow: 'deliver', outcome: 'replan', unless: [] },
-      { project, workflow: 'deliver', outcome: 'advise', unless: [] },
-      ...['approve', 'replan', 'landed', 'advise'].map(outcome => ({
-        project,
-        workflow: 'review',
-        outcome,
-        unless: ['asks' as const],
-      })),
-    ]);
+    const byKey = (a: { workflow: string; outcome: string }, b: typeof a): number =>
+      `${a.workflow}:${a.outcome}`.localeCompare(`${b.workflow}:${b.outcome}`);
+    expect([...stops].sort(byKey)).toEqual(
+      [
+        { project, workflow: 'deliver', outcome: 'replan', unless: [] },
+        { project, workflow: 'deliver', outcome: 'advise', unless: [] },
+        ...['approve', 'replan', 'landed', 'advise'].map(outcome => ({
+          project,
+          workflow: 'review',
+          outcome,
+          unless: ['asks' as const],
+        })),
+      ].sort(byKey)
+    );
   });
 });
 

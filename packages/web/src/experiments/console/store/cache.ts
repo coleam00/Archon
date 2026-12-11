@@ -165,8 +165,7 @@ export function invalidate(keyPrefix: string): void {
 
 /**
  * Module-level subscription primitive backing `useEntity`. A plain function
- * (not a hook) so the subscribe/unsubscribe lifecycle is unit-testable — the
- * same extraction shape as `handleBuilderKeydown` in `useBuilderKeyboard`.
+ * (not a hook) so the subscribe/unsubscribe lifecycle is unit-testable.
  *
  * Exported for tests; production code subscribes via `useEntity`, whose
  * `useSyncExternalStore` wiring guarantees the returned cleanup runs.

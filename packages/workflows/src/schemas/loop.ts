@@ -14,8 +14,8 @@ import { isValidCommandName } from '../command-validation';
 
 /**
  * A declared value that is not merely whitespace. Used to validate the completion
- * channels WITHOUT trimming them — see the field docs on `until` / `until_bash`
- * for why the stored value must survive verbatim.
+ * channels WITHOUT trimming them — see the field docs on `until_bash` for why the
+ * stored value must survive verbatim.
  */
 const isNonBlank = (value: string): boolean => value.trim().length > 0;
 
@@ -27,12 +27,10 @@ const isNonBlank = (value: string): boolean => value.trim().length > 0;
  * ## Completion channels (#2563)
  *
  * A loop ends through a **completion channel** it declared. This shared surface
- * carries two — `until` (prose signal) and `until_bash` (deterministic check) —
- * and `loop:` adds a third, `until_field` (a declared boolean in the node's
- * `output_format`), which `loop_group:` does not have. No single one is required:
- * a loop whose completion is fully checkable declares only `until_bash` and then
- * has no prose-matching path at all, so a sentinel string the model happens to
- * emit while reasoning cannot end it.
+ * carries `until_bash` (a deterministic check), and `loop:` adds `until_field` (a
+ * declared boolean in the node's `output_format`), which `loop_group:` does not
+ * have: a group's body node can declare `output_format` for `until_bash` to read.
+ * The prose `until:` signal was removed; `validateRawDagNode` refuses it by name.
  *
  * Two independent rules govern the set, and both are needed:
  *  - **per channel** — a declared channel must carry a usable (non-blank) value;
@@ -41,43 +39,10 @@ const isNonBlank = (value: string): boolean => value.trim().length > 0;
  * The across rule alone is not enough: it fires only when NO channel is declared,
  * so a blank field beside a valid sibling would slip through. A blank channel is
  * broken at runtime rather than merely untidy — `bash -c "   "` exits 0, so a blank
- * `until_bash` completes on iteration 1, and a blank `until` reaches
- * `detectCompletionSignal`, whose final-standalone-line pattern then matches a
- * whitespace-only final line.
+ * `until_bash` completes on iteration 1.
  */
 export const loopControlSchema = z
   .object({
-    /**
-     * Completion signal string detected in AI output (e.g., "COMPLETE").
-     * Optional since #2563 — required only when no other completion channel is
-     * declared (see the at-least-one refinement below).
-     *
-     * Validated non-blank, but NOT trimmed: `detectCompletionSignal` matches this
-     * value verbatim, so rewriting it here would silently change what an existing
-     * workflow matches on. (`command` below does trim, deliberately — it is a
-     * filename resolved downstream, where the trimmed form is what resolution
-     * sees.) Different jobs, different treatment.
-     */
-    until: deprecatedField(
-      z
-        .string()
-        .refine(isNonBlank, "'loop.until' must be a non-blank completion signal string")
-        .optional(),
-      {
-        since: '0.10.0',
-        kind: 'prose_until',
-        replacement: {
-          loop:
-            "Declare 'loop.until_bash' (deterministic check) or 'loop.until_field' (a declared boolean " +
-            'in output_format) instead (#2707 step 3). While supported, emit legacy signals as ' +
-            "'<promise>SIGNAL</promise>' or a final standalone signal line.",
-          loop_group:
-            "Declare 'loop_group.until_bash' instead — it can read a body node's structured " +
-            'output (e.g. \'value=$body-node.output.field; test "$value" = "true"\') (#2707 step 3). While ' +
-            "supported, emit legacy signals as '<promise>SIGNAL</promise>' or a final standalone signal line.",
-        },
-      }
-    ),
     /** Maximum iterations allowed; reaching it unmet fails the node unless `on_exhausted`. */
     max_iterations: z.number().int().positive("'loop.max_iterations' must be a positive integer"),
     /**
@@ -90,15 +55,15 @@ export const loopControlSchema = z
     fresh_context: z.boolean().default(false),
     /**
      * Optional bash script run after each iteration; exit 0 = complete.
-     * Non-blank for the same reason as `until`, and not trimmed for the same one:
-     * the script is executed verbatim, and leading whitespace can be meaningful
-     * inside one (a heredoc body, an indented continuation).
+     * Validated non-blank, but not trimmed: the script is executed verbatim, and
+     * leading whitespace can be meaningful inside one (a heredoc body, an indented
+     * continuation).
      */
     until_bash: z
       .string()
       .refine(isNonBlank, "'loop.until_bash' must be a non-blank shell script")
       .optional(),
-    /** When true, pause between iterations for user input via /workflow approve. */
+    /** When true, pause between iterations for user input via `archon workflow approve`. */
     interactive: deprecatedField(z.boolean().optional(), {
       since: '0.10.0',
       kind: 'legacy_pause',
@@ -114,9 +79,9 @@ export const loopControlSchema = z
     /** Message shown to user when paused (required when interactive is true). */
     gate_message: z.string().optional(),
     /**
-     * When true, a detected completion signal completes the node immediately —
+     * When true, a met completion channel completes the node immediately —
      * even on the first iteration of a fresh interactive loop — instead of gating.
-     * No effect on non-interactive loops (the signal already completes them). Default false.
+     * No effect on non-interactive loops (completion already ends them). Default false.
      */
     signal_completes: z.boolean().optional(),
   })
@@ -156,13 +121,12 @@ export function addMissingChannelIssue(
     message:
       'loop node requires a completion channel: set ' +
       available.map(c => `'loop.${c.field}' (${c.describe})`).join(' or '),
-    path: ['until'],
+    path: ['until_bash'],
   });
 }
 
-/** The two channels every loop variant has. */
+/** The channel every loop variant has. */
 export const BASE_COMPLETION_CHANNELS = [
-  { field: 'until', describe: 'completion signal string' },
   { field: 'until_bash', describe: 'deterministic check, exit 0 = complete' },
 ] as const;
 
@@ -197,7 +161,7 @@ export const loopNodeConfigSchema = loopControlSchema
      *
      * This is the channel for a loop whose completion is a JUDGMENT the model makes
      * — "am I done?" — with no externally checkable state to test. `until_bash`
-     * covers the checkable case; before this, judgment had only the prose sentinel.
+     * covers the checkable case.
      *
      * `loop:` only, and the asymmetry is principled rather than convenient. A
      * `loop_group:` body node can already declare `output_format` and be read by
@@ -219,7 +183,7 @@ export const loopNodeConfigSchema = loopControlSchema
       .optional(),
   })
   .superRefine((data, ctx) => {
-    // The across-channels rule for `loop:` — three channels, unlike loop_group's two.
+    // The across-channels rule for `loop:` — two channels, unlike loop_group's one.
     addMissingChannelIssue(
       ctx,
       LOOP_COMPLETION_CHANNELS.filter(({ field }) => data[field] !== undefined).map(c => c.field),

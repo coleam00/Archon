@@ -4,7 +4,6 @@ import {
   mockFindOpenWorkRuns,
   mockGetHoldingItemEnd,
   mockListDashboardRuns,
-  mockGetWorkflowRunByWorkerPlatformId,
   mockListWorkflowEvents,
   mockListEventsForRuns,
   mockListLatestEventTimes,
@@ -1473,30 +1472,6 @@ describe('GET /api/dashboard/runs', () => {
   });
 });
 
-describe('GET /api/workflows/runs/by-worker/:platformId', () => {
-  beforeEach(() => {
-    mockGetWorkflowRunByWorkerPlatformId.mockReset();
-  });
-
-  test('returns run when found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/some-platform-id');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      run: { status: string; outcome: string | null };
-    };
-    expect(body.run).toMatchObject({ status: 'completed', outcome: 'failed' });
-  });
-
-  test('returns 404 when not found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/unknown-id');
-    expect(response.status).toBe(404);
-  });
-});
-
 describe('GET /api/workflows/runs/:runId adoption lineage', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
@@ -1659,5 +1634,18 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     expect(body.run.adopted_by).toEqual([]);
     // The predecessor is never read: a null project proves no lineage by itself.
     expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+  });
+});
+
+describe('removed run routes', () => {
+  test('the by-worker lookup and single-run delete are not in the published API', async () => {
+    const { app } = makeApp();
+    const response = await app.request('/api/openapi.json');
+    expect(response.status).toBe(200);
+    const doc = (await response.json()) as ReturnType<typeof app.getOpenAPIDocument>;
+    expect(doc.paths['/api/workflows/runs/by-worker/{platformId}']).toBeUndefined();
+    const run = doc.paths['/api/workflows/runs/{runId}'];
+    expect(run?.get).toBeDefined();
+    expect(run?.delete).toBeUndefined();
   });
 });

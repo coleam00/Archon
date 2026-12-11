@@ -38,12 +38,19 @@ mock.module('../db/connection', () => ({
 const { createWorkflowStore, createWorkflowDeps } = await import('./store-adapter');
 
 /** A ChatGPT access token: Pi reads the account id from its claim. */
-const ACCESS = `h.${btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' } }))}.mixed-access-4c7e`;
+const chatGptAccess = (suffix: string): string =>
+  `h.${btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' } }))}.${suffix}`;
+// The run is delivered an expired grant, so Pi's first request asks the host for the
+// current one, across the plugin wire, and authenticates with that.
+const ACCESS = chatGptAccess('mixed-access-4c7e');
 const REFRESH = 'mixed-refresh-91ab';
-const SECRETS = [ACCESS, REFRESH];
-const grant = {
-  access: ACCESS,
-  refresh: REFRESH,
+const CURRENT_ACCESS = chatGptAccess('mixed-current-access-2d50');
+const CURRENT_REFRESH = 'mixed-current-refresh-7f13';
+const SECRETS = [ACCESS, REFRESH, CURRENT_ACCESS, CURRENT_REFRESH];
+const grant = { access: ACCESS, refresh: REFRESH, expires: 1, accountId: 'acct-1' };
+const currentGrant = {
+  access: CURRENT_ACCESS,
+  refresh: CURRENT_REFRESH,
   expires: Date.now() + 3_600_000,
   accountId: 'acct-1',
 };
@@ -169,8 +176,10 @@ nodes:
       [conversationId]
     );
     const codexRequests: SendQueryOptions[] = [];
+    const hostReads: string[] = [];
     const codex: IAgentProvider = {
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       async *sendQuery(_prompt, _cwd, _resume, options) {
         if (options) codexRequests.push(options);
         yield { type: 'result', text: 'hi' };
@@ -200,7 +209,12 @@ nodes:
       getUserProviderCredentials: async (_userId, destinations) =>
         deliverUserCredentials(
           [{ provider: 'openai', cred: { kind: 'oauth', oauthApiKey: ACCESS, rawCreds: grant } }],
-          destinations
+          destinations,
+          // The key store's answer once it refreshed the expired grant.
+          async vendor => {
+            hostReads.push(vendor);
+            return { kind: 'oauth', oauthApiKey: CURRENT_ACCESS, rawCreds: currentGrant };
+          }
         ),
     };
     const discovered = await discoverWorkflows(repo, {
@@ -224,9 +238,12 @@ nodes:
     // Codex got the subscription as the env its CLI reads.
     expect(codexRequests).toHaveLength(1);
     expect(codexRequests[0]?.env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(ACCESS);
-    // Pi authenticated from the delivered grant on every request.
+    // Pi did not refresh the expired grant: it asked the host once, through the workflow's
+    // request options and the plugin wire, and authenticated with the host's grant on
+    // every request.
+    expect(hostReads).toEqual(['openai']);
     expect(requests.map(request => request.authorization)).toEqual(
-      Array(3).fill(`Bearer ${ACCESS}`)
+      Array(3).fill(`Bearer ${CURRENT_ACCESS}`)
     );
     // Request 2 carries Bash's output, request 3 the script tool's: both ran, and neither
     // environment held anything of the subscription.

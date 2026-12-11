@@ -34,6 +34,7 @@ describe('interactive loop_group gate and resume', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -71,7 +72,7 @@ describe('interactive loop_group gate and resume', () => {
             id: 'grp',
             kind: 'loop_group' as const,
             loop_group: {
-              until: 'APPROVED',
+              until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
               max_iterations: 3,
               fresh_context: true,
               interactive: true,
@@ -178,7 +179,7 @@ describe('interactive loop_group gate and resume', () => {
             id: 'grp',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
               max_iterations: 3,
               fresh_context: true,
               nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
@@ -252,7 +253,7 @@ describe('interactive loop_group gate and resume', () => {
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
                 max_iterations: 3,
                 fresh_context: true,
                 nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
@@ -302,7 +303,7 @@ describe('interactive loop_group gate and resume', () => {
       feedbackGiven: boolean,
       {
         iteration = 1,
-        reply = 'Retried. <promise>APPROVED</promise>',
+        reply = 'Retried. APPROVED',
         onExhausted,
         iterationOutput,
       }: {
@@ -322,7 +323,7 @@ describe('interactive loop_group gate and resume', () => {
           id: 'grp',
           kind: 'loop_group',
           loop_group: {
-            until: 'APPROVED',
+            until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
             max_iterations: 1,
             fresh_context: true,
             interactive: true,
@@ -404,7 +405,7 @@ describe('interactive loop_group gate and resume', () => {
 
   // --- Dimension 4: interactive gate + resume ---
 
-  it('INTERACTIVE: loop_group signal_completes completes on a first-iteration signal without gating (#2074 B)', async () => {
+  it('INTERACTIVE: loop_group signal_completes completes on a first-iteration completion without gating (#2074 B)', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'validation PASS\nAPPROVED' };
       yield { type: 'result', sessionId: 'lg-sc-sess-1' };
@@ -419,7 +420,7 @@ describe('interactive loop_group gate and resume', () => {
         id: 'refine',
         kind: 'loop_group',
         loop_group: {
-          until: 'APPROVED',
+          until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           interactive: true,
@@ -497,7 +498,7 @@ describe('interactive loop_group gate and resume', () => {
         id: 'refine',
         kind: 'loop_group',
         loop_group: {
-          until: 'APPROVED',
+          until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           interactive: true,
@@ -550,7 +551,7 @@ describe('interactive loop_group gate and resume', () => {
     // the bare-approve finalize returned text only, landing the SAME iteration output
     // in the strict text-parse tier, where the same absent key throws and fails the
     // downstream node. One node type, two completion routes, one contract.
-    const payload = { verdict: 'ship <promise>APPROVED</promise>' };
+    const payload = { verdict: 'ship APPROVED' };
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'prose' };
       yield { type: 'result', sessionId: 'lg-struct-1', structuredOutput: payload };
@@ -562,7 +563,7 @@ describe('interactive loop_group gate and resume', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'APPROVED',
+            until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
             max_iterations: 5,
             fresh_context: false,
             interactive: true,
@@ -655,8 +656,8 @@ describe('interactive loop_group gate and resume', () => {
 
   it('INTERACTIVE: resumed loop_group continues from the next iteration and completes', async () => {
     // Two-call pattern (mirrors the loop: resume test): call 1 pauses at the gate after
-    // iteration 1 (no signal). Call 2 resumes with metadata.approval populated; iteration 2
-    // emits APPROVED → completes.
+    // iteration 1 (until_bash fails). Call 2 resumes with metadata.approval populated;
+    // iteration 2 emits APPROVED → until_bash passes → completes.
     mockSendQueryDag.mockImplementationOnce(async function* () {
       yield { type: 'agent_message_chunk', text: 'iter1 draft, not approved' };
       yield { type: 'result', sessionId: 'lg-resume-sess-1' };
@@ -673,7 +674,7 @@ describe('interactive loop_group gate and resume', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'APPROVED',
+            until_bash: 'case $work.output in *APPROVED*) true;; *) false;; esac',
             max_iterations: 5,
             fresh_context: false,
             interactive: true,
@@ -794,7 +795,7 @@ describe('interactive loop_group gate and resume', () => {
             id: 'refine',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
               max_iterations: 5,
               fresh_context: false,
               interactive: true,
@@ -880,7 +881,7 @@ describe('interactive loop_group gate and resume', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 5,
             fresh_context: false,
             interactive: true,
@@ -928,7 +929,7 @@ describe('interactive loop_group gate and resume', () => {
     const spilledFullOutput = await readFile(bodyData.node_output_spill_path, 'utf8');
     expect(spilledFullOutput.length).toBe(paddingBytes);
 
-    // The group paused after iteration 1 (interactive: true, no 'DONE' signal yet).
+    // The group paused after iteration 1 (interactive: true, until_bash never passes).
     const pauseCalls = (freshStore.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>)
       .mock.calls;
     expect(pauseCalls.length).toBe(1);
@@ -943,7 +944,7 @@ describe('interactive loop_group gate and resume', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
             max_iterations: 5,
             fresh_context: false,
             interactive: true,

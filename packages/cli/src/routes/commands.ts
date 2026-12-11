@@ -3,6 +3,7 @@
  * module and return the exit code. Command modules load lazily so CLI startup
  * stays cheap.
  */
+import { realpathSync } from 'fs';
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
@@ -326,6 +327,30 @@ export async function runHold({
   );
 }
 
+export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
+  const { getArchonHome } = await import('@archon/paths');
+  const { resolveInstallKind } = await import('@archon/paths/install-kind');
+  const { parseUpdateFlags, runningCheckout, updateCommand } = await import('../commands/update');
+  const flags = parseUpdateFlags(values, getArchonHome());
+  // Read first: any other install kind is refused before the checkout or the store is read.
+  const installKind = resolveInstallKind();
+  if (installKind !== 'source')
+    return await updateCommand(values.json === true, flags, { installKind });
+  const checkout = runningCheckout();
+  return await updateCommand(values.json === true, flags, {
+    installKind,
+    checkout,
+    // The directory the CLI loaded its environment from (cli.ts), as a real path.
+    invokedFrom: realpathSync(process.cwd()),
+    connect: async () => {
+      const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
+        database: true,
+      });
+      return connectUpdateDeps(checkout, forgeTrustedEnv);
+    },
+  });
+}
+
 export async function runVersion(): Promise<number> {
   const { versionCommand } = await import('../commands/version');
   await versionCommand();
@@ -565,8 +590,9 @@ export async function runComplete({ positionals, values, json }: CliRouteContext
 export async function runServe({ values }: CliRouteContext): Promise<number> {
   const servePort = values.port !== undefined ? Number(values.port) : undefined;
   const downloadOnly = Boolean(values['download-only']);
+  const noWake = values['no-wake'] === true;
   const { serveCommand } = await import('../commands/serve');
-  return await serveCommand({ port: servePort, downloadOnly });
+  return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
 export async function runDoctor(): Promise<number> {

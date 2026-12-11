@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { approvalConfigSchema } from './gate-node';
-import { deprecationReplacement, fieldDeprecation } from './field-deprecation';
+import { fieldDeprecation } from './field-deprecation';
 import { isValidCommandName } from '../command-validation';
 import {
   declaredFieldsFromSchema,
@@ -207,10 +207,7 @@ function validateApprovalNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
     addIssue(
       ctx,
       "'approval.decisions' and 'approval.on_reject' are mutually exclusive. " +
-        deprecationReplacement(fieldDeprecation(approvalConfigSchema.shape.on_reject), [
-          'approval',
-          'on_reject',
-        ]),
+        fieldDeprecation(approvalConfigSchema.shape.on_reject).replacement,
       path
     );
     return;

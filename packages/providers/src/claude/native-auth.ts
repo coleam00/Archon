@@ -5,7 +5,11 @@ import {
   collectCredentialValues,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
-import { type CredentialStatus, dockerExecPrefix } from '@archon/provider-contract';
+import {
+  type CredentialStatus,
+  dockerExecPrefix,
+  type ProviderModelCatalog,
+} from '@archon/provider-contract';
 import type { IAgentProvider } from '../types';
 import { resolveClaudeBinaryPath } from './binary-resolver';
 import { parseClaudeConfig, resolveSettingSources } from './config';
@@ -82,18 +86,27 @@ async function checkNativeKeyHelper(
   });
 }
 
+type ClaudeSession = ReturnType<typeof query>;
+
 /**
- * Check Claude's native login through its SDK account info, without a model request.
+ * Run `use` on a Claude Code session that answers control requests and never sends a
+ * model prompt. It loads no tools, MCP servers or plugins, so it reads the account and
+ * the model list the way a turn's session would see them without any ambient capability.
+ * `subprocessEnv` is the env the SDK started Claude Code with, once it has started.
  */
-export async function checkClaudeNativeAuth(
-  request: Parameters<IAgentProvider['checkCredential']>[0],
-  requestEnv: NodeJS.ProcessEnv
-): Promise<CredentialStatus> {
+async function withControlSession<T>(
+  request: Pick<
+    Parameters<IAgentProvider['checkCredential']>[0],
+    'assistantConfig' | 'execContext' | 'cwd' | 'settingSources' | 'signal'
+  >,
+  requestEnv: NodeJS.ProcessEnv,
+  use: (session: ClaudeSession, subprocessEnv: () => NodeJS.ProcessEnv | undefined) => Promise<T>
+): Promise<T> {
   const config = parseClaudeConfig(request.assistantConfig ?? {});
   const controller = new AbortController();
   const abort = () => controller.abort();
   request.signal.addEventListener('abort', abort, { once: true });
-  let session: ReturnType<typeof query> | undefined;
+  let session: ClaudeSession | undefined;
   let closeInput: (() => void) | undefined;
   let subprocessEnv: NodeJS.ProcessEnv | undefined;
   try {
@@ -135,39 +148,107 @@ export async function checkClaudeNativeAuth(
         plugins: [],
       },
     });
-    const account = await session.accountInfo();
-    request.signal.throwIfAborted();
-    // Cloud backends resolve credentials outside Claude's first-party account store.
-    if (account.apiProvider && account.apiProvider !== 'firstParty')
-      return { state: 'not_checked', source: 'native' };
-    if (account.apiKeySource === 'apiKeyHelper' || account.tokenSource === 'apiKeyHelper') {
-      if (!subprocessEnv) throw new Error('Claude SDK did not expose its subprocess environment');
-      return await checkNativeKeyHelper(session, request, subprocessEnv);
-    }
-    const sources = [account.tokenSource, account.apiKeySource].filter(Boolean);
-    // A claude.ai subscription login reports the account but no credential source, while a
-    // logged-out CLI reports tokenSource 'none' and no account. A reported source decides;
-    // without one, the account identity does.
-    const hasCredential =
-      sources.length > 0
-        ? sources.some(source => source !== 'none')
-        : Boolean(account.email || account.subscriptionType);
-    return { state: hasCredential ? 'usable' : 'not_connected', source: 'native' };
-  } catch (error) {
-    request.signal.throwIfAborted();
-    return {
-      state: 'check_failed',
-      source: 'native',
-      evidence:
-        redactCredentialValues(
-          error instanceof Error ? error.message : String(error),
-          collectCredentialValues({ ...process.env, ...request.env })
-        ) || 'Claude account check failed',
-    };
+    return await use(session, () => subprocessEnv);
   } finally {
     closeInput?.();
     session?.close();
     controller.abort();
     request.signal.removeEventListener('abort', abort);
+  }
+}
+
+/**
+ * Which credential Claude's account info reports: a cloud backend (Bedrock, Vertex and
+ * the like, which resolve credentials outside Claude's first-party account store), an
+ * `apiKeyHelper`, another credential, or none.
+ */
+function accountCredential(
+  account: Awaited<ReturnType<ClaudeSession['accountInfo']>>
+): 'cloud' | 'apiKeyHelper' | 'present' | 'none' {
+  if (account.apiProvider && account.apiProvider !== 'firstParty') return 'cloud';
+  if (account.apiKeySource === 'apiKeyHelper' || account.tokenSource === 'apiKeyHelper')
+    return 'apiKeyHelper';
+  const sources = [account.tokenSource, account.apiKeySource].filter(Boolean);
+  // A claude.ai subscription login reports the account but no credential source, while a
+  // logged-out CLI reports tokenSource 'none' and no account. A reported source decides;
+  // without one, the account identity does.
+  const present =
+    sources.length > 0
+      ? sources.some(source => source !== 'none')
+      : Boolean(account.email || account.subscriptionType);
+  return present ? 'present' : 'none';
+}
+
+function redactedMessage(error: unknown, env: NodeJS.ProcessEnv): string {
+  return redactCredentialValues(
+    error instanceof Error ? error.message : String(error),
+    collectCredentialValues({ ...process.env, ...env })
+  );
+}
+
+/**
+ * Check Claude's native login through its SDK account info, without a model request.
+ */
+export async function checkClaudeNativeAuth(
+  request: Parameters<IAgentProvider['checkCredential']>[0],
+  requestEnv: NodeJS.ProcessEnv
+): Promise<CredentialStatus> {
+  try {
+    return await withControlSession(request, requestEnv, async (session, subprocessEnv) => {
+      const account = await session.accountInfo();
+      request.signal.throwIfAborted();
+      switch (accountCredential(account)) {
+        case 'cloud':
+          return { state: 'not_checked', source: 'native' };
+        case 'apiKeyHelper': {
+          const env = subprocessEnv();
+          if (!env) throw new Error('Claude SDK did not expose its subprocess environment');
+          return await checkNativeKeyHelper(session, request, env);
+        }
+        case 'present':
+          return { state: 'usable', source: 'native' };
+        case 'none':
+          return { state: 'not_connected', source: 'native' };
+      }
+    });
+  } catch (error) {
+    request.signal.throwIfAborted();
+    return {
+      state: 'check_failed',
+      source: 'native',
+      evidence: redactedMessage(error, request.env) || 'Claude account check failed',
+    };
+  }
+}
+
+/**
+ * The models Claude Code offers the account `requestEnv` authenticates, from the same
+ * control session the login check opens. A cloud backend lists the models it serves.
+ */
+export async function listClaudeModels(
+  request: Parameters<IAgentProvider['listModels']>[0],
+  requestEnv: NodeJS.ProcessEnv
+): Promise<ProviderModelCatalog> {
+  try {
+    return await withControlSession(request, requestEnv, async session => {
+      if (accountCredential(await session.accountInfo()) === 'none')
+        return { state: 'not_connected' };
+      const models = await session.supportedModels();
+      return {
+        state: 'models',
+        models: models.map(model => ({
+          id: model.value,
+          label: model.displayName,
+          ...(model.supportedEffortLevels?.length
+            ? { reasoningLevels: model.supportedEffortLevels }
+            : {}),
+        })),
+      };
+    });
+  } catch (error) {
+    return {
+      state: 'failed',
+      reason: redactedMessage(error, requestEnv) || 'Claude model lookup failed',
+    };
   }
 }

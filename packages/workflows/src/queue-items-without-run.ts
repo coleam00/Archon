@@ -686,6 +686,7 @@ export async function refusedStartItems(
         ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
         ...(refusal.binding === undefined ? {} : { binding: refusal.binding }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
+        retryable: start.retryable,
       },
     });
   }

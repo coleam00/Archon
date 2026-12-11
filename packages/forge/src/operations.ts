@@ -620,7 +620,8 @@ export const forgeOperationAuditSchema = z.object({
   durationMs: z.number().nonnegative(),
   // Set for an applied body write only; a digest comparison, never the body.
   bodyStored: bodyStoredSchema.optional(),
-  // Set on a refused attempt the host waits out; it resends the same operation at `until`.
+  // Set on a refused attempt the host waits out; it resends the same operation at `until`
+  // unless a signal ends the wait first, when the refusal is the call's answer.
   limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
 });
 

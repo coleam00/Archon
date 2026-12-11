@@ -3,8 +3,7 @@
  * says, for every surface that shows it.
  *
  * `runAttentionLines` is what a run needs and how to answer it, with commands spelled for the
- * surface passed in: chat `/workflow get` and `/workflow status`, the `manage_run` tool and the
- * CLI's `workflow status`, `workflow get` and paused print all render it. The queue-item
+ * surface passed in: the CLI's `workflow status`, `workflow get` and paused print render it. The queue-item
  * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
  * serves them so the Web UI shows the same text and the same next step.
  */
@@ -127,8 +126,21 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
+    retryLine(start.receiptId),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/**
+ * The command that starts a refused start again from its receipt, as its binding would: one
+ * spelling for attention and the CLI's refused-again message.
+ */
+export function retryCommand(receiptId: string, bindingId?: string): string {
+  return `archon trigger retry ${receiptId}${bindingId === undefined ? '' : ` ${bindingId}`}`;
+}
+
+function retryLine(receiptId: string): string {
+  return `once that is fixed, start it again as its binding would: ${retryCommand(receiptId)}`;
 }
 
 /**
@@ -209,6 +221,9 @@ function stopCauseLines(item: StoppedItem): string[] {
     return [
       `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
       `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
+      // Only a start a run caused is refused onto its stop, so retry accepts every one; a
+      // stop recorded before the limit named its receipt has none to name.
+      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId)]),
     ];
   // A refused start says only what was refused: others the end caused may have started.
   if (refused !== undefined)
@@ -560,6 +575,11 @@ function refusedStartItemLines(
   if (causedBy !== undefined)
     lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
   lines.push(...refusalFixLines(item.start));
+  lines.push(
+    item.start.retryable
+      ? retryLine(receiptId)
+      : 'archon trigger retry does not apply: no recorded run caused it, so nothing records the inputs to rebuild it from'
+  );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)

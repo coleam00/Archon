@@ -369,6 +369,7 @@ export const mockSendQueryDag = mock<ReturnType<WorkflowDeps['getAgentProvider']
 export const mockGetAgentProviderDag = mock<WorkflowDeps['getAgentProvider']>(_provider => ({
   sendQuery: mockSendQueryDag,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: () => 'claude',
   getCapabilities: mockClaudeCapabilities,
 }));

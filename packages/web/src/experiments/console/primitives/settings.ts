@@ -24,7 +24,7 @@ export interface TierRowForm {
 export type TiersForm = Record<TierName, TierRowForm>;
 
 /** The editable scope of a settings panel: install-wide config vs per-user DB prefs. */
-export type SettingsScope = 'install' | 'user';
+export type SettingsScope = components['schemas']['ModelCatalogScope'];
 
 /** One editable alias row in the AliasesPanel. */
 export interface AliasRowForm {

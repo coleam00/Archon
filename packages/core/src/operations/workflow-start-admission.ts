@@ -117,7 +117,7 @@ export async function workflowStartRefusal(
     {}
   );
   const request = command.workflow;
-  if (request?.kind !== 'start')
+  if (request === undefined)
     return adopts || judgesGates
       ? { kind: 'workflow_unavailable', message: command.message }
       : undefined;
@@ -128,7 +128,7 @@ export async function workflowStartRefusal(
 async function judgeStartDefinition(
   start: WorkflowStart,
   scope: Pick<DispatchScope, 'conversation' | 'codebase'> | undefined,
-  request: Extract<WorkflowRequest, { kind: 'start' }>,
+  request: WorkflowRequest,
   judgesGates: boolean
 ): Promise<StartRefusal | undefined> {
   const { declaredContinuation } = start;

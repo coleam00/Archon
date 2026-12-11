@@ -59,6 +59,15 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     await removeTempTree(wbTestDir);
   });
 
+  /** `cid-1` runs nothing; answer a loop's `until_bash` (its stdin) as `true`/`false` would. */
+  function answerUntilBashInContainer(): void {
+    containerProbe.mockImplementation(async (_cmd, _args, options) => {
+      if (options?.input === 'true') return { stdout: '', stderr: '' };
+      if (options?.input === 'false') throw Object.assign(new Error('exit 1'), { code: 1 });
+      throw new Error('Error response from daemon: No such container');
+    });
+  }
+
   function trackEventWrites(store: IWorkflowStore): void {
     const create = store.createWorkflowEvent.bind(store);
     store.createWorkflowEvent = (...args) => {
@@ -331,7 +340,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
           id: 'group',
           loop_group: {
             nodes: [{ id: 'delay', wait }],
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 1,
           },
         });
@@ -375,7 +384,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
               id: 'inner',
               loop: {
                 prompt: 'Work',
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 interactive: true,
                 gate_message: 'Continue?',
@@ -385,7 +394,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
               id: 'inner',
               loop_group: {
                 nodes: [leaf],
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 ...(kind === 'interactive group'
                   ? { interactive: true, gate_message: 'Continue?' }
@@ -397,6 +406,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         loop_group: { nodes: [inner], until_bash: 'exit 0', max_iterations: 2 },
       });
       const { options, backend, store, run } = await realPauseFixture([outer]);
+      answerUntilBashInContainer();
       let previousWait: unknown;
       if (kind === 'wait') {
         await executeDagWorkflow({
@@ -571,7 +581,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
           dagNodeSchema.parse({
             id,
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'hold', wait }],
             },
@@ -641,7 +651,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         dagNodeSchema.parse({
           id,
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 1,
             nodes: [{ id: 'review', approval: { message: 'Review' } }],
           },
@@ -668,17 +678,18 @@ describe('executeDagWorkflow -- container write-back gate', () => {
 
   it('keeps deferred loop spend durable and selected loop spend on its gate', async () => {
     const query = async function* () {
-      yield { type: 'agent_message_chunk' as const, text: 'COMPLETE' };
+      yield { type: 'agent_message_chunk' as const, text: 'Done.' };
       yield { type: 'result' as const, sessionId: 'loop-session', cost: 0.25 };
     };
     mockSendQueryDag.mockImplementationOnce(query).mockImplementationOnce(query);
+    answerUntilBashInContainer();
     const { options, store, run } = await realPauseFixture(
       ['one', 'two'].map(id =>
         dagNodeSchema.parse({
           id,
           loop: {
             prompt: 'Work',
-            until: 'COMPLETE',
+            until_bash: 'true',
             max_iterations: 2,
             interactive: true,
             gate_message: 'Continue?',
@@ -1164,7 +1175,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  // H1 — FAIL CLOSED. A bare `/workflow resume` (no decision) reaches the still-open
+  // H1 — FAIL CLOSED. A bare `archon workflow resume` (no decision) reaches the still-open
   // gate: it must RE-PAUSE, never apply.
   // The re-raised gate shows a fresh inspection, never a summary an earlier binary
   // persisted: an old summary listed an escaping symlink as a planned link.

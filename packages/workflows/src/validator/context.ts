@@ -26,6 +26,8 @@ export interface ResourceValidation {
   availableCommands: readonly string[];
   /** The workflow-level fields a node inherits that its provider may ignore. */
   workflowOptions: IgnoredFieldContext['workflowOptions'];
+  /** The run budget; a `max_spend_usd` needs every provider-invoking node to report cost. */
+  budget: ValidatedWorkflow['budget'];
   issues: ValidationIssue[];
 }
 

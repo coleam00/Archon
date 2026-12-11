@@ -509,7 +509,7 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
+  trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
                              hold, or lift either and start what it kept; running runs continue
@@ -622,6 +622,8 @@ Commands:
   plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
+  update                     Update a source install: hold new starts, wait for live runs, back up, fast-forward,
+                             check, and lift only the hold it set; other installs are told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
@@ -714,6 +716,7 @@ Options:
                              conversation and no persist_session scope
   --port <port>              Override server port for 'serve' (default: 3090)
   --download-only            Download server and web UI without starting the server
+  --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
                              For 'complete': remove even when safety checks block it
 

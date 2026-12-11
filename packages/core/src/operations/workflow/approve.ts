@@ -226,8 +226,8 @@ export async function approveWorkflow(
       };
       // Interactive loop gate — user input already stored in metadata for the next
       // iteration. Note: node_completed is NOT written here. The executor writes it
-      // when the AI emits the completion signal (meaning the user actually approved)
-      // — or, for a signal-bearing gate approved without feedback, at resume time
+      // when an iteration meets a completion channel — or, for a gate that paused on
+      // a completed iteration and is approved without feedback, at resume time
       // from the persisted signaledOutput (#2074). Writing it here would cause the
       // resume to skip the loop node entirely.
       events = [

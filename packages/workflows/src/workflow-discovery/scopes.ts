@@ -1,4 +1,3 @@
-import { readdir, access } from 'fs/promises';
 import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
@@ -47,6 +46,7 @@ import {
 import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-packs';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
+import type { WorkflowFiles } from './files';
 import { getLog } from './log';
 
 /** Workflows by filename; a higher scope's file replaces a lower scope's of the same name. */
@@ -146,7 +146,7 @@ export function parseBundledWorkflow(
       error: { filename, error: error.message, errorType: 'validation_error' },
     };
   }
-  const { warnings = [], ...settings } = declared;
+  const { warnings = [], groups: _layout, ...settings } = declared;
   const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
     pack: { key: owner.pack, source: 'bundled', ...settings },
     schemas,
@@ -270,7 +270,7 @@ async function loadCapturedBundle(
   context: WorkflowParseContext,
   appWorkflowsPath: string
 ): Promise<DirLoadResult> {
-  await access(appWorkflowsPath);
+  await context.files.access(appWorkflowsPath);
   // A capture taken by a build that still shipped flat defaults holds them here.
   const appDefaultsPath = join(appWorkflowsPath, 'defaults');
   return mergeScopeResults(
@@ -287,7 +287,7 @@ export async function loadGlobalScope(context: DiscoveryContext, files: ScopeFil
   const homeWorkflowPath = context.roots.globalWorkflows;
   getLog().debug({ homeWorkflowPath }, 'searching_home_workflows');
   try {
-    await access(homeWorkflowPath);
+    await context.files.access(homeWorkflowPath);
     const homeResult = await loadScopeDirectory(
       context,
       homeWorkflowPath,
@@ -350,7 +350,7 @@ export async function loadProjectScope(
 
   // Surface repo workflow errors to users (these are actionable)
   context.allErrors.push(...repoResult.errors);
-  await warnDeprecatedRepoDefaults(join(workflowPath, 'defaults'));
+  await warnDeprecatedRepoDefaults(context.files, join(workflowPath, 'defaults'));
 }
 
 async function loadRepoWorkflows(
@@ -358,7 +358,7 @@ async function loadRepoWorkflows(
   workflowPath: string
 ): Promise<DirLoadResult> {
   try {
-    await access(workflowPath);
+    await context.files.access(workflowPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {
@@ -382,7 +382,7 @@ async function addSourcePack(
 ): Promise<void> {
   let pack: SourcePackFolder | null;
   try {
-    pack = await sourcePackFolder(projectRoot);
+    pack = await sourcePackFolder(projectRoot, context.files);
   } catch (error) {
     into.errors.push({
       filename: join(projectRoot, PLUGIN_MANIFEST_FILE),
@@ -400,7 +400,7 @@ async function addSourcePack(
   if (pack === null) return;
   getLog().debug({ pack: pack.name, packDir: pack.dir }, 'source_pack_folder_found');
   const packaged: DirLoadResult = { workflows: new Map(), errors: [] };
-  await addPackToScope(context, packaged, new Set(), {
+  const files = await addPackToScope(context, packaged, new Set(), {
     name: pack.name,
     path: pack.dir,
     source: 'project',
@@ -408,6 +408,16 @@ async function addSourcePack(
       ? { published: await publishedIdentity(context, pack.owner, pack.name) }
       : {}),
   });
+  // As `plugin add` and an installed pack do, a declared entrypoint the pack layout does
+  // not load is an error, so local validation fails where installing would.
+  for (const [entry, path] of Object.entries(pack.entrypoints)) {
+    if (files.some(file => `${file.folder}/${file.filename}` === path)) continue;
+    packaged.errors.push({
+      filename: path,
+      error: `Entrypoint '${entry}' in ${PLUGIN_MANIFEST_FILE} names ${path}, which did not load as a workflow of pack '${pack.name}'.`,
+      errorType: 'validation_error',
+    });
+  }
   mergeScopeResults(into, packaged);
 }
 
@@ -428,10 +438,13 @@ async function publishedIdentity(
 }
 
 /** Warn about deprecated non-prefixed defaults in the repo's defaults folder. */
-async function warnDeprecatedRepoDefaults(repoDefaultsPath: string): Promise<void> {
+async function warnDeprecatedRepoDefaults(
+  files: WorkflowFiles,
+  repoDefaultsPath: string
+): Promise<void> {
   try {
-    await access(repoDefaultsPath);
-    const defaultEntries = await readdir(repoDefaultsPath);
+    await files.access(repoDefaultsPath);
+    const defaultEntries = await files.readdir(repoDefaultsPath);
     const oldDefaults = defaultEntries.filter(f => isYamlFile(f) && !f.startsWith('archon-'));
     if (oldDefaults.length > 0) {
       getLog().warn(

@@ -55,6 +55,7 @@ test('normal doctor dispatch renders registered diagnostics and fails on their f
     factory: () => ({
       diagnose,
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
       async *sendQuery() {

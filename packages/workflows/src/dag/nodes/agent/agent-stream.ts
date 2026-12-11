@@ -67,8 +67,6 @@ export interface AgentPassContext {
    * iterations are not node replies.
    */
   streamingMode: 'stream' | 'batch' | 'silent';
-  /** Rewrites a streamed chunk before it is sent; the loop strips its completion tags. */
-  presentText?: (text: string) => string;
   abortController: AbortController;
   idleTimeoutMs: number;
   /** When this turn last read the run status, for throttling. */
@@ -349,8 +347,7 @@ function createPassEventHandler(
     onMessageText: async text => {
       state.outputText += text; // ALWAYS capture for $node_id.output
       if (pc.streamingMode === 'stream') {
-        const shown = pc.presentText ? pc.presentText(text) : text;
-        if (shown) await safeSendMessage(platform, conversationId, shown, nodeContext, nodeText);
+        if (text) await safeSendMessage(platform, conversationId, text, nodeContext, nodeText);
       } else if (pc.streamingMode === 'batch') {
         state.batchMessages.push(text);
       }

@@ -35,7 +35,7 @@ describe('provider slot wait record', () => {
         : {
             ...base,
             kind,
-            loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 1, fresh_context: false },
+            loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 1, fresh_context: false },
           };
     await executeDagWorkflow(
       dagOptions({
@@ -45,6 +45,7 @@ describe('provider slot wait record', () => {
           getAgentProvider: () => ({
             sendQuery,
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: () => 'codex',
             getCapabilities: mockCodexCapabilities,
           }),
@@ -68,7 +69,7 @@ describe('provider slot wait record', () => {
         options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'waiting' });
         await Bun.sleep(5);
         options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
-        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+        yield { type: 'result', text: 'Done.' };
         yield { type: 'settled' };
         options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
       });
@@ -88,7 +89,7 @@ describe('provider slot wait record', () => {
     it(`${kind}: records nothing for a slot taken without waiting`, async () => {
       const events = await slotWaitEvents(kind, async function* (_p, _c, _s, options) {
         options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
-        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+        yield { type: 'result', text: 'Done.' };
         yield { type: 'settled' };
         options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
       });

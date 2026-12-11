@@ -16,7 +16,7 @@ import type {
   StoredCredentialKind,
 } from '@archon/provider-contract';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
-import type { ModelReasoningEffort, WebSearchMode } from './schemas';
+import type { EffortLevel, WebSearchMode } from './schemas';
 import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
 import {
   describeAttentionRecommendation,
@@ -111,17 +111,15 @@ export interface IWorkflowPlatform {
   getStreamingMode(): 'stream' | 'batch';
   getPlatformType(): string;
   /**
-   * Optional: how an operator types a workflow command on this surface, given the
-   * command after the verb prefix (`cancel <id>`). Absent means the chat grammar the
-   * core command handler parses, `/workflow <command>`.
+   * Optional: how an operator types a run operation (`cancel <id>`, `approve <id>`) on
+   * this surface. Absent means the CLI's `archon workflow <command>`: chat has no
+   * commands that operate runs, so a chat surface names the CLI.
    */
   formatWorkflowCommand?(command: string): string;
   /**
-   * Optional: how an operator types the chat command `/workflow <command>` on this
-   * surface, when that differs from `formatWorkflowCommand`. Absent means the two are the
-   * same, as on Slack, whose `/archon-workflow` forwards to chat. The CLI differs: its
-   * workflow spelling is a native `archon workflow` route, whose arguments are not always
-   * the chat command's.
+   * Optional: how an operator types the chat command `/workflow <command>` (`list`,
+   * `run <name>`) on this surface. Absent means `/workflow <command>`, the chat grammar
+   * the core command handler parses. Slack overrides it with its `/archon-workflow`.
    */
   formatWorkflowChatCommand?(command: string): string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
@@ -135,21 +133,21 @@ export type WorkflowCommandSurface = Pick<
 >;
 
 /**
- * Spell a workflow command (`cancel <id>`) the way the surface rendering the message
- * accepts it. A surface without its own spelling gets `/workflow <command>`, the chat
- * grammar the core command handler parses; this is the one place that fallback lives.
+ * Spell a run operation (`cancel <id>`, `resume <id>`) the way the surface rendering the
+ * message accepts it. A surface without its own spelling gets the CLI's
+ * `archon workflow <command>`; this is the one place that fallback lives.
  */
 export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: string): string {
-  return surface.formatWorkflowCommand?.(command) ?? `/workflow ${command}`;
+  return surface.formatWorkflowCommand?.(command) ?? `archon workflow ${command}`;
 }
 
 /**
- * Spell the chat command `/workflow <command>` for the surface rendering the message.
- * Chat help and usage list chat commands, so they use this rather than the workflow
- * spelling, which on the CLI names a native route.
+ * Spell the chat command `/workflow <command>` (`list`, `run <name>`) for the surface
+ * rendering the message. Chat help, usage and hints about chat commands use this; a run
+ * operation uses `spellWorkflowCommand`.
  */
 export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, command: string): string {
-  return surface.formatWorkflowChatCommand?.(command) ?? spellWorkflowCommand(surface, command);
+  return surface.formatWorkflowChatCommand?.(command) ?? `/workflow ${command}`;
 }
 
 /**
@@ -160,7 +158,7 @@ export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, comman
 export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
   // `archon chat` takes chat commands in the chat grammar.
-  formatWorkflowChatCommand: command => spellWorkflowCommand({}, command),
+  formatWorkflowChatCommand: command => `/workflow ${command}`,
 };
 
 /**
@@ -283,7 +281,7 @@ export interface WorkflowConfig {
     };
     codex: {
       model?: string;
-      modelReasoningEffort?: ModelReasoningEffort;
+      modelReasoningEffort?: EffortLevel;
       webSearchMode?: WebSearchMode;
       additionalDirectories?: string[];
     };

@@ -49,6 +49,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -380,7 +381,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         kind: 'loop',
         loop: {
           prompt: 'Work.',
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -393,7 +393,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         id: 'shell',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -604,6 +603,7 @@ describe('executeDagWorkflow -- env var injection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -613,6 +613,7 @@ describe('executeDagWorkflow -- env var injection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -718,7 +719,7 @@ describe('executeDagWorkflow -- env var injection', () => {
           ...minimalConfig,
           envVars: { MY_SECRET: 'abc123' },
           providerCredentials: {
-            pi: { env: {}, userCredentials: [grant] },
+            pi: { env: {}, userCredentials: [grant], current: async () => grant },
             codex: { env: codexEnv, userCredentials: [] },
           },
         },
@@ -799,8 +800,15 @@ describe('executeDagWorkflow -- env var injection', () => {
         Object.keys(env)
           .filter(key => key.toUpperCase() !== 'PATH')
           .sort()
-      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'WORKFLOW_ID']);
+      ).toEqual([
+        'ARCHON_AGENT_SHELL',
+        'ARCHON_CLI_COMMAND',
+        'ARCHON_NODE_EXECUTION',
+        'WORKFLOW_ID',
+      ]);
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      // `archon forge` in the agent's shell bounds its rate-limit wait by this mark.
+      expect(env.ARCHON_AGENT_SHELL).toBe('1');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
@@ -820,13 +828,13 @@ describe('executeDagWorkflow -- env var injection', () => {
 
     it("a loop node's iterations carry the loop's run and node", async () => {
       mockSendQueryDag.mockImplementationOnce(async function* () {
-        yield { type: 'result', sessionId: 's', text: '<promise>COMPLETE</promise>' };
+        yield { type: 'result', sessionId: 's', text: 'Done.' };
       });
       const { env, execution } = await runIdentityEnv(
         {
           id: 'iterate',
           kind: 'loop',
-          loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 2, fresh_context: false },
+          loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 2, fresh_context: false },
         },
         shadowingEnv
       );

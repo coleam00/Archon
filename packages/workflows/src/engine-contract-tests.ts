@@ -203,6 +203,7 @@ export function runWorkflowEngineContractTests(
                 checkCredential: async (): Promise<
                   import('@archon/provider-contract').CredentialStatus
                 > => ({ state: 'not_checked', source: 'native' }),
+                listModels: async () => ({ state: 'unsupported' as const }),
                 sendQuery: (): never => {
                   executions += 1;
                   throw new Error('must not execute');

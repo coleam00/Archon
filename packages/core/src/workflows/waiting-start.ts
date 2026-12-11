@@ -1,8 +1,6 @@
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
-  ASKS_SETTLED_SOURCE_ACTOR,
-  RUN_ENDED_SOURCE_ACTOR,
-  RUN_FAILED_SOURCE_ACTOR,
+  formOfSource,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
 import { rebuildAsksSettledStart } from './asks-settled';
@@ -38,21 +36,25 @@ export type StartFile =
   | { changed: OnBinding };
 
 /**
- * Whether a waiting start a run's end or settled asks caused still matches its trigger
- * file: the file registering its `sourceInstanceId` on its host. One comparison decides it,
- * the file's revision (`startRevision`, over `binding` and `on`) against the start's
- * recorded one; a revision recorded before it covered `on`, or none, differs, so such a
- * start is rebuilt once. A file of another source never affects the answer. A start with no
- * file is kept as it is, and other sources' starts keep the binding their receipt froze.
+ * The trigger file registering a start a run's end or settled asks caused: the file
+ * registering its `sourceInstanceId` on its host. `none` when its source is another cause or
+ * no file registers it; `unknown` when its own file does not read or two files register it;
+ * `refused` when the file now binds another start.
  */
-export function startFile(start: WaitingStart, files: StartFiles): StartFile {
+export function registeredStartFile(
+  start: Pick<WaitingStart, 'receipt' | 'intent'>,
+  files: StartFiles
+):
+  | { file: OnBinding }
+  | { none: true }
+  | { unknown: Error }
+  | Extract<StartFile, { refused: unknown }> {
   const { receipt, intent } = start;
-  const source = receipt.sourceActor?.source;
-  const form = formOfSource(source);
-  if (form === undefined) return { keep: undefined };
+  const form = formOfSource(receipt.sourceActor?.source);
+  if (form === undefined) return { none: true };
   const entries = files.byStart.get(startFileKey(receipt.sourceInstanceId, intent.hostId)) ?? [];
   const [entry] = entries;
-  if (!entry) return { keep: undefined };
+  if (!entry) return { none: true };
   if (entries.length > 1)
     return {
       unknown: new Error(
@@ -68,7 +70,24 @@ export function startFile(start: WaitingStart, files: StartFiles): StartFile {
         detail: `the trigger file of '${receipt.sourceInstanceId}' now binds another start`,
       },
     };
-  return startRevision(file) === start.bindingRevision ? { keep: file } : { changed: file };
+  return { file };
+}
+
+/**
+ * Whether a waiting start a run's end or settled asks caused still matches its trigger
+ * file (`registeredStartFile`). One comparison decides it, the file's revision
+ * (`startRevision`, over `binding` and `on`) against the start's recorded one; a revision
+ * recorded before it covered `on`, or none, differs, so such a start is rebuilt once. A file
+ * of another source never affects the answer. A start with no file is kept as it is, and
+ * other sources' starts keep the binding their receipt froze.
+ */
+export function startFile(start: WaitingStart, files: StartFiles): StartFile {
+  const found = registeredStartFile(start, files);
+  if ('none' in found) return { keep: undefined };
+  if (!('file' in found)) return found;
+  return startRevision(found.file) === start.bindingRevision
+    ? { keep: found.file }
+    : { changed: found.file };
 }
 
 /** A waiting start as its changed file builds it now, through the matcher's own pieces. */
@@ -80,13 +99,4 @@ export function rebuildStart(
   if ('runEnded' in file) return rebuildRunEndedStart(file, start.receipt, start.intent, reads);
   if ('runFailed' in file) return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
   return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
-}
-
-/** The `on` form whose start a receipt's source actor names, or none for another cause. */
-function formOfSource(
-  source: string | undefined
-): 'runEnded' | 'runFailed' | 'asksSettled' | undefined {
-  if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
-  if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
-  return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
 }

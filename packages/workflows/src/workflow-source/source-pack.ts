@@ -8,7 +8,8 @@ import {
 } from '@archon/plugin-manifest';
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
-import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
+import { liveFiles, type WorkflowFiles } from '../workflow-discovery/files';
+import { listTree, type TreeFile, type TreeListing } from './tree';
 import { directoryPackFiles, isLookupResourcePath, scanPackLookup } from '../pack-files';
 
 /**
@@ -25,6 +26,8 @@ export interface SourcePackFolder {
   readonly owner?: string;
   /** The folder itself, holding `archon-plugin.json`. */
   readonly dir: string;
+  /** The manifest's entrypoints: public name by pack-relative workflow file path. */
+  readonly entrypoints: Readonly<Record<string, string>>;
 }
 
 /**
@@ -57,7 +60,14 @@ export class AmbiguousSourcePackError extends Error {
  * A `defaults` or `fixtures` directory there is project data (`isReservedScopeDirName`),
  * not a copy, so a pack with either name still loads from its folder.
  */
-export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | null> {
+export async function sourcePackFolder(
+  dir: string,
+  /**
+   * What the workflow folder is read through when looking for the nested copy: discovery
+   * passes its own, so a save judged over a proposed file sees the copy that file makes.
+   */
+  files: WorkflowFiles = liveFiles
+): Promise<SourcePackFolder | null> {
   const file = join(dir, PLUGIN_MANIFEST_FILE);
   let text: string;
   try {
@@ -78,12 +88,22 @@ export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | 
     return null;
   const parsed = workflowPackManifestSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const { name, owner } = parsed.data;
+  const { name, owner, entrypoints } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
-  if (!isReservedScopeDirName(name) && (await isDirectory(nested)))
+  if (!isReservedScopeDirName(name) && (await holdsDirectory(files, nested)))
     throw new AmbiguousSourcePackError(name, file, nested);
-  return { name, dir, ...(owner !== undefined ? { owner } : {}) };
+  return { name, dir, entrypoints, ...(owner !== undefined ? { owner } : {}) };
+}
+
+async function holdsDirectory(files: WorkflowFiles, path: string): Promise<boolean> {
+  try {
+    return await files.isDirectory(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
 
 /**
@@ -128,12 +148,16 @@ export async function sourcePackFiles(
     return listingOf(dir, [PLUGIN_MANIFEST_FILE], skip);
   }
   if (pack === null) return null;
-  const relPaths = hasGitMarker(dir)
-    ? [
-        ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path)),
-        ...(await scanPackLookup(directoryPackFiles(dir))).found.map(file => file.packPath),
-      ]
-    : (await listTree(dir, skip)).files.map(file => file.relPath);
+  let relPaths: string[];
+  if (hasGitMarker(dir)) {
+    const lookup = await scanPackLookup(directoryPackFiles(dir));
+    relPaths = [
+      ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path, lookup.workflows)),
+      ...lookup.found.map(file => file.packPath),
+    ];
+  } else {
+    relPaths = (await listTree(dir, skip)).files.map(file => file.relPath);
+  }
   return listingOf(
     dir,
     [...new Set(relPaths.map(path => join(path)))].filter(

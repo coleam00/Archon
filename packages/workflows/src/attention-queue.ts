@@ -312,6 +312,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
        */
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
+      /**
+       * `archon trigger retry <receiptId>` accepts it: its receipt names a run's end, failure
+       * or settled asks as its cause, which the retry rebuilds it from.
+       */
+      retryable: z.boolean(),
     }),
   }),
   z.object({

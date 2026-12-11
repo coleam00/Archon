@@ -27,22 +27,6 @@ import { workflowDisplaySchema } from './display';
 // Shared enum schemas
 // ---------------------------------------------------------------------------
 
-/**
- * DEPRECATED (#2556). The Codex-only spelling of reasoning depth.
- *
- * This is an ACCEPTED-INPUT alias only: the loader translates
- * `modelReasoningEffort:` into `effort:` and never emits it, so a
- * `WorkflowDefinition` produced by `parseWorkflow` never carries the field.
- * It stays on the schema so `KNOWN_WORKFLOW_KEYS` still recognises it — dropping
- * it would turn an author's deprecated-but-valid line into an "unknown key"
- * warning and silently discard the value instead of honouring it.
- *
- * It derives from the shared ladder while the deprecated field remains accepted.
- */
-export const modelReasoningEffortSchema = effortLevelSchema;
-
-export type ModelReasoningEffort = z.infer<typeof modelReasoningEffortSchema>;
-
 export const webSearchModeSchema = z.enum(['disabled', 'cached', 'live']);
 
 /**
@@ -214,7 +198,6 @@ export const workflowBaseSchema = z.object({
   description: z.string().min(1),
   provider: z.string().trim().min(1).optional(),
   model: modelRefSchema.optional(),
-  modelReasoningEffort: modelReasoningEffortSchema.optional(),
   webSearchMode: webSearchModeSchema.optional(),
   effort: effortLevelSchema.optional(),
   fallbackModel: z.string().min(1).optional(),
@@ -571,7 +554,7 @@ export interface DeclaredWorkflowConfig {
 export type WorkflowOrigin = {
   /**
    * The file's path under its scope's workflows folder, with `/` separators:
-   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. A bundled
+   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/[<group>/]<workflow>/<file>.yaml`. A bundled
    * workflow's is its bare file name. Its last segment is the file name discovery keys
    * the workflow by: a higher scope's file of that name overrides it. The API reports it
    * as a workflow's `filename`; it is never resolved to read or write the file.

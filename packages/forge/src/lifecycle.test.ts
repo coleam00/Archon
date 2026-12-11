@@ -874,6 +874,10 @@ describe('temporary failures at the dispatch boundary', () => {
       sleep: async ms => {
         waits.push(ms);
       },
+      waitForLimit: async ms => {
+        waits.push(ms);
+        return 'elapsed';
+      },
       ...options,
     });
     const requests = readFileSync(calls, 'utf8')
@@ -1016,6 +1020,17 @@ describe('temporary failures at the dispatch boundary', () => {
       expect(waits[0]).toBeLessThanOrEqual((RATE_LIMIT_BACKOFF_MS * 3) / 2);
     });
 
+    test('a reported reset that has already passed waits the margin from now, not the backoff', async () => {
+      const passed = new Date(now - 5_000).toISOString();
+      const { result, calls, waits, told } = await limited(view, 1, ['--retry-at', passed]);
+      expect(result.response).toMatchObject({ ok: true });
+      expect(calls).toBe(2);
+      expect(waits).toEqual([2_000]);
+      expect(told[0]).toMatchObject({
+        limitWait: { until: new Date(now + 2_000).toISOString() },
+      });
+    });
+
     test('a reset past the cap fails at once with the reset', async () => {
       const late = new Date(now + 66 * 60_000).toISOString();
       const { result, calls, waits } = await limited(view, 1, ['--retry-at', late]);
@@ -1034,6 +1049,25 @@ describe('temporary failures at the dispatch boundary', () => {
       expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
       expect(calls).toBe(1);
       expect(waits).toEqual([]);
+    });
+
+    test('an interrupted wait answers the refusal with its reset and sends nothing again', async () => {
+      const told: unknown[] = [];
+      const { result, calls } = await temporary(view, 1, 'rate_limited', ['--retry-at', in30], {
+        now: () => now,
+        onLimitWait: async refused => {
+          told.push(refused);
+        },
+        waitForLimit: async () => 'interrupted',
+      });
+      expect(result.response).toMatchObject({
+        ok: false,
+        error: { kind: 'rate_limited', retryAt: in30 },
+      });
+      // The run was told of the wait; the answer is the refusal itself, not a waited attempt.
+      expect(told).toHaveLength(1);
+      expect(result.audit.limitWait).toBeUndefined();
+      expect(calls).toBe(1);
     });
 
     test('a second refusal is the answer, with no second wait', async () => {

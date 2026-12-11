@@ -388,19 +388,21 @@ export class ProcessAgentProvider implements IAgentProvider {
   }
 
   async listModels(
-    request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
-  ): ReturnType<NonNullable<IAgentProvider['listModels']>> {
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): ReturnType<IAgentProvider['listModels']> {
+    // The plugin process starts with the scope's env, as a turn's does.
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      {},
+      { env: request.env, protectedEnvKeys: request.protectedEnvKeys },
       request.signal
     );
     try {
       return await (await process.connect()).listModels(request);
     } catch (error) {
+      request.signal.throwIfAborted();
       throw await process.failure(error);
     } finally {
       await process.dispose(true);

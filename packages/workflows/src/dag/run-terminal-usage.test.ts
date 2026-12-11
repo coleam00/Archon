@@ -67,6 +67,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -182,7 +183,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -430,12 +431,12 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
                   id: 'grp',
                   kind: 'loop_group',
                   loop_group: {
-                    until: 'DONE',
-                    ...(exit === 'completion error'
-                      ? { until_bash: 'test -n "$skipped.output"' }
-                      : exit === 'until-bash cancel'
-                        ? { until_bash: 'true' }
-                        : {}),
+                    until_bash:
+                      exit === 'completion error'
+                        ? 'test -n "$skipped.output"'
+                        : exit === 'until-bash cancel'
+                          ? 'true'
+                          : 'false',
                     max_iterations: 4,
                     fresh_context: false,
                     nodes: [

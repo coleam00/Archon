@@ -13,7 +13,7 @@ import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
 import type { GetAuthStatusResponse } from './protocol/GetAuthStatusResponse';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { delimiter } from 'node:path';
-import { createLogger } from '@archon/paths';
+import { BUNDLED_VERSION, createLogger } from '@archon/paths';
 import type { ProviderLifecycleEvent } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -25,6 +25,7 @@ import type { ClientRequest } from './protocol/ClientRequest';
 import type { ServerNotification } from './protocol/ServerNotification';
 import type { ServerRequest } from './protocol/ServerRequest';
 import type { CodexBinary } from './binary-resolver';
+import type { CodexLogin } from './login';
 import { terminateTree } from '@archon/paths/plugin-process';
 import { envPathKey } from '@archon/paths/env-path';
 import { refuseIfNetworkBlocked } from '@archon/paths/network-guard';
@@ -494,4 +495,70 @@ export class AppServerConnection {
     this.wakeReader();
     this.endSignal.resolve(end);
   }
+}
+
+/** What a failed app-server exchange shows: a closed process's evidence, else the message. */
+export function errorEvidence(error: unknown): string {
+  if (error instanceof ConnectionClosedError) return error.evidence;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Runs `use` on one app-server process, opened as a turn opens it: initialized, and logged
+ * in with `login` when Archon supplies one (`args` must then select Codex's ephemeral
+ * credential store). The process must then exit cleanly; a failure of either throws.
+ */
+export async function withAppServer<T>(
+  options: {
+    binary: CodexBinary;
+    args: string[];
+    env: Record<string, string>;
+    login: CodexLogin | undefined;
+    spawner: Spawner | undefined;
+    processGroupOwner: ProcessGroupOwner;
+    shutdownGraceMs: number;
+    signal: AbortSignal;
+    aborted: Promise<never>;
+  },
+  use: (connection: AppServerConnection) => Promise<T>
+): Promise<T> {
+  const { login, signal, aborted } = options;
+  signal.throwIfAborted();
+  const connection = AppServerConnection.start(
+    options.binary,
+    options.args,
+    options.env,
+    options.spawner,
+    { processGroupOwner: options.processGroupOwner }
+  );
+  let result: { value: T } | undefined;
+  const errors: string[] = [];
+  try {
+    await Promise.race([
+      aborted,
+      connection.request('initialize', {
+        clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
+        // External ChatGPT tokens require Codex's experimental API.
+        capabilities:
+          login?.type === 'chatgptAuthTokens'
+            ? { experimentalApi: true, requestAttestation: false }
+            : null,
+      }),
+    ]);
+    connection.notify('initialized');
+    // The login stays in this process's memory and never reaches the user's CODEX_HOME.
+    if (login) await Promise.race([aborted, connection.request('account/login/start', login)]);
+    result = { value: await use(connection) };
+  } catch (error) {
+    errors.push(errorEvidence(error));
+  }
+  // Cleanup keeps observing the process after cancellation; the answer must still end at
+  // the caller's deadline.
+  const end = await Promise.race([aborted, connection.shutdown(options.shutdownGraceMs)]);
+  signal.throwIfAborted();
+  if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
+    throw connection.closedError(end, errors);
+  }
+  if (!result) throw new Error(errors.join('\n'));
+  return result.value;
 }

@@ -122,9 +122,6 @@ export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
 );
 export const mockListDashboardRuns = makeListDashboardRunsMock();
-export const mockGetWorkflowRunByWorkerPlatformId = mock(
-  async (_id: string) => null as null | MockWorkflowRun
-);
 export const mockListWorkflowEvents = mock(
   async (_runId: string, _options?: { excludeEventTypes?: readonly string[] }) =>
     [] as MockWorkflowEvent[]
@@ -392,7 +389,6 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
   createIsolationStore,
 }));
-export const mockDeleteWorkflowRun = mock(async (_id: string) => {});
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
 // CAS gate resolvers (#2113) — the real approve/reject operations stamp the
 // resolution here. resolveAndCancelApprovalGate is the atomic resolve+cancel for
@@ -434,14 +430,12 @@ mock.module('@archon/core/db/workflows', () => ({
   findChildRuns: mockFindChildRuns,
   findAdoptingRuns: mockFindAdoptingRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
-  deleteWorkflowRun: mockDeleteWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
   resolveApprovalGate: mockResolveApprovalGate,
   resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
   labelAttentionWait: mockLabelAttentionWait,
-  getWorkflowRunByWorkerPlatformId: mockGetWorkflowRunByWorkerPlatformId,
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
@@ -672,7 +666,10 @@ import { WebPushDestination } from '../services/web-push';
 
 export * from './api-workflow-runs-fixtures';
 
-export function makeApp(lockManager?: ConversationLockManager): {
+export function makeApp(
+  lockManager?: ConversationLockManager,
+  wakes = true
+): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
@@ -707,6 +704,7 @@ export function makeApp(lockManager?: ConversationLockManager): {
     requestResourceStartDrain: () => {},
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
+    wakes,
   });
   return { app, mockWebAdapter };
 }

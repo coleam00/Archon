@@ -34,13 +34,7 @@ async function setup(
   });
   operations = createWorkflowOperations({
     getUserRole: async () => undefined,
-    store: {
-      ...store,
-      ...overrides,
-      deleteWorkflowRun: async () => {
-        throw new Error('unused');
-      },
-    },
+    store: { ...store, ...overrides },
     hostStore: {
       isolation: {
         getById: async () => null,

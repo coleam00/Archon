@@ -381,6 +381,7 @@ mock.module('../workflows/store-adapter', () => ({
     }),
     getAgentProvider: () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
     }),
     loadConfig: async () => ({ assistant: 'claude', assistants: { claude: {} }, commands: {} }),
   })),
@@ -668,6 +669,7 @@ const mockClientSendQuery = mock<IAgentProvider['sendQuery']>(async function* ()
 const mockClient = {
   sendQuery: mockClientSendQuery,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: mock(() => 'claude'),
   getCapabilities: mock(() => providerCapabilities),
 } satisfies IAgentProvider;
@@ -935,6 +937,7 @@ describe('orchestrator-agent handleMessage', () => {
       const codexClient = {
         sendQuery: codexSendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'codex',
         getCapabilities: () => providerCapabilities,
       } satisfies IAgentProvider;

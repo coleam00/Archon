@@ -6,7 +6,7 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import { providerRotationSaver } from '../db/user-provider-key-store';
+import { storedCredentialReader } from '../db/user-provider-key-store';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import type { TitleRequest } from '../orchestrator/chat-request';
 import { generateAndSetTitle } from './title-generator';
@@ -49,7 +49,7 @@ async function resolveTitleCredential(
   const spec = getRegistration(provider).credentials;
   const vendor = spec.vendorFor(model);
   if (vendor === undefined) return unavailable('unresolved_vendor');
-  const records = credentials ?? (await resolveUserProviderCredentials(userId, vendor));
+  const records = credentials ?? (await resolveUserProviderCredentials(userId, v => v === vendor));
   const record = records.find(entry => entry.vendor === vendor);
   if (!record || record.stored.state === 'not_connected') return unavailable('not_connected');
   if (record.stored.state !== 'usable') return skipTitle(record.stored.state);
@@ -92,7 +92,7 @@ export async function generateTitleForUser(
       const delivery = deliverUserCredentials(
         delivered,
         [request.provider],
-        providerRotationSaver(resolved.userId, delivered)
+        storedCredentialReader(resolved.userId, delivered)
       );
       options = withUserCredentials(options, delivery.providers[request.provider]);
     }

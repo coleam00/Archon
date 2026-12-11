@@ -1352,7 +1352,7 @@ describe('workflow-events', () => {
         node: {
           id: 'review',
           kind: 'loop',
-          loop: { prompt: 'Review', until: 'DONE', max_iterations: 3, fresh_context: false },
+          loop: { prompt: 'Review', until_bash: 'true', max_iterations: 3, fresh_context: false },
         },
         invocation: { id: 'inv', startedAt: '2026-09-22T10:00:00Z', loopPath: [] },
       });

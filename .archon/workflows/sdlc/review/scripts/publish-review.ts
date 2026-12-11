@@ -28,7 +28,8 @@
  * - INPUTS_HEAD: the commit this round reviewed, as review-round fixed it.
  * - INPUTS_READY / INPUTS_ACTION / INPUTS_SUMMARY / INPUTS_REPORT_POINTER /
  *   INPUTS_DISCOVERIES / INPUTS_CONTRACT_LEFT: the certified verdict fields this
- *   node forwards.
+ *   node forwards. The published report lists the settled discoveries after the
+ *   synthesizer's report.
  */
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +39,7 @@ import { upsertComment } from '../../.shared/pr.ts';
 import { emit, input, refuse } from 'archon:script';
 import { parseQualifiedPr, type QualifiedPr } from '../../.shared/identity.ts';
 import { record } from '../../.shared/inputs.ts';
-import { REVIEW_MARKER, reviewCommentBody } from '../../.shared/review-comment.ts';
+import { publishedReport, REVIEW_MARKER, type ReviewDiscoveries, reviewCommentBody } from '../../.shared/review-comment.ts';
 import { requirePrHead } from '../../.shared/review-head.ts';
 import { PUBLISHED_DIR, REVIEWED_HEAD_FILE } from '../../.shared/review-item.ts';
 
@@ -65,7 +66,7 @@ try {
     action: input('action'),
     findings_summary: input('summary'),
     report: JSON.parse(input('report_pointer')) as unknown,
-    discoveries: JSON.parse(input('discoveries')) as unknown,
+    discoveries: JSON.parse(input('discoveries')) as ReviewDiscoveries,
     contract_left: JSON.parse(input('contract_left')) as unknown,
   };
   // Complete only on an empty list: a review that left anything open never lets a merge close the issue.
@@ -73,8 +74,9 @@ try {
   const pr = recordedPr(input('scope')) ?? declaredPr(input('pr'));
   const head = input('head').trim();
   const reportPath = input('report');
-  const report = readFileSync(reportPath, 'utf8');
-  if (report.trim() === '') throw new Error('the review report is empty');
+  const written = readFileSync(reportPath, 'utf8');
+  if (written.trim() === '') throw new Error('the review report is empty');
+  const report = publishedReport(written, verdict.discoveries);
   const checkout = nodeStartCommit();
   if (checkout !== head) {
     throw new Error(`this round reviewed ${head}, but the checkout is now at ${checkout}`);
