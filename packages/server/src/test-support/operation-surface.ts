@@ -1,0 +1,57 @@
+/**
+ * The HTTP API as a conformance surface over any operation table: each input goes in as the
+ * route's query or JSON body, and the outcome is read back from the status and body, as a
+ * client would read them.
+ */
+import { OpenAPIHono } from '@hono/zod-openapi';
+import type { OperationTable, TableDeps } from '@archon/core/operations/operation';
+import type {
+  OperationSurface,
+  SurfaceOutcome,
+} from '@archon/core/operations/operation.conformance';
+import { registerOperationRoutes } from '../routes/api.operator-operations';
+import { validationErrorHook } from '../routes/openapi-defaults';
+
+/** An app serving `table`, built as the server builds it, so its default validation answer is in play. */
+export function operationApp<T extends OperationTable>(table: T, deps: TableDeps<T>): OpenAPIHono {
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  registerOperationRoutes(app, table, deps);
+  return app;
+}
+
+/**
+ * `table`'s operations through the HTTP API. `status` is the status the caller expects for
+ * each refusal code, stated by the test rather than read from the server's own map, so a
+ * status that moves fails here.
+ */
+export function httpSurface<T extends OperationTable>(
+  table: T,
+  deps: TableDeps<T>,
+  status: Readonly<Record<string, number>>
+): OperationSurface<keyof T & string> {
+  const app = operationApp(table, deps);
+  return {
+    call: async (name, input) => {
+      const operation = table[name];
+      const { method, path } = operation.http;
+      const response =
+        method === 'get'
+          ? await app.request(
+              `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`
+            )
+          : await app.request(path, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(input),
+            });
+      const body = (await response.json()) as Record<string, unknown>;
+      if (response.status === 200) return { ok: true, result: body };
+      const { error, refusal } = body as { error: string } & Extract<SurfaceOutcome, { ok: false }>;
+      if (refusal === undefined || response.status !== status[refusal.code])
+        throw new Error(`${String(response.status)}: ${JSON.stringify(body)}`);
+      if (error !== refusal.message)
+        throw new Error(`error is not the refusal's message: ${error}`);
+      return { ok: false, refusal };
+    },
+  };
+}
