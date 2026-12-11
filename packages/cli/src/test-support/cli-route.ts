@@ -20,7 +20,7 @@ import {
   runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
-import { attentionOperationOf, runAttentionOperation } from '../routes/attention-operations';
+import { operatorOperationOf, runOperatorOperation } from '../routes/operator-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
@@ -30,16 +30,16 @@ export type CliRoute = (ctx: CliRouteContext) => Promise<number>;
 
 /**
  * A gated `workflow` subcommand's route: the shared preparation, then, as the CLI's dispatch
- * does, the attention operation its flags select, else the subcommand.
+ * does, the operator operation its flags select, else the subcommand.
  */
 export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): CliRoute {
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     if (typeof route === 'number') return route;
-    const operation = attentionOperationOf(route.subcommand, route.values);
+    const operation = operatorOperationOf(route.command, route.subcommand, route.values);
     return operation === undefined
       ? await run(route)
-      : await runAttentionOperation(route, operation);
+      : await runOperatorOperation(route, operation);
   };
 }
 

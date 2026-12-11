@@ -1,40 +1,38 @@
 // @archon-test-isolated
 /**
- * Every attention operation's CLI command, as `ATTENTION_COMMAND_ROUTES` maps it, reaches
- * that operation's `run` through the CLI's own dispatch, and prints its refusal with the
- * refusal's exit code.
+ * Every attention operation's CLI command, as its operator-table entry's CLI address names
+ * it, reaches that operation's `run` through the CLI's own dispatch, and prints its refusal
+ * with the refusal's exit code.
  */
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  attentionOperations,
-  type AttentionOperationName,
-} from '@archon/core/operations/attention-operations';
+import { attentionOperationEntries } from '@archon/core/operations/attention-operations';
+import { operationNames } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli } from '../test-support/command';
-import { ATTENTION_COMMAND_ROUTES } from '../routes/attention-operations';
-import { ATTENTION_REFUSAL_EXIT } from './attention-operations';
+import { OPERATION_REFUSAL_EXIT } from './operator-operations';
 
 const track = trackTempRoots();
-const names = Object.keys(ATTENTION_COMMAND_ROUTES) as AttentionOperationName[];
+const names = operationNames(attentionOperationEntries);
 
 test.each(names)('the %s command routes to its operation', async name => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const refusal = { code: 'unknown_ref', message: 'Nothing here.' } as const;
-  const run = spyOn(attentionOperations[name], 'run').mockResolvedValue({
+  const run = spyOn(operatorOperations[name], 'run').mockResolvedValue({
     ok: false,
     refusal,
   });
   try {
-    const argv = [...ATTENTION_COMMAND_ROUTES[name].argv, '--ref', 'ask:a1', '--json'];
+    const argv = [...operatorOperations[name].cli.command, '--ref', 'ask:a1', '--json'];
     const { status, stdout } = await captureCli([...argv, '--cwd', home], { ARCHON_HOME: home });
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1' });
     expect(run.mock.calls[0]?.[3]).toBe('cli');
     expect(JSON.parse(stdout)).toEqual({ ok: false, refusal });
-    expect(status).toBe(ATTENTION_REFUSAL_EXIT);
+    expect(status).toBe(OPERATION_REFUSAL_EXIT);
   } finally {
     run.mockRestore();
   }
@@ -50,7 +48,7 @@ test.each([
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--chat-project-id', 'p1'], '--chat-project-id'],
 ])('%p is refused for %s, and no operation runs', async (argv, flag) => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
-  const runs = names.map(name => spyOn(attentionOperations[name], 'run'));
+  const runs = names.map(name => spyOn(operatorOperations[name], 'run'));
   try {
     const { status, stdout } = await captureCli([...argv, '--json', '--cwd', home], {
       ARCHON_HOME: home,

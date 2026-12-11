@@ -24,7 +24,7 @@ import {
 } from './routes/route-loader';
 import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
-import { attentionOperationOf, runAttentionOperation } from './routes/attention-operations';
+import { operatorOperationOf, runOperatorOperation } from './routes/operator-operations';
 import { runWorkflowRun } from './routes/workflow-run';
 import {
   setLogDestination,
@@ -411,10 +411,10 @@ function requiresGitRepo({ command, subcommand, values }: CliRouteContext): bool
   // an `--item-of` read or write or a `result --project-of` read, which `archon:script`
   // makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
+  // An operator operation's scope is its input, never the working project.
+  if (operatorOperationOf(command, subcommand, values) !== undefined) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  // A ref names its item in the whole install, so an attention operation needs no project.
-  if (attentionOperationOf(subcommand, values) !== undefined) return false;
   // Run-file retention and the orphan listing cover the whole install and never read the
   // working project.
   if (subcommand === 'cleanup' && (values.retention === true || values.orphans === true))
@@ -497,6 +497,14 @@ async function fallBackToRepoRoot(
 
 async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
   const { command, subcommand } = ctx;
+  // Every operator operation is routed from its entry's CLI address, ahead of the commands,
+  // over the workflow host its deps are built from.
+  const operation = operatorOperationOf(command, subcommand, ctx.values);
+  if (operation !== undefined) {
+    const route = await workflowRoutes.prepareWorkflowRoute(ctx);
+    if (typeof route === 'number') return route;
+    return await runOperatorOperation(route, operation);
+  }
   switch (command) {
     case 'state':
       return await routes.runState(ctx);
@@ -525,8 +533,6 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
       if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       if (typeof route === 'number') return route;
-      const operation = attentionOperationOf(subcommand, route.values);
-      if (operation !== undefined) return await runAttentionOperation(route, operation);
       switch (subcommand) {
         case 'run':
           return await runWorkflowRun(route);

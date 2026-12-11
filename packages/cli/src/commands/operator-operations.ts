@@ -1,0 +1,168 @@
+/**
+ * The operator operations as CLI commands. Each command parses its input flags, or the
+ * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
+ * the operation every surface calls, and prints its result or its typed refusal. This module
+ * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
+ * result reads as text is optional per operation; without it, text mode prints the result.
+ */
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import {
+  depsOf,
+  invokeOperation,
+  type AnyOperation,
+  type DepsOf,
+  type OperationTable,
+  type Refusal,
+  type RefusalOf,
+  type ResultOf,
+  type TableDeps,
+} from '@archon/core/operations/operation';
+import {
+  operatorOperations,
+  type OperatorOperationName,
+  type OperatorOperations,
+} from '@archon/core/operations/operator-operations';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { cliActor } from '../utils/calling-node';
+import { readDataFile } from '../utils/data-file';
+import { writeJsonLine } from '../utils/stdout';
+import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+
+/**
+ * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
+ * The JSON `refusal.code` says which refusal; scripts branch on it, never on the message.
+ */
+export const OPERATION_REFUSAL_EXIT = 2;
+
+/** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
+export type OperationFlags = Record<string, unknown>;
+
+/** What an operation's text reads beside its result: the store, to say how to act next. */
+export type OperationTextStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
+
+/** How one operation reads as CLI text, without `--json`. */
+export interface OperationText<Op extends AnyOperation> {
+  text(result: ResultOf<Op>, store: OperationTextStore): Promise<string>;
+  /** A refusal's text, when it says more than `Error: <message>`. */
+  refusal?(refusal: RefusalOf<Op>): string;
+}
+
+/** The text of whichever operations of `T` have one. */
+export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: OperationText<T[N]> };
+
+/** What an operation command reads and writes through: the table's deps, and the store its text reads. */
+export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
+  store: OperationTextStore;
+};
+
+const OPERATOR_TEXT: OperationTexts<OperatorOperations> = ATTENTION_OPERATION_TEXT;
+
+const string = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+class UsageError extends Error {}
+
+/**
+ * The operation's input: its input flags, each filling the key it is named for, or
+ * `--data-file`, never both. Undefined when neither is given. The operation's input schema
+ * validates it, not this.
+ */
+async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
+  const given = input.filter(key => flags[key] !== undefined);
+  const fromFlags =
+    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+  const dataFile = string(flags['data-file']);
+  if (dataFile === undefined) return fromFlags;
+  if (fromFlags !== undefined)
+    throw new UsageError('Pass the input as flags or with --data-file, not both.');
+  const source = await readDataFile(dataFile);
+  try {
+    return JSON.parse(source) as unknown;
+  } catch (error) {
+    throw new UsageError(`--data-file is not JSON: ${(error as Error).message}`);
+  }
+}
+
+/** Print a refusal and return its exit code. */
+async function printRefusal<R extends Refusal>(
+  refusal: R,
+  json: boolean | undefined,
+  text: ((refusal: R) => string) | undefined
+): Promise<number> {
+  if (json) await writeJsonLine({ ok: false, refusal });
+  else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
+  return OPERATION_REFUSAL_EXIT;
+}
+
+async function execute<Op extends AnyOperation>(
+  operation: Op,
+  text: OperationText<Op> | undefined,
+  deps: DepsOf<Op>,
+  store: OperationTextStore,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  env: NodeJS.ProcessEnv
+): Promise<number> {
+  let raw: unknown;
+  try {
+    raw = await readInput(operation.cli.input, flags);
+    if (raw === undefined) throw new UsageError(operation.cli.usage);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    if (json) await writeJsonLine({ ok: false, error: error.message });
+    else console.error(error.message);
+    return 1;
+  }
+  const actor = cliActor(string(flags.as), env);
+  const outcome = await invokeOperation(operation, deps, raw, actor, 'cli');
+  if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
+  if (json) await writeJsonLine({ ok: true, ...outcome.result });
+  else
+    console.log(
+      text === undefined
+        ? JSON.stringify(outcome.result, null, 2)
+        : await text.text(outcome.result, store)
+    );
+  return 0;
+}
+
+/**
+ * Run operation `name` of `table` from the CLI: 0 when it did what was asked, 2 for a typed
+ * refusal, 1 for a usage error. A failure throws to the CLI's error handler.
+ */
+export async function runOperationCommand<T extends OperationTable, N extends keyof T & string>(
+  table: T,
+  deps: OperationCommandDeps<T>,
+  name: N,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  texts: OperationTexts<T> = {}
+): Promise<number> {
+  const operation = table[name];
+  return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
+}
+
+/** Operator operation `name` from the CLI, over the CLI's workflow host. */
+export async function operatorOperationCommand(
+  host: WorkflowHost,
+  name: OperatorOperationName,
+  flags: OperationFlags,
+  json: boolean | undefined
+): Promise<number> {
+  const deps = {
+    queue: attentionQueueSource(host.deps.store, host.records.isolation),
+    operations: host.operations,
+    store: host.deps.store,
+  };
+  return runOperationCommand(
+    operatorOperations,
+    deps,
+    name,
+    flags,
+    json,
+    process.env,
+    OPERATOR_TEXT
+  );
+}
