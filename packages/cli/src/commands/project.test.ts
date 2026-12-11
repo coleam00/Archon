@@ -25,7 +25,6 @@ import {
   projectCommand,
   projectConfigCommand,
   projectListCommand,
-  projectRemoveCommand,
 } from './project';
 
 function codebase(overrides: Partial<Codebase> & Pick<Codebase, 'id' | 'name' | 'kind'>): Codebase {
@@ -102,20 +101,15 @@ describe('projectListCommand', () => {
     expect(logs).toEqual(['No projects registered.']);
   });
 
-  it('refuses an unknown subcommand, a missing project, or a set without exactly one change before opening the store', async () => {
-    const cases: [string[], Partial<Parameters<typeof projectCommand>[1]>][] = [
-      [['show'], {}],
-      [['config'], {}],
-      [['config', 'a', 'b'], {}],
-      [['add', 'a', 'b'], {}],
-      [['remove'], {}],
-      [['set', 'a'], {}],
-      [['set', 'a'], { baseBranch: 'dev', clearBaseBranch: true }],
-    ];
-    for (const [args, options] of cases) {
+  it('refuses an unknown subcommand or a config without a project before opening the store', async () => {
+    for (const args of [['show'], ['config'], ['config', 'a', 'b'], ['add', 'a', 'b']]) {
       stdout = [];
-      expect(await projectCommand(args, { json: true, cwd: tmpdir(), ...options })).toBe(1);
-      expect(JSON.parse(stdout.join('')).error).toStartWith('Usage: archon project');
+      expect(await projectCommand(args, { json: true, cwd: tmpdir() })).toBe(1);
+      expect(JSON.parse(stdout.join(''))).toEqual({
+        ok: false,
+        error:
+          'Usage: archon project list|add [path] [--folder] [--base-branch <name>]|config <id|name> [--json]',
+      });
     }
   });
 });
@@ -337,82 +331,6 @@ describe('projectAddCommand', () => {
   });
 });
 
-describe('archon project remove', () => {
-  const trackTempRoot = trackTempRoots();
-  let remove: ReturnType<typeof spyOn<typeof projectDelete, 'deleteProject'>>;
-
-  beforeEach(() => {
-    remove = spyOn(projectDelete, 'deleteProject').mockResolvedValue(undefined);
-  });
-
-  afterEach(() => {
-    remove.mockRestore();
-  });
-
-  /** A scratch database home with one registered folder project, and the CLI run in it. */
-  async function registered() {
-    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
-    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
-    const cli = async (...args: string[]) => {
-      const result = await captureCli([...args, '--json', '--cwd', tmpdir()], {
-        ARCHON_HOME: home,
-        DATABASE_URL: '',
-      });
-      return { status: result.status, body: JSON.parse(result.stdout || result.stderr) };
-    };
-    const added = await cli('project', 'add', dir, '--folder');
-    expect(added.status, JSON.stringify(added.body)).toBe(0);
-    return { cli, id: (added.body as { project: Codebase }).project.id };
-  }
-
-  // DELETE /api/codebases/{id} runs the same cases (packages/server/src/routes/api.codebases.test.ts).
-  for (const [kind, refusal] of Object.entries(PROJECT_REMOVAL_REFUSAL_CASES)) {
-    it(`exits 1 on a ${kind} refusal, naming its kind and reason, without forcing`, async () => {
-      const { cli, id } = await registered();
-      const error = refusal();
-      remove.mockRejectedValueOnce(error);
-      const result = await cli('project', 'remove', id);
-      expect(result.status).toBe(1);
-      expect(result.body).toEqual({ ok: false, error: error.message, refusal: kind });
-      expect(remove.mock.calls.map(([, options]) => options)).toEqual([{ force: false }]);
-    });
-  }
-
-  it('removes the named project, forced only with --force', async () => {
-    const { cli, id } = await registered();
-    expect((await cli('project', 'remove', id)).body).toMatchObject({ removed: { id } });
-    expect((await cli('project', 'remove', id, '--force')).status).toBe(0);
-    expect(remove.mock.calls.map(([codebase, options]) => [codebase.id, options])).toEqual([
-      [id, { force: false }],
-      [id, { force: true }],
-    ]);
-  });
-
-  it('refuses an unknown or ambiguous project before removing anything', async () => {
-    const store = {
-      listCodebaseClaims: async () => [
-        ...ROWS,
-        codebase({ id: 'cb-two', name: 'notes', kind: 'folder' }),
-      ],
-      getCodebase: async (id: string) => ROWS.find(row => row.id === id) ?? null,
-    };
-    const write = spyOn(process.stdout, 'write').mockImplementation(((
-      _chunk: string,
-      callback?: () => void
-    ) => {
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      expect(await projectRemoveCommand(store, 'nope', { json: true })).toBe(1);
-      expect(await projectRemoveCommand(store, 'notes', { json: true })).toBe(1);
-    } finally {
-      write.mockRestore();
-    }
-    expect(remove).not.toHaveBeenCalled();
-  });
-});
-
 describe('archon project set and remove through the CLI', () => {
   const trackTempRoot = trackTempRoots();
 
@@ -459,33 +377,53 @@ describe('archon project set and remove through the CLI', () => {
         ((await cli('project', 'list')).body as { projects: Codebase[] }).projects[0]
           ?.default_branch;
 
-      const set = await cli('project', 'set', id, '--base-branch', 'release');
-      expect(set.status, JSON.stringify(set.body)).toBe(0);
+      const set = await cli('project', 'set', '--project', id, '--base-branch', 'release');
+      expect(set).toEqual({
+        status: 0,
+        body: { ok: true, project: { id, name: expect.any(String) }, baseBranch: 'release' },
+      });
       expect(await stored()).toBe('release');
 
-      const missing = await cli('project', 'set', id, '--base-branch', 'gone');
-      expect(missing.status).toBe(1);
-      expect(String((missing.body as { error: string }).error)).toContain("'gone' not found");
+      const missing = await cli('project', 'set', '--project', id, '--base-branch', 'gone');
+      expect(missing.status).toBe(2);
+      expect(missing.body).toMatchObject({ ok: false, refusal: { code: 'base_branch_not_found' } });
       expect(await stored()).toBe('release');
 
-      const cleared = await cli('project', 'set', id, '--clear-base-branch');
+      const cleared = await cli('project', 'set', '--project', id, '--clear-base-branch');
       expect(cleared.status, JSON.stringify(cleared.body)).toBe(0);
       expect(await stored()).toBeNull();
     });
   }
 
-  it('removes a project on the database store', async () => {
+  it('removes a project on the database store, forcing only with --force', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
     const cli = cliIn(home);
     const added = await cli('project', 'add', dir, '--folder');
     expect(added.status, JSON.stringify(added.body)).toBe(0);
-    const removed = await cli(
-      'project',
-      'remove',
-      (added.body as { project: Codebase }).project.id
+    const id = (added.body as { project: Codebase }).project.id;
+
+    // The flag reaches deleteProject as `force`; a refusal exits 2 with its code.
+    const remove = spyOn(projectDelete, 'deleteProject').mockRejectedValueOnce(
+      PROJECT_REMOVAL_REFUSAL_CASES.checkouts_held()
     );
-    expect(removed.status, JSON.stringify(removed.body)).toBe(0);
+    try {
+      const refused = await cli('project', 'remove', '--project', id);
+      expect(refused.status).toBe(2);
+      expect(refused.body).toMatchObject({ ok: false, refusal: { code: 'checkouts_held' } });
+      // The spy calls the real deleteProject once its one refusal is spent.
+      const removed = await cli('project', 'remove', '--project', id, '--force');
+      expect(removed).toEqual({
+        status: 0,
+        body: { ok: true, removed: { id, name: expect.any(String) } },
+      });
+      expect(remove.mock.calls.map(([, options]) => options)).toEqual([
+        { force: false },
+        { force: true },
+      ]);
+    } finally {
+      remove.mockRestore();
+    }
     expect((await cli('project', 'list')).body).toEqual({ projects: [] });
   });
 
@@ -499,9 +437,10 @@ describe('archon project set and remove through the CLI', () => {
     const removed = await cli(
       'project',
       'remove',
+      '--project',
       (added.body as { project: Codebase }).project.id
     );
-    expect(removed.status).not.toBe(0);
+    expect(removed.status).toBe(1);
     expect(JSON.stringify(removed.body)).toContain('files');
     expect(((await cli('project', 'list')).body as { projects: unknown[] }).projects).toHaveLength(
       1

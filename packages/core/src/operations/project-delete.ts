@@ -91,12 +91,23 @@ export class ProjectClonePathUnreadableError extends Error {
   }
 }
 
-/** A worktree could not be removed; the project and that worktree's record are kept. */
+/**
+ * A worktree could not be removed; the project and that worktree's record are kept.
+ * `removed` names the worktrees this deletion removed before it, which stay removed.
+ */
 export class ProjectWorktreeCleanupError extends Error {
-  constructor(envId: string, cause: unknown) {
+  constructor(
+    envId: string,
+    cause: unknown,
+    readonly removed: readonly string[] = []
+  ) {
     const reason = cause instanceof Error ? cause.message : String(cause);
+    const done =
+      removed.length === 0
+        ? 'Nothing was removed'
+        : `Worktrees removed before it: ${removed.join(', ')}`;
     super(
-      `Failed to clean up worktree ${envId}: ${reason}. Project kept; resolve the cleanup failure and retry deletion.`,
+      `Failed to clean up worktree ${envId}: ${reason}. ${done}. Project kept; resolve the cleanup failure and retry deletion.`,
       { cause }
     );
     this.name = 'ProjectWorktreeCleanupError';
@@ -215,7 +226,7 @@ export async function deleteProject(
   const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
   if (outcome?.kind === 'failed')
-    throw new ProjectWorktreeCleanupError(outcome.envId, outcome.error);
+    throw new ProjectWorktreeCleanupError(outcome.envId, outcome.error, outcome.removed);
 
   await codebaseDb.deleteCodebase(codebase.id);
   if (managedClone) await removeManagedWorkspace(managedClone);
@@ -307,7 +318,7 @@ async function checkoutRealPath(path: string): Promise<string | undefined> {
 
 type RemovalOutcome =
   | { kind: 'held'; held: { envId: string; holder: CheckoutHolder } }
-  | { kind: 'failed'; envId: string; error: unknown }
+  | { kind: 'failed'; envId: string; error: unknown; removed: readonly string[] }
   | null;
 
 /**
@@ -332,7 +343,7 @@ async function removeWorktrees(
       claimed.map(entry => entry.env)
     );
     if (refused) return refused;
-    for (const entry of claimed) {
+    for (const [index, entry] of claimed.entries()) {
       try {
         await removeCheckout(repo, entry.env);
       } catch (error) {
@@ -340,7 +351,8 @@ async function removeWorktrees(
           { err: error, path: entry.env.working_path },
           'project.worktree_remove_failed'
         );
-        return { kind: 'failed', envId: entry.env.id, error };
+        const removed = claimed.slice(0, index).map(done => done.env.id);
+        return { kind: 'failed', envId: entry.env.id, error, removed };
       }
       await entry.markDestroyed();
       getLog().info({ path: entry.env.working_path }, 'project.worktree_removed');
@@ -384,7 +396,7 @@ async function firstRemovalRefusal(
     try {
       await assertRemovable(repo, env);
     } catch (error) {
-      return { kind: 'failed', envId: env.id, error };
+      return { kind: 'failed', envId: env.id, error, removed: [] };
     }
   }
   return null;

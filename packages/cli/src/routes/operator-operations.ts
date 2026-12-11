@@ -11,7 +11,7 @@ import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, GLOBAL_FLAGS } from '../args';
+import { type CliFlag, GLOBAL_FLAGS, flagOf } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -51,7 +51,7 @@ function selects(
     cli.command[0] === command &&
     cli.command[1] === subcommand &&
     (cli.selectedBy === undefined ||
-      flags[cli.selectedBy] !== undefined ||
+      flags[flagOf(cli.selectedBy)] !== undefined ||
       flags['data-file'] !== undefined)
   );
 }
@@ -83,7 +83,7 @@ export function operationArgvRefusal(
   if (given.includes(CHAT_PROJECT_ID_ARG))
     return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
   const accepted: readonly string[] = [
-    ...Object.keys(cli.input),
+    ...Object.keys(cli.input).map(flagOf),
     ...OPERATION_FLAGS,
     ...GLOBAL_FLAGS,
   ];

@@ -24,7 +24,6 @@ const commandArgOptions = {
   'from-branch': { type: 'string' },
   base: { type: 'string' },
   'base-branch': { type: 'string' },
-  'clear-base-branch': { type: 'boolean' },
   'workflow-source': { type: 'string' },
   'no-worktree': { type: 'boolean' },
   folder: { type: 'boolean' },
@@ -195,11 +194,26 @@ const commandArgOptions = {
   'internal-detached-worktree-identifier': { type: 'string' },
 } as const satisfies CliArgOptions;
 
+/**
+ * The flag that carries an operation's input key: the key in kebab case, so `baseBranch` in
+ * the JSON input is `--base-branch` on the command line. `flagOf` spells it at runtime.
+ */
+export type FlagOf<K extends string> = K extends `${infer Head}${infer Tail}`
+  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${FlagOf<Tail>}`
+  : K;
+
+/** The flag that carries input key `key`; every surface of the CLI spells flags through it. */
+export function flagOf<K extends string>(key: K): FlagOf<K> {
+  return key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`) as FlagOf<K>;
+}
+
 /** The input flags the operator operations declare. */
-type DeclaredFlag = {
-  [N in keyof OperatorDeclarations]: keyof OperatorDeclarations[N]['cli']['input'];
-}[keyof OperatorDeclarations] &
-  string;
+type DeclaredFlag = FlagOf<
+  {
+    [N in keyof OperatorDeclarations]: keyof OperatorDeclarations[N]['cli']['input'];
+  }[keyof OperatorDeclarations] &
+    string
+>;
 
 /** A flag the CLI parses: every name a command's accepted set may list. */
 export type CliFlag = keyof typeof commandArgOptions | DeclaredFlag;
@@ -230,8 +244,9 @@ export function cliArgOptionsServing(
 ): CliArgOptions {
   const options: CliArgOptions = { ...commandArgOptions };
   for (const operation of Object.values(declarations)) {
-    for (const [flag, kind] of Object.entries(operation.cli.input)) {
+    for (const [key, kind] of Object.entries(operation.cli.input)) {
       if (kind === undefined) continue;
+      const flag = flagOf(key);
       const option = FLAG_OPTIONS[kind];
       const declared = options[flag];
       if (

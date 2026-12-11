@@ -22,6 +22,7 @@ import {
   type Refusal,
   type TableDeps,
 } from './operation';
+import { projectConformance } from './project-operations.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 
 /** What a surface answered: the operation's result, or its refusal. */
@@ -50,7 +51,10 @@ export interface ConformanceHost extends ConformanceInstall {
 }
 
 /** Every operation family's fixtures. */
-const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [attentionConformance];
+const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
+  attentionConformance,
+  projectConformance,
+];
 
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
@@ -112,12 +116,14 @@ export function runOperatorConformance(
       );
       const { createWorkflowStore } = await import('../workflows/store-adapter');
       const { createCodebase } = await import('../db/codebases');
+      const { deleteProject } = await import('./project-delete');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        projects: { codebases: records.codebases, deleteProject },
       };
       const connected = await connect({ deps, store });
       open = {

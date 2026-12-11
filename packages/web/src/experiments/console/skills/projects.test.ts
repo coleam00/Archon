@@ -3,6 +3,7 @@ import {
   addProjectByPath,
   addProjectByUrl,
   inspectProjectBaseBranch,
+  removeProject,
   renameProject,
 } from './projects';
 import { toProject } from '../primitives/project';
@@ -85,5 +86,27 @@ test('rename sends the new name to the typed PATCH endpoint and returns the rena
   expect(project.name).toBe('qes');
   expect(requests).toEqual([
     { url: '/api/codebases/project', method: 'PATCH', body: { name: 'qes' } },
+  ]);
+});
+
+test('remove sends the project to the remove operation', async () => {
+  const requests: { url: string; method: string | undefined; body: unknown }[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({
+      url: String(input),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)) as unknown,
+    });
+    return Promise.resolve(
+      new Response(JSON.stringify({ removed: { id: 'project', name: 'owner/repo' } }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  }) as typeof fetch;
+
+  await removeProject('project');
+
+  expect(requests).toEqual([
+    { url: '/api/projects/remove', method: 'POST', body: { project: 'project' } },
   ]);
 });

@@ -9,7 +9,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, GLOBAL_FLAGS } from './args';
+import { type CliFlag, GLOBAL_FLAGS, flagOf } from './args';
 import { OPERATION_FLAGS } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
@@ -100,8 +100,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   plugin: [],
   project: [],
   'project add': ['folder', 'base-branch'],
-  'project remove': ['force'],
-  'project set': ['base-branch', 'clear-base-branch'],
   provider: [],
   script: ['out', 'check'],
   serve: ['port', 'download-only', 'no-wake'],
@@ -218,7 +216,12 @@ export function acceptedFlagsServing(
   for (const { cli } of Object.values(declarations)) {
     const path = cli.command.join(' ');
     accepted[path] = [
-      ...new Set([...(accepted[path] ?? []), CHAT, ...Object.keys(cli.input), ...OPERATION_FLAGS]),
+      ...new Set([
+        ...(accepted[path] ?? []),
+        CHAT,
+        ...Object.keys(cli.input).map(flagOf),
+        ...OPERATION_FLAGS,
+      ]),
     ];
   }
   return accepted;

@@ -43,13 +43,15 @@ export async function addProjectByPath(
 export async function renameProject(id: string, name: string): Promise<Project> {
   const raw = await requestJson('/api/codebases/{id}', 'patch', {
     params: { id },
-    body: { name } satisfies components['schemas']['UpdateCodebaseBody'],
+    body: { name } satisfies components['schemas']['RenameCodebaseBody'],
   });
   return toProject(raw);
 }
 
 export async function removeProject(id: string): Promise<void> {
-  await requestJson('/api/codebases/{id}', 'delete', { params: { id } });
+  await requestJson('/api/projects/remove', 'post', {
+    body: { project: id } satisfies components['schemas']['RemoveProjectBody'],
+  });
 }
 
 export type BaseBranchInspection = components['schemas']['InspectBaseBranchResponse'];

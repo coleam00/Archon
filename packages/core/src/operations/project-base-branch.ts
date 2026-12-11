@@ -1,6 +1,6 @@
 /**
- * Setting a registered project's base branch: the one operation `PATCH /api/codebases/{id}`
- * and `archon project set` share. It applies the rule registration applies
+ * Setting a registered project's base branch, the rule the `setBaseBranch` operator
+ * operation (`archon project set`, `POST /api/projects/base-branch`) runs. It applies the rule registration applies
  * (`validateBaseBranch`), so a branch a project could not be registered with cannot be set
  * on it later either.
  */

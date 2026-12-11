@@ -3023,7 +3023,7 @@ including when no stale worktrees exist. A missing host folder does not make a c
 destroyed. To clean eligible containers without waiting for the default age threshold,
 run `archon isolation cleanup 0`; containers owned by resumable runs remain protected.
 
-Project deletion (`DELETE /api/codebases/{id}`, or [`archon project remove`](#project-remove)) is refused while active container
+Project removal ([`archon project remove`](#project-remove), or `POST /api/projects/remove`) is refused while active container
 environments remain. The error lists their environment IDs and the cleanup command.
 Clean them up explicitly, then retry deletion.
 
@@ -3555,23 +3555,43 @@ The project is matched by ID, then by exact name; a name shared by several proje
 
 ### `project set`
 
-`archon project set <id|name> --base-branch <name>` changes the branch a registered project's worktrees start from; `--clear-base-branch` makes the project follow its remote's default branch again. Exactly one of the two is required. It runs the operation `PATCH /api/codebases/{id}` runs with `base_branch`, and applies the checks `project add --base-branch` applies at registration: it refuses, with exit 1 and nothing written, a folder project, an invalid branch name, and a branch the project's remote does not advertise. A project with no remote, or one that cannot be reached, accepts the branch with a warning. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks the stored branch, and `workflow run --base` overrides both for one dispatch. It needs no server and works on either store.
+`archon project set --project <id|name> --base-branch <name>` changes the branch a registered project's worktrees start from; `--clear-base-branch` makes the project follow its remote's default branch again. Exactly one of the two is required. It applies the checks `project add --base-branch` applies at registration and refuses, with nothing written, a folder project, an invalid branch name, and a branch the project's remote does not advertise. A project with no remote, or one that cannot be reached, accepts the branch with a warning. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks the stored branch, and `workflow run --base` overrides both for one dispatch. It needs no server and works on either store. `POST /api/projects/base-branch` is the same operation.
 
 ```bash
-archon project set acme/widget --base-branch release
-archon project set <project-id> --clear-base-branch --json   # { "project": { ...project row, "key" } }
+archon project set --project acme/widget --base-branch release
+archon project set --project <project-id> --clear-base-branch --json   # { "ok": true, "project": { "id", "name" }, "baseBranch": null }
 ```
 
 ### `project remove`
 
-`archon project remove <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). It runs the operation `DELETE /api/codebases/{id}` runs and refuses in the same cases. With nothing removed: while a run of the project is not terminal, wherever it works; while a waiting start, or open asks or waits, hold one of its worktrees, or a run works in its managed clone; while the managed clone holds another registered project or another project's worktree; while a path that check must read cannot be read; while Git would refuse to remove one of its worktrees because it is locked, holds an initialized submodule, holds uncommitted or untracked work, or is missing from disk while Git still registers it (storage that may only be unmounted); and while container environments remain (clean them with `archon isolation cleanup 0`). After its worktrees were removed, only when the project changed during the removal: a worktree's registration changed or another process is removing it, active worktree environments remain at the end, or Git refused a removal that check did not foresee. And when the registration is gone but the managed clone could not be removed. `--force` is the API's `?force=true`: it skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
-
-A refusal exits 1 and prints the reason; with `--json` it prints `{ "ok": false, "error": "...", "refusal": "<kind>" }`, where `kind` is one of `checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`, `worktree_cleanup_failed` and `workspace_retained`. Removal reads the database directly, so an install with `store: files` refuses the command and keeps the project.
+`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/projects/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
 
 ```bash
-archon project remove acme/widget
-archon project remove <project-id> --force --json   # { "removed": { "id", "name" } }
+archon project remove --project acme/widget
+archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
+
+Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`. Each input key's flag is its kebab-case spelling.
+
+`--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_project` | No registered project has this ID or name |
+| `ambiguous_project` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
+| `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
+| `base_branch_not_found` | The project's reachable remote does not advertise the branch |
+| `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
+| `clone_holds_other_checkouts` | Nothing removed: the managed clone holds another registered project or another project's worktree. `--force` removes the clone with them |
+| `clone_path_unreadable` | Nothing removed: a path the other-checkout check must read cannot be read |
+| `active_containers` | Container environments remain (clean them with `archon isolation cleanup 0`). Found before anything is removed, or after the worktrees were removed when one appeared during the removal |
+| `active_worktrees` | Worktree environments remained at the end, after the worktrees were removed: the project changed during the removal |
+| `registration_changed` | A worktree's registration changed, or another process is removing it, when the removal claimed it |
+| `worktree_cleanup_failed` | Git refused to remove a worktree. Refused with nothing removed when the check finds it first: the worktree is locked, holds an initialized submodule, holds uncommitted or untracked work, or is missing from disk while Git still registers it (storage that may only be unmounted). When Git refuses a removal that check did not foresee, the message names the worktrees already removed |
+| `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
+| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither |
+
+Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Removal reads the database directly, so an install with `store: files` refuses `project remove` with exit `1` and keeps the project.
 
 ### state
 

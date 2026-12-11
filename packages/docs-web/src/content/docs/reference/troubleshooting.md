@@ -491,10 +491,10 @@ with configuration guidance rather than guessing a branch.
 Find the project with `archon project list`, then make it follow its remote default:
 
 ```bash
-archon project set <id|name> --clear-base-branch
+archon project set --project <id|name> --clear-base-branch
 ```
 
-or pin the branch it should use with `archon project set <id|name> --base-branch <name>`
+or pin the branch it should use with `archon project set --project <id|name> --base-branch <name>`
 (see [`project set`](/reference/cli/#project-set)). This leaves other projects unchanged.
 `worktree.baseBranch` in `.archon/config.yaml` still outranks the project choice, and `--base`
 overrides the base for a single dispatch.

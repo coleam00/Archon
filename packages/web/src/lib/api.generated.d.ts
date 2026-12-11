@@ -1476,73 +1476,12 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    /** Delete a codebase and clean up associated resources */
-    delete: {
-      parameters: {
-        query?: {
-          /** @description `true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git would refuse to remove (locked, holding an initialized submodule, holding uncommitted or untracked work, or missing from disk while Git still registers it) still keep the project. Without it such a request is refused with 409 and nothing is removed. */
-          force?: 'true' | 'false';
-        };
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteCodebaseResponse'];
-          };
-        };
-        /** @description Invalid force value: only "true" or "false" is accepted */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run of the project is not terminal; a waiting start, or open asks or waits, hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    delete?: never;
     options?: never;
     head?: never;
     /**
-     * Rename a codebase or set its base branch
-     * @description Send `name` or `base_branch`, not both. A base branch is refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
+     * Rename a codebase
+     * @description Changes the display name. Refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
      */
     patch: {
       parameters: {
@@ -1555,11 +1494,11 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['UpdateCodebaseBody'];
+          'application/json': components['schemas']['RenameCodebaseBody'];
         };
       };
       responses: {
-        /** @description Updated codebase */
+        /** @description Renamed codebase */
         200: {
           headers: {
             [name: string]: unknown;
@@ -1568,7 +1507,7 @@ export interface paths {
             'application/json': components['schemas']['Codebase'];
           };
         };
-        /** @description Neither or both fields sent, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks */
+        /** @description Bad request */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2363,6 +2302,151 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/base-branch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set a registered project's base branch, or let it follow the remote default */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['SetProjectBaseBranchBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetProjectBaseBranchResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/remove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a project: its worktrees, its registration, and its managed clone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['RemoveProjectBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RemoveProjectResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
           };
         };
       };
@@ -6640,16 +6724,8 @@ export interface components {
           base_branch?: string | null;
           folder?: boolean;
         };
-    UpdateCodebaseBody:
-      | {
-          name: string;
-        }
-      | {
-          /** @description The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. */
-          base_branch: string | null;
-        };
-    DeleteCodebaseResponse: {
-      success: boolean;
+    RenameCodebaseBody: {
+      name: string;
     };
     CodebaseEnvVarsResponse: {
       keys: string[];
@@ -9032,6 +9108,77 @@ export interface components {
     };
     WithdrawAttentionItemBody: {
       ref: string;
+    };
+    SetProjectBaseBranchResponse: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
+    ProjectRefusalError: {
+      error: string;
+      refusal: components['schemas']['ProjectRefusal'];
+    };
+    ProjectRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'ambiguous_project';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_not_found';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code:
+            | 'checkouts_held'
+            | 'clone_holds_other_checkouts'
+            | 'clone_path_unreadable'
+            | 'active_containers'
+            | 'active_worktrees'
+            | 'registration_changed'
+            | 'worktree_cleanup_failed'
+            | 'workspace_retained';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetProjectBaseBranchBody: {
+      project: string;
+      baseBranch?: string;
+      /** @enum {boolean} */
+      clearBaseBranch?: true;
+    };
+    RemoveProjectResponse: {
+      removed: {
+        id: string;
+        name: string;
+      };
+    };
+    RemoveProjectBody: {
+      project: string;
+      /** @enum {boolean} */
+      force?: true;
     };
     ItemRead: {
       item: {

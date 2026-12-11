@@ -437,17 +437,13 @@ export async function runProject({
     // `project config` validates assistant settings and resolves tier defaults
     // against the provider registry, as the server does.
     ...(positionals[1] === 'config' ? {} : { providers: false as const }),
-    // Removal reads and writes the SQL tables directly; on a file store it would find no
-    // registration and still delete the managed clone, so the file store refuses it.
-    database: positionals[1] === 'remove' || (await usesDatabaseStore()),
+    database: await usesDatabaseStore(),
   });
   return await projectCommand(positionals.slice(1), {
     json,
     cwd,
     folder: values.folder === true,
     baseBranch: typeof values['base-branch'] === 'string' ? values['base-branch'] : undefined,
-    clearBaseBranch: values['clear-base-branch'] === true,
-    force: values.force === true,
   });
 }
 

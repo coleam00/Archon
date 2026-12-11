@@ -30,15 +30,31 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'project',
       subcommand: 'set',
-      spec: 'project set <id|name>',
+      spec: 'project set --project <id|name>',
       description:
-        "Set a project's base branch, or with --clear-base-branch follow the remote default",
+        "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)",
+      scopedFlags: [
+        { spec: '--project <id|name>', description: 'The project, by ID or exact name' },
+        {
+          spec: '--clear-base-branch',
+          description: "Follow the remote's default branch instead of a pinned one",
+        },
+      ],
     },
     {
       command: 'project',
       subcommand: 'remove',
-      spec: 'project remove <id|name>',
-      description: 'Remove a project and its worktrees; refused while work holds its checkouts',
+      spec: 'project remove --project <id|name>',
+      description:
+        'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts',
+      scopedFlags: [
+        { spec: '--project <id|name>', description: 'The project, by ID or exact name' },
+        {
+          spec: '--force',
+          description:
+            'Remove even while runs or asks hold its checkouts; containers and a worktree\nGit will not remove still keep the project',
+        },
+      ],
     },
     {
       command: 'trigger',

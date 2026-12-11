@@ -56,6 +56,7 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
+import { deleteProject } from '@archon/core/operations/project-delete';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
@@ -170,7 +171,10 @@ export function registerApiRoutes(
   );
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems, operations);
-  registerOperatorOperationRoutes(app, attentionItems);
+  registerOperatorOperationRoutes(app, {
+    ...attentionItems,
+    projects: { codebases: codebaseDb, deleteProject },
+  });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>

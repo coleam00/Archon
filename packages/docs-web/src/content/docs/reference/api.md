@@ -169,8 +169,9 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | GET | `/api/codebases` | List codebases with one representative per resolved repository remote. Each has `item_packs`: the keys of the workflow packs with a run on an item of the project, empty when it has none, or null on every codebase when the item runs could not be scanned (the list still answers) |
 | GET | `/api/codebases/{id}` | Get a single codebase |
 | POST | `/api/codebases` | Register a codebase (clone or local path) |
-| PATCH | `/api/codebases/{id}` | Rename a codebase (`name`) or set its base branch (`base_branch`, `null` to follow the remote default); a body with both is refused with 400. A base branch is refused with 400 for a folder project, an invalid name, or a branch the reachable remote lacks, as [`archon project set`](/reference/cli/#project-set) refuses it |
-| DELETE | `/api/codebases/{id}` | Delete a codebase ([`archon project remove`](/reference/cli/#project-remove) runs the same operation): removes its worktrees, the registration, and the clone when Archon manages it. Refused with 409 while active containers remain, or, with nothing removed, while a run of the project is not terminal, or a start handed a worktree or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the managed clone holds another registered project or another project's worktree, held or not, compared by real path (the error names each one). `?force=true` skips the holder checks and the other-checkout refusal: a forced delete removes the managed clone recursively, including another project's checkout inside it, idle or dirty. Active containers still refuse, and a worktree Git would refuse to remove (locked, holding an initialized submodule, holding uncommitted or untracked work, or missing from disk while Git still registers it) answers 500 with nothing removed, forced or not |
+| PATCH | `/api/codebases/{id}` | Rename a codebase (`name`) |
+| POST | `/api/projects/base-branch` | Set a registered project's base branch from `{ project, baseBranch }`, or clear it to follow the remote default from `{ project, clearBaseBranch: true }`; `project` is its ID or exact name. The same operation as [`archon project set`](/reference/cli/#project-set), with the same checks: a folder project, an invalid branch name, or a branch the reachable remote lacks is refused with 400 and nothing written. 200 with `{ project: { id, name }, baseBranch }`; a refusal otherwise, as below |
+| POST | `/api/projects/remove` | Remove a project from `{ project, force? }`: its worktrees, the registration, and the clone when Archon manages it. The same operation as [`archon project remove`](/reference/cli/#project-remove), refused in the same cases, each by its code. `force: true` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; active containers and a worktree Git would refuse to remove still keep the project. 200 with `{ removed: { id, name } }`; a refusal otherwise, as below |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
 | GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it, except a refresh, which joins only another refresh. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential. With per-user GitHub on, a GitHub-family read of a github.com repository (including one addressed as `github.com:443`) uses only the caller's own github.com token, under whichever variable the read selects, including a configured `token_env`. A connected user's read for another GitHub host such as GitHub Enterprise gets a `no_credential` failure, never the server's shared credential nor a github.com token. So does a user with no connected token, unless `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK` is set, which gives them the server's shared credential as it does a run. A read on another forge takes its credential from the server's environment and never receives the caller's GitHub token, even under a GitHub-style variable such as `GH_TOKEN`. A caller who cannot be looked up because the identity backend is unavailable gets 503, and where web authentication is required a caller with no identity gets 401, rather than a read with a shared one |
 | POST | `/api/codebases/base-branch` | Inspect what registering would do without registering: `registered` for a local path that answers with an existing project, `folder` for a path in no git repository, else the remote default branch (read at the repository root) |
@@ -237,27 +238,20 @@ curl -X PATCH http://localhost:3090/api/codebases/{id} \
 
 Returns the updated codebase. The name is trimmed and must be 1 to 255 characters. The response is `409` when another codebase already uses the name, or when the new name would change where Archon stores the project's worktrees, state, logs and artifacts. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
 
-### Delete a Codebase
+### Set a base branch, or remove a project
 
 ```bash
-curl -X DELETE http://localhost:3090/api/codebases/{id}
+curl -X POST http://localhost:3090/api/projects/base-branch \
+  -H "Content-Type: application/json" \
+  -d '{"project": "acme/widget", "baseBranch": "release"}'
+curl -X POST http://localhost:3090/api/projects/remove \
+  -H "Content-Type: application/json" \
+  -d '{"project": "acme/widget"}'
 ```
 
-Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. A `409` can also come after the worktrees were removed: the final check before the registration is deleted refuses when a worktree or container environment of the project became active during cleanup, or when a removed worktree's registration changed before it was retired. The registration is kept and the removed worktrees stay removed; the error does not say which worktrees were removed. Retry the request to finish the deletion.
+Both answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project set` and `project remove`](/reference/cli/#project-remove) list. The status follows the code: `404` for `unknown_project`; `400` for `ambiguous_project` (with `candidates`), `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when part of the removal was done or could not be done and the operator must act (`worktree_cleanup_failed`, `workspace_retained`): the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
-If managed-workspace removal fails after the registration is deleted, the response is `500` and names the retained path. Resolve the filesystem error and remove that directory manually.
-
-Run `archon isolation cleanup 0` to remove eligible containers, then retry the DELETE request. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
-
-### List Environments
-
-```bash
-curl http://localhost:3090/api/codebases/{id}/environments
-```
-
-Returns the active isolation environments (worktrees and containers) associated with a codebase.
-
----
+Removal does not remove containers or volumes. Run `archon isolation cleanup 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
 ## Workflows
 

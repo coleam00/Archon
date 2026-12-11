@@ -1,7 +1,7 @@
 /**
- * One error of each project-removal refusal kind, as `deleteProject` throws it. The HTTP and
- * CLI tests both run every case, so the two surfaces are held to one list; keyed by kind, a
- * new kind fails type-check here until it has a case.
+ * One error of each project-removal refusal kind, as `deleteProject` throws it. The operator
+ * conformance suite runs every case through each surface; keyed by kind, a new kind fails
+ * type-check here until it has a case.
  */
 import { runHolder, WorktreeRegistrationChangedError } from '@archon/isolation/types';
 import {

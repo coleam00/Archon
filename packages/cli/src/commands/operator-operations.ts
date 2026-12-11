@@ -5,7 +5,10 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
+import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   depsOf,
   parseOperationInput,
@@ -25,6 +28,7 @@ import {
 } from '@archon/core/operations/operator-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { flagOf } from '../args';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
@@ -65,14 +69,16 @@ const string = (value: unknown): string | undefined =>
 class UsageError extends Error {}
 
 /**
- * The operation's input: its input flags, each filling the key it is named for, or
+ * The operation's input: its input flags, each filling the key it spells (`flagOf`), or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
  * validates it, not this.
  */
 async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
-  const given = input.filter(key => flags[key] !== undefined);
+  const given = input.filter(key => flags[flagOf(key)] !== undefined);
   const fromFlags =
-    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+    given.length === 0
+      ? undefined
+      : Object.fromEntries(given.map(key => [key, flags[flagOf(key)]]));
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -149,6 +155,14 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
 }
 
+/**
+ * Project removal reads and writes the SQL tables directly: on a file store it would find no
+ * registration and still delete the managed clone, so that store refuses it before anything.
+ */
+async function refuseOnFileStore(): Promise<never> {
+  throw new FileStoreUnsupportedError('project removal');
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -159,6 +173,10 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    projects: {
+      codebases: host.records.codebases,
+      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
+    },
     store: host.deps.store,
   };
   return runOperationCommand(

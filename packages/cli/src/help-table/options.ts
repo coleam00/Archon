@@ -52,11 +52,6 @@ export const orderedFlags: FlagHelp[] = [
     ],
   },
   {
-    spec: '--clear-base-branch',
-    description: "For 'project set': follow the remote's default branch instead of a pinned one",
-    owners: [{ command: 'project', subcommand: 'set' }],
-  },
-  {
     spec: '--base <branch>',
     description: 'Per-dispatch base override for epic slices (worktree cut-from + PR target)',
     owners: [{ command: 'workflow', subcommand: 'run' }],
@@ -352,12 +347,8 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--force',
     description:
-      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it\nFor 'project remove': remove even while runs or asks hold its checkouts (as DELETE ?force=true)",
-    owners: [
-      { command: 'setup' },
-      { command: 'complete' },
-      { command: 'project', subcommand: 'remove' },
-    ],
+      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it",
+    owners: [{ command: 'setup' }, { command: 'complete' }],
   },
 ];
 
