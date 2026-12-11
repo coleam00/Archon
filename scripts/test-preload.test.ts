@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -136,39 +136,52 @@ describe('a bun test process never observes the operator webhook sources', () =>
 });
 
 describe('a bun test process never inherits the operator GitHub credentials', () => {
-  it(
-    'starts with every GitHub App and PAT key blank, whatever the shell exports',
-    async () => {
-      // CI exports no GitHub credentials, so only this test fails when the preload stops
-      // blanking them.
-      const keys = [
-        ...GITHUB_APP_CREDENTIAL_KEYS,
-        ...GH_DOTCOM_TOKEN_KEYS,
-        ...GH_ENTERPRISE_TOKEN_KEYS,
-      ];
-      const child = Bun.spawn(
-        bunTestCommand([join(import.meta.dir, 'fixtures', 'github-credentials.fixture.ts')]),
-        {
-          cwd: join(repoRoot, 'packages', 'cli'),
-          env: bunTestEnv({
-            ...process.env,
-            ...Object.fromEntries(keys.map(key => [key, 'operator-value'])),
-          }),
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      );
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      expect({ code, stderr }).toMatchObject({ code: 0 });
-      const report = stdout.split('\n').find(line => line.includes('githubCredentials'));
-      expect(report).toBeDefined();
-      expect(JSON.parse(report ?? '{}')).toEqual({
-        githubCredentials: Object.fromEntries(keys.map(key => [key, ''])),
-      });
+  const keys = [
+    ...GITHUB_APP_CREDENTIAL_KEYS,
+    ...GH_DOTCOM_TOKEN_KEYS,
+    ...GH_ENTERPRISE_TOKEN_KEYS,
+  ];
+  const withoutKeys = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !(keys as readonly string[]).includes(key))
+  );
+  // The child gets a plain env, not bunTestEnv, so only the preload can blank the keys. CI
+  // exports no GitHub credentials, so only this test fails when the preload stops blanking them.
+  it.each([
+    {
+      source: 'the shell exports them',
+      env: { ...withoutKeys, ...Object.fromEntries(keys.map(key => [key, 'operator-value'])) },
+      envFile: false,
+    },
+    // A root .env reaches a test process the same way: Bun loads it before the preload runs.
+    { source: 'a .env Bun loads sets them', env: withoutKeys, envFile: true },
+  ])(
+    'starts with every GitHub App and PAT key blank when $source',
+    async ({ env, envFile }) => {
+      const dir = mkdtempSync(join(tmpdir(), 'archon-operator-dotenv-'));
+      try {
+        const file = join(dir, '.env');
+        writeFileSync(file, keys.map(key => `${key}=operator-value\n`).join(''));
+        const [bun, ...testArgs] = bunTestCommand([
+          join(import.meta.dir, 'fixtures', 'github-credentials.fixture.ts'),
+        ]);
+        const child = Bun.spawn(
+          envFile ? [bun, `--env-file=${file}`, ...testArgs] : [bun, ...testArgs],
+          { cwd: join(repoRoot, 'packages', 'cli'), env, stdout: 'pipe', stderr: 'pipe' }
+        );
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        expect({ code, stderr }).toMatchObject({ code: 0 });
+        const report = stdout.split('\n').find(line => line.includes('githubCredentials'));
+        expect(report).toBeDefined();
+        expect(JSON.parse(report ?? '{}')).toEqual({
+          githubCredentials: Object.fromEntries(keys.map(key => [key, ''])),
+        });
+      } finally {
+        await removeTempTree(dir);
+      }
     },
     testTimeout(30_000)
   );
