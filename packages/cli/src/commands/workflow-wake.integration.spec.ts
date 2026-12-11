@@ -394,7 +394,13 @@ describe('cold CLI continuation host', () => {
     // An answer records the decision and returns; it never continues the run itself.
     const ref = `${id}:${metadata(f).approval.pauseId}`;
     const answered = await command(f, host =>
-      operatorOperationCommand(host, 'answer', { ref, choose: ['approve'], text: 'ship it' }, true)
+      operatorOperationCommand(
+        host,
+        'answer',
+        { ref, choose: ['approve'], text: 'ship it' },
+        true,
+        process.env
+      )
     );
     expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
     expect(row(f).status).toBe('paused');
@@ -453,7 +459,8 @@ describe('cold CLI continuation host', () => {
             host,
             'answer',
             { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
-            true
+            true,
+            process.env
           )
         );
       // A refused `--json` answer reports `ok: false` with its typed refusal.
@@ -517,7 +524,13 @@ describe('cold CLI continuation host', () => {
     expect(second).not.toBe(first);
     const signal = (ref: string) =>
       command(f, host =>
-        operatorOperationCommand(host, 'wait-signal', { 'data-file': input(ref) }, true)
+        operatorOperationCommand(
+          host,
+          'wait-signal',
+          { 'data-file': input(ref) },
+          true,
+          process.env
+        )
       );
     const stale = await signal(first);
     expect(stale.exitCode).toBe(2);
@@ -538,7 +551,7 @@ describe('cold CLI continuation host', () => {
     setMetadata(f, '$.isolation', 'container');
     const ref = `${row(f).id}:${metadata(f).wait.pauseId}`;
     const output = await command(f, host =>
-      operatorOperationCommand(host, 'wait-signal', { ref }, true)
+      operatorOperationCommand(host, 'wait-signal', { ref }, true, process.env)
     );
     expect(output.exitCode).toBe(0);
     expect(output.docs).toMatchObject([

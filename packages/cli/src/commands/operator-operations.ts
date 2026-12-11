@@ -7,12 +7,15 @@
  * optional per operation; without it, text mode prints the result.
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
   runOperation,
   type AnyOperation,
+  type CliFlagKind,
+  type CliInputFlag,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -32,6 +35,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
+import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { getArchonVersion } from './version';
 
 /**
@@ -78,6 +82,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
+  ...CAPACITY_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -86,14 +91,30 @@ const string = (value: unknown): string | undefined =>
 class UsageError extends Error {}
 
 /**
+ * A flag's value as its input key takes it: an integer flag's text as a number when it reads
+ * as one. Text that does not stays text, so the operation's schema refuses it as it would
+ * any other input.
+ */
+function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
+  if (kind !== 'integer' || typeof value !== 'string' || value.trim() === '') return value;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
+}
+
+/**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
  * validates it, not this.
  */
-async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
-  const given = input.filter(key => flags[key] !== undefined);
+async function readInput(
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  flags: OperationFlags
+): Promise<unknown> {
+  const given = Object.keys(input).filter(key => flags[key] !== undefined);
   const fromFlags =
-    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+    given.length === 0
+      ? undefined
+      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -129,8 +150,13 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(Object.keys(operation.cli.input), flags);
-    if (raw === undefined) throw new UsageError(operation.cli.usage);
+    raw = await readInput(operation.cli.input, flags);
+    // No input is an empty one for an operation whose every input is optional, and a usage
+    // error for any other.
+    if (raw === undefined) {
+      if (!operation.input.safeParse({}).success) throw new UsageError(operation.cli.usage);
+      raw = {};
+    }
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });
@@ -144,17 +170,26 @@ async function execute<Op extends AnyOperation>(
   const actor = cliActor(string(flags.as), env);
   const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
-  const after = await step?.(outcome.result);
-  if (json) await writeJsonLine({ ok: true, ...outcome.result, ...after?.fields });
-  else {
-    console.log(
-      text === undefined
-        ? JSON.stringify(outcome.result, null, 2)
-        : await text.text(outcome.result, store)
-    );
-    if (after !== undefined) console.log(after.text);
-  }
+  await printResult(outcome.result, await step?.(outcome.result), json, text, store);
   return 0;
+}
+
+/** Print an operation's result, and after it what the host step did, if it ran. */
+async function printResult<Op extends AnyOperation>(
+  result: ResultOf<Op>,
+  after: Awaited<ReturnType<OperationHostStep<Op>>> | undefined,
+  json: boolean | undefined,
+  text: OperationText<Op> | undefined,
+  store: OperationTextStore
+): Promise<void> {
+  if (json) {
+    await writeJsonLine({ ok: true, ...result, ...after?.fields });
+    return;
+  }
+  console.log(
+    text === undefined ? JSON.stringify(result, null, 2) : await text.text(result, store)
+  );
+  if (after !== undefined) console.log(after.text);
 }
 
 /**
@@ -199,6 +234,31 @@ function hostSteps(host: WorkflowHost): OperationHostSteps<OperatorOperations> {
 }
 
 /**
+ * Drain every host this install's trigger files name, as `hold lift` does after it opens
+ * capacity, each failure as the operator reads it. Preparing a binding start reads the
+ * trusted forge env, so the drain builds its own executing host, as `hold` does.
+ */
+async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, drainFailureReasons }] =
+    await Promise.all([
+      import('../utils/workflow-host'),
+      import('../utils/spawn-admitted'),
+      import('../utils/install-hosts'),
+    ]);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  const { hostIds, failures } = await drainInstallHosts(host, {
+    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+  });
+  return {
+    hostIds,
+    failures: failures.map(failure => ({
+      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
+      error: drainFailureReasons([failure.error]),
+    })),
+  };
+}
+
+/**
  * The install the backup operations read, as the CLI sees it: `archon update` takes its
  * pre-upgrade backup through the same deps.
  */
@@ -212,11 +272,17 @@ export async function operatorOperationCommand(
   host: WorkflowHost,
   name: OperatorOperationName,
   flags: OperationFlags,
-  json: boolean | undefined
+  json: boolean | undefined,
+  forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<number> {
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
+    capacity: {
+      store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
     ...(await cliInstallDeps()),
     store: host.deps.store,
   };

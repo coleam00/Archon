@@ -670,7 +670,8 @@ describe('archon workflow wait against a detached run', () => {
           host,
           'wait-signal',
           { ref: `${sent.runId}:${sent.wait.pauseId}` },
-          true
+          true,
+          process.env
         )
       ).toBe(0);
     });
