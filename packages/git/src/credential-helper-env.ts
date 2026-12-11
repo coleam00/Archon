@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
@@ -39,9 +39,20 @@ export function appendGitConfigParameters(
 export const GH_TOKEN_HELPER =
   '!f() { test "$1" = get || exit 0; test -n "$GH_TOKEN" || { echo "archon: no GitHub token for this process" >&2; echo quit=1; exit 0; }; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
-/** The git config value that runs the helper script at `helperPath`, quoted for git's shell. */
-export function credentialHelperCommand(helperPath: string): string {
-  return `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+/**
+ * The git config value that runs the helper script at `helperPath`, quoted for git's shell.
+ * `'stop'` passes `--stop-on-failure` (git appends the action after it), so the helper quits
+ * git with its reason when it cannot answer; only {@link archonCredentialHelperEnv}, the chain
+ * the engine writes for App-mode git, asks for that. `'fall-through'` is the registration in a
+ * checkout's own config: there a failing helper lets git ask the next one, whatever the
+ * process env holds, as any helper does.
+ */
+export function credentialHelperCommand(
+  helperPath: string,
+  onFailure: 'fall-through' | 'stop'
+): string {
+  const command = `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+  return onFailure === 'stop' ? `${command} --stop-on-failure` : command;
 }
 
 /**
@@ -55,23 +66,17 @@ export function credentialHelperCommand(helperPath: string): string {
  */
 export function archonCredentialHelperEnv(
   helperPath: string,
-  fallback: 'installation-token' | 'none',
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
   const github = resolveGitHubHost(env).webUrl;
   const helperKey = `credential.${github}.helper`;
-  // Archon's helper quits git when it gets no token, so it is the only helper in the list.
-  // Without the credential source's port it cannot answer: a run that holds its installation token in
-  // GH_TOKEN (a CLI run of a repository project) asks for that instead, never a host login. A
-  // run without one (a folder project) keeps Archon's helper, which quits. Neither stores.
-  const helper =
-    fallback === 'installation-token' && !env[GIT_CREDENTIAL_PORT_ENV]
-      ? GH_TOKEN_HELPER
-      : credentialHelperCommand(helperPath);
+  // Archon's helper, registered to stop on failure, quits git with its reason when the
+  // credential source does not answer, so it is the only helper in the list and nothing else
+  // answers or stores in its place.
   return {
     GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
       gitConfigParameter(helperKey, ''),
-      gitConfigParameter(helperKey, helper),
+      gitConfigParameter(helperKey, credentialHelperCommand(helperPath, 'stop')),
       gitConfigParameter(`credential.${github}.useHttpPath`, 'true'),
     ]),
   };
@@ -103,7 +108,8 @@ function gitDirectory(args: readonly string[]): string | undefined {
 
 async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
-  const command = credentialHelperCommand(archonCredentialHelperPath());
+  // Exactly what `installCredentialHelper` registers in a checkout.
+  const command = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
   const key = `${dir}\0${helperKey}\0${command}`;
   if (checkoutsWithArchonHelper.has(key)) return true;
   // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
@@ -127,17 +133,21 @@ async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Pro
  * registered its helper for the GitHub host asks that helper and no other: no inherited
  * helper (the macOS keychain, `gh auth git-credential`) answers for it, or stores the
  * installation token after it. Every command in a checkout without Archon's helper keeps
- * its env unchanged and authenticates as before, with the operator's own credentials. Per
- * call, so the processes Archon starts inherit nothing from it.
+ * its env unchanged and authenticates as before, with the operator's own credentials. So
+ * does a command whose env carries a run's GitHub identity (`carriesRunGitHubIdentity`): it
+ * already chose its helpers (a run-as user's token or scrub, or the run's own App helper),
+ * and the engine's App credential must not answer in their place. Per call, so the
+ * processes Archon starts inherit nothing from it.
  */
 export async function engineGitEnv(
   args: readonly string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
-  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV]) return env;
+  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV] || carriesRunGitHubIdentity(env))
+    return env;
   const dir = gitDirectory(args);
   const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
   if (!(await checkoutHasArchonHelper(checkout, env))) return env;
-  return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), 'none', env) };
+  return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), env) };
 }

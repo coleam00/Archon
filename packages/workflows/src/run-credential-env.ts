@@ -93,11 +93,22 @@ type WorkflowGithubCodebase =
   | string
   | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
 
+/**
+ * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
+ * (no App installation for the project, or no codebase record):
+ * `'inherit'` keeps the process's own helpers, as a run's nodes and the engine's own reads do;
+ * `'refuse'` gets Archon's helper as the only one, which quits git with its reason, so no
+ * inherited helper, askpass program or terminal answers as the operator. `'refuse'` is for a
+ * process that holds no run git credential: a run's worktree setup.
+ */
+export type UnselectedGitHubGit = 'inherit' | 'refuse';
+
 export async function resolveWorkflowGithubEnvironment(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined,
   userId: string | undefined,
-  environment: WorkflowEnvironment
+  environment: WorkflowEnvironment,
+  options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
   // Only App mode reads the codebase: the App token and Archon's helper need it.
   const record = !deps.githubApp
@@ -119,7 +130,7 @@ export async function resolveWorkflowGithubEnvironment(
       ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
       : {};
   const helper = botIdentity
-    ? await archonHelperEnv(deps, record, installation, environment.envVars)
+    ? archonHelperEnv(deps, record, installation, environment.envVars, options.unselectedGitHubGit)
     : {};
   return {
     ...environment,
@@ -137,30 +148,30 @@ export async function resolveWorkflowGithubEnvironment(
 
 /**
  * Make git ask Archon's credential helper, and no other, for the GitHub host: for a
- * repository project with an App installation, and for a folder project the install config
- * gives a token reach (a folder without an entry gets nothing). Clearing the inherited
- * helpers matters for a repository too, although its checkout registers Archon's helper:
- * after a push git calls `store` on every helper in the list, so a system or user helper
- * (the macOS keychain, `gh auth git-credential`) would keep the run's installation token
- * where any process of the user can read it.
+ * repository project with an App installation, and for every folder project. A folder has no
+ * remote of its own, so the source enforces its reach: a repository its `tokenRepositories`
+ * entry does not list is refused with that remedy, never passed to the operator's helpers.
+ * Any other project gets nothing when the caller inherits, and the same helper, which then
+ * refuses, when it refuses (see {@link UnselectedGitHubGit}). Clearing the inherited helpers
+ * matters for a repository too, although its checkout registers Archon's helper: after a
+ * push git calls `store` on every helper in the list, so a system or user helper (the macOS
+ * keychain, `gh auth git-credential`) would keep the run's installation token where any
+ * process of the user can read it.
  */
-async function archonHelperEnv(
+function archonHelperEnv(
   deps: WorkflowGithubDeps,
   record: Exclude<WorkflowGithubCodebase, string> | undefined,
   installation: AppInstallation | undefined,
-  envVars: Record<string, string> | undefined
-): Promise<Record<string, string>> {
+  envVars: Record<string, string> | undefined,
+  unselected: UnselectedGitHubGit
+): Record<string, string> {
   const app = deps.githubApp;
-  if (!app || !record) return {};
-  if (!installation) {
-    const project = githubAppProject(record);
-    if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
-  }
-  return archonCredentialHelperEnv(
-    app.installCredentialHelper(),
-    installation ? 'installation-token' : 'none',
-    { ...process.env, ...envVars }
-  );
+  if (!app) return {};
+  const selected =
+    installation !== undefined ||
+    (record !== undefined && githubAppProject(record)?.kind === 'folder');
+  if (!selected && unselected === 'inherit') return {};
+  return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 
 interface AppInstallation {
@@ -222,28 +233,30 @@ async function resolveAppInstallationForWorkflow(
 /**
  * Put the `gh` shim first on the run's PATH so each `gh` call gets a current
  * installation token instead of the dispatch-time one, which can expire
- * mid-run. The shim's only token source is the loopback git credential source, so
- * a process without one (`ARCHON_GIT_CREDENTIAL_PORT` unset, a standalone CLI run)
- * keeps the dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
- * fixed PATH, and Archon does not override that provider setting. Windows keeps
- * it too: the shim is a POSIX script, and Windows env keys are case-insensitive,
- * so a PATH key here would sit beside the inherited `Path`.
+ * mid-run. The shim's only token source is the loopback git credential source, which every
+ * App-mode process that executes runs (the server, or the CLI process through its workflow
+ * host) starts, so a process without one is a wiring bug: the run fails here, before any
+ * node runs, rather than push and call `gh` with a token that expires. Codex shells keep the
+ * dispatch token: Codex's shell snapshot restores a fixed PATH, and Archon does not override
+ * that provider setting. Windows keeps it too: the shim is a POSIX script, and Windows env
+ * keys are case-insensitive, so a PATH key here would sit beside the inherited `Path`.
  */
 function resolveGithubCliShimEnv(
   installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
-  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
-  if (process.platform === 'win32' || !port) {
+  if (process.platform === 'win32') {
     getLog().warn(
-      {
-        remote: installation.remote,
-        reason: process.platform === 'win32' ? 'windows_unsupported' : 'credential_source_unset',
-      },
+      { remote: installation.remote, reason: 'windows_unsupported' },
       'workflow.gh_token_refresh_unavailable'
     );
     return {};
   }
+  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
+  if (!port)
+    throw new Error(
+      `GitHub App mode is configured but this process serves no git credential source (${GIT_CREDENTIAL_PORT_ENV} is unset); the run would push and call gh with an expiring token`
+    );
   const basePath = runPath ?? process.env.PATH;
   const shimDir = installation.app.installCliShim();
   return {
@@ -400,7 +413,9 @@ export async function layerRunCredentials(
   const { config, dbEnvVars } = prepared;
   Object.assign(
     config,
-    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config)
+    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config, {
+      unselectedGitHubGit: 'inherit',
+    })
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
   const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;

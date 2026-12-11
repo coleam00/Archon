@@ -817,7 +817,6 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         githubApp: {
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
-          folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => false,
@@ -872,11 +871,15 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
   );
 
   // The installation token is the credential the plugin accepts; the server's own login
-  // would be refused.
-  test('without the refresh shim, the read takes the installation token from the environment', async () => {
-    const forge = await withArchonPort(undefined, () =>
-      appWorld(INSTALLATION, true)(codebases.archon, 'ada')
-    );
-    expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-  });
+  // would be refused. Only Windows has no refresh shim: elsewhere an App-mode process always
+  // serves a credential source, and a resolution without one is refused.
+  test.skipIf(process.platform !== 'win32')(
+    'without the refresh shim (Windows), the read takes the installation token from the environment',
+    async () => {
+      const forge = await withArchonPort(undefined, () =>
+        appWorld(INSTALLATION, true)(codebases.archon, 'ada')
+      );
+      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
+    }
+  );
 });

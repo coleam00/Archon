@@ -19,14 +19,18 @@ import { createMockLogger } from '../test/mocks/logger';
 const log = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => log }));
 
-const { closeDatabase, getDatabase, resetDatabase } = await import('../db/connection');
-const { createWorkflowRun } = await import('../db/workflow-run-transitions');
-const { updateWorkflowRun } = await import('../db/workflow-run-writes');
 const { createGitHubAppAuthProvider } = await import('./auth');
 const { OutsideTokenReachError } = await import('./errors');
 const { createGitCredentialHandler, parseGitCredentialPath, startGitCredentialSource } =
   await import('./git-credential-source');
 type GitCredentialRun = import('./git-credential-source').GitCredentialRun;
+type GitCredentialRunStore = import('./git-credential-source').GitCredentialRunStore;
+
+/** A store that holds no runs: the engine credential never reads one. */
+const noRuns: GitCredentialRunStore = {
+  getWorkflowRun: async () => null,
+  getCodebase: async () => null,
+};
 
 const RUN_ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 const engine = newGitCredential('engine');
@@ -39,7 +43,10 @@ function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = 
   const getProjectToken = mock(
     async (project: GitHubTokenProject, requested: { owner: string; repo: string }) => {
       const name = project.kind === 'folder' ? project.slug : project.repo;
-      if (requested.repo === 'outside') throw new OutsideTokenReachError(name, 'acme/outside');
+      if (requested.repo === 'outside') {
+        const key = project.kind === 'folder' ? `_folder/${project.slug}` : 'acme/factory';
+        throw new OutsideTokenReachError(key, 'acme/outside');
+      }
       return `ghs_${name}_${requested.repo}`;
     }
   );
@@ -118,6 +125,18 @@ describe('git credential source', () => {
     expect((await ask(request('acme/outside', formatGitCredential(run)))).status).toBe(403);
   });
 
+  test('an outside-reach refusal names the project whose list would admit the repository', async () => {
+    const folder = { kind: 'folder' as const, slug: 'services' };
+    const { ask } = serve(undefined, { ...runRow('running'), project: folder });
+    const refused = await ask(request('acme/outside', formatGitCredential(run)));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({
+      error: 'credential refused',
+      refused: 'outside_reach',
+      project: '_folder/services',
+    });
+  });
+
   test("a folder run's credential reaches the repositories its project lists", async () => {
     const folder = { kind: 'folder' as const, slug: 'services' };
     const { ask } = serve(undefined, { ...runRow('running'), project: folder });
@@ -152,6 +171,10 @@ describe('git credential source', () => {
     try {
       const answered = await handle(post(request('acme/api', formatGitCredential(run))));
       expect(answered.status).toBe(403);
+      expect(await answered.json()).toMatchObject({
+        refused: 'outside_reach',
+        project: '_folder/services',
+      });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
@@ -185,6 +208,8 @@ describe('git credential source', () => {
     const { ask, getProjectToken } = serve(undefined, row);
     const refused = await ask(request('acme/factory', credential));
     expect(refused.status).toBe(403);
+    // Only an outside-reach refusal says why: the others name nothing a caller could use.
+    expect(await refused.json()).toEqual({ error: 'credential refused' });
     expect(getProjectToken).not.toHaveBeenCalled();
   });
 
@@ -271,7 +296,7 @@ describe('startGitCredentialSource', () => {
     delete process.env.GITHUB_URL;
     const serveSpy = spyOn(Bun, 'serve');
     const getProjectToken = mock(async (_project: GitHubTokenProject) => 'ghs_engine');
-    const source = startGitCredentialSource({ getProjectToken });
+    const source = startGitCredentialSource({ getProjectToken }, noRuns);
     try {
       expect(serveSpy.mock.calls[0]?.[0]).toMatchObject({ hostname: '127.0.0.1', port: 0 });
       expect(source.port).toBeGreaterThan(0);
@@ -299,51 +324,36 @@ describe('startGitCredentialSource', () => {
   });
 
   test("a running run's credential gets a token for its project through the workflow store", async () => {
-    const keys = [
-      'ARCHON_HOME',
-      'DATABASE_URL',
-      GIT_CREDENTIAL_ENV_KEY,
-      GIT_CREDENTIAL_PORT_ENV,
-      'GITHUB_URL',
-    ];
+    const keys = ['ARCHON_HOME', GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV, 'GITHUB_URL'];
     const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
     process.env.ARCHON_HOME = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-credsrc-run-')));
-    delete process.env.DATABASE_URL;
     delete process.env.GITHUB_URL;
-    resetDatabase();
-    const db = getDatabase();
-    const ids = {
-      user: '22222222-2222-4222-8222-222222222222',
-      conversation: '11111111-1111-4111-8111-111111111111',
-      codebase: '33333333-3333-4333-8333-333333333333',
-    };
-    await db.query(`INSERT INTO remote_agent_users (id, display_name) VALUES ($1, 'Test')`, [
-      ids.user,
-    ]);
-    await db.query(
-      `INSERT INTO remote_agent_codebases (id, name, repository_url, default_cwd, ai_assistant_type)
-       VALUES ($1, 'acme/factory', 'https://github.com/acme/factory', '/tmp/factory', 'claude')`,
-      [ids.codebase]
-    );
-    await db.query(
-      `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, user_id)
-       VALUES ($1, 'test', 'test', $2)`,
-      [ids.conversation, ids.user]
-    );
-    await createWorkflowRun({
-      id: RUN_ID,
-      workflow_name: 'push',
-      codebase_id: ids.codebase,
-      user_message: '',
-      origin: { conversationId: ids.conversation },
-    });
+    const codebaseId = '33333333-3333-4333-8333-333333333333';
     // What dispatch writes when it binds the run's credential (`bindRunGitCredential`).
-    await updateWorkflowRun(RUN_ID, {
-      status: 'running',
-      metadata: { git_credential_sha256: hashGitCredentialSecret(run.secret) },
-    });
+    const store = {
+      getWorkflowRun: mock(async (id: string) =>
+        id === RUN_ID
+          ? {
+              status: 'running' as const,
+              codebase_id: codebaseId,
+              metadata: { git_credential_sha256: hashGitCredentialSecret(run.secret) },
+            }
+          : null
+      ),
+      getCodebase: mock(async (id: string) =>
+        id === codebaseId
+          ? {
+              id,
+              name: 'acme/factory',
+              repository_url: 'https://github.com/acme/factory',
+              default_cwd: '/tmp/factory',
+              kind: 'repo' as const,
+            }
+          : null
+      ),
+    };
     const getProjectToken = mock(async (_project: GitHubTokenProject) => 'ghs_run');
-    const source = startGitCredentialSource({ getProjectToken });
+    const source = startGitCredentialSource({ getProjectToken }, store);
     try {
       const answered = await fetch(`http://127.0.0.1:${source.port}/git-credential`, {
         method: 'POST',
@@ -353,7 +363,6 @@ describe('startGitCredentialSource', () => {
       expect(getProjectToken).toHaveBeenCalledWith(factory, { owner: 'acme', repo: 'widgets' });
     } finally {
       source.stop();
-      await closeDatabase();
       for (const key of keys) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];

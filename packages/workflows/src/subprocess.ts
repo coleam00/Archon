@@ -10,6 +10,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { logExecOutput } from './logger';
+import { GIT_CREDENTIAL_ENV_KEY } from './run-git-credential-binding';
 
 export { retainStreamTail } from './executor-shared';
 
@@ -293,7 +294,8 @@ type SubprocessOptions = {
  *
  * `options.env` is the ARCHON-MANAGED env only (node vars + codebase env + creds)
  * — NEVER pre-merged with `process.env`. The host path layers it over the
- * (already-cleaned) host `process.env`, byte-identical to before. The container
+ * (already-cleaned) host `process.env` without the host's own Archon git credential
+ * ({@link hostSubprocessEnv}). The container
  * path delivers ONLY that managed env via `docker exec -e` (host `process.env`
  * never crosses the boundary — the isolation invariant) and runs the command
  * in-container at the same absolute cwd, so `bash:`/`script:` nodes have no
@@ -312,7 +314,7 @@ export async function runSubprocess(
     throw new Error('Owned subprocess groups require host execution');
   }
   const subprocessEnv =
-    execContext.kind === 'container' ? options.env : { ...process.env, ...options.env };
+    execContext.kind === 'container' ? options.env : hostSubprocessEnv(options.env);
   // Both outcomes redact against the same values, so the credential set is resolved
   // once here rather than separately per path — a success path that redacted less than
   // the failure path would be the security hole, not a style difference.
@@ -389,6 +391,18 @@ export async function runSubprocess(
 }
 
 /**
+ * A host subprocess's env: the host `process.env` under the managed env. The host's own
+ * Archon git credential (the engine's, which reaches any repository the App does) never
+ * crosses: workflow code holds only the credential its managed env delivers, the run's
+ * (`layerRunCredentials`), or none, as worktree setup has none before the run binds one.
+ * Empty, not deleted, so a Bun child's `.env` loading cannot restore it. This only strips the
+ * credential; whether Archon's git helper stops git comes from the chain that registered it.
+ */
+function hostSubprocessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...process.env, [GIT_CREDENTIAL_ENV_KEY]: '', ...env };
+}
+
+/**
  * The credential values a subprocess started with these options can see, and so the
  * values {@link runSubprocess} redacts. Exported for a caller that records something
  * about the call when no subprocess ran: a tool call refused for its input.
@@ -398,7 +412,7 @@ export function subprocessCredentialValues(
   options: Pick<SubprocessOptions, 'env' | 'protectedEnvKeys' | 'protectedCredentialValues'>
 ): string[] {
   return collectCredentialValues(
-    execContext.kind === 'container' ? options.env : { ...process.env, ...options.env },
+    execContext.kind === 'container' ? options.env : hostSubprocessEnv(options.env),
     options.protectedEnvKeys,
     options.protectedCredentialValues
   );

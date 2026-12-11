@@ -136,8 +136,8 @@ streaming:
 #     acme/factory: [acme/widgets, acme/docs]
 #     acme/tools: [acme/*, partner/api]
 #     _folder/services: [acme/api]   # a folder project reaches only its list
-# A run of a listed folder project reaches GitHub over git only through Archon, for its
-# list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
+# A run of a folder project, listed or not, reaches GitHub over git only through Archon,
+# for its list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
 # URLs (nothing is written to disk; other hosts are untouched) and get no GH_TOKEN.
 
 # Server-wide conversation admission
@@ -598,7 +598,7 @@ On Windows the timeout reads the process table and ends the command and every de
 
 The first nonzero exit, timeout, spawn error, unconfirmed group termination, or audit-write failure aborts creation. The error includes the command and captured output with known credentials redacted. Cleanup removes only a clean checkout owned by this attempt; installer output or other changes may leave it locked. Inspect the reported path before unlocking or removing it. A worktree does not sandbox commands or undo external side effects. Cooperative cancel while a foreground or server owner remains alive does not interrupt setup. Cancel refuses a pending run whose setup a process on this machine is running (a run that has finished setup and waits for its turn can be cancelled); it cannot see setup running on another machine that shares the database (see [`workflow cancel`](/reference/cli/#workflow-cancel)).
 
-Setup uses the same host subprocess environment as `bash:` nodes: the cleaned host environment plus effective run configuration and managed project variables. Project variables override file-config values; run credential restrictions remain in force. Archon does not automatically load the target repository's `.env`, including one copied by `copyFiles`. A setup script can explicitly source it.
+Setup uses the same host subprocess environment as `bash:` nodes: the cleaned host environment plus effective run configuration and managed project variables. Project variables override file-config values; run credential restrictions remain in force. In GitHub App mode setup holds no Archon git credential: it runs before the run binds its own, so Archon's git helper refuses GitHub requests from setup and stops git there, without asking your own credential helpers or askpass program. Where the POSIX `gh` shim runs, `gh` in setup fails the same way; on Windows, which has no shim, `gh` in a run's setup uses the token in `GH_TOKEN`. `GH_TOKEN` still holds the installation token minted for the run's repository, so a tool that reads `GH_TOKEN` itself keeps working. Move a step that needs `git` or `gh` against GitHub into a `bash:` node, which runs with the run's own credential. Archon does not automatically load the target repository's `.env`, including one copied by `copyFiles`. A setup script can explicitly source it.
 
 Started, completed, and failed commands appear in the run audit trail and `workflow logs`. Child setup is recorded on the parent run with the spawning node and child index. Manual worktree creation has no workflow run and writes structured application logs instead.
 

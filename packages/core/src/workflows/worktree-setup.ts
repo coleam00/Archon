@@ -11,6 +11,7 @@ import {
   type WorktreeSetupInput,
 } from '@archon/isolation';
 import { resolveBashPath } from '@archon/git';
+import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import {
   collectCredentialValues,
@@ -30,6 +31,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeSetupEvent } from '@archon/workflows/schemas/worktree-setup';
 import { loadConfig, loadGlobalConfig, loadRepoConfig } from '../config/config-loader';
 import { getCodebaseEnvVars } from '../db/env-vars';
+import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 
 export type WorktreeSetupDeps = Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
   store: Pick<WorkflowDeps['store'], 'getCodebase' | 'persistWorkflowEvent'>;
@@ -58,6 +60,29 @@ interface SetupCommandIdentity {
   workingPath: string;
   parentNodeId?: string;
   childIndex?: number;
+}
+
+/**
+ * A standalone setup's git in App mode asks Archon's helper for the GitHub host and no other.
+ * Standalone setup belongs to no run, so no identity was selected for it, and it holds no
+ * Archon git credential (`runSubprocess` empties it): the helper refuses and stops git, which
+ * then never reaches an inherited helper or askpass program that would answer as the
+ * operator. The reset is appended to any Git settings the environment carries, which stay.
+ * App mode is the engine's own choice, the GitHub App provider this process registered, never
+ * anything the environment carries; outside it setup's git is unchanged. A run's setup gets
+ * its helpers from `resolveWorkflowGithubEnvironment` (`'refuse'`) instead.
+ */
+async function standaloneSetupGitEnvironment(
+  environment: WorkflowEnvironment
+): Promise<WorkflowEnvironment> {
+  // Loaded on call, so importing setup does not load the store adapter and its database modules.
+  const { registeredGitHubAppAuth } = await import('./store-adapter');
+  if (!registeredGitHubAppAuth()) return environment;
+  const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
+    ...process.env,
+    ...environment.envVars,
+  });
+  return { ...environment, envVars: { ...environment.envVars, ...helperEnv } };
 }
 
 function createSetupExecutor(
@@ -224,7 +249,10 @@ export function createRunWorktreeSetupExecutor(
       deps,
       input.codebaseId,
       run.user_id ?? undefined,
-      environment
+      environment,
+      // Setup holds no run git credential: with no helper chain selected, its git refuses
+      // rather than reach the operator's own helpers.
+      { unselectedGitHubGit: 'refuse' }
     );
     const { logDir } = await resolveProjectPaths(
       deps,
@@ -253,10 +281,10 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
   const managed = await getCodebaseEnvVars(input.codebaseId);
   const log = createLogger('isolation.worktree-setup');
   await createSetupExecutor(
-    {
+    await standaloneSetupGitEnvironment({
       envVars: { ...config.envVars, ...managed },
       protectedCredentialValues: Object.values(managed),
-    },
+    }),
     async event => {
       if (event.type === 'worktree_setup_failed') log.error(event, event.type);
       else log.info(event, event.type);
