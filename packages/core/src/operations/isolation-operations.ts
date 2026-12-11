@@ -249,8 +249,8 @@ export type StaleWorktreeCleanup = z.infer<typeof staleWorktreeCleanupSchema>;
  * kept for an unregistered platform), its stale worktrees and its containers.
  * `repositoryGone` holds the worktree records of a project whose checkout is missing: age
  * says nothing about whether a disk is unplugged, so they are kept, with the reason and the
- * merged cleanup call that releases them. `error` names the step that stopped the project's pass; what is reported
- * beside it was done. The next project is swept either way.
+ * merged cleanup call that releases them. `error` names the step that stopped the
+ * project's pass; what is reported beside it was done. The next project is swept either way.
  */
 export const staleCleanupProjectSchema = projectSchema.extend({
   repositoryGone: keptGoneCheckoutsSchema.optional(),
@@ -335,8 +335,8 @@ async function cleanupStaleWorktree(
 /**
  * Reconcile one project's records into its report. A project whose checkout is missing is
  * not reconciled: its worktree records are kept in `repositoryGone`, as the merged sweep
- * reports a gone repository. Otherwise its ghosts (worktrees missing on disk that nothing holds) are
- * retired, and the records kept for an unregistered platform are named.
+ * reports a gone repository. Otherwise its ghosts (worktrees missing on disk that nothing
+ * holds) are retired, and the records kept for an unregistered platform are named.
  */
 async function reconcileProject(
   codebase: EnvironmentCodebase,
