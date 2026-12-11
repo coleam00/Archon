@@ -12,7 +12,11 @@ const operation = operationOver<object>();
 const declaration = (name: string) =>
   ({
     name,
-    cli: { command: ['test', 'echo'], input: { value: 'string' }, usage: '' },
+    cli: {
+      command: ['test', 'echo'],
+      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
+      usage: '',
+    },
     http: {
       method: 'post',
       path: '/api/test/echo',

@@ -1,6 +1,9 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { CliAddress } from '@archon/core/operations/operation';
 import { ACCEPTED_FLAGS } from '../accepted-flags';
+import { inputFlag } from '../args';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
+import { OPERATION_FLAGS } from '../routes/operator-operations';
 import type { FlagHelp, FlagOwner } from './types';
 
 /** The commands that accept `flag`, as help owners, from the flag declaration. */
@@ -338,6 +341,59 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'setup' }, { command: 'complete' }],
   },
 ];
+
+/**
+ * The help rows of an operator operation's mode flag and input flags (in kebab case), from
+ * its declaration, so a flag an operation gains is in its help with no second edit.
+ */
+export function inputFlagRows(cli: CliAddress): FlagHelp[] {
+  const mode =
+    cli.modeFlag === undefined
+      ? []
+      : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
+  return [
+    ...mode,
+    ...Object.entries(cli.input).flatMap(([key, input]) => {
+      if (input === undefined) return [];
+      const flag = inputFlag(key);
+      return [
+        {
+          spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
+          description: input.description,
+        },
+      ];
+    }),
+  ];
+}
+
+/** The help rows of the flags every operator operation takes besides its input flags. */
+export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
+  'data-file': {
+    spec: '--data-file <path|->',
+    description:
+      'In place of the input flags: the input as JSON keyed by their names, from a file\nor stdin, so its text needs no shell quoting',
+  },
+  as: {
+    spec: '--as <name>',
+    description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
+  },
+};
+
+/**
+ * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
+ * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ */
+export function flagsIn(spec: string): string[] {
+  return (
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version')
+  );
+}
 
 /** The name a flag's spec declares: `--quiet, -q` is `quiet`. */
 export function flagNameOf(spec: string): string {

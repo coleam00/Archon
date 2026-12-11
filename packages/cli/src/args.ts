@@ -205,7 +205,7 @@ type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N
 type DeclaredFlag = {
   [N in keyof OperatorDeclarations]:
     | Kebab<keyof CliAddressOf<N>['input'] & string>
-    | (CliAddressOf<N> extends { modeFlag: infer M extends string } ? M : never);
+    | (CliAddressOf<N> extends { modeFlag: { flag: infer M extends string } } ? M : never);
 }[keyof OperatorDeclarations];
 
 /** A flag the CLI parses: every name a command's accepted set may list. */
@@ -230,10 +230,10 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
 
 /** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */
 export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
-  const flags = Object.entries(cli.input).flatMap(([key, kind]): [string, CliFlagKind][] =>
-    kind === undefined ? [] : [[inputFlag(key), kind]]
+  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] =>
+    input === undefined ? [] : [[inputFlag(key), input.kind]]
   );
-  return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag, 'boolean']];
+  return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag.flag, 'boolean']];
 }
 
 /**

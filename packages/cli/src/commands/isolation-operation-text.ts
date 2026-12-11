@@ -103,7 +103,7 @@ function containerCleanupLines({ removed, skipped, errors }: ContainerCleanupRep
 /** The command line of the release call a kept gone repository names, from its declaration. */
 function releaseCommand({ operation, input }: KeptGoneCheckouts['release']): string {
   const { command, modeFlag } = operatorDeclarations[operation].cli;
-  const flags = [modeFlag, ...Object.keys(input).map(inputFlag)].map(flag => `--${flag}`);
+  const flags = [modeFlag?.flag, ...Object.keys(input).map(inputFlag)].map(flag => `--${flag}`);
   return ['archon', ...command, ...flags].join(' ');
 }
 

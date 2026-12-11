@@ -6,6 +6,7 @@
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -32,6 +33,7 @@ import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -84,9 +86,9 @@ function numberOf(value: unknown): unknown {
  * schema to refuse.
  */
 async function readInput(cli: CliAddress, flags: OperationFlags): Promise<unknown> {
-  const given = Object.entries(cli.input).flatMap(([key, kind]): [string, unknown][] => {
+  const given = Object.entries(cli.input).flatMap(([key, input]): [string, unknown][] => {
     const value = flags[inputFlag(key)];
-    return value === undefined ? [] : [[key, kind === 'number' ? numberOf(value) : value]];
+    return value === undefined ? [] : [[key, input?.kind === 'number' ? numberOf(value) : value]];
   });
   const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
@@ -169,6 +171,15 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
 }
 
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -179,6 +190,7 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    ...(await cliInstallDeps()),
     store: host.deps.store,
   };
   return runOperationCommand(

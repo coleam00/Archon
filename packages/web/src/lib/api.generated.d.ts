@@ -2579,6 +2579,158 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/home/backups': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the backups of the install in a directory */
+    get: {
+      parameters: {
+        query: {
+          from: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListBackupsResponse'];
+          };
+        };
+        /** @description The destination is not an absolute path, or is inside the home */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up the install or list its backups */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The directory to list does not exist */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    /** Back up the install's database and operator files to a directory */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['BackupHomeBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupHomeResponse'];
+          };
+        };
+        /** @description The destination is not an absolute path, or is inside the home */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up the install or list its backups */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items': {
     parameters: {
       query?: never;
@@ -8888,6 +9040,107 @@ export interface components {
     CleanupMergedWorktreesBody: {
       includeClosed?: boolean;
       releaseGone?: boolean;
+    };
+    BackupHomeResponse: {
+      path: string;
+      takenAt: string;
+      database: {
+        /** @enum {string} */
+        quickCheck: 'ok';
+        bytes: number;
+      };
+      files: {
+        name: string;
+        secret: boolean;
+        bytes: number;
+      }[];
+      unclassified: string[];
+      notHeld: {
+        name: string;
+        path: string;
+        reason: string;
+      }[];
+    };
+    HomeBackupRefusalError: {
+      error: string;
+      refusal: components['schemas']['HomeBackupRefusal'];
+    };
+    HomeBackupRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_not_copyable';
+          message: string;
+          /** @enum {string} */
+          store: 'postgresql' | 'files';
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_absent';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'destination_inside_home';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'destination_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'copy_failed';
+          message: string;
+          verdict?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    BackupHomeBody: {
+      to: string;
+      /** @enum {boolean} */
+      'inside-home'?: true;
+    };
+    ListBackupsResponse: {
+      backups: {
+        name: string;
+        path: string;
+        takenAt: string;
+        install: {
+          home: string;
+        };
+        engineVersion: string;
+        database: {
+          /** @enum {string} */
+          quickCheck: 'ok';
+          bytes: number;
+          present: boolean;
+        };
+        files: {
+          name: string;
+          secret: boolean;
+          bytes: number;
+          present: boolean;
+        }[];
+        unclassified: string[];
+        notHeld: {
+          name: string;
+          path: string;
+          reason: string;
+        }[];
+      }[];
+      unreadable: {
+        name: string;
+        reason: string;
+      }[];
     };
     ItemRead: {
       item: {

@@ -85,6 +85,15 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
  */
 export type CliFlagKind = 'string' | 'boolean' | 'number' | 'strings';
 
+/**
+ * One input flag as an operation declares it: the kind its value parses as and the help row
+ * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
+ * a switch has none.
+ */
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = K extends 'boolean'
+  ? { kind: K; description: string }
+  : { kind: K; value: string; description: string };
+
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
@@ -105,11 +114,14 @@ export interface CliAddress<Input = FlaggedInput> {
   command: readonly [string, string];
   /**
    * The flags that carry the input, each keyed by the input key it fills, with the kind its
-   * value's type allows. The CLI spells a key's flag in kebab case (`includeClosed` is
-   * `--include-closed`). Its argument parser accepts them from here; they, the mode flag,
-   * `--data-file`, `--as` and the global flags are all the command takes.
+   * value's type allows and its help. The CLI spells a key's flag in kebab case
+   * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
+   * from here; they, the mode flag, `--data-file`, `--as` and the global flags are all the
+   * operation takes.
    */
-  input: { readonly [K in keyof Input & string]?: CliFlagOf<NonNullable<Input[K]>> };
+  input: {
+    readonly [K in keyof Input & string]?: CliInputFlag<CliFlagOf<NonNullable<Input[K]>>>;
+  };
   /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
@@ -120,7 +132,7 @@ export interface CliAddress<Input = FlaggedInput> {
    * carries no input (`isolation cleanup --merged`). Only that flag selects it, ahead of any
    * operation `selectedBy` or `--data-file` would select. It is never an input key.
    */
-  modeFlag?: string;
+  modeFlag?: { flag: string; description: string };
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
@@ -221,7 +233,9 @@ export function operationOver<Deps>() {
       cli: CliAddress<NoInfer<Input>> & {
         input: { readonly [K in Exclude<keyof D['cli']['input'], keyof NoInfer<Input>>]: never };
         // A mode flag carries no input, so it may not be named as an input key.
-        modeFlag?: Exclude<D['cli']['modeFlag'], keyof NoInfer<Input>>;
+        modeFlag?: {
+          flag: Exclude<NonNullable<D['cli']['modeFlag']>['flag'], keyof NoInfer<Input>>;
+        };
       };
     },
     implementation: Omit<

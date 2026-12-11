@@ -21,7 +21,7 @@ const echo = operationOver<object>()(
     name: 'echo',
     cli: {
       command: ['test', 'echo'],
-      input: { value: 'string' },
+      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
       usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
     },
     http: {
@@ -65,7 +65,7 @@ const tally = operationOver<object>()(
     name: 'tally',
     cli: {
       command: ['test', 'tally'],
-      input: { atMost: 'number' },
+      input: { atMost: { kind: 'number', value: '<n>', description: 'The most to tally' } },
       selectedBy: 'atMost',
       usage: 'Usage: archon test tally --at-most <n> | --data-file <path|->',
     },
@@ -84,8 +84,8 @@ const tallyEvery = operationOver<object>()(
     name: 'tallyEvery',
     cli: {
       command: ['test', 'tally'],
-      modeFlag: 'every',
-      input: { includeHidden: 'boolean' },
+      modeFlag: { flag: 'every', description: 'Tally every item' },
+      input: { includeHidden: { kind: 'boolean', description: 'Count hidden items too' } },
       usage: 'Usage: archon test tally --every [--include-hidden]',
     },
     http: tallyHttp('/api/test/tally/every'),

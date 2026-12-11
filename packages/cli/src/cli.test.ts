@@ -49,7 +49,7 @@ import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { operationArgvRefusal, operationOf } from './routes/operator-operations';
+import { operationOf, operationPositionalRefusal } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
@@ -575,7 +575,7 @@ describe('workflow answer flag rejection and command discovery', () => {
       [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
       [
         ['answer', 'run-id', '--occurrence', 'o'],
-        '--occurrence does not apply to archon workflow answer',
+        '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref <ref>',
       ],
     ];
     for (const [args, refusal] of refusals) {
@@ -905,6 +905,15 @@ describe('flags a command does not read (#7443)', () => {
     );
   });
 
+  it('decides per mode: an operation refuses a flag its input does not name', () => {
+    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
+      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
+    );
+    expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
+      '--chat-project-id does not apply to a ref:'
+    );
+  });
+
   it('leaves an unknown command to its own refusal', () => {
     expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
   });
@@ -944,6 +953,44 @@ describe('flags a command does not read (#7443)', () => {
       const run = helpEntries.find(e => e.command === 'workflow' && e.subcommand === 'run');
       expect(run?.spec).toBeDefined();
       expect(result.stdout).toContain(run?.spec ?? '');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it.each([
+    ['--sort', 'age'],
+    ['--count-by', 'project'],
+    ['--since', '1h'],
+  ])('refuses workflow attention --watch %s before the stream starts', async (flag, value) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-watch-flags-'));
+    try {
+      const result = await captureCli(
+        ['workflow', 'attention', '--watch', flag, value, '--json', '--cwd', root],
+        { ARCHON_HOME: root }
+      );
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: `Error: ${flag} does not apply to archon workflow attention --watch.`,
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it.each([
+    [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
+    [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
+  ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
+    try {
+      const result = await captureCli([...argv, '--cwd', root], { ARCHON_HOME: root });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${refused} does not apply`);
+      const options = result.stdout.slice(result.stdout.indexOf('\nOptions'));
+      expect(options).toContain('\n  --');
+      expect(options).not.toContain(`\n  ${refused} `);
     } finally {
       await removeTempTree(root);
     }
@@ -990,13 +1037,15 @@ describe('isolation list and cleanup as operator operations', () => {
       strict: true,
     });
     const operation = operationOf(operatorDeclarations, positionals[0], positionals[1], values);
+    const flagRefusal = rejectFlags(positionals, values);
     return {
-      accepted: rejectFlags(positionals, values) === undefined,
+      accepted: flagRefusal === undefined,
       operation,
       refusal:
-        operation === undefined
+        flagRefusal ??
+        (operation === undefined
           ? undefined
-          : operationArgvRefusal(operatorDeclarations[operation].cli, positionals, values),
+          : operationPositionalRefusal(operatorDeclarations[operation].cli, positionals)),
     };
   }
 
@@ -1061,7 +1110,7 @@ describe('isolation list and cleanup as operator operations', () => {
     );
   });
 
-  it.each([[[]], [['7']], [['--release-gone']]])(
+  it.each([[[]], [['7']]])(
     'refuses isolation cleanup %j with the usage of both cleanups',
     async args => {
       const root = mkdtempSync(join(tmpdir(), 'archon-isolation-cleanup-usage-'));
@@ -1078,6 +1127,24 @@ describe('isolation list and cleanup as operator operations', () => {
       }
     }
   );
+});
+
+describe('a cleanup flag with no cleanup selected', () => {
+  it('refuses --release-gone without --merged, naming the command', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-isolation-cleanup-stray-'));
+    try {
+      const result = await captureCli(['isolation', 'cleanup', '--release-gone', '--json'], {
+        ARCHON_HOME: root,
+      });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: 'Error: --release-gone does not apply to archon isolation cleanup.',
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
 });
 
 describe('workflow read argument refusals', () => {
@@ -1699,6 +1766,26 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       }
     } finally {
       await removeTempTree(root);
+    }
+  });
+
+  it('home backup and home backups reach the backup operations of the install', async () => {
+    const dest = mkdtempSync(join(tmpdir(), 'archon-home-backup-cli-'));
+    try {
+      const env = { GITHUB_APP_PRIVATE_KEY: '', GITHUB_APP_PRIVATE_KEY_PATH: '' };
+      const backup = await jsonError(['home', 'backup', '--to', dest, '--json'], env);
+      expect(backup.status).toBe(0);
+      const backedUp = backup.envelope() as { ok: true; path: string; database: unknown };
+      expect(backedUp).toMatchObject({ ok: true, database: { quickCheck: 'ok' } });
+      const listed = await jsonError(['home', 'backups', '--from', dest, '--json'], env);
+      expect(listed.status).toBe(0);
+      expect(listed.envelope()).toMatchObject({
+        ok: true,
+        backups: [{ path: backedUp.path }],
+        unreadable: [],
+      });
+    } finally {
+      await removeTempTree(dest);
     }
   });
 

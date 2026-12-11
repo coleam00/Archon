@@ -2,16 +2,15 @@
  * How the CLI reaches each operation it serves: from the CLI address in its declaration, the
  * words that name its command, the flag that selects it when its command also has another
  * mode, and the flags that carry its input. The CLI's argument parser, its dispatch, its
- * project gate and its flag check read only declarations, which are plain data, so routing
- * loads no operation; an operation's implementation loads when it runs.
+ * project gate, its flag check and its help read only declarations, which are plain data, so
+ * routing loads no operation; an operation's implementation loads when it runs.
  */
-import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress, OperationDeclaration } from '@archon/core/operations/operation';
 import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, declaredFlags, GLOBAL_FLAGS, inputFlag } from '../args';
+import { type CliFlag, inputFlag } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -54,7 +53,7 @@ function onCommand(
  * states: its mode flag alone; else its `selectedBy` flag or `--data-file`; else always.
  */
 function selects(cli: CliAddress, flags: Flags): boolean {
-  if (cli.modeFlag !== undefined) return flags[cli.modeFlag] === true;
+  if (cli.modeFlag !== undefined) return flags[cli.modeFlag.flag] === true;
   return (
     cli.selectedBy === undefined ||
     flags[inputFlag(cli.selectedBy)] !== undefined ||
@@ -83,27 +82,13 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a flag
- * only the command's other mode reads, is refused rather than dropped: `answer --ref x
- * --occurrence y` must not answer. Flags no mode of the command reads were refused before
- * dispatch (`accepted-flags.ts`).
+ * Why `cli`'s command refuses these positionals, if it does: an operation reads none past its
+ * command, and one would be dropped. Its flags were checked before dispatch (`modeOf`).
  */
-export function operationArgvRefusal(
+export function operationPositionalRefusal(
   cli: CliAddress,
-  positionals: readonly string[],
-  flags: Flags
+  positionals: readonly string[]
 ): string | undefined {
-  const given = Object.keys(flags).filter(flag => flags[flag] !== undefined);
-  // An operation's scope is its input; a project flag would be silently ignored.
-  if (given.includes(CHAT_PROJECT_ID_ARG))
-    return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
-  const accepted: readonly string[] = [
-    ...declaredFlags({ cli }).map(([flag]) => flag),
-    ...OPERATION_FLAGS,
-    ...GLOBAL_FLAGS,
-  ];
-  const stray = given.find(flag => !accepted.includes(flag));
-  if (stray !== undefined) return `--${stray} does not apply to this command.\n${cli.usage}`;
   if (positionals[2] !== undefined)
     return `'${positionals[2]}' does not apply to this command.\n${cli.usage}`;
   return undefined;
@@ -115,8 +100,8 @@ export async function runOperation<T extends Declarations>(
   operations: CliOperations<T>,
   name: keyof T & string
 ): Promise<number> {
-  const { positionals, values, json } = route;
-  const refusal = operationArgvRefusal(operations.declarations[name].cli, positionals, values);
+  const { positionals, json } = route;
+  const refusal = operationPositionalRefusal(operations.declarations[name].cli, positionals);
   if (refusal !== undefined) return await fail(json, refusal);
   return await operations.run(route, name);
 }

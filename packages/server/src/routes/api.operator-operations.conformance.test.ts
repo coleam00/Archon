@@ -29,6 +29,11 @@ const REFUSAL_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
 };
 
 let operatorDeps: OperatorDeps | undefined;
