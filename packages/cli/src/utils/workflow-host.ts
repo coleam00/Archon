@@ -11,7 +11,11 @@ import type { IGitHubAppAuthProvider } from '@archon/core';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { trackerExit } from './tracker-exit';
-import { engineChangedSinceLoad, recordLoadedEngine } from './engine-fingerprint';
+import {
+  engineChangedSinceLoad,
+  installedEngineProgramArguments,
+  recordLoadedEngine,
+} from './engine-fingerprint';
 
 /** A host that executes workflows: it can start, resume or pause runs. */
 export interface CliWorkflowExecution {
@@ -155,7 +159,9 @@ async function afterRunEnded(
  * process prepares nothing, since its code may not load definitions written for the new
  * engine. Its starts stay pending, and it starts the installed CLI's `trigger drain` for
  * each host they or this install name, in the background, so a CLI-only install with no
- * wake job still hands off. A drain that cannot be started leaves the starts pending for
+ * wake job still hands off. The drain runs through the install's stable executable,
+ * resolved when the engine loaded: the file this process runs may be the one the upgrade
+ * deleted. A drain that cannot be started leaves the starts pending for
  * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged.
  */
 async function handOffToInstalledEngine(
@@ -164,19 +170,13 @@ async function handOffToInstalledEngine(
   executorHost: string | undefined
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
-  const [
-    { installHosts },
-    { startTriggerExecutor },
-    { cliProgramArguments },
-    { DETACHED_RUN_OWNER_ENV },
-    { mkdir },
-  ] = await Promise.all([
-    import('./install-hosts'),
-    import('./run-job-escape'),
-    import('./cli-program-arguments'),
-    import('./detached-run-control'),
-    import('node:fs/promises'),
-  ]);
+  const [{ installHosts }, { startTriggerExecutor }, { DETACHED_RUN_OWNER_ENV }, { mkdir }] =
+    await Promise.all([
+      import('./install-hosts'),
+      import('./run-job-escape'),
+      import('./detached-run-control'),
+      import('node:fs/promises'),
+    ]);
   const hostIds = [...new Set([...causedHosts, ...(await installHosts(executorHost)).hostIds])];
   log.info({ workflowRunId: runId, hostIds }, 'run_end_drain.engine_changed');
   const logDirectory = join(getArchonHome(), 'logs');
@@ -191,7 +191,7 @@ async function handOffToInstalledEngine(
           env: { ...process.env, ARCHON_HOME: getArchonHome(), [DETACHED_RUN_OWNER_ENV]: '' },
           log: join(logDirectory, `run-end-drain-${runId}.log`),
         },
-        cliProgramArguments()
+        installedEngineProgramArguments()
       );
     } catch (error) {
       log.error(
