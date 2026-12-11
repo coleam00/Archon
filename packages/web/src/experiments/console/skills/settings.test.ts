@@ -154,15 +154,6 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
     expect(Object.keys(body.aliases)).toEqual([]);
   });
 
-  test('a complete row with a bad alias name is rejected with the shared message', () => {
-    expect(() =>
-      buildAliasesUpdate([{ name: 'fast', provider: 'claude', model: 'haiku', effort: '' }], [])
-    ).toThrow("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
-    expect(() =>
-      buildAliasesUpdate([{ name: '@', provider: 'claude', model: 'haiku', effort: '' }], [])
-    ).toThrow("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
-  });
-
   test('seedAliasRows sorts by name and fills effort with empty string', () => {
     const rows = seedAliasRows({
       '@z': { provider: 'codex', model: 'gpt-5.5' },

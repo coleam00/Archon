@@ -4,6 +4,7 @@ import {
   connectionLabel,
   filterCredentials,
   modelCountByBackend,
+  modelRefBackend,
   providerOptionHint,
   splitPiCredentials,
   unconsumedConnectionNote,
@@ -282,5 +283,18 @@ describe('unconsumedConnectionNote', () => {
   test('a consumed or absent connection has no note', () => {
     expect(unconsumedConnectionNote(cred({ vendor: 'anthropic', connected: 'oauth' }))).toBeNull();
     expect(unconsumedConnectionNote(cred({ vendor: 'anthropic' }))).toBeNull();
+  });
+});
+
+describe('modelRefBackend', () => {
+  test('extracts the backend prefix of backend/model refs', () => {
+    expect(modelRefBackend('groq/llama-4')).toBe('groq');
+    expect(modelRefBackend('openrouter/qwen/qwen3-coder')).toBe('openrouter');
+  });
+
+  test('no slash, leading slash, or empty → null', () => {
+    expect(modelRefBackend('sonnet')).toBeNull();
+    expect(modelRefBackend('/oops')).toBeNull();
+    expect(modelRefBackend('')).toBeNull();
   });
 });

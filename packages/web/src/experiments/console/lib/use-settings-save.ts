@@ -1,9 +1,18 @@
 import { useState } from 'react';
 import * as skill from '../skills';
-import type { ConfigResponse, TierEntry, UpdatedUserAiPrefs, UserAiPrefs } from '../skills';
-import { invalidate, reload } from '../store/cache';
+import type {
+  ConfigResponse,
+  ProviderInfo,
+  ProviderModelCatalog,
+  SettingsScope,
+  TierEntry,
+  UpdatedUserAiPrefs,
+  UserAiPrefs,
+} from '../skills';
+import { get, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { errorDetail } from './http';
+import { effortOffered, effortOptionsForAgent, effortOptionsForModel } from './model-options';
 import { useCancelledRef } from './use-cancelled-ref';
 
 interface SettingsSave {
@@ -64,10 +73,11 @@ export function useSettingsSave(
 }
 
 /**
- * A "Just me" update without the entries that are already stored as they are, or already unset:
- * a blank row may stand for a stored entry that is not valid, which the server reports removing. The server
- * refuses an entry whose provider is not installed, so sending an untouched one would block
- * the repair of another. The forms trim what they send, so the stored values compare trimmed.
+ * The entries of a tiers or aliases update that are not already stored as they are, or already
+ * unset. The server refuses a whole write when one entry's provider is not installed, so sending
+ * an untouched entry would block saving another, in either scope. A blank "Just me" row may
+ * stand for a stored entry that is not valid, which the server reports removing. The forms trim
+ * what they send, so the stored values compare trimmed.
  */
 export function changedEntries(
   update: Record<string, TierEntry | null | undefined>,
@@ -84,4 +94,38 @@ export function changedEntries(
     if (!same) changed[name] = entry;
   }
   return changed;
+}
+
+/** The model listing a Settings model field loaded for a provider and scope, if any. */
+export function cachedModelCatalog(
+  providerId: string,
+  scope: SettingsScope
+): ProviderModelCatalog | undefined {
+  return get(K.providerModels(providerId, scope)) as ProviderModelCatalog | undefined;
+}
+
+/**
+ * What a tiers or aliases save sends: the changed entries, each without an effort its model does
+ * not offer according to the listing its field loaded. Without a listing the effort is kept: the
+ * picker loads it as soon as the model field or its effort select is opened.
+ */
+export function entriesToSave(
+  update: Record<string, TierEntry | null | undefined>,
+  stored: Record<string, TierEntry | undefined> | undefined,
+  scope: SettingsScope,
+  providers: readonly Pick<ProviderInfo, 'id' | 'effortLevels'>[]
+): Record<string, TierEntry | null> {
+  const entries = changedEntries(update, stored);
+  for (const [name, entry] of Object.entries(entries)) {
+    if (entry?.effort === undefined) continue;
+    const offered = effortOptionsForModel(
+      effortOptionsForAgent(entry.provider, providers),
+      cachedModelCatalog(entry.provider, scope),
+      entry.model
+    );
+    if (!effortOffered(entry.effort, offered)) {
+      entries[name] = { provider: entry.provider, model: entry.model };
+    }
+  }
+  return entries;
 }

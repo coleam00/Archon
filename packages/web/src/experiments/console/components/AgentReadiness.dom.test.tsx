@@ -43,7 +43,6 @@ const reads: Record<string, () => unknown> = {
     subscriptionAvailable: [],
     agents: [codexNotChecked],
   }),
-  '/api/providers/pi/models?scope=install': () => ({ state: 'not_connected' }),
 };
 
 globalThis.fetch = Object.assign(
@@ -64,13 +63,7 @@ globalThis.fetch = Object.assign(
 );
 
 function clearCache(): void {
-  for (const key of [
-    K.config,
-    K.providers,
-    K.userAiPrefs,
-    K.providerConnections,
-    K.providerModels('pi', 'install'),
-  ]) {
+  for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections]) {
     invalidate(key);
   }
 }

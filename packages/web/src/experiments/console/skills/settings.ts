@@ -162,7 +162,8 @@ export function seedAliasRows(map: Record<string, TierEntry> | undefined): Alias
  * Pure form → PATCH body. Baseline names that no longer appear in the rows are
  * sent as `null` (unset — covers both deletion and rename), complete rows are
  * sent as entries, and incomplete rows (blank name/provider/model) are dropped.
- * Throws on a complete row whose name the server would reject.
+ * Names are not checked here: the panel checks only the entries a save sends
+ * (`aliasNameError`), so a stored name it would now reject never blocks another.
  */
 export function buildAliasesUpdate(
   rows: AliasRowForm[],
@@ -178,8 +179,6 @@ export function buildAliasesUpdate(
     const provider = row.provider.trim();
     const model = row.model.trim();
     if (!name || !provider || !model) continue;
-    const nameError = aliasNameError(name);
-    if (nameError !== null) throw new Error(nameError);
     const entry: TierEntry = { provider, model };
     if (row.effort) entry.effort = row.effort;
     aliases[name] = entry;

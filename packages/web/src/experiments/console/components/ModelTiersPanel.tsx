@@ -2,7 +2,6 @@ import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   ConfigResponse,
-  ProviderModelCatalog,
   ProviderInfo,
   ProviderKeyList,
   SafeConfig,
@@ -18,7 +17,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { entriesToSave, useSettingsSave } from '../lib/use-settings-save';
 import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
@@ -94,10 +93,6 @@ export function ModelTiersPanel(): ReactElement {
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
-  // Pi's models for the scope being edited; a fetch error means no suggestions.
-  const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', scope), () =>
-    skill.listProviderModels('pi', scope)
-  );
 
   const { form, setForm, dirty, reset } = useStoredForm(
     storedTiers(scope, config, userPrefs),
@@ -132,14 +127,16 @@ export function ModelTiersPanel(): ReactElement {
   };
 
   const onSave = (): void => {
+    const { tiers } = skill.buildTiersUpdate(form);
     if (scope === 'install') {
-      void saveInstall(() => skill.updateTiers(skill.buildTiersUpdate(form)));
+      void saveInstall(() =>
+        skill.updateTiers({ tiers: entriesToSave(tiers, cfg.tiers, scope, providers) })
+      );
       return;
     }
-    void saveUser(() => {
-      const { tiers } = skill.buildTiersUpdate(form);
-      return skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) });
-    });
+    void saveUser(() =>
+      skill.updateUserTiers({ tiers: entriesToSave(tiers, userPrefs?.tiers, scope, providers) })
+    );
   };
 
   // A write that names no tier still removes the stored ones that are not valid.
@@ -179,7 +176,6 @@ export function ModelTiersPanel(): ReactElement {
         {TIER_ORDER.map(tier => {
           const row = form[tier];
           const unset = row.provider === '';
-          const effortOptions = effortOptionsForAgent(row.provider, providers);
           return (
             <div
               key={tier}
@@ -214,51 +210,25 @@ export function ModelTiersPanel(): ReactElement {
                 </select>
               </SelectShell>
               <ModelPickerField
-                // Re-key per agent so picker-internal state (Pi "show all")
-                // never bleeds across a switch.
-                key={row.provider}
-                agentId={row.provider}
+                providerId={row.provider}
+                scope={scope}
                 value={row.model}
                 onChange={v => {
                   setRow(tier, { model: v });
                 }}
                 disabled={unset}
-                placeholder={
-                  unset
-                    ? `default: ${defaultHint(cfg, tier, scope)}`
-                    : 'model (e.g. opus, gpt-6.1-terra)'
-                }
+                placeholder={unset ? `default: ${defaultHint(cfg, tier, scope)}` : 'model ID'}
                 ariaLabel={`${tier} model`}
                 className="min-w-40 flex-1"
-                agents={keyData?.agents}
-                piCatalog={piCatalog}
+                effort={{
+                  value: row.effort,
+                  onChange: effort => {
+                    setRow(tier, { effort });
+                  },
+                  ladder: effortOptionsForAgent(row.provider, providers),
+                  ariaLabel: `${tier} effort`,
+                }}
               />
-              {effortOptions !== null ? (
-                <SelectShell className="w-27.5 shrink-0">
-                  <select
-                    value={row.effort}
-                    onChange={e => {
-                      setRow(tier, {
-                        effort: effortOptions.find(option => option === e.target.value) ?? '',
-                      });
-                    }}
-                    // Currently unreachable while disabled (unset rows have no
-                    // effort vocabulary), but every row control rides the
-                    // shared disabled state so a future widening of `unset`
-                    // can't silently skip this one.
-                    disabled={unset}
-                    aria-label={`${tier} effort`}
-                    className={`${SELECT_CLASS} ${unset ? 'opacity-50' : ''}`}
-                  >
-                    <option value="">effort</option>
-                    {effortOptions.map(o => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </SelectShell>
-              ) : null}
             </div>
           );
         })}

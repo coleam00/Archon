@@ -3,7 +3,6 @@ import * as skill from '../skills';
 import type {
   AliasRowForm,
   ConfigResponse,
-  ProviderModelCatalog,
   ProviderInfo,
   ProviderKeyList,
   SettingsScope,
@@ -15,7 +14,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { entriesToSave, useSettingsSave } from '../lib/use-settings-save';
 import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
@@ -69,10 +68,6 @@ export function AliasesPanel(): ReactElement {
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
-  // Pi's models for the scope being edited; a fetch error means no suggestions.
-  const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', scope), () =>
-    skill.listProviderModels('pi', scope)
-  );
 
   const stored = storedAliases(scope, config, userPrefs);
   const { form: rows, setForm: setRows, dirty, reset } = useStoredForm(stored, scope);
@@ -109,16 +104,23 @@ export function AliasesPanel(): ReactElement {
   };
 
   const onSave = (): void => {
-    // Built inside the save, which reports a name the form rejects.
-    const build = (): UpdateAliasesBody =>
-      skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
+    // Built inside the save, which reports a name the form rejects. Only changed entries are
+    // checked and sent, so a stored name the form would now reject never blocks another alias.
+    const build = (): UpdateAliasesBody => {
+      const { aliases } = skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
+      const storedAliases = scope === 'install' ? config.config.aliases : userPrefs?.aliases;
+      const changed = entriesToSave(aliases, storedAliases, scope, providers);
+      for (const [name, entry] of Object.entries(changed)) {
+        const nameError = entry === null ? null : skill.aliasNameError(name);
+        if (nameError !== null) throw new Error(nameError);
+      }
+      return { aliases: changed };
+    };
     if (scope === 'install') {
       void saveInstall(async () => skill.updateAliases(build()));
       return;
     }
-    void saveUser(async () =>
-      skill.updateUserAliases({ aliases: changedEntries(build().aliases, userPrefs?.aliases) })
-    );
+    void saveUser(async () => skill.updateUserAliases(build()));
   };
 
   // A write that names no alias still removes the stored ones that are not valid.
@@ -160,97 +162,77 @@ export function AliasesPanel(): ReactElement {
         </p>
       ) : (
         <div className="flex flex-col gap-2.75">
-          {rows.map((row, i) => {
-            const effortOptions = effortOptionsForAgent(row.provider, providers);
-            return (
-              <div
-                // Index key is intentional: rows are positional edit buffers and
-                // names are editable (a name key would remount mid-keystroke).
-                key={i}
-                className="flex flex-wrap items-center gap-3.5 rounded-xl border border-border bg-surface-elevated p-4"
-              >
-                <input
-                  value={row.name}
+          {rows.map((row, i) => (
+            <div
+              // Index key is intentional: rows are positional edit buffers and
+              // names are editable (a name key would remount mid-keystroke).
+              key={i}
+              className="flex flex-wrap items-center gap-3.5 rounded-xl border border-border bg-surface-elevated p-4"
+            >
+              <input
+                value={row.name}
+                onChange={e => {
+                  setRow(i, { name: e.target.value });
+                }}
+                placeholder="@fast"
+                aria-label="Alias name"
+                className={`${INPUT_CLASS} w-30 shrink-0`}
+              />
+              <SelectShell className="w-37.5 shrink-0">
+                <select
+                  value={row.provider}
                   onChange={e => {
-                    setRow(i, { name: e.target.value });
+                    // Carry effort across the switch only when the new agent's
+                    // vocabulary accepts it (see ModelTiersPanel).
+                    const provider = e.target.value;
+                    setRow(i, {
+                      provider,
+                      effort: normalizeEffortForAgent(provider, row.effort, providers),
+                    });
                   }}
-                  placeholder="@fast"
-                  aria-label="Alias name"
-                  className={`${INPUT_CLASS} w-30 shrink-0`}
-                />
-                <SelectShell className="w-37.5 shrink-0">
-                  <select
-                    value={row.provider}
-                    onChange={e => {
-                      // Carry effort across the switch only when the new agent's
-                      // vocabulary accepts it (see ModelTiersPanel).
-                      const provider = e.target.value;
-                      setRow(i, {
-                        provider,
-                        effort: normalizeEffortForAgent(provider, row.effort, providers),
-                      });
-                    }}
-                    aria-label="Provider"
-                    className={SELECT_CLASS}
-                  >
-                    <UninstalledProviderOption provider={row.provider} providers={providers} />
-                    {providers.map(p => (
-                      <option key={p.id} value={p.id}>
-                        {p.displayName}
-                        {providerOptionHint(keyData?.agents, p.id)}
-                      </option>
-                    ))}
-                  </select>
-                </SelectShell>
-                <ModelPickerField
-                  // Re-key per agent so picker-internal state never bleeds
-                  // across a provider switch.
-                  key={row.provider}
-                  agentId={row.provider}
-                  value={row.model}
-                  onChange={v => {
-                    setRow(i, { model: v });
-                  }}
-                  placeholder="model (e.g. opus, gpt-6.1-terra)"
-                  ariaLabel="Model"
-                  className="min-w-35 flex-1"
-                  agents={keyData?.agents}
-                  piCatalog={piCatalog}
-                />
-                {effortOptions !== null ? (
-                  <SelectShell className="w-27.5 shrink-0">
-                    <select
-                      value={row.effort}
-                      onChange={e => {
-                        setRow(i, {
-                          effort: effortOptions.find(option => option === e.target.value) ?? '',
-                        });
-                      }}
-                      aria-label="Effort"
-                      className={SELECT_CLASS}
-                    >
-                      <option value="">effort</option>
-                      {effortOptions.map(o => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  </SelectShell>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    removeRow(i);
-                  }}
-                  aria-label={`Remove alias ${row.name}`}
-                  className="shrink-0 rounded border border-border px-2.5 py-1.5 text-console-11 text-text-secondary transition-colors hover:border-border-bright hover:text-text-primary"
+                  aria-label="Provider"
+                  className={SELECT_CLASS}
                 >
-                  Remove
-                </button>
-              </div>
-            );
-          })}
+                  <UninstalledProviderOption provider={row.provider} providers={providers} />
+                  {providers.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.displayName}
+                      {providerOptionHint(keyData?.agents, p.id)}
+                    </option>
+                  ))}
+                </select>
+              </SelectShell>
+              <ModelPickerField
+                providerId={row.provider}
+                scope={scope}
+                value={row.model}
+                onChange={v => {
+                  setRow(i, { model: v });
+                }}
+                placeholder="model ID"
+                ariaLabel="Model"
+                className="min-w-35 flex-1"
+                effort={{
+                  value: row.effort,
+                  onChange: effort => {
+                    setRow(i, { effort });
+                  },
+                  ladder: effortOptionsForAgent(row.provider, providers),
+                  ariaLabel: 'Effort',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  removeRow(i);
+                }}
+                aria-label={`Remove alias ${row.name}`}
+                className="shrink-0 rounded border border-border px-2.5 py-1.5 text-console-11 text-text-secondary transition-colors hover:border-border-bright hover:text-text-primary"
+              >
+                Remove
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
