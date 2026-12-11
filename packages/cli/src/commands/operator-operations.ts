@@ -98,15 +98,32 @@ async function readInput(input: readonly string[], flags: OperationFlags): Promi
   }
 }
 
-/** Print a refusal and return its exit code. */
+/** Print a refusal and return its exit code. As text, `usage` follows it when given. */
 async function printRefusal<R extends Refusal>(
   refusal: R,
   json: boolean | undefined,
-  text: ((refusal: R) => string) | undefined
+  text: ((refusal: R) => string) | undefined,
+  usage?: string
 ): Promise<number> {
   if (json) await writeJsonLine({ ok: false, refusal });
-  else console.error(text?.(refusal) ?? `Error: ${refusal.message}`);
+  else
+    console.error(
+      [text?.(refusal) ?? `Error: ${refusal.message}`, usage].filter(Boolean).join('\n')
+    );
   return OPERATION_REFUSAL_EXIT;
+}
+
+/** Print what an operation did: the JSON envelope, its text, or the result itself. */
+async function printResult<Op extends AnyOperation>(
+  result: ResultOf<Op>,
+  json: boolean | undefined,
+  text: OperationText<Op> | undefined,
+  store: OperationTextStore
+): Promise<void> {
+  if (json) return writeJsonLine({ ok: true, ...result });
+  console.log(
+    text === undefined ? JSON.stringify(result, null, 2) : await text.text(result, store)
+  );
 }
 
 async function execute<Op extends AnyOperation>(
@@ -131,22 +148,12 @@ async function execute<Op extends AnyOperation>(
   // The input is checked before the caller is resolved: a malformed input is `input_invalid`
   // even where the caller cannot be. As text, the usage follows it.
   const parsed = parseOperationInput<Op['input']>(operation, raw);
-  if (!parsed.ok) {
-    const status = await printRefusal(parsed.refusal, json, text?.refusal);
-    if (!json) console.error(operation.cli.usage);
-    return status;
-  }
+  if (!parsed.ok) return printRefusal(parsed.refusal, json, text?.refusal, operation.cli.usage);
   const actor = cliActor(string(flags.as), env);
   const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
   for (const line of (await after?.(outcome.result)) ?? []) process.stderr.write(`${line}\n`);
-  if (json) await writeJsonLine({ ok: true, ...outcome.result });
-  else
-    console.log(
-      text === undefined
-        ? JSON.stringify(outcome.result, null, 2)
-        : await text.text(outcome.result, store)
-    );
+  await printResult(outcome.result, json, text, store);
   return 0;
 }
 
