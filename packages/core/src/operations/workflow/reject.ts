@@ -221,7 +221,8 @@ export async function rejectWorkflow(
 }
 
 /**
- * Engine-level container write-back gate: reject means DISCARD the
+ * Legacy container write-back gate, for runs paused at it before write-back became an
+ * attention wait (removed by #7494): reject means DISCARD the
  * overlay, but the RUN itself succeeded — keep it resumable (never cancel) so
  * the resumed executor discards + completes with a note. Distinct from a DAG
  * approval reject (which cancels or stages an on_reject rework).

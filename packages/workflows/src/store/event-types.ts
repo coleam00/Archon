@@ -214,8 +214,8 @@ export const WORKFLOW_EVENT_TYPES = [
   'container_stopped',
   'container_resumed',
   'container_destroyed',
-  // Container write-back gate (Phase C): the finished run's overlay diff is
-  // requested (paused for approval), then applied to / discarded from the live root.
+  // Container write-back (Phase C): the finished run's overlay diff is requested
+  // (paused at the write-back wait), then applied to / discarded from the live root.
   'writeback_requested',
   'writeback_applied',
   'writeback_discarded',
@@ -314,9 +314,9 @@ export type ObservabilityEventInput = WorkflowEventInput<
 
 /**
  * The event a gate pause commits with its write, so the pause reaches the event feed: the
- * gate node's `node_suspended`, or the container write-back gate's `writeback_requested`.
+ * gate node's `node_suspended`.
  */
-export type GatePauseEventInput = NodeStateEventInput | WorkflowEventInput<'writeback_requested'>;
+export type GatePauseEventInput = NodeStateEventInput;
 
 /**
  * An audit event written atomically with a gate resolution (#2146). The winning

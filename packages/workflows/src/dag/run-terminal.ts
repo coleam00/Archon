@@ -112,16 +112,16 @@ export async function finishRun(
   // Check if status was changed externally (e.g. cancelled) before marking complete.
   if (await skipIfStatusChanged(deps, workflowRun, 'dag.skip_complete_status_changed')) return;
 
-  // Container write-back gate (Phase C): all nodes succeeded — before completing,
-  // present the overlay diff and (unless auto) pause for approval. This is an
-  // ENGINE-level gate with no DAG node. On the FIRST arrival it either pauses
-  // (approve policy, non-empty diff) or applies (auto / has changes) / skips
-  // (empty diff). On a RESUME after the decision, the DAG re-ran with every node
-  // skipped and lands here again with `pending_writeback` set — it applies or
-  // discards and falls through to completion. A pause receipt short-circuits after
-  // the suspension attempt; other outcomes fall through to completeWorkflowRun.
-  // The result is read before the write-back gate, so a returns node that broke its
-  // declared outcome or asks fails the run before anyone is asked to approve its changes.
+  // Container write-back (Phase C): all nodes succeeded — before completing, present
+  // the overlay diff and (unless auto) pause at the write-back attention wait. The
+  // engine raises that wait itself; it has no DAG node. On the FIRST arrival it either
+  // pauses (approve policy, non-empty diff) or applies (auto) / skips (empty diff). On a
+  // RESUME after the wait was answered, the DAG re-ran with every node skipped and lands
+  // here again with `pending_writeback` set — it applies or discards and falls through
+  // to completion. A pause receipt short-circuits after the suspension attempt; other
+  // outcomes fall through to completeWorkflowRun. The result is read before write-back,
+  // so a returns node that broke its declared outcome or asks fails the run before
+  // anyone is asked to approve its changes.
   const returned = await readReturnedResult(ctx, runTranscriptUsage);
   if (returned === undefined) return;
   const { outcome } = returned;
