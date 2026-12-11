@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { hasUncommittedChangesStrict } from './branch';
+import { hasUncommittedChangesStrict, readIndexHiding } from './branch';
 import { readUncommittedWork, recordUntrackedCopies } from './copy-record';
 import { toWorktreePath } from './types';
 
@@ -185,5 +185,20 @@ describe('the copy record', () => {
     await record(fixture);
 
     expect(await read(fixture)).toBe('untouched-copies');
+  });
+});
+
+describe('readIndexHiding', () => {
+  test('an assume-unchanged file counts while present and not once it is gone', async () => {
+    const { worktree } = copiedWorktree();
+    git(worktree, 'update-index', '--assume-unchanged', 'README.md');
+    expect(git(worktree, 'ls-files', '-v', 'README.md')).toStartWith('h ');
+
+    expect(await readIndexHiding(toWorktreePath(worktree))).toEqual({
+      submodule: false,
+      flaggedFile: true,
+    });
+    rmSync(join(worktree, 'README.md'));
+    expect((await readIndexHiding(toWorktreePath(worktree))).flaggedFile).toBe(false);
   });
 });
