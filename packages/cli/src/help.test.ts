@@ -7,7 +7,8 @@ import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions } from './args';
+import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { ACCEPTED_FLAGS, acceptedFlagsFor } from './accepted-flags';
 import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
@@ -68,13 +69,55 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
 it('advertises only flags the strict parser accepts', () => {
   for (const { spec } of orderedFlags) {
     const name = flagNameOf(spec);
-    expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
+    expect(Object.hasOwn(cliArgOptions, name), `${spec} is missing from cliArgOptions`).toBe(true);
   }
+});
+
+describe('help shows only flags the command accepts', () => {
+  /**
+   * Whether `archon <path>` accepts the flag, or a declared path under it does: help for a
+   * command documents its sub-paths, such as `--interval` under `workflow wake`.
+   */
+  const accepts = (path: string, flag: string): boolean =>
+    acceptedFlagsFor(path.split(' '))?.flags.has(flag) === true ||
+    Object.entries(ACCEPTED_FLAGS).some(
+      ([declared, flags]) =>
+        declared.startsWith(`${path} `) && (flags as readonly string[]).includes(flag)
+    );
+  const pathOf = (owner: { command: string; subcommand?: string }): string =>
+    owner.subcommand === undefined ? owner.command : `${owner.command} ${owner.subcommand}`;
+
+  it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
+    const globals: readonly string[] = GLOBAL_FLAGS;
+    for (const { spec, owners = [] } of orderedFlags) {
+      const name = flagNameOf(spec);
+      if (owners.length === 0) expect(globals, spec).toContain(name);
+      for (const owner of owners)
+        expect(accepts(pathOf(owner), name), `${pathOf(owner)} ${spec}`).toBe(true);
+    }
+  });
+
+  it("every entry's command is declared, and accepts the flags its scoped help lists", () => {
+    for (const entry of helpEntries) {
+      const path = pathOf(entry);
+      expect(acceptedFlagsFor(path.split(' ')), path).toBeDefined();
+      for (const { spec } of entry.scopedFlags ?? []) {
+        if (!spec.startsWith('--')) continue;
+        expect(accepts(path, flagNameOf(spec)), `${path} ${spec}`).toBe(true);
+      }
+    }
+  });
 });
 
 it('keeps run source and isolation flags consistent with the parser', () => {
   const options = scopedHelpOptions(['workflow', 'run']).split('\n');
-  for (const name of ['project', 'workflow-source', 'no-worktree', 'folder', 'container']) {
+  for (const name of [
+    'project',
+    'workflow-source',
+    'no-worktree',
+    'folder',
+    'container',
+  ] as const) {
     const parserOption = cliArgOptions[name];
     expect(parserOption).toBeDefined();
     const lines = options.filter(line => line.trimStart().startsWith(`--${name} `));

@@ -344,8 +344,3 @@ export const orderedFlags: FlagHelp[] = [
 export function flagNameOf(spec: string): string {
   return spec.slice(2).split(/[ ,<]/)[0] ?? spec;
 }
-
-/** The flags every command takes: those no command owns. `--help` is answered before any command runs. */
-export const GLOBAL_FLAG_NAMES: ReadonlySet<string> = new Set(
-  orderedFlags.filter(flag => flag.owners?.length === 0).map(flag => flagNameOf(flag.spec))
-);

@@ -3,7 +3,7 @@
  * mapping parsed argv onto the workflow command module.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { isContinueSubcommand, rejectRunFlagsOnContinue } from '../dispatch-guards';
+import { isContinueSubcommand } from '../dispatch-guards';
 import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
@@ -69,18 +69,11 @@ export async function runWorkflowTypes({
 }
 
 /**
- * The checks and loading every gated workflow subcommand shares, unknown
- * subcommands included. Returns an exit code when a check refuses.
+ * The loading every gated workflow subcommand shares, unknown subcommands included. Its flags
+ * were checked before dispatch (`rejectFlags`).
  */
-export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute | number> {
-  const { subcommand, values, json } = ctx;
-  const runFlagOnContinue = rejectRunFlagsOnContinue(subcommand, values);
-  if (runFlagOnContinue) {
-    return await fail(json, runFlagOnContinue);
-  }
-  if (subcommand === 'answer' && values.detach) {
-    return await fail(json, 'Error: --detach cannot be used with workflow answer.');
-  }
+export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute> {
+  const { subcommand } = ctx;
   const commands = await loadRoute(() => import('../commands/workflow'), {
     database: await usesDatabaseStore(),
   });
@@ -185,9 +178,6 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<number> {
   if (logsFormat !== 'jsonl' && logsFormat !== 'text') {
     return await fail(false, `Error: --format must be 'jsonl' or 'text', got '${logsFormat}'.`);
   }
-  if (values.events) {
-    return await fail(false, 'Error: --events applies to workflow status/get, not workflow logs.');
-  }
   return await route.commands.workflowLogsCommand(
     route.host,
     logsRunId,
@@ -215,8 +205,6 @@ function runOrItemTarget(
   if (verb === 'wait' && positionals[3] !== undefined) return { usage };
   if (runId !== undefined && item !== undefined)
     return { usage: `Error: Pass a run id or --item <key>, not both.\n${usage}` };
-  if (allRuns && verb === 'wait')
-    return { usage: 'Error: --all-runs applies to cancel and abandon.' };
   if (allRuns && item === undefined)
     return { usage: `Error: --all-runs applies with --item.\n${usage}` };
   if (item !== undefined) return { item, allRuns };

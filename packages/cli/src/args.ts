@@ -5,7 +5,7 @@ type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
 
 // The single options map for the top-level CLI parse. Kept in its own module
 // so tests can import it without executing cli.ts (whose import runs main).
-export const cliArgOptions: CliArgOptions = {
+export const cliArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
   // No parser default: main() falls back to the process directory, and `pack bindings`
   // tells an omitted --cwd from one that names the current directory.
@@ -182,4 +182,16 @@ export const cliArgOptions: CliArgOptions = {
   // Private handoff: the run row the detached parent created before forking (#2872).
   'internal-detached-run-id': { type: 'string' },
   'internal-detached-worktree-identifier': { type: 'string' },
-};
+} as const satisfies CliArgOptions;
+
+/** A flag the CLI parses: every name a command's accepted set may list. */
+export type CliFlag = keyof typeof cliArgOptions;
+
+/** The flags every command accepts besides its own (`accepted-flags.ts`). */
+export const GLOBAL_FLAGS = [
+  'cwd',
+  'help',
+  'json',
+  'quiet',
+  'verbose',
+] as const satisfies readonly CliFlag[];

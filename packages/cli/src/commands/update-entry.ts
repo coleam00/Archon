@@ -11,19 +11,9 @@ import {
   type InstallKindInput,
 } from '@archon/paths/install-kind';
 import { stableExecutable } from '../utils/cli-program-arguments';
-import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
 import { renderResult } from './update-report';
-
-const UPDATE_FLAGS = [
-  'dry-run',
-  'ref',
-  'backup-dir',
-  'workflow-source',
-  'wait-minutes',
-  'database-backed-up',
-];
 
 /** The checkout this CLI runs from: the repository root above `packages/cli`. */
 export function runningCheckout(): string {
@@ -32,7 +22,6 @@ export function runningCheckout(): string {
 }
 
 export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
-  validateFlags(values, UPDATE_FLAGS);
   const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
   const waitMinutes = Number(text('wait-minutes') ?? '60');
   if (!Number.isFinite(waitMinutes) || waitMinutes < 0)
