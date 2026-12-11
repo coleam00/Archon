@@ -2984,6 +2984,8 @@ archon validate commands my-command       # Validate a single command
 
 Checks: file exists, non-empty, valid name.
 
+Without a name, it also validates the scripts in `.archon/scripts/` and warns when a script's `bun` or `uv` runtime is not found on the PATH a run gets (the project's `env:` over Archon's environment), as `validate workflows` and `doctor` check it.
+
 Exit code: 0 = all valid, 1 = errors found.
 
 ## Worktrees
