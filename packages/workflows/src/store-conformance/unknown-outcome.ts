@@ -20,18 +20,22 @@ async function claimOf(store: IWorkflowStore, id: string): Promise<string | null
   return executionClaim(run.metadata);
 }
 
-/** A run the automatic claim of `kind` could take, holding the failure `kind` of `write`. */
+/**
+ * A run the automatic claim of `kind` could take, whose node `write` failed with `failure`: a
+ * failure kind, or record data that fails its record check.
+ */
 async function heldFor(
   store: IWorkflowStore,
   kind: 'wait' | 'answered' | 'source' | 'child' | 'redrive' | 'quota',
-  failureKind: string
+  failure: string | { data: Record<string, unknown> }
 ): Promise<{ id: string; cursor: ResumeClaimCursor }> {
   const run = await running(store);
   await store.persistWorkflowEvent({
     workflow_run_id: run.id,
     event_type: 'node_failed',
     step_name: 'write',
-    data: { error: 'timed out', failure_kind: failureKind },
+    data:
+      typeof failure === 'string' ? { error: 'timed out', failure_kind: failure } : failure.data,
   });
   if (kind === 'wait') {
     await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
@@ -96,7 +100,9 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
         // Typed, so a waker can end the wait instead of deferring it forever.
         const refused = await rejection(store.resumeWorkflowRun(held.id, held.cursor));
         expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
-        expect((refused as ResumeOutcomeUnknownError).nodes.length).toBeGreaterThan(0);
+        expect((refused as ResumeOutcomeUnknownError).outcomes).toEqual([
+          { path: 'write', recordUnreadable: false },
+        ]);
         expect(await store.getWorkflowRun(held.id)).toEqual(before);
         expect((await store.resumeWorkflowRun(held.id)).status).toBe('running');
 
@@ -107,6 +113,24 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
         );
       });
     }
+
+    test('refuses the automatic claim of a run whose node record cannot be read', async () => {
+      // Node metadata without its required fields: the record fails its check, so the row says
+      // only that the node failed, not whether its side effect happened. (A row that is not JSON
+      // at all reads the same way; this suite's stores take only decoded data.)
+      const held = await heldFor(store, 'wait', { data: { node: { id: 'write' } } });
+      const refused = await rejection(store.resumeWorkflowRun(held.id, held.cursor));
+      expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
+      expect((refused as ResumeOutcomeUnknownError).outcomes).toEqual([
+        { path: 'write', recordUnreadable: true },
+      ]);
+      expect((refused as Error).message).toContain(
+        "the outcome of node 'write' is unknown because its stored record could not be read"
+      );
+      expect((refused as Error).message).toContain("Resuming runs node 'write' again.");
+      // A resume by hand runs it again.
+      expect((await store.resumeWorkflowRun(held.id)).status).toBe('running');
+    });
 
     test('admits the automatic claim once a later record of the node completed', async () => {
       const held = await heldFor(store, 'wait', 'outcome_unknown');

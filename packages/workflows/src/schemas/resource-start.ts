@@ -11,7 +11,7 @@ import {
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
-import { itemWaitSubjectSchema } from './item-wait';
+import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
 import { attentionOptionSchema } from './wait-node';
@@ -360,7 +360,7 @@ export const bindingWakeSchema = z
   .object({
     workflowName: z.string().min(1),
     wait: z.string().min(1),
-    about: z.string().min(1),
+    about: itemWaitAboutSchema,
     subject: itemWaitSubjectSchema.optional(),
     /** The item an observation of the wait is for, apart from any item the binding maps. */
     observedItemKey: z.string().min(1).optional(),
@@ -454,12 +454,12 @@ export const resourceStartBindingIntentSchema = z
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
      * `workflowName` left, on an item of the project this binding launches in, whose `about`
-     * is exactly this `about`, and whose `subject` is the event's `subject`: an event about
-     * another subject at the same commit, or one that names none (a check), meets no wait
-     * that names one. With `itemKey`, the item the event names, only a wait on that item
-     * matches, and that one also when it names no subject. With `observedItemKey`, only the
-     * wait on the item an observation was for matches. The store resolves
-     * the wake when it accepts the receipt, in the same transaction: a match closes the set
+     * is exactly this `about`, in the same form (a branch meets only a branch), and whose
+     * `subject` is the event's: an event about another subject at the same commit, or one that
+     * names none (a check), meets no wait that names one. With `itemKey`, the item the event
+     * names, only a wait on that item matches, and that one also when it names no subject.
+     * With `observedItemKey`, only the wait on the item an observation was for matches. The
+     * store resolves the wake when it accepts the receipt, in the same transaction: a match closes the set
      * as met and the binding starts on the wait's item, with the met wait as event input
      * `input` when set; anything else is recorded as not started, with why. `inputs` maps
      * event inputs from the run that left the met wait (its own inputs) and from the item's

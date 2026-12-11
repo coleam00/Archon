@@ -139,11 +139,10 @@ async function linkResolvedEnvironment(
   try {
     // A conversation switched to another project while this checkout was prepared keeps the
     // binding the switch gave it; the run keeps its checkout.
-    await db.updateConversation(
-      conversation.id,
-      { isolation_env_id: result.env.id, cwd: result.cwd },
-      { whileProject: codebase.id }
-    );
+    await db.bindConversationCheckout(conversation.id, codebase.id, {
+      isolation_env_id: result.env.id,
+      cwd: result.cwd,
+    });
   } catch (updateError) {
     const err = toError(updateError);
     getLog().error(
@@ -204,16 +203,20 @@ async function clearStaleReference(
   platform: IPlatformAdapter,
   conversationId: string
 ): Promise<void> {
-  await db
-    .updateConversation(conversation.id, { isolation_env_id: null }, { whileProject: codebase.id })
+  // Skipped when the conversation was switched to another project meanwhile: the reference
+  // stays as the switch left it, and the notice does not claim it was cleared.
+  const cleared = await db
+    .bindConversationCheckout(conversation.id, codebase.id, { isolation_env_id: null })
     .catch((e: unknown) => {
       getLog().error(
         { err: toError(e), conversationId: conversation.id },
         'stale_isolation_clear_failed'
       );
+      return false;
     });
-  const staleMsg =
-    'Detected a stale isolated workspace reference and cleared it. Creating a new isolated workspace now.';
+  const staleMsg = cleared
+    ? 'Detected a stale isolated workspace reference and cleared it. Creating a new isolated workspace now.'
+    : 'Detected a stale isolated workspace reference. Creating a new isolated workspace now.';
   await platform.sendMessage(conversationId, staleMsg).catch(e => {
     getLog().error({ err: toError(e), conversationId }, 'stale_isolation_notice_failed');
   });

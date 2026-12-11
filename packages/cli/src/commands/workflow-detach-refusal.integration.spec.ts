@@ -79,9 +79,6 @@ describe('workflow run --detach', () => {
         ARCHON_TRIGGER_HOST: '',
         DATABASE_URL: '',
         ARCHON_HOME: archonHome,
-        GITHUB_TOKEN: '',
-        GH_TOKEN: '',
-        GITHUB_APP_ID: '',
       });
     const runCount = (): number => {
       const database = new Database(join(archonHome, 'archon.db'), { readonly: true });

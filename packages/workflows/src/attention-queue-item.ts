@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
+import { itemWaitAboutSchema } from './schemas/item-wait';
 import { approvalDecisionConfigSchema } from './schemas/gate-node';
 import {
   attentionFormSchema,
@@ -181,7 +182,7 @@ const overdueWaitItemSchema = z
     /** The completed run that left the waits, which holds nothing while the item waits. */
     waitingIn: z.object({ runId: z.string(), workflow: z.string() }),
     /** What the item waits for: any one of them meets the set. */
-    waits: z.array(z.object({ event: z.string(), about: z.string() })).min(1),
+    waits: z.array(z.object({ event: z.string(), about: itemWaitAboutSchema })).min(1),
     /** The earliest deadline of the set, which has passed. `pausedAt` is when it opened. */
     deadline: z.string().datetime(),
   })

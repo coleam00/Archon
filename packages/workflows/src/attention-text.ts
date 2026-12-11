@@ -11,6 +11,7 @@ import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import { pauseAnswerLines } from './pause-answer';
+import { waitAboutText } from './schemas/item-wait';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
 import {
   checkoutRelease,
@@ -117,7 +118,7 @@ function refItemLines(item: Ask): string[] {
 /** What an overdue wait says: what the item waits for, since when, and how it closes. */
 function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wait' }>): string[] {
   return [
-    `waits for ${item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${item.deadline}`,
+    `waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}`,
     `left by run ${item.waitingIn.runId} (${item.waitingIn.workflow}), which completed; nothing is held while it waits`,
     `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`withdraw --ref ${item.ref}`)}`,
   ];

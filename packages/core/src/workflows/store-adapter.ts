@@ -613,16 +613,18 @@ export function createWorkflowDeps(
               return undefined;
             }
           },
-          // Deliver only this graph's vendors. A failed connected credential must not
-          // disappear and allow the provider to use another account.
-          // Exact decrypted values travel beside the delivery so the workflow subprocess
-          // boundary can scrub any echoed secret, including the tokens inside an OAuth grant.
+          // Looks up one vendor's stored credential kind, with a lazy status read.
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
               ? { kind: row.kind, getStatus: () => getStoredCredentialStatus(userId, row.provider) }
               : undefined;
           },
+          // Delivers only this graph's vendors, as per-provider request credentials. A
+          // connected credential that is missing or unusable throws rather than disappearing
+          // and letting the provider use another account. The exact decrypted values
+          // (`protectedValues`) travel beside the delivery so the workflow subprocess boundary
+          // can scrub any echoed secret, including the tokens inside an OAuth grant.
           getUserProviderCredentials: async (
             userId: string,
             destinations: readonly string[],

@@ -188,8 +188,8 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
@@ -198,9 +198,6 @@ export async function makeFixture(
     // A shell inside an Archon run exports its own provider.
     DEFAULT_AI_ASSISTANT: '',
     ARCHON_HOME: archonHome,
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
   const attempt = (cliRoute: CliRoute, args: string[], extra: Record<string, string> = {}) =>
     runRoute({ ...env, ...extra }, projectRoot, cliRoute, args);

@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two continues after the failed attempt rather than from where round two started. So does a structured-output correction in it on a provider whose correction continues the same session (Codex); a provider that corrects in a fresh session (Pi) re-runs the prompt with the errors in a throwaway session instead.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 
@@ -1187,6 +1187,8 @@ Plain `archon workflow run` never resumes implicitly.
 ### A failure whose outcome is unknown
 
 A node failure can record the kind `outcome_unknown`: the node may have had a side effect (a write, a call that timed out after sending) and Archon cannot know whether it happened. No built-in node records this kind yet; a node that writes through a tool is the intended first use.
+
+A node whose latest stored record cannot be read is an unknown outcome too. A record whose data is not JSON, or is JSON that fails the record check, says only that the node started, completed or failed, not what it did, so Archon cannot know whether its side effect happened either. The rule below treats it the same way: the run's terminal record and run views show the node as failed with failure kind `outcome_unknown`, whatever the row's type, and the messages that name it say its stored record could not be read and that resuming runs it again. A run that had already failed for another reason gets stop reason `outcome_unknown` when a continuation by itself (a scheduled resume, or a parent driving the run again as its child) finds such a node and is refused, so `archon workflow attention` lists it from then on. Each such row is logged once per read as `workflow.event_data_unreadable`, with the run id, the step name, the data's length and the error's name, never the data. A later readable record of the node replaces it; the unreadable one then only marks the run's cost partial.
 
 The rule: while a run holds a live unknown outcome, nothing continues it by itself. A node's failure is live while its latest stored record is that failure, unless it sits in a composed fan-out whose join, in the same loop round, completed after it (`join: all_done` absorbs a failed instance, as today).
 
@@ -2938,7 +2940,11 @@ out of `output_format`. An empty list means the item waits for nothing. A wait h
 - `event`: the name the project's bindings give the event, such as `checks` or `review`:
   lowercase letters, digits and hyphens. Each name appears once in a set.
 - `about`: the exact value the event will carry, such as the full commit id of the change's
-  head. Only an event with this value meets the wait.
+  head. Only an event with this value meets the wait. Or a branch, `{ branch: dev }`: the wait
+  is then met the first time that branch's head has settled green, whatever commit the head is
+  then, through a `branch.checks.settled` wake (see [wait until a branch is
+  green](/guides/workflow-triggers/#wait-until-a-branch-is-green)). A wait about a branch
+  names no `subject`; one that does is refused at the run's end, naming the path.
 - `subject`: the issue or pull request the event will be about, as `{ kind: pr, number: 34 }`
   or `{ kind: issue, number: 12 }`, or `null` when the event names none, as checks on a commit
   do. A review on pull request 34 has subject `{ kind: pr, number: 34 }` also when the item is
@@ -2949,13 +2955,14 @@ out of `output_format`. An empty list means the item waits for nothing. A wait h
 
 The property's description, which the model reads with the schema, reads:
 
-> What the item now waits for outside Archon, such as checks finishing or a review arriving on a change. What happens after: this run ends, and nothing of it keeps running. Each wait opens on the item the run is for. When an event a binding maps to one of them arrives with exactly the `about` value you named, the set is met and the next stage starts on the item. An event about any other value (an older commit, say) starts nothing. Name the issue or pull request the event will be about as `subject` when the event names one: a review names its pull request, while checks name only a commit. The waits are alternatives: the first one met closes them all. When the set is still open past the time of any of them, the item is listed for an operator as overdue, naming what it waits for. A later completed run of this workflow on the same item replaces the waits still open. Leave the list empty when the item waits for nothing.
+> What the item now waits for outside Archon, such as checks finishing or a review arriving on a change. What happens after: this run ends, and nothing of it keeps running. Each wait opens on the item the run is for. When an event a binding maps to one of them arrives with exactly the `about` value you named, the set is met and the next stage starts on the item. An event about any other value (an older commit, say) starts nothing. A wait about a branch, `{ branch: <name> }`, is met instead the first time that branch's head has settled green, whatever commit the head is then. Name the issue or pull request the event will be about as `subject` when the event names one: a review names its pull request, while checks name only a commit. The waits are alternatives: the first one met closes them all. When the set is still open past the time of any of them, the item is listed for an operator as overdue, naming what it waits for. A later completed run of this workflow on the same item replaces the waits still open. Leave the list empty when the item waits for nothing.
 
 The workflow fails to load, naming `returns.waits`, for the same reasons as `returns.asks`:
 no returns node, a returns node with no object `output_format` the engine enforces, a
 `loop_group` or fan-out returns node, `waits` naming the same property as `outcome` or
 `asks`, or an `output_format` that declares the property itself. A value whose waits name one
-event twice fails the run at its end, naming the path.
+event twice, or whose wait about a branch names a subject, fails the run at its end, naming the
+path.
 
 What the engine does with them:
 
@@ -2970,7 +2977,9 @@ What the engine does with them:
   transaction that records the event. Another delivery of the same event, or a second event
   for the same set, starts nothing.
 - **Only the named value meets them.** The engine compares the event's `about`, as the source
-  plugin normalized it, with the open wait's, as exact strings. Once a later completed run of the
+  plugin normalized it, with the open wait's, as exact strings and in the same form: a wake
+  about branch `dev` meets only a wait about branch `dev`, never one whose `about` is the text
+  `dev`, and the reverse. Once a later completed run of the
   workflow has replaced the waits, an event about the older commit finds no open wait and is
   recorded on its receipt as not started, with why. The engine does not read the forge's current
   head, so a push alone replaces no wait. Nothing in the event's own payload stands in for this
@@ -3453,7 +3462,9 @@ with a `limit`. A binding without `limit` starts as often as it matches.
 An event binding with `wake:` starts its workflow on the item of an open
 [wait](#waits-what-an-item-waits-for-outside-archon): the wait `wake.wait` that a run of
 `wake.workflow`, a workflow of this pack, left, whose `about` is exactly the value of the event
-field `wake.about`. `{ wait: true }` passes the met wait. When the event names its subject (a
+field `wake.about`. A wake whose `about` is `branch.name` is about that branch and meets only a
+wait about it (`about: { branch: <name> }`); every other field, `pr.head.branch` included, is
+compared as text. `{ wait: true }` passes the met wait. When the event names its subject (a
 review, a pull request or issue event) and the binding maps `item:`, only a wait on that item
 matches, and a wait that names a subject only for an event about it. Without `item:`, only a
 wait whose `subject` is the event's matches, on whichever item it is. A check names no single

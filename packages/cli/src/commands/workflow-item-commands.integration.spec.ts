@@ -58,16 +58,10 @@ import { workflowRunCommand } from './workflow-run-owned';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
-// as that node's caller. Forge credentials from the operator's shell must not reach the
-// host either: a GitHub App id without its key fails host setup.
+// as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, process.env[key]]));
 

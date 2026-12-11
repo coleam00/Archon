@@ -10,6 +10,7 @@ import {
   WorkflowItemHeldError,
   WorkflowNotResumableError,
   WorkflowResourceBusyError,
+  type LiveUnknownOutcome,
   type ResumeRefusedState,
 } from '@archon/workflows/store';
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
@@ -67,7 +68,7 @@ export type ResumeRefusal =
   | { kind: 'run_files_retired'; message: string }
   | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
-  | { kind: 'outcome_unknown'; nodes: readonly string[]; message: string };
+  | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -137,7 +138,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       restartCommand: error.restartCommand,
     };
   if (error instanceof ResumeOutcomeUnknownError)
-    return { kind: 'outcome_unknown', nodes: error.nodes, message: error.message };
+    return { kind: 'outcome_unknown', outcomes: error.outcomes, message: error.message };
   return undefined;
 }
 

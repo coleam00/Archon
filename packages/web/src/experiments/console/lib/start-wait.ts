@@ -76,6 +76,14 @@ export function runStartWait(read: ItemRead, runId: string): StartWait | null {
   return read.holds.length === 0 ? null : heldBy(read.holds);
 }
 
+/**
+ * The item's pending run that is a step of it. A run that observes the item (`observes`) moves it
+ * nowhere, as standing does not count it.
+ */
+export function pendingStep(read: ItemRead): ItemRead['runs'][number] | undefined {
+  return read.runs.find(run => run.status === 'pending' && !run.observes);
+}
+
 type Queued = ItemRead['queued'][number];
 
 /** What a queued start waits for, most specific first. */
@@ -98,7 +106,7 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
 
 /**
  * What the item's next start waits for: its queued start that moves it, its held or preparing
- * start, else its pending run.
+ * start, else its pending step run (`pendingStep`).
  */
 export function itemStartWait(read: ItemRead): StartWait | null {
   const queued = read.queued.find(start => start.movesItem);
@@ -108,7 +116,7 @@ export function itemStartWait(read: ItemRead): StartWait | null {
       ? { text: "Waits for its host's next pass to prepare it" }
       : heldBy(read.holds);
   if (read.preparing.length > 0) return { text: 'Being prepared' };
-  const pending = read.runs.find(run => run.status === 'pending');
+  const pending = pendingStep(read);
   return pending === undefined ? null : runStartWait(read, pending.id);
 }
 
