@@ -12,11 +12,13 @@ import {
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import {
   answerAttentionItem,
@@ -237,13 +239,34 @@ export const attentionStartSchema = z.object({
       workflow: z.string().nullable(),
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
+      /**
+       * `archon trigger retry` can start it again: it was refused and recorded its start
+       * (`refusedStartRetryable`).
+       */
+      retryable: z.boolean(),
     })
   ),
   unread: z.string().optional(),
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
 
-/** Each start a settlement wrote, read back once the close returned. */
+/** Where each binding of a start stands, as its receipt reads now. */
+export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
+  return inspected.bindings.map(binding => ({
+    bindingId: binding.bindingId,
+    hostId: binding.hostId,
+    workflow: binding.intent?.launch.workflowName ?? null,
+    status: binding.status,
+    error: binding.error,
+    retryable:
+      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+  }));
+}
+
+/**
+ * Each start a settlement wrote, read back once the close returned: a refused one too, so its
+ * bindings say whether a retry applies.
+ */
 async function startsOf(
   deps: AttentionItemDeps,
   receipts: readonly SourceReceiptAcceptance[]
@@ -255,20 +278,10 @@ async function startsOf(
         outcome: accepted.outcome,
         ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
       };
-      if (accepted.outcome !== 'matched') return { ...start, bindings: [] };
       try {
         const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
         if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return {
-          ...start,
-          bindings: inspected.bindings.map(binding => ({
-            bindingId: binding.bindingId,
-            hostId: binding.hostId,
-            workflow: binding.intent?.launch.workflowName ?? null,
-            status: binding.status,
-            error: binding.error,
-          })),
-        };
+        return { ...start, bindings: startBindingsOf(inspected) };
       } catch (error) {
         return { ...start, bindings: [], unread: (error as Error).message };
       }

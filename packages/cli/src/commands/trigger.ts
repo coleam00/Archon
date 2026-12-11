@@ -9,7 +9,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
-import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -29,6 +29,7 @@ import {
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   assertItemOptions,
   fireBindingFile,
@@ -60,7 +61,6 @@ import {
   receiptHolds,
   writeFiredReceipt,
 } from './trigger-receipt';
-import { retryTrigger } from './trigger-retry';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -116,8 +116,9 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * started nothing, or the process it was handed to is gone from this host;
  * `archon trigger execute <requestId> --host <hostId>` runs it once.
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
- * the failed boundary, the typed `refusal` its row recorded (null when none reads), and, for
- * a refusal of the pack's forge needs, the reasons and remedies.
+ * the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
+ * refusal of the pack's forge needs the reasons and remedies, and `retry`, the command that
+ * starts a refused one again when it recorded its start (`refusedStartRetryable`), else null.
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
@@ -137,12 +138,17 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
           refusedBindings: bindings
             .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
-            .map(({ bindingId, status, error, forgeRefusal, refusal }) => ({
+            .map(({ bindingId, status, error, forgeRefusal, refusal, intent }) => ({
               bindingId,
               status,
               error,
               forgeRefusal,
               refusal: refusal ?? null,
+              // The command that starts it again, offered as attention offers it.
+              retry:
+                status === 'rejected' && refusedStartRetryable(intent, refusal)
+                  ? retryCommand(receipt.id, bindingId)
+                  : null,
             })),
           holds: receiptHolds(held, receipt.id, bindings),
           // The limit is read before the receipt, so a start a drain admitted in between is
@@ -602,7 +608,7 @@ export interface TriggerDependencies {
   env?: NodeJS.ProcessEnv;
   /** The scheduler `check` and `schedule` use; by default this host's. */
   schedules?: NativeScheduleOptions;
-  /** How long `fire` and `retry` wait for another process preparing their binding; by default a minute. */
+  /** How long `fire` waits for another process preparing its binding; by default a minute. */
   preparationWait?: PreparationWait;
 }
 
@@ -649,8 +655,6 @@ export async function triggerCommand(
       return triggerDrain(host, options, dispatch);
     case 'execute':
       return triggerExecute(host, args, options);
-    case 'retry':
-      return retryTrigger(host, args, dispatch, dependencies.preparationWait ?? PREPARATION_WAIT);
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':

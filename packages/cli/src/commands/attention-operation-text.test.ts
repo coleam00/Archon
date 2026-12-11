@@ -42,6 +42,7 @@ describe('the starts a settling close reports', () => {
           workflow: 'build',
           status: 'pending',
           error: null,
+          retryable: false,
         },
       ],
     });
@@ -51,27 +52,37 @@ describe('the starts a settling close reports', () => {
   });
 
   test('a refused binding is not started and says how to start the stage by hand', async () => {
-    const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
+    const binding = { bindingId: 'build', hostId: null, workflow: 'build', error: 'Checkout: x' };
+    const refused = start({
+      outcome: 'unmatched',
+      reason: 'no binding names drop',
+      bindings: [{ ...binding, status: 'rejected', retryable: true }],
+    });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('The next stage was not started: no binding names drop');
-    expect(text).toContain('archon trigger retry receipt-1');
+    expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
     expect(text).toContain('--item issue-7');
+    // A refusal that recorded no start is not offered the retry.
+    const unrecorded = start({
+      outcome: 'unmatched',
+      reason: 'no binding names drop',
+      bindings: [{ ...binding, status: 'rejected', retryable: false }],
+    });
+    const manual = await startsText({ item: ITEM, starts: [unrecorded] }, store, served);
+    expect(manual).not.toContain('archon trigger retry');
+    expect(manual).toContain('--item issue-7');
   });
 
-  test('a binding that failed its preparation names the retry of that binding', async () => {
-    const failed = start({
-      bindings: [
-        {
-          bindingId: 'build',
-          hostId: 'h',
-          workflow: 'build',
-          status: 'failed',
-          error: 'no provider',
-        },
-      ],
-    });
-    const text = await startsText({ item: ITEM, starts: [failed] }, store, served);
-    expect(text).toContain('archon trigger retry receipt-1 build');
+  test('a binding refused in preparation names the retry of that binding', async () => {
+    const binding = { bindingId: 'build', hostId: 'h', workflow: 'build', error: 'no provider' };
+    const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
+    const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
+    expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    // A failed preparation is its host's to prepare again; retry would refuse it.
+    const failed = start({ bindings: [{ ...binding, status: 'failed', retryable: false }] });
+    const again = await startsText({ item: ITEM, starts: [failed] }, store, served);
+    expect(again).not.toContain('archon trigger retry');
+    expect(again).toContain("host's next drain prepares it again");
   });
 });
 

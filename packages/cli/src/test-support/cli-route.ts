@@ -62,6 +62,8 @@ export const route = {
   // subcommand runs.
   answer: workflowRoute(runUnknownWorkflowSubcommand),
   withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  // `trigger retry` is an operation only; dispatch always selects it.
+  retry: workflowRoute(runUnknownWorkflowSubcommand),
   // `capacity list` and `capacity set` are operations only.
   capacity: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),

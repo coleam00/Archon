@@ -2373,6 +2373,100 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/triggers/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a refused binding start again from the start it recorded */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['RetryRefusedStartBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RetryRefusedStartResponse'];
+          };
+        };
+        /** @description The request does not name one refused start */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RefusedStartRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may retry a refused start */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RefusedStartRefusalError'];
+          };
+        };
+        /** @description No receipt has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RefusedStartRefusalError'];
+          };
+        };
+        /** @description The binding was not refused, cannot be retried, or its retry was refused again with the current reason */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RefusedStartRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/workflows/runs/cancel': {
     parameters: {
       query?: never;
@@ -8704,6 +8798,7 @@ export interface components {
               /** @enum {string} */
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
+              retryable: boolean;
             }[];
             unread?: string;
           }[];
@@ -8753,6 +8848,7 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retryable: boolean;
         }[];
         unread?: string;
       }[];
@@ -8762,6 +8858,110 @@ export interface components {
     };
     WithdrawAttentionItemBody: {
       ref: string;
+    };
+    RetryRefusedStartResponse: {
+      receiptId: string;
+      retries: string;
+      bindingId: string;
+      replay: boolean;
+      bindingRevision: string | null;
+      snapshot: boolean;
+      start: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+        }[];
+        unread?: string;
+      };
+    };
+    RefusedStartRefusalError: {
+      error: string;
+      refusal: components['schemas']['RefusedStartRefusal'];
+    };
+    RefusedStartRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_receipt';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          refused: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_retryable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused_again';
+          message: string;
+          receiptId: string;
+          replay: boolean;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+          };
+          bindingRevision: string | null;
+          snapshot: boolean;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RetryRefusedStartBody: {
+      receipt: string;
+      binding?: string;
     };
     CancelRunResponse: {
       runs: {
