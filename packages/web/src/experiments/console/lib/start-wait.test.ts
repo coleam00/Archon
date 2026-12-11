@@ -25,6 +25,7 @@ function read(parts: Partial<Record<keyof ItemRead, unknown>>): ItemRead {
 const pending = (extra: Record<string, unknown> = {}) => ({
   id: 'r1',
   status: 'pending',
+  observes: false,
   heldBehind: null,
   awaitingExecution: null,
   ...extra,
@@ -110,6 +111,19 @@ test("an observer's queued start is not what the item waits for", () => {
   expect(
     itemStartWait(read({ queued: [observer], preparing: [{ receiptId: 'receipt' }] }))?.text
   ).toBe('Being prepared');
+});
+
+test("an observer's pending run is not what the item waits for", () => {
+  const heldBehind = { runId: HOLDER, workflow: 'build', status: 'running', owner: null };
+  const observer = pending({ id: 'o1', observes: true, heldBehind });
+  const alone = read({ runs: [observer] });
+  expect(itemStartWait(alone)).toBeNull();
+  // The observer's own wait still reads where that run is named.
+  expect(runStartWait(alone, 'o1')?.holderRunId).toBe(HOLDER);
+  const step = pending({ id: 's1', awaitingExecution: { hostId: 'mini' } });
+  expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
+    'Admitted; waits for a process on host mini to start it'
+  );
 });
 
 test('a refused start names its limit, file setting or checkout holder, else the engine words', () => {
