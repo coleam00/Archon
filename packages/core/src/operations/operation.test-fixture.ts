@@ -21,7 +21,7 @@ const echo = operationOver<object>()(
     name: 'echo',
     cli: {
       command: ['test', 'echo'],
-      input: { value: 'string' },
+      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
       usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
     },
     http: {
