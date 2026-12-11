@@ -265,6 +265,23 @@ export function planRequestedRuns(requested: string[]): RequestedRun[] {
   );
 }
 
+/**
+ * Runs one owner with a JUnit report and, for a root owner, prints how it ended. A package
+ * owner's own runner (package-tests.ts) has printed those lines for each of its groups;
+ * printing them here too would repeat every failure.
+ */
+async function runReportedOwner(
+  owner: TestOwner,
+  args: string[],
+  runOwner: (ownerArgs: string[]) => Promise<number>
+): ReturnType<typeof runReportedGroup> {
+  const result = await runReportedGroup(args, runOwner);
+  if (owner.cwd !== REPO_ROOT) return result;
+  const group = parseTestArguments(args).positionals[0]?.value ?? 'Test process';
+  for (const line of describeGroupOutcome(result.outcome, owner.label, group)) console.log(line);
+  return result;
+}
+
 async function runRequested(requested: string[]): Promise<number> {
   const runs = planRequestedRuns(requested);
 
@@ -305,16 +322,8 @@ async function runRequested(requested: string[]): Promise<number> {
     if (destination === undefined) {
       code = await runOwner(args);
     } else {
-      const result = await runReportedGroup(args, runOwner);
+      const result = await runReportedOwner(owner, args, runOwner);
       reports.push(result.report);
-      // A package owner's own runner (package-tests.ts) has printed these lines for each of its
-      // groups; printing them here too would repeat every failure.
-      if (owner.cwd === REPO_ROOT) {
-        const group = parseTestArguments(args).positionals[0]?.value ?? 'Test process';
-        for (const line of describeGroupOutcome(result.outcome, owner.label, group)) {
-          console.log(line);
-        }
-      }
       code = result.code;
     }
     if (code !== 0) break;

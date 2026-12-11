@@ -109,6 +109,59 @@ export function writeCombinedReport(destination: string, reports: TestReport[]):
   );
 }
 
+type ReportedRun = { code: number; report: TestReport; outcome: GroupOutcome };
+
+/** The result of a run whose report Bun did not write, or wrote unreadably. */
+function unreadReportRun(error: unknown, code: number, groupName: string): ReportedRun {
+  const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+  if (code === 0 && missing) {
+    // Bun emits no report for successful zero-file runs; it exposes no separate result flag.
+    console.error(
+      'Bun exited 0 without a JUnit report; retaining its exit code and reporting no results.'
+    );
+    return {
+      code,
+      report: {
+        counts: { tests: 0, assertions: 0, failures: 0, skipped: 0, errors: 0, time: 0 },
+        suites: '',
+      },
+      outcome: { kind: 'passed' },
+    };
+  }
+  const unreadable = missing ? undefined : error instanceof Error ? error.message : String(error);
+  const message = `Unable to read Bun JUnit report: ${unreadable ?? 'Bun wrote none'}. Bun exited ${code} (see child output for diagnostics)`;
+  return {
+    code: code || 1,
+    report: runnerErrorReport(message, groupName),
+    outcome: { kind: 'no-report', exitCode: code, unreadable },
+  };
+}
+
+/** The result of a run, read from the report at `reportPath` and Bun's exit code. */
+function readReportedRun(reportPath: string, code: number, groupName: string): ReportedRun {
+  let parsed: ReturnType<typeof parseReport>;
+  try {
+    parsed = parseReport(readFileSync(reportPath, 'utf8'));
+  } catch (error) {
+    return unreadReportRun(error, code, groupName);
+  }
+  const { failures, ...report } = parsed;
+  if (code === 0) return { code, report, outcome: { kind: 'passed' } };
+  // Bun can omit load failures even when another test fails. Retain the process outcome.
+  const failure = runnerErrorReport(
+    `Bun exited ${code} (see child output for diagnostics)`,
+    groupName
+  );
+  for (const field of countFields) report.counts[field] += failure.counts[field];
+  report.suites += `\n${failure.suites}\n`;
+  return {
+    code,
+    report,
+    outcome:
+      failures.length > 0 ? { kind: 'named', failures } : { kind: 'unnamed', exitCode: code },
+  };
+}
+
 /**
  * Runs one group with Bun's JUnit reporter writing to a private file, and reads back its
  * counts, its suites for a combined report, and how it ended.
@@ -116,7 +169,7 @@ export function writeCombinedReport(destination: string, reports: TestReport[]):
 export async function runReportedGroup(
   args: string[],
   run: (args: string[]) => Promise<number>
-): Promise<{ code: number; report: TestReport; outcome: GroupOutcome }> {
+): Promise<ReportedRun> {
   const groupName =
     parseTestArguments(args)
       .positionals.map(token => token.value)
@@ -128,52 +181,7 @@ export async function runReportedGroup(
   const insertion = terminator < 0 ? args.length : terminator;
   try {
     const code = await run([...args.slice(0, insertion), ...options, ...args.slice(insertion)]);
-    let parsed: ReturnType<typeof parseReport>;
-    try {
-      parsed = parseReport(readFileSync(reportPath, 'utf8'));
-    } catch (error) {
-      const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
-      if (code === 0 && missing) {
-        // Bun emits no report for successful zero-file runs; it exposes no separate result flag.
-        console.error(
-          'Bun exited 0 without a JUnit report; retaining its exit code and reporting no results.'
-        );
-        return {
-          code,
-          report: {
-            counts: { tests: 0, assertions: 0, failures: 0, skipped: 0, errors: 0, time: 0 },
-            suites: '',
-          },
-          outcome: { kind: 'passed' },
-        };
-      }
-      const unreadable = missing
-        ? undefined
-        : error instanceof Error
-          ? error.message
-          : String(error);
-      const message = `Unable to read Bun JUnit report: ${unreadable ?? 'Bun wrote none'}. Bun exited ${code} (see child output for diagnostics)`;
-      return {
-        code: code || 1,
-        report: runnerErrorReport(message, groupName),
-        outcome: { kind: 'no-report', exitCode: code, unreadable },
-      };
-    }
-    const { failures, ...report } = parsed;
-    if (code === 0) return { code, report, outcome: { kind: 'passed' } };
-    // Bun can omit load failures even when another test fails. Retain the process outcome.
-    const failure = runnerErrorReport(
-      `Bun exited ${code} (see child output for diagnostics)`,
-      groupName
-    );
-    for (const field of countFields) report.counts[field] += failure.counts[field];
-    report.suites += `\n${failure.suites}\n`;
-    return {
-      code,
-      report,
-      outcome:
-        failures.length > 0 ? { kind: 'named', failures } : { kind: 'unnamed', exitCode: code },
-    };
+    return readReportedRun(reportPath, code, groupName);
   } finally {
     await removeTempTree(root);
   }
