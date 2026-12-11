@@ -1,0 +1,193 @@
+/**
+ * The run operations' conformance fixtures: every surface (core called directly, the CLI,
+ * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
+ * the same result, or the same refusal, for the same input.
+ */
+import { describe, expect, test } from 'bun:test';
+import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import { startRunLiveOwner } from '../services/run-live-owner';
+import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { RunActionForbiddenError } from './run-authorization';
+import type { RunCancelRefusal } from './run-operations';
+
+/** The run operations' fixtures, over the install `host` opens. */
+export function runOperationsConformance(host: ConformanceHost): void {
+  describe('run operations', () => {
+    const { call } = host;
+
+    let items = 0;
+    /** A fresh item key in the conformance project. */
+    const newItem = (): string => {
+      items += 1;
+      return `cancel-${String(items)}`;
+    };
+
+    /** A pending run of `workflow`, on `item` when given. */
+    async function pendingRun(workflow: string, item?: string): Promise<string> {
+      const run = await host.store.createWorkflowRun({
+        workflow_name: workflow,
+        user_message: '',
+        codebase_id: host.codebaseId,
+        ...(item === undefined ? {} : { item_key: item }),
+      });
+      return run.id;
+    }
+
+    /** A running run no process owns. */
+    async function ownerlessRun(workflow: string, item?: string): Promise<string> {
+      const runId = await pendingRun(workflow, item);
+      await host.store.claimPendingWorkflowRun(runId);
+      return runId;
+    }
+
+    async function statusOf(runId: string): Promise<string | undefined> {
+      return (await host.store.getWorkflowRun(runId))?.status;
+    }
+
+    const pendingCancelled = (runId: string, workflowName: string) => ({
+      runId,
+      workflowName,
+      stop: 'pending',
+      cleanupWarnings: [],
+    });
+
+    // The message is prose for whoever reads it, so only its presence is compared.
+    const refused = (code: RunCancelRefusal['code'], fields: object = {}): SurfaceOutcome => ({
+      ok: false,
+      refusal: { code, message: expect.any(String), ...fields } as RunCancelRefusal,
+    });
+
+    const listed = (...ids: string[]) =>
+      ids.map(id => expect.objectContaining({ id, status: expect.any(String) }));
+
+    test('a pending run is cancelled by its id before it starts', async () => {
+      const runId = await pendingRun('build');
+      expect(await call('run_cancel', { run: runId })).toEqual({
+        ok: true,
+        result: { runs: [pendingCancelled(runId, 'build')] },
+      });
+      expect(await statusOf(runId)).toBe('cancelled');
+      // It no longer is pending or running.
+      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_running'));
+    });
+
+    test("an item's one pending run is cancelled, the project named by name or by id", async () => {
+      const byName = newItem();
+      const first = await pendingRun('build', byName);
+      expect(await call('run_cancel', { project: 'conformance', item: byName })).toEqual({
+        ok: true,
+        result: { runs: [pendingCancelled(first, 'build')] },
+      });
+      const byId = newItem();
+      const second = await pendingRun('build', byId);
+      expect(await call('run_cancel', { project: host.codebaseId, item: byId })).toEqual({
+        ok: true,
+        result: { runs: [pendingCancelled(second, 'build')] },
+      });
+    });
+
+    test('an item with several pending runs is refused them listed, and all cancels each in start order', async () => {
+      const item = newItem();
+      const first = await pendingRun('plan', item);
+      const second = await pendingRun('build', item);
+      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
+        refused('several_runs', { runs: listed(first, second) })
+      );
+      expect(await call('run_cancel', { project: 'conformance', item, all: true })).toEqual({
+        ok: true,
+        result: { runs: [pendingCancelled(first, 'plan'), pendingCancelled(second, 'build')] },
+      });
+      // Now nothing on it is pending or running; its runs are listed to choose from.
+      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
+        refused('no_run', { runs: listed(first, second) })
+      );
+    });
+
+    test('a running run no owner answers for is refused, and the refusal names abandon', async () => {
+      const runId = await ownerlessRun('build');
+      const outcome = await call('run_cancel', { run: runId });
+      expect(outcome).toEqual(refused('no_owner_answered'));
+      expect(!outcome.ok && outcome.refusal.message).toContain(`abandon ${runId}`);
+      expect(await statusOf(runId)).toBe('running');
+    });
+
+    test('a running container run whose container is not tracked is refused not_stopped', async () => {
+      const runId = await ownerlessRun('build');
+      await host.store.updateWorkflowRun(runId, {
+        metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
+      });
+      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_stopped'));
+      expect(await statusOf(runId)).toBe('running');
+    });
+
+    test('a pending run a live process is starting is refused starting', async () => {
+      const runId = await pendingRun('build');
+      const owner = await startRunLiveOwner(runId);
+      try {
+        expect(await call('run_cancel', { run: runId })).toEqual(refused('starting'));
+      } finally {
+        await owner.close();
+      }
+      expect(await statusOf(runId)).toBe('pending');
+    });
+
+    test('a completed run is refused not_running', async () => {
+      const runId = await ownerlessRun('build');
+      await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
+      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_running'));
+    });
+
+    test('a target that names nothing is refused for what it names', async () => {
+      expect(await call('run_cancel', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+      expect(await call('run_cancel', { project: 'no such project', item: 'x' })).toEqual(
+        refused('unknown_project')
+      );
+      expect(await call('run_cancel', { project: 'conformance', item: 'no-such-item' })).toEqual(
+        refused('unknown_item')
+      );
+    });
+
+    test('all with one run cancelled and one refused is refused some_refused, saying which', async () => {
+      const item = newItem();
+      const pending = await pendingRun('plan', item);
+      const running = await ownerlessRun('build', item);
+      expect(await call('run_cancel', { project: 'conformance', item, all: true })).toEqual(
+        refused('some_refused', {
+          cancelled: [pendingCancelled(pending, 'plan')],
+          refused: [
+            {
+              runId: running,
+              refusal: { code: 'no_owner_answered', message: expect.any(String) },
+            },
+          ],
+        })
+      );
+      expect(await statusOf(pending)).toBe('cancelled');
+      expect(await statusOf(running)).toBe('running');
+    });
+
+    test('a caller the run refuses is refused not_permitted, and the run is unchanged', async () => {
+      const runId = await pendingRun('build');
+      const operations = host.deps.operations;
+      const cancel = operations.cancelWorkflow;
+      // Every surface's caller is the operator; this run's rule refuses whoever asks.
+      operations.cancelWorkflow = async () => {
+        throw new RunActionForbiddenError('cancel', 'someone-else');
+      };
+      try {
+        expect(await call('run_cancel', { run: runId })).toEqual(refused('not_permitted'));
+      } finally {
+        operations.cancelWorkflow = cancel;
+      }
+      expect(await statusOf(runId)).toBe('pending');
+    });
+
+    test('an input that is neither one run nor one item is refused input_invalid', async () => {
+      expect(await call('run_cancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+      expect(await call('run_cancel', {})).toEqual(refused('input_invalid'));
+      expect(await call('run_cancel', { project: 'conformance', item: 'y', all: false })).toEqual(
+        refused('input_invalid')
+      );
+    });
+  });
+}

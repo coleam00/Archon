@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { getCurrentBranch, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { spellCancelRunCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase, CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { sqlState } from '../../db/sql-state';
@@ -196,7 +196,7 @@ async function activeWorkflowSection(
       msg += `\n  ID: ${activeWorkflow.id.slice(0, 8)}`;
       msg += `\n  Duration: ${timing.durationMin}m ${timing.durationSec}s`;
       msg += `\n  Last activity: ${timing.lastActivitySec}s ago`;
-      msg += `\n  Cancel: \`${spellWorkflowCommand(surface, `cancel ${activeWorkflow.id}`)}\``;
+      msg += `\n  Cancel: \`${spellCancelRunCommand(surface, activeWorkflow.id)}\``;
     }
   } catch (error) {
     // Don't fail status if workflow query fails

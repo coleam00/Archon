@@ -55,3 +55,32 @@ test('an operation returns only the refusals it declares, and an object result w
     'with_ok',
   ]);
 });
+
+test('a union input takes a flag from any of its variants, and no flag from none', () => {
+  const unionInput = z.union([
+    z.strictObject({ value: z.string() }),
+    z.strictObject({ other: z.string(), every: z.literal(true).optional() }),
+  ]);
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const both = operation(
+    {
+      ...declaration('both'),
+      cli: {
+        ...declaration('both').cli,
+        input: { value: 'string', other: 'string', every: 'boolean' },
+      },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  const stray = operation(
+    {
+      ...declaration('stray'),
+      // @ts-expect-error `stray` is a key of neither variant.
+      cli: { ...declaration('stray').cli, input: { value: 'string', stray: 'string' } },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  expect([both.name, stray.name]).toEqual(['both', 'stray']);
+});

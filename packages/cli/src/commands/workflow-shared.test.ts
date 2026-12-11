@@ -15,7 +15,6 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowEventEmitCommand } from './workflow';
 import {
   workflowAbandonCommand,
-  workflowCancelCommand,
   workflowRespondCommand,
   workflowAnswerCommand,
   workflowApproveCommand,
@@ -143,7 +142,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
               '/repo'
             ),
           () => workflowAbandonCommand(host, FULL_ID, json, '/repo'),
-          () => workflowCancelCommand(host, FULL_ID, json, '/repo'),
           ...[false, true].flatMap(detach => [
             () => workflowResumeCommand(host, FULL_ID, json, '/repo', detach),
             () => workflowApproveCommand(host, FULL_ID, undefined, json, '/repo', detach),

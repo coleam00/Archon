@@ -188,12 +188,12 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<number> {
 }
 
 /**
- * The target of `wait`, `cancel` or `abandon`: one run id, or `--item <key>`. A usage
- * error is returned as its message.
+ * The target of `wait` or `abandon`: one run id, or `--item <key>`. A usage error is
+ * returned as its message.
  */
 function runOrItemTarget(
   { positionals, values }: WorkflowRoute,
-  verb: 'wait' | 'cancel' | 'abandon'
+  verb: 'wait' | 'abandon'
 ): { runId: string } | { item: string; allRuns: boolean } | { usage: string } {
   const runId = positionals[2];
   const item = values.item as string | undefined;
@@ -315,24 +315,6 @@ export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> 
   }
   const { workflowEndTurnCommand } = await import('../commands/workflow-end-turn');
   return await workflowEndTurnCommand(route.host, endTurnRunId, route.json, route.effectiveCwd);
-}
-
-export async function runWorkflowCancel(route: WorkflowRoute): Promise<number> {
-  const target = runOrItemTarget(route, 'cancel');
-  if ('usage' in target) return await fail(route.json, target.usage);
-  if ('item' in target)
-    return await route.commands.workflowCancelItemCommand(
-      route.host,
-      target.item,
-      route.effectiveCwd,
-      { json: route.json, allRuns: target.allRuns }
-    );
-  return await route.commands.workflowCancelCommand(
-    route.host,
-    target.runId,
-    route.json,
-    route.effectiveCwd
-  );
 }
 
 /** A gate response's free text: the flag, else the trailing positionals; empty means none. */

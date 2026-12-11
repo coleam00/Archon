@@ -163,7 +163,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'after',
   ],
   'workflow attention label': [CHAT, 'occurrence', 'set', 'unset'],
-  'workflow cancel': [CHAT, 'item', 'all-runs'],
   'workflow change': [...ITEM_TARGET, 'change'],
   'workflow cleanup': ['retention', 'orphans', 'yes'],
   'workflow end': [CHAT, 'item', 'as'],

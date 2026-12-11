@@ -498,7 +498,7 @@ Later changes:
   `concurrency.resources.<resource>` wins over the capacity a binding declares. Changing
   either takes effect for the next start; runs already holding a slot keep it.
 - To stop, remove the schedules and the webhook bindings, then
-  `archon workflow status` and `archon workflow cancel <run-id>` for runs in flight.
+  `archon workflow status` and `archon workflow cancel --run <run-id>` for runs in flight.
 
 ### 11. Verify the setup
 

@@ -70,6 +70,24 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  run_cancel: {
+    name: 'run_cancel',
+    cli: {
+      command: ['workflow', 'cancel'],
+      input: { run: 'string', project: 'string', item: 'string', all: 'boolean' },
+      usage:
+        'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope:
+        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/cancel',
+      summary: 'Cancel a pending or running run, by run id or by item',
+      names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
+      failure: 'Failed to cancel the run',
+    },
+  },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
 
 export type OperatorDeclarations = typeof operatorDeclarations;

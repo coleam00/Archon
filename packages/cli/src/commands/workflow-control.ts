@@ -1,11 +1,8 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   abandonOneRun,
-  cancelOneRun,
-  cancelResultPayload,
   formatAbandonResult,
   printAbandonResult,
-  printCancelResult,
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -172,36 +169,6 @@ export async function workflowAbandonCommand(
 
   const resolvedId = await resolveRunIdArg(host, runId, cwd);
   printAbandonResult(resolvedId, await abandonOneRun(host, resolvedId));
-  return 0;
-}
-
-/**
- * Cancel a pending or running run through the shared `cancelWorkflow` op.
- *
- * A pending run no process is starting is recorded `cancelled` before it starts. For a
- * running run, ordering is the contract: prove the live exact-run owner, terminate its process
- * tree, then record `cancelled`. An unreachable owner never falls back to a DB-only
- * transition — the refusal points at `abandon` for an orphan the operator has verified.
- */
-export async function workflowCancelCommand(
-  host: WorkflowHost,
-  runId: string,
-  json?: boolean,
-  cwd?: string
-): Promise<number> {
-  if (json) {
-    try {
-      const resolvedId = await resolveRunIdArg(host, runId, cwd);
-      await writeJsonLine(cancelResultPayload(resolvedId, await cancelOneRun(host, resolvedId)));
-      return 0;
-    } catch (error) {
-      await printJsonWriteError(runId, 'cancel', error);
-      return 1;
-    }
-  }
-
-  const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  printCancelResult(resolvedId, await cancelOneRun(host, resolvedId));
   return 0;
 }
 

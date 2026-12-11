@@ -222,10 +222,19 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'cancel',
-      spec: 'workflow cancel <run-id> | --item <key>',
+      spec: 'workflow cancel --run <run-id> | --project <project> --item <key>',
       description:
-        "Stop a running workflow (stops an owning process first), or a queued one before it starts\nWith --item: the item's pending or running run; refuses when several are",
-      scopedFlags: [ALL_RUNS_FLAG],
+        "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
+      scopedFlags: [
+        {
+          spec: '--all',
+          description: 'With --item: cancel each pending or running run of the item',
+        },
+        {
+          spec: '--data-file <path|->',
+          description: 'Instead of the flags: { run } or { project, item, all? } as JSON',
+        },
+      ],
     },
     {
       command: 'workflow',

@@ -46,7 +46,8 @@ import {
 } from '../test-support/trigger-scratch';
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
-import { workflowAbandonCommand, workflowCancelCommand } from './workflow';
+import { workflowAbandonCommand } from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 registerTriggerScratch();
 
@@ -846,7 +847,7 @@ nodes:
       const cancelled = await inProcess(fixture.archonHome, async host => {
         expect(await fixture.fire(host)).toEqual([]);
         expect(fixture.requests()[1]?.status).toBe('queued');
-        return await workflowCancelCommand(host, first, false, fixture.projectRoot);
+        return await operatorOperationCommand(host, 'run_cancel', { run: first }, false);
       });
       expect(cancelled.value, cancelled.stdout + cancelled.stderr).toBe(0);
       activeRuns.delete(first);

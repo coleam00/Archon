@@ -8,7 +8,6 @@ import {
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   noOwnerAnswers,
-  mockProbeRunOwner,
   mockDiscoverWorkflowsWithConfig,
   mockLookupWorkflowRun,
   mockCancelWorkflowRunCommand,
@@ -25,7 +24,6 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   workflowResumeCommand,
   workflowAbandonCommand,
-  workflowCancelCommand,
   workflowApproveCommand,
   workflowRejectCommand,
   workflowRespondCommand,
@@ -924,330 +922,6 @@ describe('workflowAbandonCommand', () => {
   });
 });
 
-describe('workflowCancelCommand', () => {
-  const runId = '12345678-1234-1234-1234-123456789abc';
-  let consoleSpy: ReturnType<typeof spyOn>;
-  let stdoutSpy: ReturnType<typeof spyOn>;
-
-  beforeEach(() => {
-    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    stdoutSpy = spyOnJsonStdout();
-    mockRequestDetachedRunStop.mockReset();
-    mockRequestDetachedRunStop.mockResolvedValue({
-      pid: 4242,
-      stop: mockDetachedTargetStop,
-      release: mockDetachedTargetRelease,
-    });
-    mockDetachedTargetStop.mockReset();
-    mockDetachedTargetStop.mockResolvedValue({ warnings: [] });
-    mockDetachedTargetRelease.mockClear();
-    mockReclaimContainerEnv.mockReset();
-    mockReclaimContainerEnv.mockResolvedValue();
-
-    const workflowDb = require('@archon/core/db/workflows');
-    const isolationDb = require('@archon/core/db/isolation-environments');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockReset();
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockReset();
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      cancelled: true,
-    });
-    (workflowDb.findChildRuns as ReturnType<typeof mock>).mockReset();
-    (workflowDb.findChildRuns as ReturnType<typeof mock>).mockResolvedValue([]);
-    (isolationDb.getById as ReturnType<typeof mock>).mockReset();
-    (isolationDb.getById as ReturnType<typeof mock>).mockResolvedValue(null);
-  });
-
-  afterEach(() => {
-    consoleSpy.mockRestore();
-    stdoutSpy.mockRestore();
-  });
-
-  it('stops the live process tree before recording cancellation', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    const order: string[] = [];
-    const row = { id: runId, workflow_name: 'implement', status: 'running' };
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue(row);
-    mockRequestDetachedRunStop.mockImplementation(async () => {
-      order.push('owner');
-      return {
-        pid: 4242,
-        stop: async () => {
-          order.push('terminate');
-          return { warnings: [] };
-        },
-        release: mockDetachedTargetRelease,
-      };
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockImplementation(async () => {
-      order.push('cancel-state');
-      return { cancelled: true };
-    });
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId);
-
-    expect(order).toEqual(['owner', 'terminate', 'cancel-state']);
-    expect(consoleSpy).toHaveBeenCalledWith('Run owner stopped before run state was changed.');
-  });
-
-  it('leaves run state unchanged when no live detached owner answers', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    mockRequestDetachedRunStop.mockRejectedValue(
-      new Error('No live detached owner; run unchanged')
-    );
-
-    const exitCode = await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(exitCode).toBe(1);
-    expect(mockDetachedTargetStop).not.toHaveBeenCalled();
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      runId,
-      action: 'cancel',
-      error: 'No live detached owner; run unchanged',
-    });
-  });
-
-  it('leaves run state unchanged when process-tree termination fails', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    mockDetachedTargetStop.mockRejectedValue(new Error('process still exists'));
-
-    const exitCode = await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(exitCode).toBe(1);
-
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'cancel',
-      error: expect.stringContaining('(pid 4242): process still exists. The run was not changed.'),
-    });
-  });
-
-  it('confirms container teardown before recording cancellation', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    const isolationDb = require('@archon/core/db/isolation-environments');
-    const order: string[] = [];
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-      metadata: { isolation: 'container', isolation_env_id: 'container-env-1' },
-    });
-    (isolationDb.getById as ReturnType<typeof mock>).mockResolvedValue({
-      id: 'container-env-1',
-      provider: 'container',
-    });
-    mockDetachedTargetStop.mockImplementation(async () => {
-      order.push('terminate-owner');
-      return { warnings: [] };
-    });
-    mockReclaimContainerEnv.mockImplementation(async (): Promise<void> => {
-      order.push('reclaim-container');
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockImplementation(
-      async (): Promise<{ cancelled: boolean }> => {
-        order.push('cancel-state');
-        return { cancelled: true };
-      }
-    );
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(order).toEqual([
-      'terminate-owner',
-      'reclaim-container',
-      'cancel-state',
-      'reclaim-container',
-    ]);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: true,
-      processStopped: true,
-      status: 'cancelled',
-    });
-  });
-
-  it('leaves state unchanged when container teardown cannot be confirmed', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    const isolationDb = require('@archon/core/db/isolation-environments');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-      metadata: { isolation: 'container', isolation_env_id: 'container-env-1' },
-    });
-    (isolationDb.getById as ReturnType<typeof mock>).mockResolvedValue({
-      id: 'container-env-1',
-      provider: 'container',
-    });
-    mockReclaimContainerEnv.mockRejectedValue(new Error('docker daemon unavailable'));
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'cancel',
-      error: expect.stringContaining(
-        'isolation container could not be confirmed stopped. Run state was not changed'
-      ),
-    });
-  });
-
-  it('does not stop the owner when container tracking is unavailable', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    const isolationDb = require('@archon/core/db/isolation-environments');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-      metadata: { isolation: 'container', isolation_env_id: 'missing-env' },
-    });
-    (isolationDb.getById as ReturnType<typeof mock>).mockResolvedValue(null);
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'cancel',
-      error: expect.stringContaining('Cannot confirm the isolation container'),
-    });
-  });
-
-  it('does not stop the owner when a container run has no tracking ID', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    const isolationDb = require('@archon/core/db/isolation-environments');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-      metadata: { isolation: 'container' },
-    });
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(isolationDb.getById).not.toHaveBeenCalled();
-    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'cancel',
-      error: expect.stringContaining('container tracking ID is missing'),
-    });
-  });
-
-  it('does not report cancellation when the state transition loses a race', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
-      .mockResolvedValueOnce({
-        id: runId,
-        workflow_name: 'implement',
-        status: 'running',
-      })
-      .mockResolvedValueOnce({
-        id: runId,
-        workflow_name: 'implement',
-        status: 'completed',
-      });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      cancelled: false,
-    });
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(mockDetachedTargetStop).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'cancel',
-      error: expect.stringContaining(
-        'The run status is completed; it was not reported as cancelled'
-      ),
-    });
-  });
-
-  it('refuses a non-running run without contacting a process owner', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'cancelled',
-    });
-
-    await expect(workflowCancelCommand(createTestWorkflowHost(), runId)).rejects.toThrow(
-      "Cannot cancel run with status 'cancelled'"
-    );
-    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it('points at abandon, with the recorded owner facts, when no owner answers', async () => {
-    const workflowDb = require('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-      id: runId,
-      workflow_name: 'implement',
-      status: 'running',
-      last_activity_at: null,
-      metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
-    });
-    mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-
-    await workflowCancelCommand(createTestWorkflowHost(), runId, true);
-
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
-    const { error } = JSON.parse(firstJsonPayload(stdoutSpy)) as { error: string };
-    expect(error).toContain('Recorded owner: host build-box, pid 4242.');
-    expect(error).toContain(`Abandon it: archon workflow abandon ${runId}`);
-  });
-
-  it.each([true, false])(
-    'cooperative sub-run cancellation preserves warnings (json=%s)',
-    async json => {
-      const workflowDb = require('@archon/core/db/workflows');
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue({
-        id: runId,
-        workflow_name: 'implement',
-        status: 'running',
-        parent_run_id: 'root-run',
-      });
-      (workflowDb.getRunAncestry as ReturnType<typeof mock>).mockResolvedValueOnce([
-        { id: 'root-run', status: 'running', parent_run_id: null },
-      ]);
-      mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-      mockProbeRunOwner.mockResolvedValueOnce('answers');
-
-      await workflowCancelCommand(createTestWorkflowHost(), runId, json);
-
-      expect(mockRequestDetachedRunStop).toHaveBeenCalledWith(runId);
-      expect(mockProbeRunOwner).toHaveBeenCalledWith('root-run');
-      // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
-      const posixHost = process.platform !== 'win32';
-      if (json) {
-        const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-        expect(payload).toMatchObject({ ok: true, status: 'cancelled', processStopped: false });
-        expect(payload.cleanupWarnings).toEqual(
-          posixHost ? [expect.stringContaining('untracked background work')] : undefined
-        );
-      } else {
-        expect(consoleSpy.mock.calls.flat().join(' ').includes('untracked background work')).toBe(
-          posixHost
-        );
-      }
-    }
-  );
-});
-
 describe('workflowRejectCommand', () => {
   const trackTempRoot = trackTempRoots();
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -1255,6 +929,18 @@ describe('workflowRejectCommand', () => {
   beforeEach(() => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
     mockLogger.error.mockClear();
+    //X1 mockRequestDetachedRunStop.mockReset();
+    //X2 mockReclaimContainerEnv.mockReset();
+    //X3 mockReclaimContainerEnv.mockResolvedValue();
+    const workflowDb = require('@archon/core/db/workflows');
+    //X4 (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockReset();
+    //X5 (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockReset();
+    //X6 (workflowDb.findChildRuns as ReturnType<typeof mock>).mockReset();
+    //X7 (workflowDb.findChildRuns as ReturnType<typeof mock>).mockResolvedValue([]);
+    const isolationDb = require('@archon/core/db/isolation-environments');
+    //X8 (isolationDb.getById as ReturnType<typeof mock>).mockReset();
+    void workflowDb;
+    void isolationDb;
   });
 
   afterEach(() => {
@@ -1446,7 +1132,10 @@ describe('workflowRejectCommand', () => {
         rejection_count: 0,
       },
     };
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(runData);
+    // The reject reads the run, and its auto-resume reads it again.
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
+      .mockResolvedValueOnce(runData)
+      .mockResolvedValueOnce(runData);
     (workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
 
     const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;

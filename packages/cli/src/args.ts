@@ -151,7 +151,7 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow cancel|abandon --item <key> --all-runs`: act on every matching run of the item.
+  // `workflow abandon --item <key> --all-runs`: act on every matching run of the item.
   'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged`, `landing` and `change` write on it.

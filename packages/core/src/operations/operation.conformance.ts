@@ -23,6 +23,7 @@ import {
   type TableDeps,
 } from './operation';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
+import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -50,7 +51,10 @@ export interface ConformanceHost extends ConformanceInstall {
 }
 
 /** Every operation family's fixtures. */
-const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [attentionConformance];
+const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
+  attentionConformance,
+  runOperationsConformance,
+];
 
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
@@ -118,6 +122,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        runTargets: { store, codebases: records.codebases },
       };
       const connected = await connect({ deps, store });
       open = {

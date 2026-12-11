@@ -29,6 +29,7 @@ import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { RUN_OPERATION_TEXT } from './run-operation-text';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -57,7 +58,10 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
 };
 
-const OPERATOR_TEXT: OperationTexts<OperatorOperations> = ATTENTION_OPERATION_TEXT;
+const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
+  ...ATTENTION_OPERATION_TEXT,
+  ...RUN_OPERATION_TEXT,
+};
 
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
@@ -159,6 +163,7 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    runTargets: { store: host.deps.store, codebases: host.records.codebases },
     store: host.deps.store,
   };
   return runOperationCommand(
