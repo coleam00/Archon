@@ -57,7 +57,13 @@ export interface ConformanceHost extends ConformanceInstall {
   home: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
-  callAs: OperationSurface<OperatorOperationName>['callAs'];
+  /**
+   * Whether the surface can sign a user in, known when the tests are registered, so a
+   * fixture that judges who asks registers only where it can run.
+   */
+  signsIn: boolean;
+  /** The surface's `callAs`; it throws on a surface that cannot sign a user in. */
+  callAs: NonNullable<OperationSurface<OperatorOperationName>['callAs']>;
 }
 
 /** Every operation family's fixtures. */
@@ -86,13 +92,15 @@ export function coreSurface<T extends OperationTable>(
 
 /**
  * Run every fixture suite against the surface `connect` builds over one scratch install.
- * `surface` names it in the test titles.
+ * `surface` names it in the test titles. `signsIn` says whether that surface has `callAs`;
+ * the install refuses to open when the two disagree.
  */
 export function runOperatorConformance(
   surface: string,
   connect: (
     install: ConformanceInstall
-  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>
+  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
+  { signsIn = false }: { signsIn?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -116,9 +124,8 @@ export function runOperatorConformance(
       get users() {
         return live().users;
       },
-      get callAs() {
-        return live().callAs;
-      },
+      signsIn,
+      callAs: (webIdentity, name, input) => live().callAs(webIdentity, name, input),
       call: (name, input) => live().call(name, input),
     };
 
@@ -147,6 +154,8 @@ export function runOperatorConformance(
       const wire = async (outcome: Promise<SurfaceOutcome>) =>
         JSON.parse(JSON.stringify(await outcome)) as SurfaceOutcome;
       const { callAs } = connected;
+      if ((callAs !== undefined) !== signsIn)
+        throw new Error(`${surface} ${signsIn ? 'has no' : 'has a'} callAs, against its signsIn.`);
       open = {
         home,
         codebaseId,
@@ -154,10 +163,11 @@ export function runOperatorConformance(
         store,
         users: records.users,
         call: (name, input) => wire(connected.call(name, input)),
-        callAs:
-          callAs === undefined
-            ? undefined
-            : (webIdentity, name, input) => wire(callAs.call(connected, webIdentity, name, input)),
+        signsIn,
+        callAs: (webIdentity, name, input) => {
+          if (callAs === undefined) throw new Error(`${surface} cannot sign a user in.`);
+          return wire(callAs.call(connected, webIdentity, name, input));
+        },
       };
     });
 

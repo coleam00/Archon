@@ -42,6 +42,7 @@ import { buildOrchestratorSystemAppend } from './prompt-builder';
 import * as isolationEnvUsers from '../db/isolation-env-users';
 import * as userDb from '../db/users';
 import type { UserRole } from '../schemas/user';
+import type { RunActor } from '../operations/run-authorization';
 
 // Project deletion reads the project's live runs; these projects have none.
 spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
@@ -595,22 +596,21 @@ describe('handleMessage — legacy registration recovery', () => {
         created_at: new Date(),
         updated_at: new Date(),
       });
+    // Through chat dispatch, so the command receives the sender's actor as chat delivers it.
+    const send = (actor: RunActor) =>
+      handleMessage(makePlatform(), 'conv-1', '/remove-project my-app', { actor });
     mockDeleteCodebase.mockClear();
     const member = asUser('member');
     try {
-      for (const actor of [{ kind: 'user', userId: 'user-1' }, { kind: 'unidentified' }] as const)
-        expect(await handleRemoveProject('/remove-project my-app', actor)).toContain(
-          'Only the operator or an admin'
-        );
+      await send({ kind: 'user', userId: 'user-1' });
+      await send({ kind: 'unidentified' });
       expect(mockDeleteCodebase).not.toHaveBeenCalled();
     } finally {
       member.mockRestore();
     }
     const admin = asUser('admin');
     try {
-      expect(
-        await handleRemoveProject('/remove-project my-app', { kind: 'user', userId: 'user-1' })
-      ).toContain('removed');
+      await send({ kind: 'user', userId: 'user-1' });
       expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
     } finally {
       admin.mockRestore();

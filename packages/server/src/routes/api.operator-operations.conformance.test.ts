@@ -30,4 +30,8 @@ const REFUSAL_STATUS = {
   workspace_retained: 500,
 };
 
-runOperatorConformance('HTTP', ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS));
+runOperatorConformance(
+  'HTTP',
+  ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS),
+  { signsIn: true }
+);
