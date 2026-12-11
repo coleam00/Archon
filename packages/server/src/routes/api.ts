@@ -174,7 +174,7 @@ export function registerApiRoutes(
   const hostStore = createWorkflowHostStore();
   const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems, operations);
+  registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
     runTargets: { store: workflowStore, codebases: hostStore.codebases },

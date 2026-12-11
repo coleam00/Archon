@@ -28,7 +28,6 @@ import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
-import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import {
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
@@ -513,25 +512,6 @@ export const itemEndResponseSchema = itemEndSchema.meta({ id: 'ItemEnd' });
 export const itemEndRefusedResponseSchema = z
   .object({ error: z.string(), blocker: itemEndBlockerSchema })
   .openapi('ItemEndRefused');
-
-/** POST /api/runs/{runId}/attention/labels body. */
-export const labelAttentionBodySchema = z
-  .object({
-    occurrence: z.string(),
-    set: attentionLabelsSchema.optional(),
-    unset: z.array(attentionLabelKeySchema).optional(),
-  })
-  .openapi('LabelAttentionBody');
-
-/** POST /api/runs/{runId}/attention/labels response. */
-export const labelAttentionResponseSchema = z
-  .object({
-    runId: z.string(),
-    occurrence: z.string(),
-    revision: z.number().int(),
-    labels: attentionLabelsSchema,
-  })
-  .openapi('LabelAttentionResponse');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

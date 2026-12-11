@@ -1653,7 +1653,7 @@ The default scope is the current project, resolved from the working directory as
 
 `--label k=v` filters must all match. `--sort label:<key>` compares the label's value as a plain string and puts items without it last. `--count-by` replaces the list with counts.
 
-`--count-by` counts the items open now. Add `--since` to count the attention waits opened in a window instead, whether each has been answered or is still open, so a class of question that recurs stays visible after its runs continue. `--since` takes a duration in minutes, hours, days or weeks back from now (`40m`, `24h`, `7d`, `2w`) or an ISO date or time. Scope and `--label` filters apply as they do to the open count. This count reads each wait's `wait_started` event, so it uses the labels the wait opened with and ignores later [`attention label`](#workflow-attention-label) writes. A wait opened by an Archon version that did not record labels on that event counts under no label (`value: null`, shown as `(no '<key>' label)`). Gates, usage-limit waits and waits of deleted runs are not counted. `--since` needs `--count-by`.
+`--count-by` counts the items open now. Add `--since` to count the attention waits opened in a window instead, whether each has been answered or is still open, so a class of question that recurs stays visible after its runs continue. `--since` takes a duration in minutes, hours, days or weeks back from now (`40m`, `24h`, `7d`, `2w`) or an ISO date or time. Scope and `--label` filters apply as they do to the open count. This count reads each wait's `wait_started` event, so it uses the labels the wait opened with and ignores later [`workflow label`](#workflow-label) writes. A wait opened by an Archon version that did not record labels on that event counts under no label (`value: null`, shown as `(no '<key>' label)`). Gates, usage-limit waits and waits of deleted runs are not counted. `--since` needs `--count-by`.
 
 Each group of a `--since` count also carries `recommendations: { asked, answered, followed }`: the waits that opened with a recommendation, those of them that were answered, and those answers that chose the recommended option. Text output prints them after the group when any wait carried one. `--count-by answerer`, which needs `--since`, groups the waits by who answered: each entry has `answeredBy`, which is `{ declared }` for a name given with [`--as`](#workflow-answer), `{ userId }` for an answer through a chat platform, and null for waits still open and answers that named nobody. The count groups on `answeredBy` alone: the run an answer was given from (`fromRun`) forms no group, so an answer from inside a run without `--as` counts under null. These numbers come from the `wait_started` and `wait_answered` events alone. `wait_started` records the wait's `occurrence`, `form`, the `options` ids offered, `other` when the reserved option is offered, and the recommendation's `option` and `confidence`; it never records the message, an option's label or the recommendation's reason. A wait opened by an Archon version that did not record them counts as carrying no recommendation.
 
@@ -2170,28 +2170,6 @@ part of the fire. Setting it again changes nothing. It needs the database store.
 Archon binary that opens the same database ignores priority and admits in the order starts
 queued.
 
-### `workflow attention label`
-
-Set or remove labels on the attention wait a run is paused at, without answering it.
-
-```bash
-archon workflow attention label <run-id> --occurrence <id> --set class=ci-other --set urgency=high --json
-archon workflow attention label <run-id> --occurrence <id> --unset urgency --json
-```
-
-A set key replaces the same key; every other label stays. The write is refused when the
-run has moved to another pause. If the diagnostic read succeeds and the run is awaiting
-another answer, the refusal names the current occurrence. Otherwise, fetch the current
-item again before retrying. The write is also refused for a gate or an answered wait:
-only `wait: attention` pauses carry labels. Each write bumps the item's
-`revision` and commits an `attention_labeled` event, in the same transaction, carrying the
-occurrence, the keys set and unset, the surface as `via`, and the new revision. Who may
-write is the same as who may answer.
-
-`--json` prints `{ ok, action: "attention_label", runId, occurrence, revision, labels }`.
-HTTP: `POST /api/runs/<run-id>/attention/labels` with `{ occurrence, set?, unset? }`. Chat
-has no label action.
-
 ### `workflow answer`
 
 Answer a paused gate or [attention wait](/reference/workflow-language/#attention-waits) by its
@@ -2329,12 +2307,13 @@ on `code`, never on `message`:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_ref` | Nothing has the ref |
-| `not_permitted` | The caller may not act for the run behind the item: only whoever started it, or an admin, may answer or withdraw it. Anyone reads it |
-| `run_deleted` | The run that left the ask was deleted, so nobody may answer or withdraw it |
+| `not_permitted` | The caller may not act for the run behind the item: only whoever started it, or an admin, may answer, withdraw or label it. Anyone reads it |
+| `run_deleted` | The run behind the item was deleted, so nobody may act on it |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
 | `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
+| `not_labelable` | Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a completed run left, or a pause from before pause identities |
 | `already_answered` | The ask was answered differently; that answer stands |
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
@@ -2342,11 +2321,12 @@ on `code`, never on `message`:
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`; `--chat-project-id` is refused, since a ref names one item across the install and
-project scope on refs comes in a later change).
+`--verbose`, and `--as` except on `workflow label`; `--chat-project-id` is refused, since a ref
+names one item across the install and project scope on refs comes in a later change).
 It is also a failure of Archon's own. The HTTP
-equivalents are `GET /api/attention/item`, `POST /api/attention/answer` and
-`POST /api/attention/withdraw`, which answer the same refusal with an HTTP status.
+equivalents are `GET /api/attention/item`, `POST /api/attention/answer`,
+`POST /api/attention/withdraw` and `POST /api/attention/label`, which answer the same refusal
+with an HTTP status.
 
 ### `workflow withdraw`
 
@@ -2371,6 +2351,43 @@ already met or replaced, with `closedAs`), `takes_no_answer` (an open item no an
 such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
 (any other item, such as a paused gate). The HTTP
 equivalent is `POST /api/attention/withdraw`.
+
+### `workflow label`
+
+Set or remove labels on the attention wait a ref names, without answering it. Runs from any
+directory.
+
+```bash
+archon workflow label --ref <ref> --set class=ci-other --set urgency=high --json
+archon workflow label --ref <ref> --unset urgency --json
+echo '{"ref":"<ref>","set":{"class":"ci-other"},"unset":["urgency"]}' | archon workflow label --data-file - --json
+```
+
+`--set k=v` splits at the first `=`; a set key replaces the same key, and every other label
+stays. Only an open `wait: attention` pause a run holds takes labels: a gate, an ask a completed
+run left, and a pause from before pause identities are refused. The write is pinned to the pause
+the ref was handed out at, so a run that has moved to another pause refuses it. Each write
+bumps the item's `revision` and commits an `attention_labeled` event in the same transaction,
+carrying the occurrence, the keys set and unset, the surface as `via`, and the new revision.
+Who may write is the same as who may answer. A label write records no answerer, so `--as` is
+refused.
+
+`--json` prints `{ ok: true, ref, action: "label", runId, revision, labels }`, with the labels
+after the write. A refusal exits `2` with `{ ok: false, refusal }`: `unknown_ref`,
+`not_permitted`, `run_deleted`, `item_moved` (with `movedTo`), `item_closed` (the wait was
+answered or its run moved on), `takes_no_answer`, `not_labelable`, or `input_invalid` (no key
+to set or unset, a key both set and unset, or a malformed key such as `__proto__`); a refused
+write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
+`1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`.
+
+In chat, the `attention` tool takes `action=label` with the ref in `item`. Its `set` and
+`unset` are strings: `set` holds a JSON object of labels, and `unset` a JSON array of keys.
+
+```json
+{ "action": "label", "item": "<ref>", "set": "{\"class\":\"ci-other\"}", "unset": "[\"urgency\"]" }
+```
+
+Its reply ends with a line holding the same JSON this command prints.
 
 ### `workflow pause`
 

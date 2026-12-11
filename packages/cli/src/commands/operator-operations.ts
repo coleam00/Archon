@@ -76,6 +76,25 @@ const string = (value: unknown): string | undefined =>
 class UsageError extends Error {}
 
 /**
+ * A `pairs` flag's values as the map it fills: each `key=value` split at its first `=`. A
+ * value without `=`, or a key given twice, is a usage error; whether a key or value is valid
+ * is the operation's input schema's to say.
+ */
+function pairsOf(flag: string, values: unknown): Record<string, string> {
+  // A Map, so a `__proto__` key stays a key for the input schema to refuse.
+  const pairs = new Map<string, string>();
+  for (const value of Array.isArray(values) ? values : [values]) {
+    const pair = String(value);
+    const at = pair.indexOf('=');
+    if (at === -1) throw new UsageError(`--${flag} takes key=value, not '${pair}'.`);
+    const key = pair.slice(0, at);
+    if (pairs.has(key)) throw new UsageError(`--${flag} names '${key}' twice.`);
+    pairs.set(key, pair.slice(at + 1));
+  }
+  return Object.fromEntries(pairs);
+}
+
+/**
  * A flag's value as its input key takes it: an integer flag's text as a number when it reads
  * as one. Text that does not stays text, so the operation's schema refuses it as it would
  * any other input.
@@ -99,7 +118,14 @@ async function readInput(
   const fromFlags =
     given.length === 0
       ? undefined
-      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
+      : Object.fromEntries(
+          given.map(key => [
+            key,
+            input[key]?.kind === 'pairs'
+              ? pairsOf(key, flags[key])
+              : flagValue(input[key]?.kind, flags[key]),
+          ])
+        );
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)

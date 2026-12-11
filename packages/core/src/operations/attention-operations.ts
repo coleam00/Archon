@@ -1,6 +1,6 @@
 /**
- * The attention operations: read, answer and withdraw the item a ref names. Each is the
- * implementation of its declaration in `./operator-declarations` (name, CLI and HTTP
+ * The attention operations: read, answer, withdraw and label the item a ref names. Each is
+ * the implementation of its declaration in `./operator-declarations` (name, CLI and HTTP
  * address): its input and result schemas, the attention refusals it can return, and `run`.
  * The operator table (`./operator-operations`) holds them, and every surface reaches them
  * through it.
@@ -13,6 +13,10 @@ import {
 } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import {
+  attentionLabelKeySchema,
+  attentionLabelsSchema,
+} from '@archon/workflows/schemas/wait-node';
+import {
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
@@ -20,6 +24,7 @@ import {
 import { z } from 'zod';
 import {
   answerAttentionItem,
+  labelAttentionItem,
   readAttentionItem,
   takesNoAnswerItemSchema,
   type TakesNoAnswerItem,
@@ -53,10 +58,10 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
   /**
    * The caller may not act for the run behind the item: only whoever started it, or an
-   * admin, may. Anyone reads the item; this refuses only an answer or a withdrawal.
+   * admin, may. Anyone reads the item; this refuses only an act on it.
    */
   z.object({ code: z.literal('not_permitted'), message: z.string() }),
-  /** The run that left the ask was deleted, so nobody may answer or withdraw it. */
+  /** The run behind the item was deleted, so nobody may act on it. */
   z.object({ code: z.literal('run_deleted'), message: z.string() }),
   /** The item is no longer open. */
   z.object({
@@ -74,6 +79,11 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   }),
   /** Only an ask, or the open waits a completed run left, can be withdrawn. */
   z.object({ code: z.literal('not_withdrawable'), message: z.string() }),
+  /**
+   * Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a
+   * completed run left, or a pause from before pause identities.
+   */
+  z.object({ code: z.literal('not_labelable'), message: z.string() }),
   /** The ask was answered differently; that answer stands. */
   z.object({ code: z.literal('already_answered'), message: z.string() }),
   /** The answer does not fit the item's form. Nothing was recorded. */
@@ -85,7 +95,7 @@ export type AttentionRefusal = z.infer<typeof attentionRefusalSchema>;
 /**
  * The attention refusals by kind: `unknown` when nothing has the ref, `forbidden` when the
  * caller may not act for the run behind the item, `conflict` when the item's state refuses
- * the request (it closed, moved, takes no answer, was answered, or its asking run was
+ * the request (it closed, moved, takes no answer or no labels, was answered, or its run was
  * deleted), `invalid` when the request itself does not fit the item.
  */
 export const attentionRefusals = refusalSet({
@@ -99,6 +109,7 @@ export const attentionRefusals = refusalSet({
     item_moved: 'conflict',
     takes_no_answer: 'conflict',
     not_withdrawable: 'conflict',
+    not_labelable: 'conflict',
     already_answered: 'conflict',
     answer_invalid: 'invalid',
     input_invalid: 'invalid',
@@ -108,7 +119,7 @@ export const attentionRefusals = refusalSet({
     forbidden: 'The caller may not act for the run behind the item',
     unknown: 'Nothing has this ref',
     conflict:
-      'The item closed, moved, takes no answer, was answered differently, or its asking run was deleted',
+      'The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted',
   },
 });
 
@@ -140,7 +151,7 @@ function unknownRef(ref: string) {
 function runDeleted(ref: string) {
   return refuse({
     code: 'run_deleted',
-    message: `The run that left item '${ref}' was deleted, so nobody can answer or withdraw it.`,
+    message: `The run behind item '${ref}' was deleted, so nobody can act on it.`,
   });
 }
 
@@ -493,5 +504,88 @@ const withdraw = operation(operatorDeclarations.withdraw, {
   },
 });
 
+export const labelAttentionItemInputSchema = z
+  .strictObject({
+    ref: refSchema,
+    /** The labels to set, each replacing any value the key had. */
+    set: attentionLabelsSchema.optional(),
+    /** The label keys to remove. */
+    unset: z.array(attentionLabelKeySchema).optional(),
+  })
+  .refine(body => Object.keys(body.set ?? {}).length > 0 || (body.unset?.length ?? 0) > 0, {
+    message: 'A label write needs at least one key to set or unset',
+  })
+  .superRefine((body, ctx) => {
+    for (const key of body.unset ?? [])
+      if (body.set !== undefined && Object.hasOwn(body.set, key))
+        ctx.addIssue({ code: 'custom', message: `Label '${key}' is both set and unset` });
+  });
+
+/** A label write's result: the wait's labels after it, and the revision it produced. */
+export const labelAttentionItemResultSchema = z.object({
+  ref: refSchema,
+  action: z.literal('label'),
+  runId: z.string(),
+  revision: z.number().int().positive(),
+  labels: attentionLabelsSchema,
+});
+
+const NOT_LABELABLE = {
+  gate: 'is a gate; only attention waits carry labels.',
+  ask: "is an ask a completed run left; only a paused run's attention wait carries labels.",
+  no_pause_identity: 'paused before pause identities existed; it takes no labels.',
+} as const;
+
+/** Set and remove labels on the attention wait a ref names. */
+const label = operation(operatorDeclarations.label, {
+  input: labelAttentionItemInputSchema,
+  result: labelAttentionItemResultSchema,
+  refusals: {
+    set: attentionRefusals,
+    codes: [
+      'unknown_ref',
+      'item_closed',
+      'item_moved',
+      'takes_no_answer',
+      'not_labelable',
+      'not_permitted',
+      'run_deleted',
+    ],
+  },
+  run: async (deps, { ref, set = {}, unset = [] }, actor, via) => {
+    const result = await labelAttentionItem(deps, ref, { set, unset }, actor, via);
+    switch (result.kind) {
+      case 'labeled':
+        return {
+          ok: true,
+          result: {
+            ref,
+            action: 'label' as const,
+            runId: result.runId,
+            revision: result.revision,
+            labels: result.labels,
+          },
+        };
+      case 'unknown':
+        return unknownRef(ref);
+      case 'none':
+        return itemClosed(ref, undefined);
+      case 'moved':
+        return itemMoved(ref, result.item.ref);
+      case 'takes_no_answer':
+        return takesNoAnswerRefusal(ref, result.item);
+      case 'not_labelable':
+        return refuse({
+          code: 'not_labelable',
+          message: `Item '${ref}' ${NOT_LABELABLE[result.why]}`,
+        });
+      case 'not_permitted':
+        return notPermitted(ref, result.reason);
+      case 'run_deleted':
+        return runDeleted(ref);
+    }
+  },
+});
+
 /** The attention operations; each is an entry on the operator table. */
-export const attentionOperationEntries = { get, answer, withdraw } as const;
+export const attentionOperationEntries = { get, answer, withdraw, label } as const;

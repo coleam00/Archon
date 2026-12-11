@@ -19,7 +19,7 @@ import { metricsHelp } from './help-table/metrics';
 import { operatorHelp } from './help-table/operator';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { type CommandMode, modeOf } from './accepted-flags';
+import { type CommandMode, modeOf, operationFlags } from './accepted-flags';
 import { GLOBAL_FLAGS } from './args';
 import { flagsIn, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
@@ -96,7 +96,11 @@ function selectFlagsFor(selected: HelpEntry[]): FlagHelp[] {
   const rows = [
     ...selected.flatMap(e => [...operationsOf(e).flatMap(inputFlagRows), ...(e.scopedFlags ?? [])]),
     ...orderedFlags.filter(f => f.owners?.some(o => keys.has(ownerKey(o)))),
-    ...(selected.some(e => operationsOf(e).length > 0) ? Object.values(OPERATION_FLAG_ROWS) : []),
+    ...Object.entries(OPERATION_FLAG_ROWS).flatMap(([flag, row]) =>
+      selected.some(e => operationsOf(e).some(cli => operationFlags(cli).includes(flag)))
+        ? [row]
+        : []
+    ),
   ];
   const seen = new Set<string>();
   return rows.filter(f => !seen.has(f.spec) && seen.add(f.spec));
@@ -165,8 +169,8 @@ interface HelpSlice {
 }
 
 /**
- * The slice CLI positionals and the flags given with them name. A multi-word subcommand such
- * as `attention label` spans its words; otherwise the second positional is it. A flag beyond
+ * The slice CLI positionals and the flags given with them name: the first positional is the
+ * command, the second its subcommand. A flag beyond
  * the global ones, or a positional beyond the command's words, selects a mode as dispatch
  * selects it (`modeOf`); with neither, the help is the command's overview.
  */
@@ -174,14 +178,8 @@ function sliceOf(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>
 ): HelpSlice {
-  const [command, ...rest] = positionals;
-  const words = `${rest.join(' ')} `;
-  const spanned = helpEntries.find(
-    e =>
-      e.command === command && e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
-  );
-  const subcommand = spanned?.subcommand ?? rest[0];
-  const named = 1 + (subcommand?.split(' ').length ?? 0);
+  const [command, subcommand] = positionals;
+  const named = subcommand === undefined ? 1 : 2;
   const globals: readonly string[] = GLOBAL_FLAGS;
   const selects =
     positionals.length > named ||

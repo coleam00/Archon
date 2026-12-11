@@ -67,6 +67,8 @@ export const attentionOptionsSchema = z
     }
   });
 
+const PROTO_KEY_ISSUE = "'__proto__' cannot be a label key";
+
 /**
  * A label key on an attention wait. It is one CLI token with no `=`, so `--label k=v`
  * and `--set k=v` split unambiguously at the first `=`. The engine gives keys no meaning.
@@ -77,10 +79,21 @@ export const attentionOptionsSchema = z
 export const attentionLabelKeySchema = z
   .string()
   .regex(/^[^=\s]+$/u, "must be non-empty, with no '=' or whitespace")
-  .refine(key => key !== '__proto__', "'__proto__' cannot be a label key");
+  .refine(key => key !== '__proto__', PROTO_KEY_ISSUE);
 
-/** An attention wait's labels: a flat map of plain strings the engine never interprets. */
-export const attentionLabelsSchema = z.record(attentionLabelKeySchema, z.string());
+/**
+ * An attention wait's labels: a flat map of plain strings the engine never interprets. A
+ * record parse drops an own `__proto__` key before the key schema sees it, so the map
+ * refuses it first: a write naming it is refused whole, not applied without it.
+ */
+export const attentionLabelsSchema = z.preprocess(
+  (value, ctx) => {
+    if (typeof value === 'object' && value !== null && Object.hasOwn(value, '__proto__'))
+      ctx.addIssue({ code: 'custom', message: PROTO_KEY_ISSUE, path: ['__proto__'], input: value });
+    return value;
+  },
+  z.record(attentionLabelKeySchema, z.string())
+);
 export type AttentionLabels = z.infer<typeof attentionLabelsSchema>;
 
 /**

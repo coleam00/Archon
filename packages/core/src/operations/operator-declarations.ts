@@ -103,6 +103,32 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  label: {
+    name: 'label',
+    cli: {
+      command: ['workflow', 'label'],
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The attention wait to label, by the ref the attention queue lists',
+        },
+        set: { kind: 'pairs', value: '<k=v>', description: 'Set a label; repeatable' },
+        unset: { kind: 'strings', value: '<k>', description: 'Remove a label; repeatable' },
+      },
+      refusesAs: true,
+      usage:
+        'Usage: archon workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... | --data-file <path|-> [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/attention/label',
+      summary: 'Set or remove labels on the attention wait a ref names',
+      names: { input: 'LabelAttentionItemBody', result: 'LabelAttentionItemResponse' },
+      failure: 'Failed to label the attention item',
+    },
+  },
   run_cancel: {
     name: 'run_cancel',
     cli: {

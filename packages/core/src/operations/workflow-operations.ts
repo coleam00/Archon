@@ -18,11 +18,6 @@ import {
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
 } from './workflow/answer';
-import {
-  labelAttentionWait,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
 import type { ApprovalOperationResult } from './workflow/approve';
 import type { RejectionOperationResult } from './workflow/reject';
 import { respondToWorkflow } from './workflow/respond';
@@ -59,11 +54,6 @@ export {
   type AttentionAnswerRequest,
   RecommendationRefusedError,
 } from './workflow/answer';
-export {
-  assertLabelable,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
 export type { ApprovalOperationResult } from './workflow/approve';
 export type { RejectionOperationResult } from './workflow/reject';
 export {
@@ -125,12 +115,6 @@ export interface WorkflowOperations {
     actor: RunActor,
     origin: GateAnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
-  labelAttentionWait: (
-    runId: string,
-    request: AttentionLabelRequest,
-    actor: RunActor,
-    via: RecordSurface
-  ) => Promise<AttentionLabelResult>;
   resetWorkflowNodeSessions: (
     filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
   ) => Promise<{ deleted: number }>;
@@ -155,8 +139,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       respondToWorkflow(ctx, runId, decision, text, actor, origin),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
-    labelAttentionWait: (runId, request, actor, via) =>
-      labelAttentionWait(ctx, runId, request, actor, via),
     resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),
   };
 }

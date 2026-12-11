@@ -81,9 +81,10 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
 
 /**
  * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
- * that fills an array, or a whole number written as text.
+ * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
+ * a string map (the key ends at the first `=`).
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer';
+export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -103,10 +104,15 @@ export type CliFlagOf<V> = V extends boolean
       ? 'integer'
       : V extends readonly string[]
         ? 'strings'
-        : never;
+        : V extends Readonly<Record<string, string>>
+          ? 'pairs'
+          : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
-type FlaggedInput = Record<string, string | boolean | number | readonly string[]>;
+type FlaggedInput = Record<
+  string,
+  string | boolean | number | readonly string[] | Readonly<Record<string, string>>
+>;
 
 /**
  * The keys of an input, and the value one key holds, read through each variant of a union
@@ -136,6 +142,11 @@ export interface CliAddress<Input = FlaggedInput> {
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
   selectedBy?: InputKey<Input>;
+  /**
+   * Set when the operation records no declared name, so its command refuses `--as` rather
+   * than accept a name it would drop. Absent: `--as` is taken, as every operation took it.
+   */
+  refusesAs?: true;
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say

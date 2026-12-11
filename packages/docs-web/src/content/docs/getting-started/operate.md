@@ -213,7 +213,7 @@ An answer command exits non-zero when the answer is refused, including with `--j
 A handler can also classify instead of answer. A cheap classifier lists the `kind: attention` items with no `class` label, asks a small model for a typed class, urgency and whether an agent can answer, and writes the result back:
 
 ```bash
-archon workflow attention label <run-id> --occurrence <occurrence> \
+archon workflow label --ref <ref> \
   --set class=ci-other --set urgency=high --set answerable=agent --json
 ```
 
@@ -237,7 +237,7 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Stream | `archon workflow attention --watch [--notices \| --protocol [--after <cursor>]] --json [--project … \| --all] [--label k=v]…` | `GET /api/runs/attention/stream?project=…&label=…&level=…` (SSE) |
 | Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/item?ref=<ref>` |
 | Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/item?ref=<ref>` |
-| Label | `archon workflow attention label <run-id> --occurrence <id> [--set k=v]… [--unset k]…` | `POST /api/runs/<run-id>/attention/labels` |
+| Label | `archon workflow label --ref <ref> [--set k=v]… [--unset k]…` | `POST /api/attention/label` |
 | Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
 | Give up on the run | `archon workflow abandon <run-id>` | `POST /api/workflows/runs/<run-id>/abandon` |

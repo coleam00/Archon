@@ -675,8 +675,6 @@ Commands:
                              With --item: until any live run on the item does; names the run
   workflow attention [<run-id>] List, count or stream the attention queue, or read the item one run stands for
                              (defaults to the current project)
-  workflow attention label <run-id> --occurrence <id>
-                             Set or remove labels on the attention wait a run is paused at
   workflow pause <run-id>    Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
@@ -693,6 +691,8 @@ Commands:
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
+  workflow label --ref <ref> Set or remove labels on the attention wait a ref names; only a paused run's
+                             wait: attention takes labels
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
   workflow rule --item <key> -- <text>
@@ -789,7 +789,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
+                             operations (attention --ref, answer --ref, withdraw, label, cancel), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -831,8 +831,6 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
-                             occurrence (the 'occurrence' that 'workflow wait --json' reports)
   --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)

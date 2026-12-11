@@ -48,6 +48,18 @@ test('its declared flag carries its input, and its result prints flat beside ok'
   expect(status).toBe(0);
 });
 
+test('a repeatable key=value flag fills a map, split at the first =', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'b=c=d', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x', tag: { a: '1', b: 'c=d' } });
+  expect(status).toBe(0);
+  const bare = await echo('--value', 'x', '--tag', 'a', '--json');
+  expect(JSON.parse(bare.stdout).error).toBe("--tag takes key=value, not 'a'.");
+  expect(bare.status).toBe(1);
+  const twice = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'a=2', '--json');
+  expect(JSON.parse(twice.stdout).error).toBe("--tag names 'a' twice.");
+  expect(twice.status).toBe(1);
+});
+
 test('an integer flag carries a number, and text that is not one is refused by the schema', async () => {
   const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
