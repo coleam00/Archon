@@ -324,6 +324,7 @@ export function createWorkflowStore(): IWorkflowStore {
     getResourceStartRequest: resourceStarts.getResourceStartRequest,
     listSkippedItemStarts: resourceStarts.listSkippedItemStarts,
     listQueuedResourceStartsForHost: resourceStarts.listQueuedResourceStartsForHost,
+    listResourceSlots: resourceStarts.listResourceSlots,
     listQueuedItemStarts: resourceStarts.listQueuedItemStarts,
     readItemStartLimits: resourceStarts.readItemStartLimits,
     withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,

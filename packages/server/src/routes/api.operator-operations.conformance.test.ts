@@ -3,12 +3,9 @@
  * The operator operations over HTTP, served by the server's own registration and read back
  * from the status and body as a client would.
  */
-import { OpenAPIHono } from '@hono/zod-openapi';
 import { runOperatorConformance } from '@archon/core/operations/operation.conformance';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { httpSurface } from '../test-support/operation-surface';
-import { registerOperatorOperationRoutes } from './api.operator-operations';
-import { validationErrorHook } from './openapi-defaults';
+import { httpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -28,10 +25,10 @@ const REFUSAL_STATUS = {
   copy_failed: 409,
   destination_inside_home: 400,
   destination_missing: 404,
+  config_refused: 409,
 };
 
-runOperatorConformance('HTTP', ({ deps }) => {
-  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-  registerOperatorOperationRoutes(app, deps);
-  return httpSurface(operatorOperations, app, REFUSAL_STATUS);
-});
+// Through the server's own registrar, so an entry it leaves out fails here.
+runOperatorConformance('HTTP', ({ deps }) =>
+  httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS)
+);

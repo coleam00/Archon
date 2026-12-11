@@ -6,7 +6,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
+import { OpenAPIHono } from '@hono/zod-openapi';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { registerApiRoutes } from './api';
+import { validationErrorHook } from './openapi-defaults';
 
 describe('an operation the server has no code for', () => {
   test('answers its result, its typed refusal and its input refusal', async () => {
@@ -57,5 +60,31 @@ test('an attention read whose store fails answers 500 with its own message', asy
     expect(await response.json()).toEqual({ error: 'Failed to get the attention item' });
   } finally {
     run.mockRestore();
+  }
+});
+
+test('the API serves the capacity operations over the drain the server gives it', async () => {
+  const refusal = { code: 'not_permitted', message: 'Not here.' } as const;
+  const set = spyOn(operatorOperations.capacitySet, 'run').mockImplementation(async () => ({
+    ok: false,
+    refusal,
+  }));
+  try {
+    const drainQueuedStarts = async () => ({ hostIds: ['server-host'], failures: [] });
+    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+    // `run` is stubbed, so nothing reads the store or the config; registration reads neither.
+    registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
+      drainQueuedStarts,
+    });
+    const response = await app.request('/api/capacity/set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ resource: 'checks', limit: 2 }),
+    });
+    expect(response.status).toBe(403);
+    expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
+    expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
+  } finally {
+    set.mockRestore();
   }
 });

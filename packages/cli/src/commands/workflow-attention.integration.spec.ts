@@ -463,7 +463,8 @@ test('--recommended answers as the declared answerer, and the notices watch says
         text: 'Agreed.',
         as: 'triage-agent',
       },
-      true
+      true,
+      process.env
     );
 
   const unadvised = await paused(false);

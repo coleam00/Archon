@@ -9,7 +9,11 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import { registerOperationRoutes } from '../routes/api.operator-operations';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import {
+  registerOperationRoutes,
+  registerOperatorOperationRoutes,
+} from '../routes/api.operator-operations';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
 /** An app serving `table`, built as the server builds it, so its default validation answer is in play. */
@@ -19,11 +23,17 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
   return app;
 }
 
+/** The server's own operator operation routes, built as the server builds them. */
+export function operatorApp(deps: OperatorDeps): OpenAPIHono {
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  registerOperatorOperationRoutes(app, deps);
+  return app;
+}
+
 /**
- * `table`'s operations through `app`, the HTTP API that serves them: `operationApp` for a
- * fixture table, the server's own registration for the operator table. `status` is the
- * status the caller expects for each refusal code, stated by the test rather than read from
- * the server's own map, so a status that moves fails here.
+ * `table`'s operations through the HTTP API `app` serves. `status` is the status the caller
+ * expects for each refusal code, stated by the test rather than read from the server's own
+ * map, so a status that moves fails here.
  */
 export function httpSurface<T extends OperationTable>(
   table: T,

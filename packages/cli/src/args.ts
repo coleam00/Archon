@@ -214,6 +214,8 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
   pairs: { type: 'string', multiple: true },
+  // Parsed as text; the command reads a number from it (`readInput`).
+  integer: { type: 'string' },
 };
 
 /**
