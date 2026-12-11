@@ -60,17 +60,18 @@ export interface SetAside {
 /**
  * Whether the item is backlog and not set aside: every run recorded on it observes the item,
  * no step of its own ever ran, and no step start waits on it. The role is the run's recorded
- * `observes` fact, not an inference from `standing.runId`. A queued start uses the role its
- * prepared launch recorded, so an observer rerun keeps the earlier verdict. Unprepared and
- * skipped starts stay out, as does the engine's real `refused_start` question. A work order
- * and its members are ordered work, never backlog.
+ * `observes` fact, not an inference from `standing.runId`. A queued start counts when its
+ * `movesItem` says so, which the engine derives from the role its prepared launch recorded,
+ * so an observer rerun keeps the earlier verdict. Unprepared and skipped starts stay out, as
+ * does the engine's real `refused_start` question. A work order and its members are ordered
+ * work, never backlog.
  */
 export function isSurveyedBacklog(read: ItemRead): boolean {
   if (isOrder(read) || orderOf(read) !== undefined) return false;
   if (read.ended !== null || read.merged !== null) return false;
   if (read.questions.some(question => question.kind === 'refused_start')) return false;
   if (read.held.length > 0 || read.skipped.length > 0) return false;
-  if (read.queued.some(start => start.role === 'step')) return false;
+  if (read.queued.some(start => start.movesItem)) return false;
   return read.runs.length > 0 && read.runs.every(run => run.observes);
 }
 

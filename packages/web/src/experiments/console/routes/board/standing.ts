@@ -38,13 +38,14 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
 
 /**
  * The chip of the item's own state: the engine's standing, but Preparing for a queued item whose
- * only start is being prepared, so waits for nothing but that.
+ * only start is being prepared, so waits for nothing but that. A queued start that does not move
+ * the item (an observer's, `movesItem`) does not count, as standing does not count it.
  */
 export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
   const { state } = read.standing;
   if (state !== 'queued' || read.preparing.length === 0) return state;
   const waits =
-    read.queued.length > 0 ||
+    read.queued.some(start => start.movesItem) ||
     read.held.length > 0 ||
     read.runs.some(run => run.status === 'pending');
   return waits ? state : 'preparing';

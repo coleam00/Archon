@@ -21,7 +21,7 @@ import { lstat, readFile, stat, writeFile } from 'fs/promises';
 import { join, relative, sep } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
 
-import { hasIndexHidingChanges, readRemovalStatus } from './branch';
+import { readIndexHiding, readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
 import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
@@ -88,18 +88,21 @@ export async function recordUntrackedCopies(
 }
 
 /**
- * `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. They
- * are set apart only when the index hides nothing either: removing them takes one
- * `--force`, which would also pass Git's refusal of a checkout with a submodule, so a
- * checkout with one keeps counting its copies as work.
+ * `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. An
+ * empty status is work only when a flagged file the status cannot see is present, as in
+ * the strict read. Copies are set apart only when the index hides nothing at all:
+ * removing them takes one `--force`, which would also pass Git's refusal of a checkout
+ * with a submodule, so a checkout with one keeps counting its copies as work.
  */
 export async function readUncommittedWork(
   workingPath: RepoPath | WorktreePath
 ): Promise<UncommittedWork> {
   const status = await readRemovalStatus(workingPath);
-  if (status.length === 0) return 'none';
+  if (status.length === 0)
+    return (await readIndexHiding(workingPath)).flaggedFile ? 'work' : 'none';
   if (!(await untouchedCopies(workingPath, status))) return 'work';
-  return (await hasIndexHidingChanges(workingPath)) ? 'work' : 'untouched-copies';
+  const hiding = await readIndexHiding(workingPath);
+  return hiding.submodule || hiding.flaggedFile ? 'work' : 'untouched-copies';
 }
 
 /**

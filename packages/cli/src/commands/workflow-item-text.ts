@@ -3,7 +3,7 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import type { RunStartOrigin, StartCause } from '@archon/workflows/schemas/resource-start';
+import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
@@ -68,27 +68,6 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
   }
 }
 
-function causeText(cause: StartCause | null): string {
-  if (cause === null) return '';
-  if (cause.kind === 'run_ended') return ` · after run ${cause.runId.slice(0, 8)} ended`;
-  if (cause.kind === 'run_failed') return ` · after run ${cause.runId.slice(0, 8)} failed`;
-  if (cause.kind === 'asks_settled')
-    return ` · after the asks of run ${cause.runId.slice(0, 8)} settled`;
-  if (cause.kind === 'run_fired')
-    return ` · fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
-  return ` · trigger ${cause.sourceInstanceId}`;
-}
-
-/**
- * Why a binding started a run, for a runs-list row with no message: the binding, then its
- * cause. A trigger named like its binding (pack-generated files) is not repeated.
- */
-export function startOriginText(origin: RunStartOrigin): string {
-  const { cause } = origin;
-  const named = cause?.kind === 'receipt' && cause.sourceInstanceId === origin.bindingId;
-  return `binding ${origin.bindingId}${named ? '' : causeText(cause)}`;
-}
-
 /**
  * The run a start is held behind. When that run's owner is gone, only an operator moves
  * it, so both actions are printed; the engine never ends it.
@@ -151,7 +130,7 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
-    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
+    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
     ...spendLines(run.spend, 'run'),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
