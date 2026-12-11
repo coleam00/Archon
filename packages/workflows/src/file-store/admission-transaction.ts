@@ -36,6 +36,7 @@ import {
 import {
   DIRECT_START_HOST_ID,
   capacityWaiters,
+  admissionCapacity,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
   checkoutKeys,
@@ -86,6 +87,8 @@ export interface AdmissionTransaction {
   receipt(id: string): Promise<Receipt | null>;
   /** The slot document; a `declaredCapacity` replaces its recorded capacity. */
   slot(resource: string, declaredCapacity?: number): Promise<Slot>;
+  /** The slot document with only its live holders, as occupancy counts them. */
+  live(resource: string): Promise<Slot>;
   occupancy(resource: string, launch?: Request['launch']): Promise<ResourceSlotOccupancy>;
   admit(
     intent: ResourceStartIntent,
@@ -349,7 +352,7 @@ export function createAdmissionTransaction(
       !(besideSharers && launch) ||
       !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
-      capacity: (await resourceCapacity(resource)) ?? row.capacity,
+      capacity: admissionCapacity(await resourceCapacity(resource), row.capacity).limit,
       reusableCheckouts: reusable,
       holders: row.holders,
       waiters: capacityWaiters(
@@ -455,7 +458,7 @@ export function createAdmissionTransaction(
       resource: {
         slot: {
           ...(await occupancy(resourceName, launch, true)),
-          capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+          capacity: admissionCapacity(await resourceCapacity(resourceName), declaredCapacity).limit,
         },
         launch,
         hostId: DIRECT_START_HOST_ID,
@@ -596,6 +599,7 @@ export function createAdmissionTransaction(
     request,
     receipt,
     slot,
+    live,
     occupancy,
     admit,
     admitExisting,

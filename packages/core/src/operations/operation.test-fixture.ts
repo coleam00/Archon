@@ -21,8 +21,11 @@ const echo = operationOver<object>()(
     name: 'echo',
     cli: {
       command: ['test', 'echo'],
-      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
-      usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
+      input: {
+        value: { kind: 'string', value: '<value>', description: 'The value to echo' },
+        times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
+      },
+      usage: 'Usage: archon test echo --value <value> [--times <n>] | --data-file <path|->',
     },
     http: {
       method: 'post',
@@ -33,13 +36,13 @@ const echo = operationOver<object>()(
     },
   },
   {
-    input: z.strictObject({ value: z.string().min(1) }),
+    input: z.strictObject({ value: z.string().min(1), times: z.number().int().min(1).optional() }),
     result: z.object({ value: z.string() }),
     refusals: { set: echoRefusals, codes: ['echo_refused'] },
-    run: async (_deps, { value }) =>
+    run: async (_deps, { value, times = 1 }) =>
       value === 'no'
         ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
-        : { ok: true, result: { value } },
+        : { ok: true, result: { value: value.repeat(times) } },
   }
 );
 

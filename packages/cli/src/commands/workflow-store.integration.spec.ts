@@ -169,13 +169,25 @@ nodes:
     if (attention?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
     // An answer prepared for an earlier pause is refused and names the current one.
     const answer = { choose: ['approve'], text: 'Ship it' };
-    await operatorOperationCommand(host, 'answer', { ref: `${paused.id}:stale`, ...answer }, true);
+    await operatorOperationCommand(
+      host,
+      'answer',
+      { ref: `${paused.id}:stale`, ...answer },
+      true,
+      process.env
+    );
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: false,
       refusal: { code: 'item_moved', movedTo: attention.ref },
     });
     output.length = 0;
-    await operatorOperationCommand(host, 'answer', { ref: attention.ref, ...answer }, true);
+    await operatorOperationCommand(
+      host,
+      'answer',
+      { ref: attention.ref, ...answer },
+      true,
+      process.env
+    );
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: true,
       answered: 'run',
@@ -306,7 +318,8 @@ nodes:
       host,
       'answer',
       { ref: gate.ref, choose: ['approve'], text: 'Proceed' },
-      true
+      true,
+      process.env
     );
     const { resumeWorkflowContinuation } = await import('@archon/core/workflows/continuation-host');
     const admission = await resumeWorkflowContinuation(host, paused.id, async () => ({
@@ -511,7 +524,8 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
         host,
         'answer',
         { ref: attention.ref, choose: ['reject'], text: 'no' },
-        true
+        true,
+        process.env
       )
     ).toBe(0);
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('paused');

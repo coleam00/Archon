@@ -377,7 +377,13 @@ describe('cold CLI continuation host', () => {
     // An answer records the decision and returns; it never continues the run itself.
     const ref = `${id}:${metadata(f).approval.pauseId}`;
     const answered = await command(f, host =>
-      operatorOperationCommand(host, 'answer', { ref, choose: ['approve'], text: 'ship it' }, true)
+      operatorOperationCommand(
+        host,
+        'answer',
+        { ref, choose: ['approve'], text: 'ship it' },
+        true,
+        process.env
+      )
     );
     expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
     expect(row(f).status).toBe('paused');
@@ -436,7 +442,8 @@ describe('cold CLI continuation host', () => {
             host,
             'answer',
             { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
-            true
+            true,
+            process.env
           )
         );
       // A refused `--json` answer reports `ok: false` with its typed refusal.
