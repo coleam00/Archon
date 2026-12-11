@@ -2,6 +2,7 @@ import { createLogger } from '@archon/paths';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport, type RunUsageReadStore } from '@archon/workflows/run-usage-read';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
+import { USAGE_METRICS, type RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { consoleRunUrl } from '../utils/console-url';
@@ -24,6 +25,26 @@ const USAGE_UNAVAILABLE = '\n\nUsage: unavailable (persisted run unavailable)';
  */
 function readFailureName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * Whether the run's own event history could not be read. The reader answers a rejected history
+ * read with a report rather than a throw, so the card sees it as this gap on the run itself; a
+ * gap in a child run carries that run's id. Every other gap says what was measured, so it stays
+ * in the report.
+ */
+function ownHistoryUnreadable(report: RunUsageReport): boolean {
+  return USAGE_METRICS.some(metric =>
+    report.coverage[metric].gaps.some(
+      gap => gap.runId === undefined && gap.reason === 'history_unavailable'
+    )
+  );
+}
+
+/** The one line a card carries when a read of the run's own records cannot answer. */
+function usageUnavailable(runId: string): string {
+  getLog().warn({ runId }, 'workflow_output_usage_unavailable');
+  return USAGE_UNAVAILABLE;
 }
 
 /**
@@ -62,11 +83,12 @@ async function usageBlock(
   if ('handedOff' in result) return '';
   try {
     const persisted = await store.getWorkflowRun(runId);
-    if (persisted === null) {
-      getLog().warn({ runId }, 'workflow_output_usage_unavailable');
-      return USAGE_UNAVAILABLE;
-    }
-    const lines = formatUsageReport(await readRunUsageReport(store, persisted));
+    if (persisted === null) return usageUnavailable(runId);
+    const report = await readRunUsageReport(store, persisted);
+    // A history read the store rejected is the same "could not read" as a run row it could not
+    // return, so it takes the same one line rather than a report of unknown coverage.
+    if (ownHistoryUnreadable(report)) return usageUnavailable(runId);
+    const lines = formatUsageReport(report);
     return lines.length === 0 ? '' : `\n\n${lines.join('\n')}`;
   } catch (error) {
     getLog().warn(

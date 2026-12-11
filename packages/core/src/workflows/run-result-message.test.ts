@@ -29,17 +29,26 @@ interface Answers {
   run?: WorkflowRun | null;
   events?: Map<string, WorkflowEventRow[]>;
   rejectRun?: Error;
+  rejectEvents?: Error;
 }
 
 function store(answers: Answers = {}) {
+  const reads = { run: 0, history: 0 };
   return {
-    getWorkflowRunStatus: async () => 'completed' as const,
+    reads,
+    // Only an unsuccessful result reads the status, so it answers with the run's own.
+    getWorkflowRunStatus: async () => answers.run?.status ?? 'failed',
     getWorkflowRun: async () => {
+      reads.run += 1;
       if (answers.rejectRun) throw answers.rejectRun;
       return answers.run ?? null;
     },
     getWorkflowRunsByIds: async () => [],
-    listUsageHistories: async () => answers.events ?? new Map<string, WorkflowEventRow[]>(),
+    listUsageHistories: async () => {
+      reads.history += 1;
+      if (answers.rejectEvents) throw answers.rejectEvents;
+      return answers.events ?? new Map<string, WorkflowEventRow[]>();
+    },
   };
 }
 
@@ -72,10 +81,10 @@ function agentEvent(
 }
 
 /** A settled run of two AI nodes, one of which cannot report cost when `partial`. */
-function settledRun(partial: boolean): Answers {
+function settledRun(partial: boolean, status: WorkflowRun['status'] = 'completed'): Answers {
   const run = makeRun({
     id: 'run-1',
-    status: 'completed',
+    status,
     metadata: { total_cost_usd: partial ? 0.125 : 0.25, total_tokens_in: 8, total_tokens_out: 4 },
   });
   const events = ['build', 'review'].map((path, index) =>
@@ -125,26 +134,56 @@ describe('runResultMessage', () => {
     }
   );
 
-  test.each(['missing', 'rejected'] as const)(
-    'a %s usage read degrades a settled card without changing its outcome',
-    async failure => {
-      const error = new Error('PRIVATE_ROW_TEXT');
-      const message = await runResultMessage(
-        store(failure === 'rejected' ? { rejectRun: error } : { run: null }),
-        'wf',
-        'run-1',
-        { success: true, workflowRunId: 'run-1', summary: 'Authored summary' }
-      );
-      expect(message).toContain('Authored summary');
-      expect(message).toContain('Usage: unavailable (persisted run unavailable)');
-      expect(logged()).toContain('workflow_output_usage_unavailable');
-      // A store read's message can quote a row's text, so the warning carries its name only.
-      expect(logged()).not.toContain('PRIVATE_ROW_TEXT');
+  test.each([false, true])(
+    'a failed settled card reports the failure and its usage coverage, partial=%s',
+    async partial => {
+      const message = await runResultMessage(store(settledRun(partial, 'failed')), 'wf', 'run-1', {
+        success: false,
+        workflowRunId: 'run-1',
+        error: 'boom',
+      });
+      expect(message).toContain('Workflow **wf** failed: boom');
+      if (partial) expect(message).toContain('review: cost not recorded (unsupported)');
+      else expect(message).toContain('recorded by all 2/2 AI nodes');
     }
   );
 
-  test('a hand-off card carries no usage block', async () => {
-    const message = await runResultMessage(store(settledRun(false)), 'wf', 'run-1', {
+  test.each(['missing', 'rejected', 'rejected-history'] as const)(
+    'a %s usage read degrades a settled card without changing its outcome',
+    async failure => {
+      const result = {
+        success: true,
+        workflowRunId: 'run-1',
+        summary: 'Authored summary',
+      } as const;
+      const settled = await runResultMessage(store(settledRun(false)), 'wf', 'run-1', result);
+      const error = new Error('PRIVATE_ROW_TEXT');
+      const answers =
+        failure === 'missing'
+          ? { run: null }
+          : failure === 'rejected'
+            ? { rejectRun: error }
+            : { ...settledRun(false), rejectEvents: error };
+      const loggedBefore = logged().length;
+      const degraded = await runResultMessage(store(answers), 'wf', 'run-1', result);
+      const warnings = logged().slice(loggedBefore);
+      // The card still says what the run produced, and adds one line instead of a report.
+      expect(degraded?.split('\n\n')[0]).toBe(settled?.split('\n\n')[0]);
+      expect(degraded?.split('\n')).toHaveLength(3);
+      expect(result).toEqual({
+        success: true,
+        workflowRunId: 'run-1',
+        summary: 'Authored summary',
+      });
+      expect(warnings).toContain('workflow_output_usage_unavailable');
+      // A store read's message can quote a row's text, so the warning carries its name only.
+      expect(warnings).not.toContain('PRIVATE_ROW_TEXT');
+    }
+  );
+
+  test('a hand-off card carries no usage block and reads no usage', async () => {
+    const handOff = store(settledRun(false));
+    const message = await runResultMessage(handOff, 'wf', 'run-1', {
       success: false,
       handedOff: true,
       workflowRunId: 'run-1',
@@ -153,6 +192,7 @@ describe('runResultMessage', () => {
     });
     expect(message).toContain('failed');
     expect(message).not.toContain('Usage:');
+    expect(handOff.reads).toEqual({ run: 0, history: 0 });
   });
 
   test('a run with no AI node reports no usage block', async () => {
@@ -164,7 +204,7 @@ describe('runResultMessage', () => {
     expect(message).toBe('Authored summary');
   });
 
-  test('the console link follows the usage block', async () => {
+  test('the console link ends the card', async () => {
     process.env.ARCHON_PUBLIC_URL = 'https://archon.example.com';
     const message = await runResultMessage(store(settledRun(false)), 'wf', 'run-1', {
       success: true,
@@ -172,7 +212,7 @@ describe('runResultMessage', () => {
       summary: 'Authored summary',
     });
     const lines = message?.split('\n') ?? [];
-    expect(lines.at(-2)).toContain('recorded by all 2/2 AI nodes');
+    expect(message).toContain('Authored summary');
     expect(lines.at(-1)).toBe('View it: https://archon.example.com/console/r/run-1');
   });
 });
