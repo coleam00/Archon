@@ -29,7 +29,7 @@
  * as defense-in-depth around the script logic.
  *
  * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root;
- * apply also reads `$4`=Archon user `uid:gid` and `$5`=the uid map deciding its use)
+ * apply also reads `$4`=the `uid:gid` to hand what it creates to, or empty)
  * and use only portable POSIX tools (no `stat -c` / `realpath -m`) so they run
  * identically in the debian runner image AND under `bash` in the unit tests.
  *
@@ -44,7 +44,9 @@ import type {
   OverlayChangeSummary,
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
-import { createLogger } from '@archon/paths';
+import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createLogger, getArchonTempPath } from '@archon/paths';
 import type { HostIdentity } from '../backends/container';
 import type { DockerRunner } from './docker-exec';
 import { extractDockerError } from './docker-exec';
@@ -211,9 +213,8 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
  *
- * `owner` is the Archon user that what apply creates is handed to where the
- * daemon's root is the host's root (the walk decides; see buildWalkScript), or
- * `undefined` for no hand-back.
+ * `owner` is who everything apply creates is handed to, from `applyOwner`, or
+ * `undefined` where the daemon already gives the helper's writes to the host user.
  */
 export async function applyOverlayChanges(
   docker: DockerRunner,
@@ -242,7 +243,6 @@ export async function applyOverlayChanges(
       '/dest',
       target.hostRoot,
       owner ? `${String(owner.uid)}:${String(owner.gid)}` : '',
-      '/proc/self/uid_map',
     ]));
   } catch (err) {
     if (!(err instanceof IsolationFailure)) throw err;
@@ -277,6 +277,52 @@ export async function applyOverlayChanges(
 }
 
 /**
+ * Who the apply must hand what it writes to, or `undefined` when nobody. Asked of
+ * the daemon rather than guessed from the platform, a uid map or a folder owner: a
+ * helper with the apply's own flags creates a file in a directory Archon owns, and
+ * the host reads its owner. When the host sees `hostUser`, the daemon already gives
+ * the helper's writes to the host user (Docker Desktop, rootless, Archon running as
+ * root) and nothing is handed back. Otherwise (a rootful daemon) apply hands what it
+ * creates to `hostUser`. `hostUser` is `undefined` where the host has no uids
+ * (Windows), and then there is nothing to ask. A failed probe throws, so the apply
+ * refuses before it writes anything.
+ */
+export async function applyOwner(
+  docker: DockerRunner,
+  image: string,
+  hostUser: HostIdentity | undefined
+): Promise<HostIdentity | undefined> {
+  if (hostUser === undefined) return undefined;
+  const temp = getArchonTempPath();
+  await mkdir(temp, { recursive: true });
+  const dir = await mkdtemp(join(temp, 'apply-owner-'));
+  try {
+    await docker([
+      'run',
+      '--rm',
+      ...helperHardening('apply'),
+      '--entrypoint',
+      'touch',
+      '-v',
+      `${dir}:/probe`,
+      image,
+      '/probe/written',
+    ]);
+    const { uid } = await lstat(join(dir, 'written'));
+    return uid === hostUser.uid ? undefined : hostUser;
+  } catch (err) {
+    const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
+    throw new Error(
+      'Write-back apply refused before writing: could not learn which user the Docker ' +
+        `daemon writes files as: ${detail}`,
+      { cause: err }
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Apply-mode records that mean the path was changed on the live root: the walk
  * prints them only after the write succeeds. Read by both the success count and
  * the partial-failure count so the two cannot disagree.
@@ -289,7 +335,7 @@ function pushCapped<T>(list: T[], entry: T): void {
 
 // ---------------------------------------------------------------------------
 // The walk script. Parameterized ($1=upperdir, $2=live root, mounted read-only for
-// the summary and read-write for apply, $3=project root; $4/$5 see the ownership
+// the summary and read-write for apply, $3=project root; $4 see the ownership
 // step) and portable (no `stat -c` / `realpath -m`) so it runs in the runner image
 // AND under bash in the unit tests. NUL-delimited, TAB-separated records. `set -f` disables
 // globbing so adversarial filenames can't expand.
@@ -404,22 +450,9 @@ MODE='${mode}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
-# Apply hands what it creates to the Archon user ($4, "uid:gid"; empty unless the
-# engine runs on Linux, see ContainerBackend.applyChanges) only where container
-# root's writes would otherwise not be that user's: the uid map ($5,
-# /proc/self/uid_map) maps 0 to 0, so ids here are the daemon host's, AND the live
-# root does not show as uid 0. A rootless or userns-remapped daemon fails the first test, and Docker
-# Desktop for Linux, which shows the host user as uid 0 on its shares, fails the
-# second: there root's writes already land as the host user, and a host uid here
-# would name a subordinate user instead.
-OWNER=""
-if applying && [ -n "\${4-}" ]; then
-  [ -r "\${5-}" ] || { printf 'ERR uid-map %s\\n' "\${5-}" >&2; exit 3; }
-  if awk 'NR==1{exit !($1==0 && $2==0)}' "$5" &&
-    ls -ldn "$ROOT" | awk 'NR==1{exit $3==0}'; then
-    OWNER="$4"
-  fi
-fi
+# Apply hands what it creates to $4 ("uid:gid"), decided by the engine (see
+# applyOwner); empty when the daemon already gives root's writes to the host user.
+OWNER="\${4-}"
 # -h: a symlink's own owner changes; the link is never followed.
 own() {
   [ -z "$OWNER" ] || chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }

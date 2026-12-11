@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -195,6 +195,17 @@ export function registerDestroyTests() {
       await expect(backend.destroy(row.id)).rejects.toThrow(/no containerName\/volume/);
     });
   });
+}
+
+/**
+ * Stands in for the daemon on the apply's ownership probe: its file lands as this
+ * process, in the host directory the probe mounts. Returns whether `args` was it.
+ */
+function landProbe(args: string[]): boolean {
+  if (args.at(-1) !== '/probe/written') return false;
+  const mount = args[args.indexOf('-v') + 1] ?? '';
+  writeFileSync(join(mount.slice(0, mount.lastIndexOf(':')), 'written'), '');
+  return true;
 }
 
 export function registerSuspendTests() {
@@ -645,7 +656,7 @@ export function registerResumeTests() {
       expect(prepared.execContext).toEqual({ kind: 'container', containerId: 'cid-recreated' });
     });
 
-    test('recreation records the current image for both write-back helpers', async () => {
+    test('recreation records the current image for every write-back helper', async () => {
       const store = fakeStore();
       const row = seedContainerRow(store);
       const image = 'archon-runner:new';
@@ -654,6 +665,7 @@ export function registerResumeTests() {
         if (args[0] === 'volume') return { stdout: 'archon-res-1-upper', stderr: '' };
         if (args[0] === 'run' && args.includes('-d'))
           return { stdout: 'cid-recreated', stderr: '' };
+        landProbe(args);
         return { stdout: '', stderr: '' };
       });
       const backend = new ContainerBackend({
@@ -665,8 +677,9 @@ export function registerResumeTests() {
       expect((await store.getById(row.id))?.metadata?.image).toBe(image);
       await backend.finalize(row.id);
       await backend.applyChanges(row.id);
+      // The run container, the summary, the ownership probe and the apply.
       const runs = docker.calls.filter(args => args[0] === 'run');
-      expect(runs).toHaveLength(3);
+      expect(runs).toHaveLength(4);
       for (const args of runs) {
         expect(args).toContain(image);
         expect(args).not.toContain(CONFIG.image);
@@ -705,6 +718,7 @@ export function registerResumeTests() {
 }
 
 export function registerFinalizeTests() {
+  const trackTempRoot = trackTempRoots();
   describe('ContainerBackend.finalize / applyChanges / discardChanges', () => {
     test('finalize requires approval when the overlay lists a change or a skip', async () => {
       const store = fakeStore();
@@ -732,38 +746,80 @@ export function registerFinalizeTests() {
       ]);
     });
 
+    /**
+     * A daemon whose probe container's file lands as this process, and whose apply
+     * prints `applyStdout`. `uid` is the owner the host then reads.
+     */
+    async function probingDaemon(
+      applyStdout = ''
+    ): Promise<{ docker: DockerRunner & { calls: string[][] }; uid: number }> {
+      const calls: string[][] = [];
+      const docker = (async (args: string[]) => {
+        calls.push(args);
+        if (landProbe(args)) return { stdout: '', stderr: '' };
+        return { stdout: applyStdout, stderr: '' };
+      }) as DockerRunner & { calls: string[][] };
+      docker.calls = calls;
+      const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'apply-owner-uid-')));
+      await writeFile(join(dir, 'f'), '');
+      return { docker, uid: statSync(join(dir, 'f')).uid };
+    }
+
     test('applyChanges returns the written + deleted counts', async () => {
       const store = fakeStore();
       seedContainerRow(store);
-      const docker = fakeDocker(() => ({ stdout: 'A\ta.txt\0D\tb.txt\0', stderr: '' }));
+      const { docker } = await probingDaemon('A\ta.txt\0D\tb.txt\0');
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const summary = await backend.applyChanges('env-c');
       expect(summary.filesApplied).toBe(1);
       expect(summary.filesDeleted).toBe(1);
     });
 
-    // Only a daemon on a Linux host can leave root-owned files; Docker Desktop on
-    // macOS and Windows already maps writes to the host user (#7602).
+    // The daemon is asked who its writes land as; only a rootful one gets the
+    // hand-back (#7602).
     test.each([
-      ['linux', '1000:1001'],
-      ['darwin', ''],
-      ['win32', ''],
-    ] as const)('on %s applyChanges hands the walk %p as the owner', async (platform, owner) => {
+      ['as the host user', 0, ''],
+      ['as someone else', 1, 'hand-back'],
+    ] as const)(
+      'when the daemon writes %s, applyChanges passes the walk the right owner',
+      async (_case, offset, expected) => {
+        const store = fakeStore();
+        seedContainerRow(store);
+        const { docker, uid } = await probingDaemon();
+        const host = { uid: uid + offset, gid: 1001 };
+        const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue(host);
+        try {
+          const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+          await backend.applyChanges('env-c');
+          expect(docker.calls).toHaveLength(2);
+          expect(docker.calls[1]?.at(-1)).toBe(
+            expected === 'hand-back' ? `${String(host.uid)}:1001` : ''
+          );
+        } finally {
+          identity.mockRestore();
+        }
+      }
+    );
+
+    test('a failed ownership probe refuses the apply before it runs', async () => {
       const store = fakeStore();
       seedContainerRow(store);
-      const docker = fakeDocker(() => ({ stdout: '', stderr: '' }));
-      const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+      const calls: string[][] = [];
+      const docker: DockerRunner = async args => {
+        calls.push(args);
+        throw new IsolationFailure('unclassified', 'docker run failed', new Error('boom'));
+      };
       const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
         uid: 1000,
-        gid: 1001,
+        gid: 1000,
       });
-      const realPlatform = process.platform;
-      Object.defineProperty(process, 'platform', { value: platform });
       try {
-        await backend.applyChanges('env-c');
-        expect(docker.calls[0]?.slice(-2)).toEqual([owner, '/proc/self/uid_map']);
+        const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+        await expect(backend.applyChanges('env-c')).rejects.toThrow(
+          'Write-back apply refused before writing'
+        );
+        expect(calls).toHaveLength(1);
       } finally {
-        Object.defineProperty(process, 'platform', { value: realPlatform });
         identity.mockRestore();
       }
     });

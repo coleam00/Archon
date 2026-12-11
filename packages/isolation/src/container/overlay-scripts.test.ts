@@ -326,40 +326,30 @@ describe('apply script — C2 special files + setuid', () => {
 });
 
 describe('apply script — ownership', () => {
-  // Distinct from both the temp root's owner and the test user, so a walk that
-  // hands files to either instead of the Archon user it is given fails.
+  // Distinct from the temp root's owner and from the test user, whoever runs it.
   const ARCHON_USER = '12345:12346';
-  const HOST_ROOT_MAP = '         0          0 4294967295\n';
-  const ROOTLESS_MAP = '         0       1000          1\n         1     100000      65536\n';
 
   /**
    * A `chown` stand-in on PATH (a script, never a copied system binary) that logs
-   * each call's arguments and exits `chownExit`, plus a uid map file with `map`.
-   * `rootShowsAsUid0` adds an `ls` stand-in that lists every path as owned by 0:0,
-   * the way Docker Desktop for Linux shows the host user on its shares.
+   * each call's arguments and exits `chownExit`, plus the owner argument the engine
+   * passes (`owner`, or empty for no hand-back).
    */
   function ownership(
     root: string,
-    map: string,
-    { chownExit = 0, rootShowsAsUid0 = false } = {}
+    owner: string,
+    chownExit = 0
   ): { env: NodeJS.ProcessEnv; args: string[]; log: string } {
     const bin = join(root, 'bin');
     const log = join(root, 'chown.log');
-    const uidMap = join(root, 'uid_map');
     mkdirSync(bin);
     writeFileSync(
       join(bin, 'chown'),
       `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit ${chownExit}\n`
     );
     chmodSync(join(bin, 'chown'), 0o755);
-    if (rootShowsAsUid0) {
-      writeFileSync(join(bin, 'ls'), `#!/bin/sh\necho 'drwx------ 2 0 0 64 Jan 1 00:00 x'\n`);
-      chmodSync(join(bin, 'ls'), 0o755);
-    }
-    writeFileSync(uidMap, map);
     return {
       env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` },
-      args: [ARCHON_USER, uidMap],
+      args: [owner],
       log,
     };
   }
@@ -380,51 +370,37 @@ describe('apply script — ownership', () => {
     writeFileSync(join(dest, 'deleted'), 'old');
   }
 
-  // On a rootful daemon the helper is host root, so what it writes is root-owned
-  // unless handed to the user who ran Archon (#7602).
-  test.skipIf(isWin)(
-    'where container root is host root, everything apply creates goes to the Archon user',
-    () => {
-      const { root, upper, dest, ws } = makeDirs();
-      seedChanges(upper, dest);
-      const own = ownership(root, HOST_ROOT_MAP);
+  // On a rootful daemon the helper's writes are root's unless handed to the user
+  // who ran Archon (#7602).
+  test.skipIf(isWin)('given an owner, everything apply creates is handed to it', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    seedChanges(upper, dest);
+    const own = ownership(root, ARCHON_USER);
 
-      const { code } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
-      expect(code).toBe(0);
-      expect(chownCalls(own.log).sort()).toEqual(
-        ['added', 'dir', 'dir/inner', 'link', 'modified'].map(p => `-h ${ARCHON_USER} ${dest}/${p}`)
-      );
-      expect(existsSync(join(dest, 'deleted'))).toBe(false);
-    }
-  );
+    const { code } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
+    expect(code).toBe(0);
+    expect(chownCalls(own.log).sort()).toEqual(
+      ['added', 'dir', 'dir/inner', 'link', 'modified'].map(p => `-h ${ARCHON_USER} ${dest}/${p}`)
+    );
+    expect(existsSync(join(dest, 'deleted'))).toBe(false);
+  });
 
-  // Rootless: container root is already the operator on the host, and a host uid
-  // inside the namespace would name a subordinate user.
-  // Where root's writes already land as the host user, a host uid would name a
-  // subordinate user instead: rootless (remapped uid map) and Docker Desktop for
-  // Linux (host user shown as uid 0).
-  test.skipIf(isWin).each([
-    ['a remapped daemon', ROOTLESS_MAP, false],
-    ['a share that shows the host user as uid 0', HOST_ROOT_MAP, true],
-  ] as const)(
-    'under %s apply lands everything and chowns nothing',
-    (_case, map, rootShowsAsUid0) => {
-      const { root, upper, dest, ws } = makeDirs();
-      seedChanges(upper, dest);
-      const own = ownership(root, map, { rootShowsAsUid0 });
+  test.skipIf(isWin)('given no owner, apply lands everything and chowns nothing', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    seedChanges(upper, dest);
+    const own = ownership(root, '');
 
-      const { code, records } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
-      expect(code).toBe(0);
-      expect(records.map(r => r.tag).sort()).toEqual(['A', 'A', 'A', 'D', 'L', 'M']);
-      expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
-      expect(chownCalls(own.log)).toEqual([]);
-    }
-  );
+    const { code, records } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
+    expect(code).toBe(0);
+    expect(records.map(r => r.tag).sort()).toEqual(['A', 'A', 'A', 'D', 'L', 'M']);
+    expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
+    expect(chownCalls(own.log)).toEqual([]);
+  });
 
   test.skipIf(isWin)('a refused chown stops apply and is not reported as completed', () => {
     const { root, upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
-    const own = ownership(root, HOST_ROOT_MAP, { chownExit: 1 });
+    const own = ownership(root, ARCHON_USER, 1);
 
     const { code, records, stderr } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
     expect(code).toBe(3);
@@ -435,7 +411,7 @@ describe('apply script — ownership', () => {
   test.skipIf(isWin)('the summary never chowns', () => {
     const { root, upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
-    const own = ownership(root, HOST_ROOT_MAP);
+    const own = ownership(root, ARCHON_USER);
     const { code, records } = runScript(buildWalkScript('summary'), upper, dest, ws, own);
     expect(code).toBe(0);
     expect(records).toEqual([{ tag: 'A', fields: ['added'] }]);
