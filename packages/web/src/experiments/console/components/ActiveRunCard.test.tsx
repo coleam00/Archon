@@ -267,7 +267,7 @@ test("a card's Cancel asks first, and sends one cancel request only once confirm
     </MemoryRouter>
   );
   const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
-  const requests: { path: string; method: string | undefined }[] = [];
+  const requests: { path: string; method: string | undefined; body: unknown }[] = [];
   const questions: string[] = [];
   let answer = false;
   globalThis.confirm = (question?: string): boolean => {
@@ -280,8 +280,9 @@ test("a card's Cancel asks first, and sends one cancel request only once confirm
         path:
           typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
         method: init?.method,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
       });
-      return Response.json({ success: true });
+      return Response.json({ runs: [] });
     },
     { preconnect: original.fetch.preconnect }
   );
@@ -298,7 +299,9 @@ test("a card's Cancel asks first, and sends one cancel request only once confirm
     answer = true;
     await press();
     expect(questions).toHaveLength(2);
-    expect(requests).toEqual([{ path: '/api/workflows/runs/0f3a9c1e-run/cancel', method: 'POST' }]);
+    expect(requests).toEqual([
+      { path: '/api/workflows/runs/cancel', method: 'POST', body: { run: '0f3a9c1e-run' } },
+    ]);
   } finally {
     globalThis.fetch = original.fetch;
     globalThis.confirm = original.confirm;

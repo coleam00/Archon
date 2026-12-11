@@ -27,7 +27,7 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 | `/update-project <id\|name> <path>` | Update a project's directory path |
 | `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
-| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel <run-id>` or `archon workflow abandon <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
+| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel --run <run-id>` or `archon workflow abandon <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
 | `/commands` | List the commands registered for this project |
 | `/init` | Create the `.archon` folder in this conversation's project |
 
@@ -51,7 +51,7 @@ Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answe
 | Show active runs and what each needs | [`archon workflow status`](/reference/cli/#workflow-status) |
 | Show one run | `archon workflow get <run-id>` |
 | Read a run's logs | `archon workflow logs <run-id>` |
-| Cancel a run | [`archon workflow cancel <run-id>`](/reference/cli/#workflow-cancel) |
+| Cancel a run | [`archon workflow cancel --run <run-id>`](/reference/cli/#workflow-cancel) |
 | Resume a failed, paused or killed run | `archon workflow resume <run-id>` |
 | Discard a run | `archon workflow abandon <run-id>` |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |

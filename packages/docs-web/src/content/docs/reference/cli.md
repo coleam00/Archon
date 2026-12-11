@@ -687,7 +687,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 
 Fresh CLI runs do not create a chat conversation, message history, or title. Execution output stays in stdout and the run's transcript, events, and artifacts. Resuming a run with an existing chat origin keeps recording into that conversation.
 
-A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
+A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel --run <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
 
 #### Where the run executes
 
@@ -2452,7 +2452,7 @@ Two resumes of the same run cannot both start it. The first one admitted changes
 
 Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
 surface (this command, the Web UI's Cancel action,
-`POST /api/workflows/runs/{runId}/cancel`, and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
+[`POST /api/workflows/runs/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, no owner answers for
@@ -2505,40 +2505,60 @@ surface (this command, the Web UI's Cancel action,
   the foreground command, or cancel the run on the server that executes it.
 
 ```bash
-archon workflow cancel <run-id>
-archon workflow cancel <run-id> --json
-archon workflow cancel --item <key> [--all-runs]
+archon workflow cancel --run <run-id> [--json]
+archon workflow cancel --project <project> --item <key> [--all] [--json]
+archon workflow cancel --data-file <path|-> [--json]
 ```
 
-With `--item <key>`, cancel acts on the [item's](#items) run that is `pending` or
-`running`, through the same path as `workflow cancel <run-id>`, so a live owner is handled
-the same way. Archon never chooses between runs: when several runs on the item are pending
-or running, cancel
-refuses and lists them; name one by id, or pass `--all-runs` to cancel each in start
-order. With `--all-runs`, one run's failure does not stop the rest, every run is
-reported, and the command exits `1` if any failed. Cancel also refuses an item with no
-pending or running run, and an item one of whose runs cannot be read, since that run may be the one
-to act on. Under `--json` the command prints one
-`{ "ok", "action": "cancel", "item", "results": [...] }` document whose `results` hold
-exactly what the run-id form prints for each run. A refusal prints
-`{ "ok": false, "action", "item", "reason", "error", "runs"? }`, where `reason` is
-`no_project`, `not_found`, `unreadable`, `no_run` or `several_runs`, and `runs` lists the
-runs to choose from.
+`workflow cancel` is an operator operation: the CLI, the HTTP API and the Web console reach
+the same `run_cancel` entry, take the same input and give the same result and refusals. It
+takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
+names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
+`{ "project", "item", "all"? }`.
+
+With `--project <project> --item <key>`, cancel acts on the [item's](#items) run that is
+`pending` or `running`, through the same path as `--run`, so a live owner is handled the
+same way. `--project` is a codebase id, a codebase name, or a project key. Archon never
+chooses between runs: when several runs on the item are pending or running, cancel refuses
+and lists them; name one with `--run`, or pass `--all` to cancel each in start order. With
+`--all`, one run's refusal does not stop the rest; every run is attempted, and when any is
+refused the command refuses as `some_refused`, naming the runs it cancelled and why each
+other was refused. Cancel also refuses an item with no pending or running run, and an item
+one of whose runs cannot be read, since that run may be the one to act on.
+
+Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per run it
+cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
+"cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
+it started (no process was stopped), `cooperative` for a run whose executor stops at its next
+status check, and `stopped` for a run whose live owner process `pid` was stopped first.
+
+A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
+| `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
+| `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
+| `not_running` | The run is not pending or running, or it finished before cancel. |
+| `starting` | A live process is starting the pending run. Cancel it again once it is running. |
+| `no_owner_answered` | No owner answered; the message names the `abandon` command. |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. |
+| `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
+| `input_invalid` | The input names neither one run nor one item. |
+
+A usage error, such as no input at all, exits `1`.
 
 A cancel, or an [abandon](#workflow-abandon), ends the run and decides nothing about its
 item: when the cancelled run is a top-level step and still the item's last, nothing moves
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
 `cancelled: true` until a new step starts on it or it is [ended](#workflow-end).
 
-Under `--json` a cancel prints `{ "ok": true, "runId", "action": "cancel", "status": "cancelled",
-"previousStatus", "processStopped", "workflowName", "cleanupWarnings"?, "cascadeFailures"?,
-"blockedParentRunId"? }`. `previousStatus` is
-`pending` for a run withdrawn before it started and `running` otherwise; `processStopped` says
-whether cancel stopped another process that owned the run.
-
-When cancel refuses, it exits nonzero. Under `--json` it also prints `{ "ok": false, "error": ... }`.
-`workflow resume` and `workflow abandon` follow the same contract, so a script or bash node can
-gate on the exit status.
+When `workflow resume` or `workflow abandon` refuses, it exits nonzero. Under `--json` it also
+prints `{ "ok": false, "error": ... }`, so a script or bash node can gate on the exit status.
 
 Refusing a running run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
@@ -2582,19 +2602,20 @@ outside its job fails to start it.
 
 For a detached container run, cancel must also confirm container teardown after stopping
 the owner and before recording cancellation. If that teardown fails, cancel fails and
-leaves the run's state unchanged, even though the owner process has stopped. With
-`--json`, this returns `ok: false` and an error, without `cleanupWarnings`.
+leaves the run's state unchanged, even though the owner process has stopped. It is refused
+as `not_stopped` (exit `2`, and `{ "ok": false, "refusal": { "code": "not_stopped", "message" } }`
+with `--json`), and nothing reports cleanup warnings.
 
 Once cancellation is recorded, further managed container reclamation is best-effort. If it fails,
 the run stays `cancelled`, but container resources may remain allocated. Every cancel
 surface reports a warning identifying the run and environment; inspect the managed
-containers before retrying cleanup. Successful `--json` responses include an optional
-`cleanupWarnings` array for container reclamation failures, owner-stop cleanup failures,
-output pipes still held by an unsignalled process, and possible untracked background
-work from started or completed host commands; the field is omitted when there are no
-cleanup warnings. Owner-stop warnings retain run scratch and owned checkouts for
-inspection. Inspect processes using the checkout, verify ownership, and stop any
-leftovers before reusing or removing it. A cleanup warning does not change `ok: true`.
+containers before retrying cleanup. Each cancelled run in a successful `--json` response
+carries a `cleanupWarnings` array, empty when there are none, for container reclamation
+failures, owner-stop cleanup failures, output pipes still held by an unsignalled process,
+and possible untracked background work from started or completed host commands.
+Owner-stop warnings retain run scratch and owned checkouts for inspection. Inspect
+processes using the checkout, verify ownership, and stop any leftovers before reusing or
+removing it. A cleanup warning does not change `ok: true`.
 
 ### `workflow abandon`
 
@@ -2630,9 +2651,19 @@ archon workflow abandon <run-id> --json
 archon workflow abandon --item <key> [--all-runs]
 ```
 
-`--item <key>` works as it does for [`workflow cancel`](#workflow-cancel), for the item's
-run that is `pending`, `running` or `paused`. A failed run, or a cancelled run whose
-worktree removal you are retrying, is abandoned by id.
+With `--item <key>`, abandon acts on the [item's](#items) run that is `pending`, `running`
+or `paused`, in the project of the working directory, through the same path as the run-id
+form, so a live owner is handled the same way. Archon never chooses between runs: when
+several runs on the item are live, abandon refuses and lists them; name one by id, or pass
+`--all-runs` to abandon each in start order. With `--all-runs`, one run's failure does not
+stop the rest, every run is reported, and the command exits `1` if any failed. Abandon also
+refuses an item with no live run, and an item one of whose runs cannot be read. Under
+`--json` the command prints one `{ "ok", "action": "abandon", "item", "results": [...] }`
+document whose `results` hold exactly what the run-id form prints for each run. A refusal
+prints `{ "ok": false, "action", "item", "reason", "error", "runs"? }`, where `reason` is
+`no_project`, `not_found`, `unreadable`, `no_run` or `several_runs`, and `runs` lists the
+runs to choose from. A failed run, or a cancelled run whose worktree removal you are
+retrying, is abandoned by id.
 
 Abandon prints the command that starts the run again from its record, without its
 completed nodes: `archon workflow run --supersedes <run-id>` (see
@@ -2680,7 +2711,8 @@ The run is cancelled even when removal fails; the failure is reported as a clean
 warning. Retry `workflow abandon <run-id>` on that cancelled run to retry removal
 without repeating cancellation; unresolved sub-run ownership still retains the checkout.
 
-Managed container reclamation and the `cleanupWarnings` array behave as they do for [`workflow cancel`](#workflow-cancel).
+Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
+warnings are in a `cleanupWarnings` array that `--json` omits when there are none.
 
 **Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs attempts to cancel discovered descendants except completed and cancelled runs, within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. These are database transitions, not process termination; an in-flight host command can continue until it returns. The command reports cascade failures for failed child cancellations, failed lookups, or unresolved subtrees beyond the bound, so you know descendants may still be alive. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
 
@@ -3842,7 +3874,7 @@ A continuation started with `--adopt <run-id>` or `--supersedes <run-id>` and no
 
 A fresh start on an item runs on the [run config](#per-run-config-files) the item's most recent run was started with, so a later round keeps the config the item was started on. This holds for a binding start (`trigger fire`, a run-ended or an asks-settled binding) and for `workflow run` on an item, by `--item` or inherited through `--supersedes`, that passes neither `--config` nor `--config-from-run`, except a restart (`workflow run --supersedes <run-id>` with no workflow name), which runs on the config of the run it restarts. That item is the one in the project the run starts in, so `workflow run --project <name> --item <key>` reads the item in the selected project, the one the run is written onto. An `--adopt` start inherits the adopted run's AI configuration instead. The new run records where that config came from: its `metadata.run_config.source.label` reads `run <id> (<label>)`, naming the run it was carried from, one level more for each run it is carried through. A binding start on an item applies the binding's own `launch.configSource` only while the item's most recent run recorded no config, or the item has no run yet; with neither, it runs on the install's config, as before. A binding start on no item applies `launch.configSource` as before. To change an item's config, start a run on it with `workflow run --item <key> --config <file>`; later starts carry that one. A `--config` file with no keys returns the item to the install's config. When the item's most recent run cannot be read, the start is refused: a binding start is rejected as `run_configuration_failed`, and `workflow run` exits with an error naming the run. It never falls back to an older run or to the install's config. A start on no item reads no earlier run.
 
-A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change's own diff from `base` to `commit`, the clean commit a completed or failed run ended on, with renames detected. `base` is the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), read at its remote-tracking ref when the project has a remote and at the local branch otherwise, as a worktree is cut from it. The size is what a pull request to that branch shows: a merge of the landing branch into the change adds nothing, a branch merged into the change counts as part of it, and a run cut with `--from` counts everything the change carries over the landing branch. The ref is read as last fetched, and the measure fetches nothing: every fetch Archon makes updates it, as does `git fetch <remote> <branch>` in a clone that fetches that branch, but landing commits merged from a fetch that left it behind (a fetch by URL) count as the change's own. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row; sizes recorded by older Archon versions measured from the commit the work was cut from and stay as recorded. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when the run resolved no landing branch, when several remotes and no `worktree.remote` leave the remote ambiguous, when the landing branch's ref is missing, when it shares no commit with the change, and on runs that ended before sizes were recorded. The run logs the reason as `workflow.change_size_unavailable`. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. A run whose end a trigger file that did not read may have bound carries `handOffIncomplete`: each such file with its `file`, `reason` and `fix`, kept on the run after a later step moves the item on; the text prints it under the run. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait`, `cancel` and `abandon` also accept `--item <key>` and never choose between an item's runs: `wait` reports every run that settled, and `cancel` and `abandon` refuse when more than one run applies unless `--all-runs` is passed.
+A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change's own diff from `base` to `commit`, the clean commit a completed or failed run ended on, with renames detected. `base` is the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), read at its remote-tracking ref when the project has a remote and at the local branch otherwise, as a worktree is cut from it. The size is what a pull request to that branch shows: a merge of the landing branch into the change adds nothing, a branch merged into the change counts as part of it, and a run cut with `--from` counts everything the change carries over the landing branch. The ref is read as last fetched, and the measure fetches nothing: every fetch Archon makes updates it, as does `git fetch <remote> <branch>` in a clone that fetches that branch, but landing commits merged from a fetch that left it behind (a fetch by URL) count as the change's own. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row; sizes recorded by older Archon versions measured from the commit the work was cut from and stay as recorded. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when the run resolved no landing branch, when several remotes and no `worktree.remote` leave the remote ambiguous, when the landing branch's ref is missing, when it shares no commit with the change, and on runs that ended before sizes were recorded. The run logs the reason as `workflow.change_size_unavailable`. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. A run whose end a trigger file that did not read may have bound carries `handOffIncomplete`: each such file with its `file`, `reason` and `fix`, kept on the run after a later step moves the item on; the text prints it under the run. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait` and `abandon` also accept `--item <key>`, and `cancel` accepts `--project <project> --item <key>`; none of them chooses between an item's runs: `wait` reports every run that settled, `abandon` refuses when more than one run applies unless `--all-runs` is passed, and `cancel` unless `--all` is.
 
 `archon workflow items` reads every item of the project that had a run in a window, a page at a time ([`workflow items`](#workflow-items)).
 

@@ -53,6 +53,7 @@ import { workflowRunsCommand } from './workflow-query';
 import { workflowRuleCommand } from './workflow-rule';
 import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import { workflowRunCommand } from './workflow-run-owned';
 
@@ -807,7 +808,7 @@ test.serial(
 );
 
 test.serial(
-  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  'workflow cancel and abandon by item leave the item stopped: a run cancel decides nothing about it',
   async () => {
     const pending = async (key: string) => {
       let id = '';
@@ -840,11 +841,17 @@ test.serial(
     const abandoned = await pending('item-abandon');
     expect(await stops()).toEqual([]);
     succeeded(
-      await invoke(host =>
-        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
-          json: true,
-        })
-      )
+      await invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        return operatorOperationCommand(
+          host,
+          'run_cancel',
+          { project: codebase.id, item: 'item-cancel' },
+          true,
+          process.env
+        );
+      })
     );
     succeeded(
       await invoke(host =>

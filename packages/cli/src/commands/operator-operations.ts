@@ -38,6 +38,7 @@ import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { getArchonVersion } from './version';
 
@@ -71,6 +72,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
+  ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
 };
 
@@ -230,6 +232,7 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    runTargets: { store: host.deps.store, codebases: host.records.codebases },
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,

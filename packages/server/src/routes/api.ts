@@ -171,10 +171,9 @@ export function registerApiRoutes(
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   // One queue for the attention routes and the forge routes' delivered-run reads.
-  const queueSource = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
+  const workflowStore = createWorkflowStore();
+  const hostStore = createWorkflowHostStore();
+  const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems, operations);
   registerOperatorOperationRoutes(app, {
@@ -182,6 +181,7 @@ export function registerApiRoutes(
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    runTargets: { store: workflowStore, codebases: hostStore.codebases },
     drainQueuedStarts,
     capacity: {
       store: createWorkflowStore(),
