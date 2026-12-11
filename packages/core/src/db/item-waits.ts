@@ -17,8 +17,6 @@ import {
   waitAboutOf,
   waitAboutText,
 } from '@archon/workflows/schemas/item-wait';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   sourceReceiptAcceptanceSchema,
@@ -29,7 +27,7 @@ import {
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDatabase, pool } from './connection';
-import { readItemAsksIn, readRunMetadataIn } from './item-asks';
+import { readItemAnswerRowsIn, readRunMetadataIn, type ItemAnswerRows } from './item-asks';
 import { recordRunRefusedStart } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
@@ -204,8 +202,8 @@ type Evaluated = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[numbe
 
 /**
  * What a wake binding with `inputs` or `checkout` maps from the run that left the met wait
- * (`runId`; `run` is null when it was deleted) and the asks on the wait's item: the event
- * inputs and the checkout hand-off, or why the start is refused. Synchronous, as it runs
+ * (`runId`; `run` is null when it was deleted) and the asks and rulings on the wait's item:
+ * the event inputs and the checkout hand-off, or why the start is refused. Synchronous, as it runs
  * while the wait is locked. Supplied by core's workflows, which own the mapping, so this
  * module reads rows and maps nothing itself (as `StartsOnSettle` is for asks).
  */
@@ -214,7 +212,7 @@ export type WakeStart = (
   waiting: {
     runId: string;
     run: { metadata: Record<string, unknown> } | null;
-    itemAsks: readonly AttentionRead<StoredItemAsk>[];
+    item: ItemAnswerRows;
   }
 ) =>
   | { inputs: Record<string, JsonValue>; handoff?: CheckoutHandoff }
@@ -338,7 +336,7 @@ async function carriedFromWaitingRun(
       : wakeStart(wake, {
           runId: row.run_id,
           run: await readRunMetadataIn(query, row.run_id),
-          itemAsks: await readItemAsksIn(query, row.item_id),
+          item: await readItemAnswerRowsIn(query, row.item_id),
         });
   if ('refused' in mapped)
     await recordRunRefusedStart(query, row.run_id, {

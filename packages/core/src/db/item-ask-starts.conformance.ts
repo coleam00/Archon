@@ -15,6 +15,8 @@ import { asksResultMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { openAskItems } from '@archon/workflows/queue-items-without-run';
+import { readItem } from '@archon/workflows/item-read';
+import { attentionQueueSource } from '../operations/attention-queue';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
 import {
   ask,
@@ -310,6 +312,84 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         },
       ]);
       expect(inputs?.decided).toHaveLength(3);
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a binding reading the item's answers holds its standing rulings, as the item read lists them", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-plan.json': {
+        ...asksSettledFile('build-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decided: { item: 'answers' } },
+          },
+        },
+      },
+    });
+    try {
+      const run = await completePlan(harness, [ask('Keep the flag?'), ask('Rename it?')]);
+      const [keep, rename] = await openRefs(harness);
+      const item = await harness.store.getItem(
+        String((await harness.store.getWorkflowRun(run))?.item_id)
+      );
+      const act = { via: 'cli' as const, by: null, fromRun: null };
+      const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
+      const deps = itemDeps(harness, store);
+      // Close and record times are milliseconds; keep every act apart so none ties.
+      const before = await store.recordItemRuling({
+        ...on,
+        text: 'Land only with a permission check.',
+      });
+      await Bun.sleep(5);
+      await withdrawAttentionItem(deps, rename ?? '', operator, 'cli');
+      await Bun.sleep(5);
+      const after = await store.recordItemRuling({ ...on, text: 'Keep the old flag name.' });
+      await Bun.sleep(5);
+      const lifted = await store.recordItemRuling({ ...on, text: 'Skip the tests.' });
+      await store.withdrawItemRuling({ rulingId: lifted.id, ...act });
+      await Bun.sleep(5);
+      // This close settles the set; the binding reads the rulings in the same transaction.
+      await answerAttentionItem(deps, keep ?? '', { choose: ['keep'] }, operator, 'cli');
+
+      const [listed] = await receiptsFor(harness, run);
+      const receipt = await harness.store.getStartReceipt(listed?.id ?? '');
+      expect(receipt?.outcome).toBe('matched');
+      const decided = receipt?.bindings[0]?.intent?.eventInputs?.decided;
+      // Each ruling is passed as the store reads it; the withdrawn one is left out.
+      expect(decided).toEqual([
+        before,
+        expect.objectContaining({ question: 'Rename it?', closedAs: 'withdrawn' }),
+        after,
+        expect.objectContaining({ question: 'Keep the flag?', closedAs: 'answered' }),
+      ]);
+      expect(before).toMatchObject({ kind: 'ruling', withdrawn: null });
+
+      // The item read (`runs --item --json`) lists the same asks and standing rulings, in the
+      // same order. This holds `itemAnswers` in core to the read's own `answers` merge.
+      const read = await readItem(
+        attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+        on.projectKey,
+        'issue-1'
+      );
+      const identity = (entry: unknown): unknown => {
+        if (typeof entry !== 'object' || entry === null) return entry;
+        if ('kind' in entry && entry.kind === 'ruling') return entry;
+        return 'question' in entry && 'at' in entry
+          ? { question: entry.question, at: entry.at }
+          : entry;
+      };
+      const readDecided = (read?.answers ?? []).filter(
+        answer => answer.kind === 'ask' || (answer.kind === 'ruling' && answer.withdrawn === null)
+      );
+      expect(readDecided.map(identity)).toEqual(
+        (Array.isArray(decided) ? decided : []).map(identity)
+      );
     } finally {
       await removeTempTree(directory);
       await harness.close();

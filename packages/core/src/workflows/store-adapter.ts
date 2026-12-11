@@ -85,6 +85,7 @@ import {
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
+import { readItemAnswers } from './item-answers';
 import {
   CheckoutCodebaseAmbiguousError,
   registeredProjectForPath,
@@ -279,7 +280,7 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
 /** Where trigger files with `on` are read from and how a binding is placed in a project. */
 function onBindingDeps(
   getItem: IWorkflowStore['getItem']
-): Omit<RunEndedStartsDependencies, 'endedCheckout' | 'listItemAsks' | 'now'> {
+): Omit<RunEndedStartsDependencies, 'endedCheckout' | 'readItemAnswers' | 'now'> {
   return {
     triggersDirectory: getTriggersPath,
     getItem,
@@ -564,12 +565,12 @@ export function createWorkflowDeps(
     runEndedStarts: createRunEndedStarts({
       ...onBindings,
       endedCheckout,
-      listItemAsks: id => store.listItemAsks(id),
+      readItemAnswers: id => readItemAnswers(store, id),
     }),
     runFailedStarts: createRunFailedStarts({
       ...onBindings,
       endedCheckout,
-      listItemAsks: id => store.listItemAsks(id),
+      readItemAnswers: id => readItemAnswers(store, id),
     }),
     asksCheckout: createAsksCheckout({
       ...onBindings,

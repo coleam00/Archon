@@ -40,6 +40,9 @@ function storedAsk(position: number, closed: StoredItemAsk['closed']): StoredIte
 }
 
 const act = { at: '2026-11-16T10:00:00.000Z', via: 'cli' as const, by: null, fromRun: null };
+// No other ask or ruling on the item; these bindings do not read the item's answers.
+const NO_ITEM_ROWS = { asks: [], rulings: [] };
+
 const SETTLED = [
   storedAsk(0, { as: 'answered', answer: { decision: 'keep', text: '' }, act }),
   storedAsk(1, { as: 'withdrawn', act }),
@@ -95,7 +98,7 @@ describe('asks-settled starts', () => {
       'build.json': trigger({ progress: { result: '/missing' } }),
     });
     const [receipt] =
-      build?.(SETTLED, { metadata: asksResultMetadata({ summary: 'x' }) }, []) ?? [];
+      build?.(SETTLED, { metadata: asksResultMetadata({ summary: 'x' }) }, NO_ITEM_ROWS) ?? [];
     expect(receipt).toMatchObject({
       outcome: 'unmatched',
       receipt: { deliveryId: RUN_ID, itemKey: ITEM.key },
@@ -106,13 +109,13 @@ describe('asks-settled starts', () => {
 
   test('when the asking run is gone, only a binding that reads nothing but the answers starts', async () => {
     const reads = await prepareWith({ 'build.json': trigger({ issue: { input: 'issue' } }) });
-    expect(reads.build?.(SETTLED, null, [])).toMatchObject([
+    expect(reads.build?.(SETTLED, null, NO_ITEM_ROWS)).toMatchObject([
       { outcome: 'unmatched', reason: expect.stringContaining(`run '${RUN_ID}'`) },
     ]);
     const answersOnly = await prepareWith({
       'build.json': trigger({ decisions: { answers: true } }),
     });
-    expect(answersOnly.build?.(SETTLED, null, [])).toMatchObject([
+    expect(answersOnly.build?.(SETTLED, null, NO_ITEM_ROWS)).toMatchObject([
       {
         outcome: 'matched',
         bindings: [
@@ -154,12 +157,12 @@ describe('asks-settled starts', () => {
 
     test('each option starts its own binding, once', async () => {
       const { build } = await prepareWith(routes);
-      expect(started(build?.([answered(0, { decision: 'keep', text: '' })], null, []))).toEqual([
-        'build',
-      ]);
-      expect(started(build?.([answered(0, { decision: 'drop', text: '' })], null, []))).toEqual([
-        'replan',
-      ]);
+      expect(
+        started(build?.([answered(0, { decision: 'keep', text: '' })], null, NO_ITEM_ROWS))
+      ).toEqual(['build']);
+      expect(
+        started(build?.([answered(0, { decision: 'drop', text: '' })], null, NO_ITEM_ROWS))
+      ).toEqual(['replan']);
     });
 
     test.each([
@@ -172,7 +175,7 @@ describe('asks-settled starts', () => {
       ],
     ] as const)('%s starts no option binding', async (_, rows) => {
       const { build } = await prepareWith(routes);
-      expect(build?.(rows, null, [])).toEqual([]);
+      expect(build?.(rows, null, NO_ITEM_ROWS)).toEqual([]);
     });
 
     test('withdrawn asks are not counted, and a binding without option still starts on a mixed set', async () => {
@@ -181,7 +184,9 @@ describe('asks-settled starts', () => {
         'review.json': trigger({}, PROJECT_CWD, {}, 'review'),
       });
       expect(
-        started(build?.([answered(0, { decision: 'keep', text: '' }), SETTLED[1]], null, []))
+        started(
+          build?.([answered(0, { decision: 'keep', text: '' }), SETTLED[1]], null, NO_ITEM_ROWS)
+        )
       ).toEqual(['build', 'review']);
       expect(
         started(
@@ -191,7 +196,7 @@ describe('asks-settled starts', () => {
               answered(1, { decision: 'drop', text: '' }),
             ],
             null,
-            []
+            NO_ITEM_ROWS
           )
         )
       ).toEqual(['review']);
@@ -241,7 +246,7 @@ describe('asks-settled starts', () => {
         handoff: { runId: RUN_ID, branch: 'archon/plan-1', commit },
         worktree: tmpdir(),
       });
-      expect(build?.(SETTLED, { metadata }, [])).toMatchObject([
+      expect(build?.(SETTLED, { metadata }, NO_ITEM_ROWS)).toMatchObject([
         {
           outcome: 'matched',
           bindings: [
@@ -264,7 +269,7 @@ describe('asks-settled starts', () => {
       ['a deleted asking run', null, 'no longer exists'],
     ] as const)('refuses the start naming why on %s', async (_, run, why) => {
       const { build } = await prepareWith(takesCheckout);
-      const [receipt] = build?.(SETTLED, run, []) ?? [];
+      const [receipt] = build?.(SETTLED, run, NO_ITEM_ROWS) ?? [];
       expect(receipt).toMatchObject({ outcome: 'unmatched', bindings: [] });
       expect(receipt?.reason).toContain(`Checkout: `);
       expect(receipt?.reason).toContain(why);
