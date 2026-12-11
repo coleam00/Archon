@@ -22,7 +22,8 @@ export const operatorDeclarations = {
       command: ['workflow', 'attention'],
       input: { ref: 'string' },
       selectedBy: 'ref',
-      usage: 'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--json]',
+      usage:
+        'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -39,7 +40,6 @@ export const operatorDeclarations = {
       command: ['workflow', 'answer'],
       input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
       selectedBy: 'ref',
-      answerer: true,
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
@@ -58,7 +58,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['workflow', 'withdraw'],
       input: { ref: 'string' },
-      answerer: true,
       usage:
         'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
@@ -76,6 +75,7 @@ export const operatorDeclarations = {
     cli: {
       command: ['workflow', 'label'],
       input: { ref: 'string', set: 'pairs', unset: 'strings' },
+      refusesAs: true,
       usage:
         'Usage: archon workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... | --data-file <path|-> [--json]',
       noProjectScope: REF_SCOPE,

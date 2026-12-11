@@ -2281,9 +2281,8 @@ on `code`, never on `message`:
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`, plus `--as` for `answer` and `withdraw`, which record the name it declares;
-`--chat-project-id` is refused, since a ref names one item across the install and
-project scope on refs comes in a later change).
+`--verbose`, and `--as` except on `workflow label`; `--chat-project-id` is refused, since a ref
+names one item across the install and project scope on refs comes in a later change).
 It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/item`, `POST /api/attention/answer`,
 `POST /api/attention/withdraw` and `POST /api/attention/label`, which answer the same refusal
@@ -2343,9 +2342,16 @@ after the write. A refusal exits `2` with `{ ok: false, refusal }`: `unknown_ref
 answered or its run moved on), `takes_no_answer`, `not_labelable`, or `input_invalid` (no key
 to set or unset, a key both set and unset, or a malformed key such as `__proto__`); a refused
 write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
-`1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`. The chat
-`attention` tool takes `action=label` with `set` as a JSON object and `unset` as a JSON array;
-its reply ends with a line holding the same JSON this command prints.
+`1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`.
+
+In chat, the `attention` tool takes `action=label` with the ref in `item`. Its `set` and
+`unset` are strings: `set` holds a JSON object of labels, and `unset` a JSON array of keys.
+
+```json
+{ "action": "label", "item": "<ref>", "set": "{\"class\":\"ci-other\"}", "unset": "[\"urgency\"]" }
+```
+
+Its reply ends with a line holding the same JSON this command prints.
 
 ### `workflow approve`
 

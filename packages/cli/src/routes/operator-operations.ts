@@ -39,11 +39,11 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
 };
 
 /**
- * The flags an operation takes besides its input flags: its input as JSON, and `--as` when it
- * records the answerer's declared name.
+ * The flags an operation takes besides its input flags: its input as JSON, and the answerer's
+ * declared name unless the operation refuses it.
  */
 export function operationFlags(cli: CliAddress): readonly CliFlag[] {
-  return cli.answerer ? ['data-file', 'as'] : ['data-file'];
+  return cli.refusesAs ? ['data-file'] : ['data-file', 'as'];
 }
 
 function selects(

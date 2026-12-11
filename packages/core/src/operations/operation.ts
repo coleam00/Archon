@@ -119,10 +119,10 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   selectedBy?: keyof Input & string;
   /**
-   * Set when the operation records the name `--as` declares for whoever acts (an answer, a
-   * withdrawal). Absent: the command refuses `--as`, since nothing would keep the name.
+   * Set when the operation records no declared name, so its command refuses `--as` rather
+   * than accept a name it would drop. Absent: `--as` is taken, as every operation took it.
    */
-  answerer?: true;
+  refusesAs?: true;
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say

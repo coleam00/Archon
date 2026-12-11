@@ -165,7 +165,13 @@ function harness(
     },
     codebaseId,
   };
-  return { tool: buildAttentionTool(ctx), answerWorkflow, respondToWorkflow, answerItemAsk };
+  return {
+    tool: buildAttentionTool(ctx),
+    answerWorkflow,
+    respondToWorkflow,
+    answerItemAsk,
+    store: queue.store,
+  };
 }
 
 /** The items a list result carries: the JSON block between its count line and the answer guide. */
@@ -293,6 +299,24 @@ describe('attention tool', () => {
     });
     expect(out).toContain("You may not act on item 'run-api:pause-api'");
     expect(answerWorkflow).not.toHaveBeenCalled();
+  });
+
+  test("a user who may not act for an item's run is refused a label write, and nothing changes", async () => {
+    const theirs = { ...apiAsk, user_id: 'user-2' };
+    const { tool, store } = harness([theirs], null, { kind: 'user', userId: 'user-1' });
+    const out = await tool.handler({
+      action: 'label',
+      item: 'run-api:pause-api',
+      set: '{"class":"ci"}',
+    });
+    expect(JSON.parse(out.split('\n').at(-1) ?? '')).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+    const wait = (await store.getWorkflowRun('run-api'))?.metadata?.wait;
+    expect(wait).toMatchObject({ pauseId: 'pause-api' });
+    expect(wait).not.toHaveProperty('labels');
+    expect(wait).not.toHaveProperty('revision');
   });
 
   test('one turn can answer several items, each pinned to the occurrence it was listed at', async () => {
