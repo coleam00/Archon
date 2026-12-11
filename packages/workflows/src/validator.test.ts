@@ -867,9 +867,11 @@ describe('validateWorkflowResources — script nodes', () => {
   });
   test("the runtime warning follows the PATH the project's env gives a run", async () => {
     const binDir = join(tmpDir, 'bin');
+    // Windows finds a command by its extension, POSIX by its mode bit.
+    const bunStub = join(binDir, process.platform === 'win32' ? 'bun.exe' : 'bun');
     await mkdir(binDir);
-    await writeFile(join(binDir, 'bun'), '#!/bin/sh\nexit 0\n');
-    await chmod(join(binDir, 'bun'), 0o755);
+    await writeFile(bunStub, '#!/bin/sh\nexit 0\n');
+    await chmod(bunStub, 0o755);
     const workflow = makeTestWorkflow({
       name: 'test',
       nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
