@@ -307,11 +307,6 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** POST /api/workflows/runs/:runId/cancel response. */
-export const cancelWorkflowRunResponseSchema = z
-  .object({ success: z.boolean(), message: z.string() })
-  .openapi('CancelWorkflowRunResponse');
-
 /** Generic workflow run action response (resume, abandon). */
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })

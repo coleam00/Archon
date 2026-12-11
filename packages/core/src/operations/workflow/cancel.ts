@@ -76,7 +76,8 @@ async function confirmedRunContainer(
     throw new CancelRefusedError(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
-        'The run was not changed; its container tracking ID is missing.'
+        'The run was not changed; its container tracking ID is missing, so cancel cannot stop it. ' +
+        'Stop its process and container yourself, confirm both are gone, then abandon the run.'
     );
   }
   const env = await ctx.hostStore.isolation.getById(envId);
@@ -138,7 +139,8 @@ export async function cancelWorkflow(
       throw new CancelRefusedError(
         'not_stopped',
         'The owner process stopped, but the isolation container could not be confirmed stopped. ' +
-          `Run state was not changed. ${(error as Error).message}`
+          `Run state was not changed. ${(error as Error).message} ` +
+          'Inspect the managed containers, then cancel again, or abandon the run once its container is gone.'
       );
     }
   }

@@ -699,9 +699,10 @@ Commands:
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
-  workflow cancel <run-id> | --item <key>
-                             Stop a running workflow (stops an owning process first), or a queued one before it starts
+  workflow cancel --run <run-id> | --project <project> --item <key>
+                             Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow abandon <run-id> | --item <key>
                              Mark a run cancelled, stopping a live owner first
                              With --item: the item's pending, running or paused run; refuses when several are
@@ -805,8 +806,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
-                             (attention --ref, answer --ref, withdraw), which read a ref across the install
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
+                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -859,7 +860,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -897,8 +898,8 @@ Examples:
   archon workflow wait <run-id> --json
   archon workflow pause <run-id>
   archon workflow resume <run-id>
-  archon workflow cancel <run-id>
-  archon workflow cancel --item issue-42
+  archon workflow cancel --run <run-id>
+  archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
   archon workflow run archon-review --adopt <run-id> "Review the changes"
   archon forge <operation> --help    # that operation's request fields and an example

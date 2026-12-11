@@ -26,6 +26,7 @@ import {
   type TableDeps,
 } from './operation';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
+import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -60,6 +61,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  runOperationsConformance,
   capacityConformance,
   isolationConformance,
   homeBackupConformance,
@@ -84,9 +86,8 @@ export function coreSurface<T extends OperationTable>(
 
 /**
  * Run every fixture suite against the surface `connect` builds over one scratch install.
- * `surface` names it in the test titles. `ownFixtures` are cases only this surface can run,
- * such as a caller other than the operator over HTTP; they run after `FIXTURES`, on the
- * same install.
+ * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
+ * can carry, such as a caller named on an HTTP request; they run over the same install.
  */
 export function runOperatorConformance(
   surface: string,
@@ -166,6 +167,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
