@@ -33,7 +33,7 @@ const FOOTER_BUTTON_CLASS =
   'w-full border-t border-border px-3 py-2 text-left font-mono text-console-11 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary';
 
 /** The reasoning-level select a model field carries for providers with effort control. */
-interface EffortField {
+export interface EffortField {
   value: string;
   onChange: (value: EffortOption | '') => void;
   /** The provider's effort ladder (`effortOptionsForAgent`); null renders no select. */
@@ -53,7 +53,11 @@ interface ModelPickerFieldProps {
   ariaLabel?: string;
   /** Sizing classes for the field wrapper (e.g. 'min-w-40 flex-1'). */
   className?: string;
-  effort?: EffortField;
+  /**
+   * The effort this field's model goes with, or null when the field has none. Required, so every
+   * picker of a field that has an effort applies the same pick rule to it.
+   */
+  effort: EffortField | null;
 }
 
 /**
@@ -90,14 +94,14 @@ export function ModelPickerField({
   };
 
   const offeredFor = (model: string): readonly EffortOption[] | null =>
-    effort === undefined
+    effort === null
       ? null
       : effortOptionsForModel(effort.ladder, constrainingCatalog(listing), model);
 
   const pick = (o: ModelOption): void => {
     onChange(o.value);
-    // A level the new model does not offer would only be dropped at save; clear it on screen.
-    if (effort !== undefined && !effortOffered(effort.value, offeredFor(o.value))) {
+    // A pick is where a level meets its new model: one the model does not offer is cleared here.
+    if (effort !== null && !effortOffered(effort.value, offeredFor(o.value))) {
       effort.onChange('');
     }
     setOpen(false);
@@ -143,7 +147,7 @@ export function ModelPickerField({
           </div>
         ) : null}
       </span>
-      {effort !== undefined && offered !== null ? (
+      {effort !== null && offered !== null ? (
         <SelectShell className="w-27.5 shrink-0">
           <select
             value={effort.value}

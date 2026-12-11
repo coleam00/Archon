@@ -342,21 +342,26 @@ test('a save sends what the operator edited: a renamed alias keeps its effort an
   });
 });
 
-test('picking a Codex default model that drops the stored level clears it on disk', async () => {
-  catalogs['codex:install'] = {
-    state: 'models',
-    models: [{ id: 'gpt-b', label: 'GPT B', reasoningLevels: ['low'] }],
-  };
-  const container = await open(<AssistantConfigPanel />);
-  await type(container, 'Codex default model', 'gpt-b');
-  await click(container, 'gpt-breasoning: low');
-  await click(container, 'Save changes');
-  // `null` removes the stored `max` (an omitted field would keep it).
-  expect(patches[0]?.body).toEqual({
-    assistant: 'claude',
-    assistants: { codex: { model: 'gpt-b', modelReasoningEffort: null } },
-  });
-});
+test.each(['Codex default model', 'Install default chat model'])(
+  'picking from %s a Codex model that drops the stored level clears it on disk',
+  async label => {
+    // Both pickers edit the same install Codex model, so the same pick saves the same effort.
+    config.assistant = 'codex';
+    catalogs['codex:install'] = {
+      state: 'models',
+      models: [{ id: 'gpt-b', label: 'GPT B', reasoningLevels: ['low'] }],
+    };
+    const container = await open(<AssistantConfigPanel />);
+    await type(container, label, 'gpt-b');
+    await click(container, 'gpt-breasoning: low');
+    await click(container, 'Save changes');
+    // `null` removes the stored `max` (an omitted field would keep it).
+    expect(patches[0]?.body).toEqual({
+      assistant: 'codex',
+      assistants: { codex: { model: 'gpt-b', modelReasoningEffort: null } },
+    });
+  }
+);
 
 test('with Codex discovery down, saving another default keeps the Codex model and effort', async () => {
   catalogs['codex:install'] = { state: 'failed', reason: 'down' };

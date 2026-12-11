@@ -14,7 +14,7 @@ import {
   SelectShell,
   UninstalledProviderOption,
 } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import { ModelPickerField, type EffortField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
 
 const WEB_SEARCH_MODES = ['disabled', 'cached', 'live'] as const;
@@ -125,7 +125,18 @@ export function AssistantConfigPanel(): ReactElement {
     setForm(f => ({ ...f, ...partial }));
   };
 
-  const codexEffort = effortOptionsForAgent('codex', providers);
+  // The effort an install default model goes with: Codex's, edited by every picker of that model.
+  const installEffort = (providerId: string): EffortField | null =>
+    providerId === 'codex'
+      ? {
+          value: form.modelReasoningEffort,
+          onChange: modelReasoningEffort => {
+            patch({ modelReasoningEffort });
+          },
+          ladder: effortOptionsForAgent('codex', providers),
+          ariaLabel: 'Codex reasoning effort',
+        }
+      : null;
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
@@ -200,6 +211,8 @@ export function AssistantConfigPanel(): ReactElement {
             }
             ariaLabel="Your default chat model"
             className="min-w-40 flex-1"
+            // A personal default stores no effort.
+            effort={null}
           />
           {userDirty ? (
             <button
@@ -263,6 +276,7 @@ export function AssistantConfigPanel(): ReactElement {
             placeholder="model — blank = tier default"
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
+            effort={installEffort(form.assistant)}
           />
         )}
       </label>
@@ -313,18 +327,7 @@ export function AssistantConfigPanel(): ReactElement {
                   placeholder="model ID, blank = inherit"
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
-                  effort={
-                    p.id === 'codex'
-                      ? {
-                          value: form.modelReasoningEffort,
-                          onChange: modelReasoningEffort => {
-                            patch({ modelReasoningEffort });
-                          },
-                          ladder: codexEffort,
-                          ariaLabel: 'Codex reasoning effort',
-                        }
-                      : undefined
-                  }
+                  effort={installEffort(p.id)}
                 />
                 {p.id === 'codex' ? (
                   <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
