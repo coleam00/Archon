@@ -20,6 +20,7 @@ import {
   triggerStoreFixtures,
 } from '../test-support/trigger-store-fixture';
 import { registerRepository } from '@archon/core/handlers/clone';
+import { runProjectConfigRoot } from '@archon/workflows/workflow-source';
 
 // A binding start over real git: definitions read from the base branch with the checkout's
 // uncommitted config on top. Its own file because the clones and pushes are its whole cost.
@@ -131,6 +132,9 @@ test("a binding start reads the base branch with the checkout's uncommitted conf
         local_files: [{ path: '.archon/config.yaml', change: 'modified' }],
       },
     });
+    // The run reads its config from the capture, and the capture holds the local edit.
+    const configRoot = runProjectConfigRoot(prepared?.launch.run.metadata, project);
+    expect(await readFile(join(configRoot, '.archon/config.yaml'), 'utf8')).toBe(localConfig);
 
     // Another change lands while the start waits: the run still cuts its worktree from the
     // commit its definitions were read at, not from the newer base.
