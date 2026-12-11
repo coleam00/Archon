@@ -107,7 +107,18 @@ export const operatorDeclarations = {
     name: 'retryRefusedStart',
     cli: {
       command: ['trigger', 'retry'],
-      input: { receipt: 'string', binding: 'string' },
+      input: {
+        receipt: {
+          kind: 'string',
+          value: '<receipt-id>',
+          description: 'The refused receipt, as attention or `trigger list` names it',
+        },
+        binding: {
+          kind: 'string',
+          value: '<binding-id>',
+          description: 'The refused binding to start again; required when several were refused',
+        },
+      },
       usage:
         'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] [--json]\n' +
         '       archon trigger retry --data-file <path|-> [--json]',
