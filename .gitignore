@@ -14,8 +14,7 @@ build/
 node_modules/
 dist/
 .tsbuild/
-# The docs site's Astro tsconfig sets no outDir, so a direct `tsc -b` writes its cache here.
-packages/docs-web/tsconfig.tsbuildinfo
+*.tsbuildinfo
 coverage/
 *.log
 npm-debug.log*
