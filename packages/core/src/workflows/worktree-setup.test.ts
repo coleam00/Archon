@@ -654,7 +654,7 @@ test.skipIf(process.platform === 'win32')(
 );
 
 test.skipIf(process.platform === 'win32')(
-  "App-mode standalone setup (worktree create) never reaches the operator's git credentials",
+  "App-mode standalone setup (a conversation's worktree) never reaches the operator's git credentials",
   async () => {
     // Project config carries an unrelated git setting in the same channel as the reset.
     fileEnv.GIT_CONFIG_PARAMETERS = "'user.name=Project Fixture'";
