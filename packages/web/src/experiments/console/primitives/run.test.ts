@@ -16,8 +16,8 @@ function raw(
 }
 
 describe('runDetailPath', () => {
-  test('uses the projectless route for unassigned runs', () => {
-    expect(runDetailPath({ id: 'run-1', projectId: null })).toBe('/console/r/run-1');
+  test('uses the projectless route for unassigned runs, encoding the run id', () => {
+    expect(runDetailPath({ id: 'r 1', projectId: null })).toBe('/console/r/r%201');
   });
 
   test('nests a project run under its project, encoding both ids', () => {
