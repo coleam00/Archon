@@ -42,14 +42,8 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
-import {
-  updateFromCommandLine,
-  updateInstall,
-  type CommandResult,
-  type RunningArchon,
-  type UpdateDeps,
-  type UpdateFlags,
-} from './update';
+import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
+import { updateFromCommandLine, type RunningArchon } from './update-entry';
 import { showOperation } from './update-move';
 import {
   refusal,
@@ -1466,7 +1460,6 @@ describe('archon update on a Homebrew install', () => {
     };
     const fake = fakeInstall({ wake: wakeJobRunning(LINK), ...install });
     const ran: string[] = [];
-    const brewEnvs: (Record<string, string> | undefined)[] = [];
     const exec = fake.deps.exec;
     const { deps, calls } = fake;
     const keg = () => (brew.revision > 0 ? `${brew.tap}_${brew.revision}` : brew.tap);
@@ -1487,35 +1480,38 @@ describe('archon update on a Homebrew install', () => {
       });
     deps.installedPlugins = providers;
     deps.archon = (...args) => [LINK, ...args];
+    const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
+    const failed = (stderr: string): CommandResult => ({ code: 1, stdout: '', stderr });
+    // What each brew subcommand does to the fake install, and answers.
+    const answers: Record<string, () => CommandResult> = {
+      info: () => ok(info()),
+      update: () => {
+        if (brew.updateCode !== 0) return failed('fatal: could not read');
+        brew.tap = brew.published;
+        brew.revision = brew.publishedRevision;
+        return ok();
+      },
+      upgrade: () => {
+        if (brew.upgrade === 'links' || brew.upgrade === 'links-then-fails') brew.linked = keg();
+        const fails = brew.upgrade === 'fails' || brew.upgrade === 'links-then-fails';
+        return fails ? failed('Error: post-install failed') : ok();
+      },
+    };
+    const answerBrew = (argv: string[]): CommandResult => {
+      calls.push(argv.join(' '));
+      const subcommand = argv[argv.indexOf(BREW) + 1] ?? '';
+      const answer = answers[subcommand];
+      if (!answer) throw new Error(`brew ${subcommand} is not part of the update`);
+      return answer();
+    };
     deps.exec = async (argv, cwd, env) => {
-      const program = argv[0] === 'env' ? argv[3] : argv[0];
-      if (program === BREW) {
-        calls.push(argv.join(' '));
-        brewEnvs.push(env);
-        const args = argv.slice(argv.indexOf(BREW) + 1);
-        const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
-        if (args[0] === 'info') return ok(info());
-        if (args[0] === 'update') {
-          if (brew.updateCode !== 0)
-            return { code: brew.updateCode, stdout: '', stderr: 'fatal: could not read' };
-          brew.tap = brew.published;
-          brew.revision = brew.publishedRevision;
-          return ok();
-        }
-        if (args[0] === 'upgrade') {
-          if (brew.upgrade === 'links' || brew.upgrade === 'links-then-fails') brew.linked = keg();
-          if (brew.upgrade === 'fails' || brew.upgrade === 'links-then-fails')
-            return { code: 1, stdout: '', stderr: 'Error: post-install failed' };
-          return ok();
-        }
-        throw new Error(`brew ${args.join(' ')} is not part of the update`);
-      }
+      if (argv.includes(BREW)) return answerBrew(argv);
       if (argv[0] !== LINK) return exec(argv, cwd, env);
       ran.push(`${brew.linked}: archon ${argv.slice(1).join(' ')}`);
       return exec(['bun', 'cli', ...argv.slice(1)], cwd, env);
     };
     fake.code.changed = () => brew.linked !== '0.19.0';
-    return { ...fake, brew, ran, brewEnvs };
+    return { ...fake, brew, ran };
   }
 
   async function update(

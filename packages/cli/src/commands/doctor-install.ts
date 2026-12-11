@@ -3,7 +3,7 @@ import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
 import { resolveInstallKind } from '@archon/paths/install-kind';
 import { doctorLog, type CheckResult } from './doctor-check';
-import { runningCheckout } from './update';
+import { runningCheckout } from './update-entry';
 
 export async function checkWorkspaceWritable(): Promise<CheckResult> {
   const label = 'Workspace';

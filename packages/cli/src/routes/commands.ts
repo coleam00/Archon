@@ -329,7 +329,7 @@ export async function runHold({
 
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
   const { getArchonHome } = await import('@archon/paths');
-  const { updateFromCommandLine } = await import('../commands/update');
+  const { updateFromCommandLine } = await import('../commands/update-entry');
   return await updateFromCommandLine(
     values,
     getArchonHome(),

@@ -16,22 +16,14 @@
  * wake job are read in-process through the engine's own functions. The checks run the new
  * CLI as subprocesses: their exit code decides the step, their output is evidence only. The
  * update cancels nothing and deletes nothing an operator owns; it writes the hold, the backup
- * file and the move's own change. Its report is printed, never stored.
+ * file and the move's own change. Its report is printed, never stored; the command line reaches
+ * it through `update-entry.ts`.
  */
-import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import {
-  homebrewPrefix,
-  resolveInstallKind,
-  type InstallKindInput,
-} from '@archon/paths/install-kind';
+import { join } from 'node:path';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
-import { validateFlags } from '../utils/command-flags';
-import { stableExecutable } from '../utils/cli-program-arguments';
-import { writeStdout } from '../utils/stdout';
 import { CheckoutMove } from './update-checkout';
 import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
@@ -46,7 +38,6 @@ import {
 import { ReleaseMove } from './update-release';
 import {
   refusal,
-  renderResult,
   type Command,
   type HomebrewReport,
   type InstallHold,
@@ -739,110 +730,4 @@ export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Pro
   }
   const steps = new Steps(report);
   return new Update(flags, entry.invokedFrom, deps, report, steps, move(deps, steps)).run();
-}
-
-const UPDATE_FLAGS = [
-  'dry-run',
-  'ref',
-  'backup-dir',
-  'workflow-source',
-  'wait-minutes',
-  'database-backed-up',
-];
-
-/** The checkout this CLI runs from: the repository root above `packages/cli`. */
-export function runningCheckout(): string {
-  // Real path, so `archon` on PATH, which resolves through links, compares with it.
-  return realpathSync(resolve(import.meta.dir, '..', '..', '..', '..'));
-}
-
-export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
-  validateFlags(values, UPDATE_FLAGS);
-  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
-  const waitMinutes = Number(text('wait-minutes') ?? '60');
-  if (!Number.isFinite(waitMinutes) || waitMinutes < 0)
-    throw new Error(`--wait-minutes takes a number of minutes, got '${text('wait-minutes')}'`);
-  const source = text('workflow-source');
-  return {
-    dryRun: values['dry-run'] === true,
-    ref: text('ref'),
-    backupDir: resolve(text('backup-dir') ?? join(archonHome, 'backups')),
-    waitMinutes,
-    pollSeconds: 30,
-    restartSeconds: 120,
-    databaseBackedUp: values['database-backed-up'] === true,
-    workflowSources: source === undefined ? [] : [resolve(source)],
-  };
-}
-
-export async function updateCommand(
-  json: boolean,
-  flags: UpdateFlags,
-  entry: UpdateEntry
-): Promise<number> {
-  const result = await updateInstall(flags, entry);
-  await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
-  return result.ok ? 0 : 1;
-}
-
-/** The running Archon, as the route reads it from its process. */
-export interface RunningArchon extends InstallKindInput {
-  /** The version this build reports. */
-  version: string;
-  /** The directory the CLI loaded its environment from, as a real path. */
-  cwd: string;
-}
-
-/**
- * How the update reaches this install: its kind, and for an install it updates, the CLI the
- * update and its checks run. A release binary runs as its executable path, so after the swap
- * every command runs the new binary; a Homebrew binary runs as `<prefix>/bin/archon`
- * (`stableExecutable`), the link `brew upgrade` repoints, for the same reason.
- */
-export function updateEntry(
-  running: RunningArchon,
-  connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
-): UpdateEntry {
-  const installKind = resolveInstallKind(running);
-  if (installKind === 'docker') return { installKind };
-  if (installKind === 'homebrew') {
-    const executable = stableExecutable(running.execPath);
-    // The brew of the prefix this keg sits under, so a launchd job and a shell find the same.
-    const prefix = homebrewPrefix(running.execPath);
-    const brew = prefix === undefined ? undefined : join(prefix, 'bin', 'brew');
-    return {
-      installKind,
-      executable,
-      brew: brew !== undefined && existsSync(brew) ? brew : null,
-      version: running.version,
-      invokedFrom: running.cwd,
-      connect: () => connect([executable]),
-    };
-  }
-  if (installKind === 'quick-installer')
-    return {
-      installKind,
-      executable: running.execPath,
-      version: running.version,
-      invokedFrom: running.cwd,
-      connect: () => connect([running.execPath]),
-    };
-  const checkout = runningCheckout();
-  return {
-    installKind,
-    checkout,
-    invokedFrom: running.cwd,
-    connect: () => connect([running.execPath, join(checkout, 'packages', 'cli', 'src', 'cli.ts')]),
-  };
-}
-
-/** `archon update` from its command line. Docker is refused before anything is read. */
-export async function updateFromCommandLine(
-  values: Record<string, unknown>,
-  archonHome: string,
-  running: RunningArchon,
-  connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
-): Promise<number> {
-  const flags = parseUpdateFlags(values, archonHome);
-  return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }
