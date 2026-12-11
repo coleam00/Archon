@@ -157,6 +157,33 @@ test("a project switch typed while the thread's worktree is set up keeps the swi
   expect(rows[0]).toEqual({ codebase_id: otherId, isolation_env_id: null });
 }, 60_000);
 
+test("a switch away and back typed while the thread's worktree is set up keeps the last switch's binding", async () => {
+  const { setupStarted, releaseSetup } = await coldThreadCheckout();
+  const other = join(threadRunPaths().root, 'other');
+  await mkdir(other, { recursive: true });
+  await createCodebase({ name: 'other', default_cwd: other });
+  const thread = await openThread();
+  await thread.type('/workflow run gated-wt');
+  const holder = (await runOf('gated-wt')).id;
+  await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
+  await thread.type('/setproject other');
+  await thread.type('/setproject project');
+  await releaseSetup();
+
+  // The thread names the start's project again, but by a later selection, which left it with
+  // no checkout; the run keeps the checkout it was started for.
+  await paused(holder, 'review');
+  await thread.settled();
+  const { rows } = await getDatabase().query<{
+    cwd: string | null;
+    isolation_env_id: string | null;
+  }>(
+    'SELECT cwd, isolation_env_id FROM remote_agent_conversations WHERE platform_conversation_id = $1',
+    [THREAD]
+  );
+  expect(rows[0]).toEqual({ cwd: null, isolation_env_id: null });
+}, 60_000);
+
 /**
  * A completed `next-wt` run started in another thread of the project, whose worktree survives:
  * a run to adopt. Its own setup is not held. The workflows are committed first, since an

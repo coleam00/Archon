@@ -36,6 +36,10 @@ mock.module('../db/conversations', () => ({
   updateConversationTitle: update,
   bindConversationCheckout: mock(async () => true),
   getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(async (_id: string, project: string) => ({
+    project,
+    generation: 0,
+  })),
 }));
 const send = mock(async function* (
   _prompt: string,

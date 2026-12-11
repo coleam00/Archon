@@ -11,7 +11,8 @@ import {
 import { createLogger } from '@archon/paths';
 import { toBranchName } from '@archon/git';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
-import { IPlatformAdapter, Conversation, Codebase } from '../../types';
+import type { ConversationBinding } from '../../schemas/conversation';
+import { IPlatformAdapter, Codebase } from '../../types';
 import * as db from '../../db/conversations';
 import { createIsolationStore } from '../../db/isolation-environments';
 import { toError } from '../../utils/error';
@@ -62,11 +63,13 @@ function getResolver(): IsolationResolver {
 /**
  * Validate existing isolation reference and coordinate creation of new isolation if needed.
  * Delegates resolution logic to IsolationResolver; handles messaging and conversation updates.
+ * `binding` is the checkout the conversation holds under the start's project selection; the
+ * resolution is bound to the conversation only while that selection holds.
  *
  * @throws {IsolationBlockedError} When isolation is required but blocked (user already notified)
  */
 export async function validateAndResolveIsolation(
-  conversation: Conversation,
+  binding: ConversationBinding,
   codebase: Codebase,
   platform: IPlatformAdapter,
   conversationId: string,
@@ -77,7 +80,7 @@ export async function validateAndResolveIsolation(
 ): Promise<IsolationResolution> {
   const result = await getResolver().resolve({
     setupExecutor,
-    existingEnvId: conversation.isolation_env_id,
+    existingEnvId: binding.isolationEnvId,
     codebase: {
       id: codebase.id,
       defaultCwd: codebase.default_cwd,
@@ -94,20 +97,20 @@ export async function validateAndResolveIsolation(
 
   switch (result.status) {
     case 'resolved':
-      await linkResolvedEnvironment(conversation, codebase, result);
+      await linkResolvedEnvironment(binding, result);
       await sendResolutionNotices(platform, conversationId, result);
       return toIsolationResolution(result);
 
     case 'stale_cleaned': {
-      await clearStaleReference(conversation, codebase, platform, conversationId);
+      await clearStaleReference(binding, platform, conversationId);
       // Retry without existing env (guard against infinite recursion)
       if (_isRetry) {
         throw new Error(
-          `Isolation resolution stuck in stale_cleaned loop for conversation ${conversation.id}`
+          `Isolation resolution stuck in stale_cleaned loop for conversation ${binding.conversationId}`
         );
       }
       return validateAndResolveIsolation(
-        { ...conversation, isolation_env_id: null },
+        { ...binding, isolationEnvId: null },
         codebase,
         platform,
         conversationId,
@@ -132,23 +135,19 @@ export async function validateAndResolveIsolation(
 
 /** Link env to conversation; a failed link releases the environment the resolver made. */
 async function linkResolvedEnvironment(
-  conversation: Conversation,
-  codebase: Codebase,
+  { conversationId, selection }: ConversationBinding,
   result: ResolvedIsolation
 ): Promise<void> {
   try {
-    // A conversation switched to another project while this checkout was prepared keeps the
-    // binding the switch gave it; the run keeps its checkout.
-    await db.bindConversationCheckout(conversation.id, codebase.id, {
+    // A conversation switched to another project, or away and back, while this checkout was
+    // prepared keeps the binding the switch gave it; the run keeps its checkout.
+    await db.bindConversationCheckout(conversationId, selection, {
       isolation_env_id: result.env.id,
       cwd: result.cwd,
     });
   } catch (updateError) {
     const err = toError(updateError);
-    getLog().error(
-      { err, conversationId: conversation.id, isolationEnvId: result.env.id },
-      'isolation_link_failed'
-    );
+    getLog().error({ err, conversationId, isolationEnvId: result.env.id }, 'isolation_link_failed');
     await getResolver().releaseUnlinked(result);
     throw err;
   }
@@ -198,18 +197,19 @@ function toIsolationResolution(result: ResolvedIsolation): IsolationResolution {
 }
 
 async function clearStaleReference(
-  conversation: Conversation,
-  codebase: Codebase,
+  binding: ConversationBinding,
   platform: IPlatformAdapter,
   conversationId: string
 ): Promise<void> {
-  // Skipped when the conversation was switched to another project meanwhile: the reference
-  // stays as the switch left it, and the notice does not claim it was cleared.
+  // Skipped when the conversation was switched meanwhile: the reference stays as the switch
+  // left it, and the notice does not claim it was cleared.
   const cleared = await db
-    .bindConversationCheckout(conversation.id, codebase.id, { isolation_env_id: null })
+    .bindConversationCheckout(binding.conversationId, binding.selection, {
+      isolation_env_id: null,
+    })
     .catch((e: unknown) => {
       getLog().error(
-        { err: toError(e), conversationId: conversation.id },
+        { err: toError(e), conversationId: binding.conversationId },
         'stale_isolation_clear_failed'
       );
       return false;

@@ -226,6 +226,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Linked to codebase via foreign key
   - AI assistant type locked at creation
   - Nullable `user_id` records the first user who created the conversation (first-user-wins; later replies in the same thread are attributed on the workflow_run, not here)
+  - `binding_generation` counts the project selections that dropped the conversation's checkout (`/setproject`, or a workflow start on another project); a workflow start binds its worktree to the conversation only under the selection it started with, so a switch made while the start prepares its checkout keeps its own binding
 
 - **`remote_agent_sessions`** - AI session management
   - Active session flag (one per conversation)

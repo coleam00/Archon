@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS remote_agent_conversations (
   title VARCHAR(255),
   deleted_at TIMESTAMP WITH TIME ZONE,
   hidden BOOLEAN DEFAULT FALSE,
+  -- Counts the conversation's project selections; a start binds its checkout only under the
+  -- selection it captured (db/conversations.ts bindConversationCheckout).
+  binding_generation INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW(),
   last_activity_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
@@ -303,6 +306,10 @@ ALTER TABLE remote_agent_workflow_runs
     REFERENCES remote_agent_conversations(id) ON DELETE SET NULL;
 ALTER TABLE remote_agent_conversations
   ADD COLUMN IF NOT EXISTS hidden BOOLEAN DEFAULT FALSE;
+
+-- The project-selection generation a start's checkout binding is guarded by
+ALTER TABLE remote_agent_conversations
+  ADD COLUMN IF NOT EXISTS binding_generation INTEGER NOT NULL DEFAULT 0;
 
 -- From migration 016: ended_reason on sessions
 ALTER TABLE remote_agent_sessions

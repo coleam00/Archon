@@ -41,6 +41,9 @@ export const mockUpdateConversation = mock<typeof ConversationDb.updateConversat
 export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
   () => Promise.resolve(true)
 );
+export const mockSelectConversationProject = mock<typeof ConversationDb.selectConversationProject>(
+  (_id, project) => Promise.resolve({ project, generation: 0 })
+);
 export const mockDetachConversationProject =
   mock<typeof ConversationDb.detachConversationProject>();
 export const mockGetConversationByPlatformId = mock<

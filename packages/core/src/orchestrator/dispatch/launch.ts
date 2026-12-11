@@ -22,6 +22,7 @@ import {
 } from '@archon/workflows/terminal-status-write';
 import * as db from '../../db/conversations';
 import { startRunLiveOwner } from '../../services/run-live-owner';
+import type { ProjectSelection } from '../../schemas/conversation';
 import type { Conversation, IPlatformAdapter } from '../../types';
 import { consoleRunUrl } from '../../utils/console-url';
 import { toError } from '../../utils/error';
@@ -46,15 +47,22 @@ type WorkflowDeps = ReturnType<typeof createWorkflowDeps>;
  * thread's or a worktree of its own. A platform that shows worker conversations
  * (`prepareBackgroundConversation`, today only the web) gives each run a hidden worker
  * conversation; on every other platform the run lives in the thread that started it.
+ * `selection` is the conversation's project selection the run's checkout binding holds under.
  */
 export type RunEstate =
   | {
       kind: 'worker';
       conversationId: string;
       conversation: Conversation;
+      selection: ProjectSelection;
       prepareConversation: NonNullable<IPlatformAdapter['prepareBackgroundConversation']>;
     }
-  | { kind: 'thread'; conversationId: string; conversation: Conversation };
+  | {
+      kind: 'thread';
+      conversationId: string;
+      conversation: Conversation;
+      selection: ProjectSelection;
+    };
 
 /** Everything the dispatch prepared for a fresh run. */
 export interface RunLaunch {
@@ -67,6 +75,8 @@ export interface RunLaunch {
   inputs: Readonly<Record<string, JsonValue>> | undefined;
   /** A fresh run's landing branch and the identity that fetches it. */
   landing: DispatchLanding | undefined;
+  /** The thread's project selection the start attached, in its request turn. */
+  selection: ProjectSelection;
 }
 
 /**
@@ -75,7 +85,7 @@ export interface RunLaunch {
  */
 export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promise<void> {
   const deps = createWorkflowDeps();
-  const estate = await resolveRunEstate(scope);
+  const estate = await resolveRunEstate(scope, launch.selection);
   const runId = launch.captured.preparedSource.runId;
 
   // Hold the live owner before publishing the pending run: a restart then finds a run no
@@ -268,10 +278,13 @@ async function provisionAndSubmit(
   }
 }
 
-async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
+async function resolveRunEstate(
+  scope: DispatchScope,
+  selection: ProjectSelection
+): Promise<RunEstate> {
   const { platform, conversationId, conversation } = scope;
   if (!platform.prepareBackgroundConversation)
-    return { kind: 'thread', conversationId, conversation };
+    return { kind: 'thread', conversationId, conversation, selection };
   const prepare = platform.prepareBackgroundConversation.bind(platform);
   const workerConversationId = `${platform.getPlatformType()}-worker-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
   // The worker carries the parent's attribution, so "my runs" queries find it.
@@ -282,16 +295,21 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
     undefined,
     scope.userId
   );
-  // The worker's own new record, written in this turn: not a late checkout binding.
-  await db.updateConversation(worker.id, {
+  // The worker's own record: its project, its checkout until the run's is bound, and hidden.
+  const workerSelection = await db.selectConversationProject(
+    worker.id,
+    scope.codebase.id,
+    'keep-same-project'
+  );
+  await db.bindConversationCheckout(worker.id, workerSelection, {
     cwd: scope.codebase.default_cwd,
-    codebase_id: scope.codebase.id,
-    hidden: true,
   });
+  await db.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
     conversationId: workerConversationId,
     conversation: worker,
+    selection: workerSelection,
     prepareConversation: prepare,
   };
 }

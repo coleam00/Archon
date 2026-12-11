@@ -32,6 +32,7 @@ import {
   mockRegisterRepository,
   mockRepairCodebaseRegistration,
   mockUpdateCodebase,
+  mockSelectConversationProject,
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
@@ -48,6 +49,7 @@ describe('handleMessage — /setproject dispatch', () => {
     mockGetOrCreateConversation.mockReset();
     mockListCodebases.mockReset();
     mockUpdateConversation.mockReset();
+    mockSelectConversationProject.mockClear();
     mockGetActiveSession.mockReset();
     mockDeactivateSession.mockReset();
 
@@ -64,11 +66,11 @@ describe('handleMessage — /setproject dispatch', () => {
     test(`selects a project literally named ${name}`, async () => {
       mockListCodebases.mockResolvedValue([makeNamedCodebase(name)]);
       await handleMessage(makePlatform(), 'conv-1', `/setproject ${name}`, { actor: operator });
-      expect(mockUpdateConversation).toHaveBeenCalledWith(expect.any(String), {
-        codebase_id: `id-${name}`,
-        cwd: null,
-        isolation_env_id: null,
-      });
+      expect(mockSelectConversationProject).toHaveBeenCalledWith(
+        expect.any(String),
+        `id-${name}`,
+        'clear'
+      );
     });
   }
 
@@ -91,11 +93,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
     await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, { actor: operator });
 
-    expect(mockUpdateConversation).toHaveBeenCalledWith('db-conv-1', {
-      codebase_id: `id-${name}`,
-      cwd: null,
-      isolation_env_id: null,
-    });
+    expect(mockSelectConversationProject).toHaveBeenCalledWith('db-conv-1', `id-${name}`, 'clear');
   });
 
   test('writes to the DB conversation id, not the platform conversation id', async () => {
@@ -119,11 +117,7 @@ describe('handleMessage — /setproject dispatch', () => {
     const platform = makePlatform();
     await handleMessage(platform, '40865006', '/setproject my-app', { actor: operator });
 
-    expect(mockUpdateConversation).toHaveBeenCalledWith('db-hex-id', {
-      codebase_id: 'id-my-app',
-      cwd: null,
-      isolation_env_id: null,
-    });
+    expect(mockSelectConversationProject).toHaveBeenCalledWith('db-hex-id', 'id-my-app', 'clear');
     // The reply still goes to the platform conversation id.
     expect(platform.sendMessage).toHaveBeenCalledWith(
       '40865006',
@@ -163,6 +157,7 @@ describe('handleMessage — /setproject dispatch', () => {
     await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(c => String(c[1]))
       .join('\n');
@@ -182,6 +177,7 @@ describe('handleMessage — /setproject dispatch', () => {
 
     // Deactivation runs before the rebind, so the conversation stays untouched.
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     // The failure surfaces: no success message, but SOME error reply went out
     // (a silently-swallowed error would send nothing at all).
     const sentMsgs = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(c =>
@@ -225,6 +221,7 @@ describe('handleMessage — /setproject dispatch', () => {
     await handleMessage(platform, 'conv-1', '/setproject nonexistent', { actor: operator });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('nonexistent');
     expect(msg).toContain('project-a');
@@ -238,6 +235,7 @@ describe('handleMessage — /setproject dispatch', () => {
     await handleMessage(platform, 'conv-1', '/setproject anything', { actor: operator });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('/register-project');
   });
@@ -247,6 +245,7 @@ describe('handleMessage — /setproject dispatch', () => {
     await handleMessage(platform, 'conv-1', '/setproject', { actor: operator });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', expect.stringContaining('Usage'));
   });
 });
@@ -323,6 +322,7 @@ describe('handleMessage — project references on /setproject, /update-project, 
     mockListCodebases.mockReset();
     mockUpdateConversation.mockReset();
     mockUpdateConversation.mockImplementation(() => Promise.resolve());
+    mockSelectConversationProject.mockClear();
     mockUpdateCodebase.mockReset();
     mockUpdateCodebase.mockImplementation(() => Promise.resolve());
     mockDeleteCodebase.mockClear();
@@ -336,6 +336,7 @@ describe('handleMessage — project references on /setproject, /update-project, 
 
   function nothingChanged(): void {
     expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSelectConversationProject).not.toHaveBeenCalled();
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
   }
@@ -364,9 +365,10 @@ describe('handleMessage — project references on /setproject, /update-project, 
   test('an id resolves on each command', async () => {
     mockListCodebases.mockResolvedValue([acmeWeb, twin]);
     await send('setproject', ['id-twin']);
-    expect(mockUpdateConversation).toHaveBeenCalledWith(
+    expect(mockSelectConversationProject).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ codebase_id: 'id-twin' })
+      'id-twin',
+      'clear'
     );
     expect(await send('update-project', ['id-twin', '/'])).toContain('"acme/web" updated');
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
@@ -650,8 +652,14 @@ describe('chat adapter project selection and capability transport', () => {
       mockGetCodebase.mockResolvedValue(project);
       mockGetActiveSession.mockResolvedValue(makeSession({ id: 'old-session' }));
       mockDeactivateSession.mockClear();
-      mockUpdateConversation.mockImplementation(async (_id, updates) => {
-        conversation = { ...conversation, ...updates };
+      mockSelectConversationProject.mockImplementationOnce(async (_id, codebaseId) => {
+        conversation = {
+          ...conversation,
+          codebase_id: codebaseId,
+          cwd: null,
+          isolation_env_id: null,
+        };
+        return { project: codebaseId, generation: 1 };
       });
       const platform = makePlatform();
       platform.getPlatformType.mockReturnValue(adapter);
@@ -659,11 +667,11 @@ describe('chat adapter project selection and capability transport', () => {
         await handleMessage(platform, 'adapter-thread', '/setproject my-app', {
           actor: operator,
         });
-        expect(mockUpdateConversation).toHaveBeenCalledWith('db-conversation', {
-          codebase_id: project.id,
-          cwd: null,
-          isolation_env_id: null,
-        });
+        expect(mockSelectConversationProject).toHaveBeenCalledWith(
+          'db-conversation',
+          project.id,
+          'clear'
+        );
         expect(mockDeactivateSession).toHaveBeenCalledWith('old-session', 'project-changed');
         mockSendQuery.mockImplementationOnce(async function* (_prompt, _cwd, _session, options) {
           if (nativeTools) {

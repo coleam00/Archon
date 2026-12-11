@@ -51,6 +51,7 @@ import {
   mockUpdateCodebase,
   mockUpdateConversation,
   mockBindConversationCheckout,
+  mockSelectConversationProject,
   mockUpdateSession,
   mockUpdateWorkflowRun,
   mockCancelWorkflowRun,
@@ -63,6 +64,7 @@ import {
 } from '@archon/workflows/test-utils';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { ProjectSelection } from '../schemas/conversation';
 import { toBranchName } from '@archon/git';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
 import type * as Git from '@archon/git';
@@ -170,8 +172,13 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // The fixture conversation holds no checkout, so the binding for any project is none.
-  getConversationCheckoutFor: async (id: string) => makeConversation({ id }),
+  // The fixture conversation holds no checkout, so its binding under any selection is none.
+  getConversationCheckoutFor: async (conversationId: string, selection: ProjectSelection) => ({
+    conversationId,
+    selection,
+    isolationEnvId: null,
+  }),
+  selectConversationProject: mockSelectConversationProject,
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
   bindConversationCheckout: mockBindConversationCheckout,
@@ -791,6 +798,7 @@ export function resetDispatchMocks(): void {
   mockResolveWorkflowAdoption.mockClear();
   mockUpdateConversation.mockClear();
   mockBindConversationCheckout.mockClear();
+  mockSelectConversationProject.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
   mockDiscoverWorkflowsWithConfig.mockReset();

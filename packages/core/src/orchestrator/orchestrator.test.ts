@@ -28,6 +28,7 @@ import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/typ
 import type * as Providers from '@archon/providers';
 import type * as CodebaseDb from '../db/codebases';
 import type * as ConversationDb from '../db/conversations';
+import type { ProjectSelection } from '../schemas/conversation';
 import type * as SessionDb from '../db/sessions';
 import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
@@ -107,7 +108,15 @@ mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
   // A thread start reads its binding again when it resolves the run's checkout.
-  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
+  getConversationCheckoutFor: async (conversationId: string, selection: ProjectSelection) => ({
+    conversationId,
+    selection,
+    isolationEnvId: (await mockGetOrCreateConversation('', '')).isolation_env_id,
+  }),
+  selectConversationProject: mock(async (_id: string, project: string) => ({
+    project,
+    generation: 0,
+  })),
   updateConversation: mockUpdateConversation,
   touchConversation: mockTouchConversation,
 }));

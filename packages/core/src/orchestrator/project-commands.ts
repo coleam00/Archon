@@ -271,11 +271,9 @@ export async function handleSetProject(
   // `archon isolation cleanup` or the periodic isolation cleanup reaps it; we
   // surface that to the user below instead of tearing it down.
   const detachedWorktree = conversation.isolation_env_id !== null;
-  await db.updateConversation(conversation.id, {
-    codebase_id: codebase.id,
-    cwd: null,
-    isolation_env_id: null,
-  });
+  // A new selection: a start made under an earlier one, of this project or another, can no
+  // longer bind its checkout over it.
+  await db.selectConversationProject(conversation.id, codebase.id, 'clear');
   if (detachedWorktree) {
     getLog().info(
       { conversationId: conversation.id, isolationEnvId: conversation.isolation_env_id },

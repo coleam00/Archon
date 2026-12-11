@@ -11,12 +11,16 @@ mock.module('./connection', () => ({
     query: mockQuery,
   },
   getDialect: () => mockPostgresDialect,
+  getDatabase: () => ({
+    withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
+  }),
 }));
 
 import {
   bindConversationCheckout,
   getConversationCheckoutFor,
   getOrCreateConversation,
+  selectConversationProject,
   updateConversation,
   findConversationByPlatformId,
 } from './conversations';
@@ -434,66 +438,89 @@ describe('conversations', () => {
     });
   });
 
+  describe('selectConversationProject', () => {
+    const current = (codebase_id: string) =>
+      createQueryResult([{ codebase_id, binding_generation: 4 }]);
+
+    test('a start attaching the project the conversation names keeps its binding and selection', async () => {
+      mockQuery.mockResolvedValueOnce(current('codebase-a'));
+
+      expect(
+        await selectConversationProject('conv-123', 'codebase-a', 'keep-same-project')
+      ).toEqual({ project: 'codebase-a', generation: 4 });
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['a start attaching another project', 'codebase-b', 'keep-same-project'],
+      ['a switch to the same project', 'codebase-a', 'clear'],
+    ] as const)(
+      '%s drops the binding and starts a new selection',
+      async (_label, project, binding) => {
+        mockQuery.mockResolvedValueOnce(current('codebase-a'));
+        mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+
+        expect(await selectConversationProject('conv-123', project, binding)).toEqual({
+          project,
+          generation: 5,
+        });
+        expect(mockQuery).toHaveBeenLastCalledWith(
+          'UPDATE remote_agent_conversations SET codebase_id = $1, cwd = NULL, isolation_env_id = NULL, binding_generation = $2, updated_at = NOW() WHERE id = $3',
+          [project, 5, 'conv-123']
+        );
+      }
+    );
+  });
+
   describe('bindConversationCheckout', () => {
-    test('writes the checkout only while the conversation names the project, and says it did', async () => {
+    const selection = { project: 'codebase-a', generation: 4 };
+
+    test('writes the checkout only while the conversation holds the selection, and says it did', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
-      const bound = await bindConversationCheckout('conv-123', 'codebase-a', {
+      const bound = await bindConversationCheckout('conv-123', selection, {
         cwd: '/wt/a',
         isolation_env_id: 'env-a',
       });
 
       expect(bound).toBe(true);
       expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_conversations SET cwd = $1, isolation_env_id = $2, updated_at = NOW() WHERE id = $3 AND codebase_id = $4',
-        ['/wt/a', 'env-a', 'conv-123', 'codebase-a']
+        'UPDATE remote_agent_conversations SET cwd = $1, isolation_env_id = $2, updated_at = NOW() WHERE id = $3 AND codebase_id = $4 AND binding_generation = $5',
+        ['/wt/a', 'env-a', 'conv-123', 'codebase-a', 4]
       );
     });
 
-    test('reports a skip when the conversation names another project', async () => {
+    test('reports a skip when the conversation holds another selection', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
 
       expect(
-        await bindConversationCheckout('conv-123', 'codebase-a', { isolation_env_id: null })
+        await bindConversationCheckout('conv-123', selection, { isolation_env_id: null })
       ).toBe(false);
     });
   });
 
   describe('getConversationCheckoutFor', () => {
-    const row = (codebase_id: string): Conversation => ({
-      id: 'conv-123',
-      platform_type: 'slack',
-      platform_conversation_id: 'C1',
-      codebase_id,
-      cwd: '/wt/a',
-      isolation_env_id: 'env-a',
-      ai_assistant_type: 'claude',
-      title: null,
-      hidden: false,
-      deleted_at: null,
-      last_activity_at: null,
-      user_id: null,
-      created_at: new Date(),
-      updated_at: new Date(),
-    });
+    const selection = { project: 'codebase-a', generation: 4 };
+    const row = (codebase_id: string, binding_generation: number) =>
+      createQueryResult([{ codebase_id, isolation_env_id: 'env-a', binding_generation }]);
 
-    test("returns the conversation's checkout for its own project", async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([row('codebase-a')]));
+    test('returns the checkout the conversation holds under the selection', async () => {
+      mockQuery.mockResolvedValueOnce(row('codebase-a', 4));
 
-      expect(await getConversationCheckoutFor('conv-123', 'codebase-a')).toMatchObject({
-        cwd: '/wt/a',
-        isolation_env_id: 'env-a',
+      expect(await getConversationCheckoutFor('conv-123', selection)).toEqual({
+        conversationId: 'conv-123',
+        selection,
+        isolationEnvId: 'env-a',
       });
     });
 
-    test('returns no checkout when the conversation names another project', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([row('codebase-b')]));
+    test.each([
+      ['another project', 'codebase-b', 4],
+      ['a later selection of the same project', 'codebase-a', 5],
+    ])('returns no checkout under %s', async (_label, project, generation) => {
+      mockQuery.mockResolvedValueOnce(row(project, generation));
 
-      expect(await getConversationCheckoutFor('conv-123', 'codebase-a')).toMatchObject({
-        codebase_id: 'codebase-b',
-        cwd: null,
-        isolation_env_id: null,
-      });
+      expect((await getConversationCheckoutFor('conv-123', selection)).isolationEnvId).toBeNull();
     });
   });
 });

@@ -4,6 +4,7 @@ import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import * as db from '../../db/conversations';
+import type { ProjectSelection } from '../../schemas/conversation';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
@@ -65,19 +66,20 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
-  // The start chooses its project in this turn, under the conversation's lock. It writes only
-  // `codebase_id`, the project every later checkout binding of the start is guarded by
-  // (`bindConversationCheckout`).
-  const attachProject = (): Promise<void> =>
-    db.updateConversation(conversation.id, { codebase_id: codebase.id });
+  // The start selects its project in this turn, under the conversation's lock. A thread that
+  // names another project drops that project's checkout; the selection is what every later
+  // checkout binding of the start is guarded by (`bindConversationCheckout`).
+  const attachProject = (): Promise<ProjectSelection> =>
+    db.selectConversationProject(conversation.id, codebase.id, 'keep-same-project');
 
   if (executable.kind === 'continue') {
-    await attachProject();
+    const selection = await attachProject();
     await continueResume(scope, {
       workflow,
       resumableRun: executable.run,
       resumableWorkingPath: executable.workingPath,
       deferredInputError,
+      selection,
     });
     return;
   }
@@ -96,7 +98,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await assertRunCredentials(createWorkflowDeps(), preparedAiConfiguration, {
     cwd: launchConfigCwd,
   });
-  await attachProject();
+  const selection = await attachProject();
   const inputs = await checkLaunchForge(scope, workflow, preparedAiConfiguration, {
     adoptionLane,
     launchConfigCwd,
@@ -121,6 +123,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     preparedAiConfiguration,
     inputs,
     landing,
+    selection,
   });
 }
 

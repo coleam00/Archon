@@ -8,7 +8,8 @@ import type {
 } from '@archon/isolation';
 import { createMockLogger } from '../../test/mocks/logger';
 import { MockPlatformAdapter } from '../../test/mocks/platform';
-import type { Conversation, Codebase } from '../../types';
+import type { ConversationBinding } from '../../schemas/conversation';
+import type { Codebase } from '../../types';
 
 // ─── Mock setup (BEFORE importing module under test) ─────────────────────────
 
@@ -97,24 +98,10 @@ function createdMethod(overrides?: Partial<CreatedMethod>): CreatedMethod {
   };
 }
 
-function makeConversation(overrides?: Partial<Conversation>): Conversation {
-  return {
-    id: 'conv-1',
-    platform_type: 'web',
-    platform_conversation_id: 'web-conv-1',
-    codebase_id: 'cb-1',
-    cwd: '/workspace',
-    isolation_env_id: null,
-    ai_assistant_type: 'claude',
-    title: null,
-    hidden: false,
-    deleted_at: null,
-    last_activity_at: null,
-    user_id: null,
-    created_at: new Date(),
-    updated_at: new Date(),
-    ...overrides,
-  };
+const SELECTION = { project: 'cb-1', generation: 3 };
+
+function makeBinding(overrides?: Partial<ConversationBinding>): ConversationBinding {
+  return { conversationId: 'conv-1', selection: SELECTION, isolationEnvId: null, ...overrides };
 }
 
 function makeCodebase(overrides?: Partial<Codebase>): Codebase {
@@ -160,7 +147,7 @@ describe('validateAndResolveIsolation', () => {
       mockBindConversationCheckout.mockRejectedValueOnce(linkError);
 
       await expect(
-        validateAndResolveIsolation(makeConversation(), makeCodebase(), platform, 'conv-1')
+        validateAndResolveIsolation(makeBinding(), makeCodebase(), platform, 'conv-1')
       ).rejects.toBe(linkError);
 
       expect(mockUpdateIsolationStatus).not.toHaveBeenCalled();
@@ -168,21 +155,21 @@ describe('validateAndResolveIsolation', () => {
     });
   }
 
-  test('a stale reference the thread no longer holds for this project is not reported cleared', async () => {
+  test("a stale reference the thread no longer holds under the start's selection is not reported cleared", async () => {
     mockResolve
       .mockResolvedValueOnce({ status: 'stale_cleaned', previousEnvId: 'gone-env' })
       .mockResolvedValueOnce(resolvedIsolation(createdMethod()));
-    // The thread was switched to another project, so the guarded clear applied nothing.
+    // The thread was switched since the start, so the guarded clear applied nothing.
     mockBindConversationCheckout.mockResolvedValueOnce(false);
 
     const result = await validateAndResolveIsolation(
-      makeConversation({ isolation_env_id: 'gone-env' }),
+      makeBinding({ isolationEnvId: 'gone-env' }),
       makeCodebase(),
       platform,
       'conv-1'
     );
 
-    expect(mockBindConversationCheckout).toHaveBeenNthCalledWith(1, 'conv-1', 'cb-1', {
+    expect(mockBindConversationCheckout).toHaveBeenNthCalledWith(1, 'conv-1', SELECTION, {
       isolation_env_id: null,
     });
     const notices = platform.sendMessage.mock.calls.map(([, text]) => text);
@@ -193,26 +180,24 @@ describe('validateAndResolveIsolation', () => {
   });
 
   test('linked_issue_reuse triggers reuse message', async () => {
-    const conversation = makeConversation();
     const codebase = makeCodebase();
 
     mockResolve.mockResolvedValueOnce(
       resolvedIsolation({ type: 'linked_issue_reuse', issueNumber: 99 })
     );
 
-    const result = await validateAndResolveIsolation(conversation, codebase, platform, 'conv-1');
+    const result = await validateAndResolveIsolation(makeBinding(), codebase, platform, 'conv-1');
 
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'Reusing worktree from issue #99');
     expect(result.status).toBe('new');
   });
 
   test('created with autoCleanedCount triggers cleanup message', async () => {
-    const conversation = makeConversation();
     const codebase = makeCodebase();
 
     mockResolve.mockResolvedValueOnce(resolvedIsolation(createdMethod({ autoCleanedCount: 3 })));
 
-    const result = await validateAndResolveIsolation(conversation, codebase, platform, 'conv-1');
+    const result = await validateAndResolveIsolation(makeBinding(), codebase, platform, 'conv-1');
 
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
@@ -222,24 +207,22 @@ describe('validateAndResolveIsolation', () => {
   });
 
   test('passes codebase default_branch to the resolver as defaultBranch', async () => {
-    const conversation = makeConversation();
     const codebase = makeCodebase({ default_branch: 'develop' });
 
     mockResolve.mockResolvedValueOnce(resolvedIsolation(createdMethod()));
 
-    await validateAndResolveIsolation(conversation, codebase, platform, 'conv-1');
+    await validateAndResolveIsolation(makeBinding(), codebase, platform, 'conv-1');
 
     const request = mockResolve.mock.calls.at(-1)?.[0];
     expect(request?.codebase?.defaultBranch).toBe(toBranchName('develop'));
   });
 
   test('passes null defaultBranch to the resolver when the codebase has none stored', async () => {
-    const conversation = makeConversation();
     const codebase = makeCodebase({ default_branch: null });
 
     mockResolve.mockResolvedValueOnce(resolvedIsolation(createdMethod()));
 
-    await validateAndResolveIsolation(conversation, codebase, platform, 'conv-1');
+    await validateAndResolveIsolation(makeBinding(), codebase, platform, 'conv-1');
 
     const request = mockResolve.mock.calls.at(-1)?.[0];
     expect(request?.codebase?.defaultBranch).toBeNull();

@@ -259,6 +259,11 @@ function addConversationColumns(db: Database): void {
       'ALTER TABLE remote_agent_conversations ADD COLUMN user_id TEXT REFERENCES remote_agent_users(id) ON DELETE SET NULL'
     );
   }
+  if (!colNames.has('binding_generation')) {
+    db.run(
+      'ALTER TABLE remote_agent_conversations ADD COLUMN binding_generation INTEGER NOT NULL DEFAULT 0'
+    );
+  }
   // Indexes must be created here, not in createSchema(): these columns don't
   // exist on older databases until the ALTER TABLE statements above run, and
   // CREATE INDEX on a missing column aborts the entire createSchema()
