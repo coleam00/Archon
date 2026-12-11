@@ -2468,8 +2468,26 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -2526,8 +2544,26 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -8653,11 +8689,17 @@ export interface components {
       error: string;
       refusal: components['schemas']['IsolationRefusal'];
     };
-    IsolationRefusal: {
-      /** @enum {string} */
-      code: 'input_invalid';
-      message: string;
-    };
+    IsolationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     CleanupStaleEnvironmentsResponse: {
       days: number;
       projects: {

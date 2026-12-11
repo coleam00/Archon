@@ -80,6 +80,14 @@ mock.module('../services/cleanup/containers', () => ({
   reapContainerEnvironments: mockReapContainerEnvironments,
 }));
 
+/** The role of the user a caller is; each test sets it. */
+let callerRole: 'admin' | 'member' = 'member';
+const users = await import('../db/users');
+mock.module('../db/users', () => ({
+  ...users,
+  getUserById: mock(async (id: string) => ({ id, role: callerRole })),
+}));
+
 const mockLogger = {
   fatal: mock(() => undefined),
   error: mock(() => undefined),
@@ -93,8 +101,14 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Import AFTER mocks
-const { listEnvironments, listWorktreeCodebases, sweepMergedCleanup, sweepStaleCleanup } =
-  await import('./isolation-operations');
+const {
+  isolationOperationEntries,
+  listEnvironments,
+  listWorktreeCodebases,
+  sweepMergedCleanup,
+  sweepStaleCleanup,
+} = await import('./isolation-operations');
+const { invokeOperation } = await import('./operation');
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -554,5 +568,52 @@ describe('sweepStaleCleanup', () => {
 
     expect((await sweptProject()).project.ghostsReconciled).toBe(0);
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
+  });
+});
+
+// A cleanup reaches every project, so it is the operator's or an admin's. The conformance
+// surfaces all act as the operator; a caller who can be someone else is refused here.
+describe('who may clean up', () => {
+  const cleanups = [
+    ['cleanupStale', { days: 0 }],
+    ['cleanupMerged', { releaseGone: true }],
+  ] as const;
+
+  beforeEach(() => {
+    callerRole = 'member';
+    mockListAllActiveWithCodebase.mockClear();
+    mockCleanupMergedWorktrees.mockClear();
+    mockRemoveEnvironment.mockClear();
+    mockReapContainerEnvironments.mockClear();
+  });
+
+  test.each(cleanups)(
+    '%s refuses a member, and nothing is read or removed',
+    async (name, input) => {
+      const outcome = await invokeOperation(
+        isolationOperationEntries[name],
+        {},
+        input,
+        { kind: 'user', userId: 'member-1' },
+        'api'
+      );
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
+      expect(mockListAllActiveWithCodebase).not.toHaveBeenCalled();
+      expect(mockCleanupMergedWorktrees).not.toHaveBeenCalled();
+      expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+      expect(mockReapContainerEnvironments).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(cleanups)('%s refuses a caller nobody identified', async (name, input) => {
+    expect(
+      await invokeOperation(
+        isolationOperationEntries[name],
+        {},
+        input,
+        { kind: 'unidentified' },
+        'api'
+      )
+    ).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
   });
 });
