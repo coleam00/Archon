@@ -1,50 +1,76 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { runAttentionLines } from './attention-text';
 import { checkoutInUseMessage } from './checkout-in-use-message';
 import { gatePauseNotice } from './dag/nodes/gate/gate';
-import { loopGateNoticeText } from './dag/loop-completion';
+import { sendLoopGateNotice } from './dag/loop-completion';
+import { createMockDeps, createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
-import { CLI_WORKFLOW_SURFACE, type IWorkflowPlatform } from './deps';
+import { CLI_WORKFLOW_SURFACE } from './deps';
+import * as owner from './pause-answer';
 import { pauseAnswerChoices, type AnswerablePause } from './pause-answer';
-import { PAUSED_RUN_FIXTURES, pauseAnswerProblems } from './pause-answer-fixtures';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+  printedAnswers,
+} from './pause-answer-fixtures';
 import { acceptedGateDecisions, isApprovalContext } from './schemas/approval-context';
 import { runAttention } from './schemas/run-attention';
 import { isWorkflowWaitContext } from './schemas/run-wait';
 import type { WorkflowRun } from './schemas/workflow-run';
 
-const CLI_PLATFORM: IWorkflowPlatform = {
-  ...CLI_WORKFLOW_SURFACE,
-  sendMessage: async () => {},
-  getStreamingMode: () => 'batch',
-  getPlatformType: () => 'cli',
-};
-
-/** The notice the engine sends when the run's pause opened. */
-function pauseNotice(run: WorkflowRun): string {
+/** What the engine sent through `platform` when the run's pause opened. */
+async function pauseNotice(run: WorkflowRun): Promise<string> {
   const { approval, wait } = run.metadata;
   if (isWorkflowWaitContext(wait) && wait.kind === 'attention')
-    return attentionNotification(CLI_PLATFORM, run.id, wait);
+    return attentionNotification(CLI_WORKFLOW_SURFACE, run.id, wait);
   if (!isApprovalContext(approval)) throw new Error(`fixture ${run.id} has no pause`);
-  return approval.type === 'interactive_loop'
-    ? loopGateNoticeText(CLI_PLATFORM, { kind: 'loop', id: approval.nodeId }, run.id, {
-        iteration: approval.iteration ?? 1,
-        honestMessage: approval.message,
-        approval,
-      })
-    : gatePauseNotice(CLI_PLATFORM, run.id, approval);
+  if (approval.type !== 'interactive_loop')
+    return gatePauseNotice(CLI_WORKFLOW_SURFACE, run.id, approval);
+  const platform = { ...createMockPlatform(), ...CLI_WORKFLOW_SURFACE };
+  await sendLoopGateNotice(
+    { deps: createMockDeps(), platform, conversationId: 'conv-1', workflowRun: run },
+    { kind: 'loop', id: approval.nodeId },
+    {
+      stepName: approval.nodeId,
+      approval,
+      iteration: approval.iteration ?? 1,
+      honestMessage: approval.message,
+      completionDetected: false,
+    }
+  );
+  return platform.sendMessage.mock.calls.map(call => call[1]).join('\n');
 }
 
-const SURFACES: [string, (run: WorkflowRun) => string][] = [
+const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
   ['run detail', run => runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n')],
   ['pause notice', pauseNotice],
-  ['checkout in use', run => checkoutInUseMessage(CLI_PLATFORM, run)],
+  [
+    'checkout in use',
+    run => checkoutInUseMessage({ ...createMockPlatform(), ...CLI_WORKFLOW_SURFACE }, run),
+  ],
 ];
 
-describe.each(PAUSED_RUN_FIXTURES.map(({ name, run }) => [name, run] as const))(
+describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
   '%s',
-  (_name, run) => {
-    test.each(SURFACES)('%s renders the answer through the owner', (_surface, render) => {
-      expect(pauseAnswerProblems(render(run), run)).toEqual([]);
+  (_name, fixture) => {
+    test.each(SURFACES)('%s prints exactly its answers by its ref', async (_surface, render) => {
+      expect(pauseAnswerProblems(await render(fixture.run), fixture)).toEqual([]);
+    });
+
+    test.each(SURFACES)('%s prints what the owner returns', async (_surface, render) => {
+      const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+      const commands = spyOn(owner, 'pauseAnswerCommands').mockReturnValue([
+        { label: OWNER_SENTINEL, command: OWNER_SENTINEL },
+      ]);
+      try {
+        const text = await render(fixture.run);
+        expect(text).toContain(OWNER_SENTINEL);
+        expect(printedAnswers(text)).toEqual([]);
+      } finally {
+        lines.mockRestore();
+        commands.mockRestore();
+      }
     });
   }
 );

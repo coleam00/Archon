@@ -6,7 +6,18 @@ import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS, removeTempTree } from '@archon/paths/test-utils';
 import { chatRunEventSchema, type ConnectedChat, type ChatRunEvent } from '@archon/chat-contract';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
-import { terminalWorkflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
+import {
+  gateAttention,
+  isApprovalContext,
+  terminalWorkflowRunStatusSchema,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
+import * as owner from '@archon/workflows/pause-answer';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+} from '@archon/workflows/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
 import { failWorkflowRun } from '@archon/core/db/workflow-run-transitions';
@@ -21,7 +32,10 @@ import {
   serializeNodeEmitter,
   serializeNodeStateRecord,
 } from '@archon/workflows/node-record-serialization';
-import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
+import {
+  getWorkflowEventEmitter,
+  type WorkflowEmitterEvent,
+} from '@archon/workflows/event-emitter';
 import { ChatSupervisor } from './supervisor';
 import { ChatPluginPlatform } from './platform';
 import { subscribeChatRunEvents, projectRunEvent } from './run-events';
@@ -128,7 +142,6 @@ test.each([false, true])(
           runId: run.id,
           nodeId: 'gate',
           message: 'Choose',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
         });
         emitter.unregisterRun(run.id);
         await getDatabase().query(
@@ -521,22 +534,52 @@ test('suspended and prior-success nodes retain the Slack rendering states', () =
   ).toMatchObject({ type: 'node_state', state: 'completed' });
 });
 
-test('an approval projection carries the decisions and how to answer them by ref', () => {
-  const projected = projectRunEvent({
+/** The event the engine emits when `run`'s gate paused, as `pauseGateRespectingExternalTransition` builds it. */
+function pendingEvent(run: WorkflowRun): WorkflowEmitterEvent {
+  const approval = run.metadata.approval;
+  if (!isApprovalContext(approval)) throw new Error(`fixture ${run.id} has no gate`);
+  const gate = gateAttention(run.id, approval);
+  return {
     type: 'approval_pending',
-    runId: 'run',
-    nodeId: 'gate',
-    pauseId: 'p1',
-    message: 'Choose',
-    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
-  });
-  expect(projected).toMatchObject({
-    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
-    answerLines: [
-      'Ship it (ship): `archon workflow answer --ref run:p1 --choose ship [--text <text>]`',
-      'hold: `archon workflow answer --ref run:p1 --choose hold [--text <text>]`',
-    ],
-  });
+    runId: run.id,
+    nodeId: approval.nodeId,
+    message: approval.message,
+    pauseId: approval.pauseId,
+    ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
+  };
+}
+
+const GATE_FIXTURES = PAUSED_RUN_FIXTURES.filter(({ run }) => run.metadata.wait === undefined);
+
+const projectedAnswers = (run: WorkflowRun): string => {
+  const projected = projectRunEvent(pendingEvent(run));
+  return projected?.type === 'approval_pending' ? (projected.answerLines ?? []).join('\n') : '';
+};
+
+test.each(GATE_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  'an approval projection for a %s says exactly its answers, by its ref',
+  (_name, fixture) => {
+    expect(pauseAnswerProblems(projectedAnswers(fixture.run), fixture)).toEqual([]);
+    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+    try {
+      expect(projectedAnswers(fixture.run)).toBe(OWNER_SENTINEL);
+    } finally {
+      lines.mockRestore();
+    }
+  }
+);
+
+test.each([
+  ['one sub-run', { type: 'child_workflow', childRunId: 'child-1' }],
+  ['fan-out sub-runs', { type: 'fan_out', childRunIds: ['child-1', 'child-2'] }],
+] as const)('a parent paused on %s publishes no answer of its own', (_name, block) => {
+  const parent = {
+    ...PAUSED_RUN_FIXTURES[0]!.run,
+    metadata: { approval: { nodeId: 'sub', pauseId: 'p1', message: 'Waiting', ...block } },
+  };
+  const projected = projectRunEvent(pendingEvent(parent));
+  expect(projected).toMatchObject({ type: 'approval_pending', decisions: [] });
+  expect(projected).not.toHaveProperty('answerLines');
 });
 
 test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const)(
@@ -586,7 +629,6 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
         nodeId: identity === 'stale-node' ? 'other' : 'sub',
         pauseId: identity === 'stale-pause' ? 'old' : 'current',
         message: 'Waiting',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
       emitter.emit({
         type: 'workflow_completed',

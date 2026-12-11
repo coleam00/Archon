@@ -377,8 +377,15 @@ test('live approval frames retain the exact declared vocabulary', () => {
       runId: 'r1',
       nodeId: 'review',
       message: 'Choose',
-      decisions,
       pauseId: 'pause-one',
+      gate: {
+        kind: 'awaiting_response',
+        runId: 'r1',
+        respondTo: { runId: 'r1', nodeId: 'review' },
+        message: 'Choose',
+        occurrence: 'pause-one',
+        decisions,
+      },
     }) ?? '{}'
   );
   expect(payload).toMatchObject({

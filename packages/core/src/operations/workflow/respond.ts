@@ -25,24 +25,14 @@ import {
   publishGateExecution,
 } from './gate-publishing';
 
-/** Read-only response precheck for CLI detach and HTTP validation. */
+/**
+ * Read-only response precheck for CLI detach and HTTP validation: the gate must accept the
+ * decision (`assertDeclaredDecision`, which reads `acceptedGateDecisions`).
+ */
 export function assertRespondable(run: WorkflowRun, decision: string): ApprovalContext | undefined {
   if (decision === 'reject') return assertRejectable(run);
   const approval = assertApprovableContext(run);
   assertDeclaredDecision(run, approval, decision);
-  if (decision === 'approve') return approval;
-  if (approval.type !== 'approval' && approval.type !== undefined) {
-    throw new Error(
-      `Run ${run.id}'s gate ('${approval.type}') only accepts 'approve' or 'reject' — ` +
-        `'${decision}' is not a valid response here.`
-    );
-  }
-  if (approval.decisionsAuthored !== true) {
-    throw new Error(
-      `Run ${run.id}'s gate only accepts 'approve' or 'reject' — '${decision}' is not one of its ` +
-        'declared decisions. Declare `approval.decisions:` on the gate node to author a broader vocabulary.'
-    );
-  }
   return approval;
 }
 

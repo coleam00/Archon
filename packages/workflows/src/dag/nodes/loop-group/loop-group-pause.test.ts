@@ -273,7 +273,7 @@ describe('#2707 step 3: gate-terminated loop_group pause escalation', () => {
     expect(emitted.find(event => event.type === 'approval_pending')).toMatchObject({
       nodeId: 'grp',
       pauseId: approval?.pauseId,
-      decisions: approval?.decisions,
+      gate: { decisions: approval?.decisions },
     });
     const groupSuspension = (
       store.createWorkflowEvent as Mock<IWorkflowStore['persistWorkflowEvent']>

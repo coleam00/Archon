@@ -940,7 +940,7 @@ whose owner reads `unknown` is never listed. JSON carries `ownerFilter: "unreach
 on two reads; a live process whose endpoint is unresponsive reads the same way, so check before
 `abandon`.
 
-Each run that needs something says what, with the commands that answer it: a gate and its declared decisions (`respond <id> <decision>`) or approve and reject, an attention wait, a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as gate prompts and pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the paused print pins each gate answer to the pause it showed with `--occurrence`. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause and does not list a gate's declared decisions, which the text reads from the run's metadata.
+Each run that needs something says what, with the commands that answer it: a gate or an attention wait, with one `archon workflow answer --ref <run-id>:<occurrence>` command per choice it accepts (a sub-run's gate by the sub-run's own ref), a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as gate prompts and pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the ref names the pause shown, so an answer to a pause the run has moved past is refused. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause, and for a gate it lists the decisions the gate accepts as `decisions`.
 
 Tool-call advisories appear in nonverbose text and in the JSON `attention` field. The run remains `running`; every overdue tool shows its node, provider, sanitized command/title, and elapsed/no-progress duration. The default is 30 minutes without reported progress; see [workflow attention settings](/reference/configuration/#workflow-attention-and-continuation-settings).
 
@@ -1110,9 +1110,9 @@ rates, eligible `outputTokens`/`durationMs`, `measuredExecutions`, `nodesWithout
 `nodesWithoutDuration` and `loopNodesNotMeasured`. It combines with `--verbose` and
 `--events` without replacing the existing `nodes`, `events` or metadata usage fields. No new persistence is written.
 
-For a paused gate, human-readable output lists its declared decision IDs and optional
-labels, with an exact `archon workflow respond <run-id> <decision> [text]` command
-for each choice. JSON exposes these choices in `metadata.approval.decisions`.
+For a paused gate, human-readable output lists each decision it accepts, with its optional
+label and an exact `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`
+command. JSON exposes these choices in `metadata.approval.decisions`.
 
 Once answered, `metadata.approval` also records the surface the answer came through as
 `answeredVia` (`cli`, `api`, `attention_tool`, or a chat platform id such as `slack`) and the
@@ -2147,20 +2147,25 @@ answering, as on `answer`.
 
 ### `workflow answer`
 
-Answer a paused [attention wait](/reference/workflow-language/#attention-waits) in the form
-it declares. `--occurrence` is required: pass the `occurrence` that `workflow wait --json`
-or `workflow get` reports, and an answer meant for an earlier pause is refused, naming
-the current one.
+Answer a paused gate or [attention wait](/reference/workflow-language/#attention-waits) by its
+ref, `<run-id>:<occurrence>` with the full run id, as [`workflow attention`](#workflow-attention)
+lists it. Every surface that shows a pause (`workflow status`, `get`, `attention`, `wait`, the
+run's notices, chat) prints this command once per choice the pause accepts; a sub-run or
+fan-out child is answered by its own ref. The ref names the pause, so an answer meant for an
+earlier pause is refused. An attention wait can also be named as
+`<run-id> --occurrence <id>`, with the `occurrence` that `workflow wait --json` reports.
 
 ```bash
-archon workflow answer <run-id> --occurrence <id> --text "Rotated the key"           # message
-archon workflow answer <run-id> --occurrence <id> --choose reject --text "Not yet"   # approval
-archon workflow answer <run-id> --occurrence <id> --choose use-dev                   # select
-archon workflow answer <run-id> --occurrence <id> --choose lint --choose test --json # multi_select
-archon workflow answer <run-id> --occurrence <id> --recommended --as triage-agent    # accept the recommendation
+archon workflow answer --ref <run-id>:<occurrence> --choose ship --text "Looks good"   # gate
+archon workflow answer --ref <run-id>:<occurrence> --text "Rotated the key"            # message
+archon workflow answer --ref <run-id>:<occurrence> --choose use-dev                    # select
+archon workflow answer --ref <run-id>:<occurrence> --choose lint --choose test --json  # multi_select
+archon workflow answer --ref <run-id>:<occurrence> --recommended --as triage-agent     # accept the recommendation
 ```
 
-`--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
+At a gate, `--choose` names one decision the gate accepts: its authored decisions, else
+`approve` or `reject`; `--text` is optional, and `--recommended` and `--as` are refused.
+At an attention wait, `--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
 `message`. `--text` is free text recorded with the answer. An undeclared option, the wrong
 number of options, or an option on a `message` wait is refused and the run stays paused.
 The next node reads the answer as `$<wait-id>.output`: `{ text }`, `{ decision, text }`, or
@@ -2186,7 +2191,7 @@ answerer as `by`. When the command runs inside a workflow node, the event also c
 does not replace it: Archon reads it from the run identity it put in the node's
 environment. A node process can change its own environment and Archon does not verify
 the value, so it is attribution, not proof: do not let an approval or a permission rule
-depend on it. Like `approve`,
+depend on it. In the `<run-id> --occurrence` form, like `approve`,
 human mode continues the run inline unless a continuation host claims it first, and `--json` records the answer and returns
 `{ ok, runId, action: "answer", answer, workflowName, resumable }` without continuing
 it; `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
@@ -2196,9 +2201,8 @@ place of `choose`.
 
 #### Answering by ref
 
-`--ref <ref>` takes the place of `<run-id> --occurrence <id>`: it answers the item the
-[attention queue](#workflow-attention) lists under that `ref`, through the same answer
-operation the API and the chat tool use. It is the only way to answer an
+`--ref <ref>` answers the item the [attention queue](#workflow-attention) lists under that
+`ref`, through the same answer operation the API and the chat tool use. It is the only way to answer an
 [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run
 left, which has no paused run to name. For an item a paused run holds the ref works too, and
 the run is not continued from here. `--withdraw <ref>` closes an ask unanswered, or, with a

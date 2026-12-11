@@ -1,4 +1,3 @@
-import type { WorkflowCommandSurface } from '../deps';
 import { pauseAnswerLines } from '../pause-answer';
 import { describeUnmetCompletion } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
@@ -256,30 +255,12 @@ export function loopCompletedNotice(
 }
 
 /**
- * The notice an interactive loop sends when it pauses at its gate: the iteration's message
- * and how to answer it. Approving with text is the loop's feedback for its next iteration.
- */
-export function loopGateNoticeText(
-  surface: WorkflowCommandSurface,
-  node: Pick<LoopNode | LoopGroupNode, 'kind' | 'id'>,
-  runId: string,
-  gate: { iteration: number; honestMessage: string; approval: ApprovalContext }
-): string {
-  return (
-    `⏸ **Input required** (${node.kind} \`${node.id}\`, iteration ${String(gate.iteration)}): ${gate.honestMessage}\n\n` +
-    `Run ID: \`${runId}\`\n` +
-    'Approve with text to give the loop feedback for another iteration; reject to cancel.\n' +
-    pauseAnswerLines(surface, gateAwaitingResponse(runId, gate.approval)).join('\n')
-  );
-}
-
-/**
  * Tell the operator an interactive loop paused at its gate, and record the
  * `approval_requested` event. Sent only once the pause is persisted.
  */
 export async function sendLoopGateNotice(
   ctx: Pick<RunLayersContext, 'deps' | 'platform' | 'conversationId' | 'workflowRun'>,
-  node: LoopNode | LoopGroupNode,
+  node: Pick<LoopNode | LoopGroupNode, 'kind' | 'id'>,
   gate: {
     stepName: string;
     /** The gate as the pause persisted it, its `pauseId` included. */
@@ -291,7 +272,12 @@ export async function sendLoopGateNotice(
 ): Promise<void> {
   const { deps, platform, conversationId, workflowRun } = ctx;
   const { stepName, iteration, honestMessage, completionDetected } = gate;
-  const gateMsg = loopGateNoticeText(platform, node, workflowRun.id, gate);
+  // Approving with text is the loop's feedback for its next iteration.
+  const gateMsg =
+    `⏸ **Input required** (${node.kind} \`${node.id}\`, iteration ${String(iteration)}): ${honestMessage}\n\n` +
+    `Run ID: \`${workflowRun.id}\`\n` +
+    'Approve with text to give the loop feedback for another iteration; reject to cancel.\n' +
+    pauseAnswerLines(platform, gateAwaitingResponse(workflowRun.id, gate.approval)).join('\n');
   await sendPauseNotice(
     deps,
     platform,

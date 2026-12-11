@@ -327,4 +327,10 @@ export function runStart(
   };
 }
 
-export { PAUSED_RUN_FIXTURES, pauseAnswerProblems } from './pause-answer-fixtures';
+export {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+  printedAnswers,
+  type PausedRunFixture,
+} from './pause-answer-fixtures';

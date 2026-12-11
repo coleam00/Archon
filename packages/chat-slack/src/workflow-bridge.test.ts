@@ -734,3 +734,27 @@ test('cancel cascade guidance names the CLI command', async () => {
     text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running — check `archon workflow status`.",
   });
 });
+
+test("an approval card shows the host's answer lines in its blocks and its text", async () => {
+  await started();
+  const answerLines = [
+    'Ship it (ship): `archon workflow answer --ref run:pause --choose ship [--text <text>]`',
+    'hold: `archon workflow answer --ref run:pause --choose hold [--text <text>]`',
+  ];
+  await plugin.onRunEvent({
+    type: 'approval_pending',
+    runId: 'run',
+    nodeId: 'review',
+    pauseId: 'pause',
+    message: 'Ship?',
+    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
+    answerLines,
+  });
+  const card = slack.posts.at(-1);
+  const text = card && 'text' in card ? card.text : undefined;
+  const blocks = JSON.stringify(card && 'blocks' in card ? card.blocks : []);
+  for (const line of answerLines) {
+    expect(text).toContain(line);
+    expect(blocks).toContain(JSON.stringify(line).slice(1, -1));
+  }
+});

@@ -230,10 +230,11 @@ When a workflow runs in a Slack thread, Archon also:
 - When approval details are available, renders the gate's declared decisions as
   buttons, using labels when supplied and sending the exact decision ID.
   Legacy gates keep **Approve** / **Reject**.
-  The fallback text lists `archon workflow respond <id> <decision> [text]` CLI commands;
-  use these to include optional text with a decision. For a parent blocked on a
-  child run, these parent controls redirect to the child instead of recording a
-  parent decision. Answer the child run using the displayed child command
+  The card and its fallback text also list the CLI command for each decision,
+  `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`;
+  use it to include text with a decision. A parent blocked on its sub-runs gets a card with
+  no decisions: its message names the `archon workflow attention <child-run-id>` command
+  that shows how to answer each child
 - If approval details cannot be loaded, posts an **Approval details unavailable**
   notice naming the run instead of decision buttons or response commands. Check
   the run status before responding

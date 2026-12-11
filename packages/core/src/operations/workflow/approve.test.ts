@@ -554,7 +554,7 @@ describe('approveWorkflow', () => {
     mockGetWorkflowRun.mockResolvedValueOnce(run);
 
     await expect(approveWorkflow('run-1', undefined, operator, { via: 'cli' })).rejects.toThrow(
-      /waiting on sub-run child-run-9.*approve or reject the child run instead/i
+      /waiting on sub-run child-run-9.*answer the child run instead/i
     );
     // Nothing resolved, nothing stamped — a fall-through here would write a bogus
     // node_completed for the workflow node and orphan the paused child.

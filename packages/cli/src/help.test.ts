@@ -552,8 +552,7 @@ Commands:
   workflow respond <run-id> <decision> [text]
                              Resolve a paused gate with any of its declared decisions
                              ('approve'/'reject' are sugar for the dedicated commands)
-  workflow answer <run-id> --occurrence <id>
-                             Answer a paused attention wait in its declared form
+  workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
   workflow rule --item <key> -- <text>

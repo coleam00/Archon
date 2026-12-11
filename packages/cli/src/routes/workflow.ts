@@ -459,7 +459,8 @@ export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
   ) {
     return await fail(
       json,
-      'Usage: archon workflow answer <run-id> --occurrence <id> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]'
+      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
+        '   or: archon workflow answer <run-id> --occurrence <id> [...], for an attention wait'
     );
   }
   return await route.commands.workflowAnswerCommand(

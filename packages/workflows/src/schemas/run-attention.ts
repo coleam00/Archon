@@ -356,8 +356,11 @@ export function openAttention(
   };
 }
 
-/** The attention a recorded gate asks for: none once resolved, else whom to answer. */
-function gateAttention(runId: string, raw: unknown): RunAttention | null {
+/**
+ * The attention a recorded gate asks for: none once resolved, a parent's wait on its
+ * sub-runs (which takes no answer of its own), else the gate's answer.
+ */
+export function gateAttention(runId: string, raw: unknown): RunAttention | null {
   if (!isApprovalContext(raw) || raw.nodeId === '') {
     // A gate WAS recorded but cannot be read, or names no node. An `awaiting_response`
     // with an empty address would be a lie, so this stays unreadable.

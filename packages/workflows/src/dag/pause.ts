@@ -11,7 +11,7 @@ import type {
   WorkflowExecutionResult,
   WorkflowRun,
 } from '../schemas';
-import { acceptedGateDecisions } from '../schemas/approval-context';
+import { gateAttention } from '../schemas/run-attention';
 import {
   isApprovalContext,
   isWorkflowWaitContext,
@@ -216,13 +216,14 @@ export async function pauseGateRespectingExternalTransition(
       pause: { kind: 'gate', context: approvalContext },
     };
   }
+  const gate = gateAttention(runId, approvalContext);
   getWorkflowEventEmitter().emit({
     type: 'approval_pending',
     runId,
     nodeId: approvalContext.nodeId,
     message: approvalContext.message,
-    decisions: [...acceptedGateDecisions(approvalContext)],
     pauseId: approvalContext.pauseId,
+    ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
   });
   return approvalContext;
 }

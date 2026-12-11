@@ -7,7 +7,6 @@ import {
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
-import { gateOccurrence } from '@archon/workflows/schemas/pause-occurrence';
 import { parseRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { ChatRunEvent } from '@archon/chat-contract';
 import {
@@ -93,19 +92,18 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
         state: 'skipped',
       };
     case 'approval_pending':
+      // A parent paused on its sub-runs takes no answer: no decisions and no answer lines.
+      // `applyRunDetails` points its message at the children instead.
       return {
         type: 'approval_pending',
         runId,
         nodeId: event.nodeId,
         message: event.message,
-        decisions: event.decisions,
+        decisions: event.gate?.decisions ?? [],
         pauseId: event.pauseId,
-        answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, {
-          kind: 'awaiting_response',
-          runId,
-          occurrence: gateOccurrence(event),
-          decisions: event.decisions,
-        }),
+        ...(event.gate !== undefined
+          ? { answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, event.gate) }
+          : {}),
       };
     case 'workflow_completed':
       return { type: 'terminal', runId, status: 'completed' };
@@ -151,19 +149,23 @@ function applyRunDetails(
   platforms: ReadonlyMap<string, WorkflowCommandSurface>
 ): void {
   const approval = run.metadata.approval;
-  if (
+  const children =
     routed.type === 'approval_pending' &&
     isApprovalContext(approval) &&
-    approval.type === 'child_workflow' &&
-    approval.childRunId &&
     approval.nodeId === routed.nodeId &&
     approval.pauseId === routed.pauseId
-  ) {
+      ? approval.type === 'child_workflow' && approval.childRunId
+        ? [approval.childRunId]
+        : approval.type === 'fan_out'
+          ? (approval.childRunIds ?? [])
+          : []
+      : [];
+  if (routed.type === 'approval_pending' && children.length > 0) {
     const surface = platforms.get(platform);
     if (!surface) throw new Error(`Chat platform ${platform} is unavailable`);
     routed.message = new ChildRunRedirectError(
       run.id,
-      [approval.childRunId],
+      children,
       routed.nodeId,
       'approve'
     ).messageFor(surface);

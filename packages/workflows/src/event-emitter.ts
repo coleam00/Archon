@@ -1,4 +1,4 @@
-import type { ApprovalContext, ApprovalDecision } from './schemas/workflow-run';
+import type { ApprovalContext, RunAttention } from './schemas/workflow-run';
 import type {
   ComposedNodeOrigin,
   NodeExecutionMetadata,
@@ -175,9 +175,12 @@ interface ApprovalPendingEvent {
   runId: string;
   nodeId: string;
   message: string;
-  /** The decisions the gate accepts (`acceptedGateDecisions`). */
-  decisions: ApprovalDecision[];
   pauseId?: ApprovalContext['pauseId'];
+  /**
+   * The gate's answer when the pause takes one. Absent for a parent paused on its sub-runs,
+   * which is answered on each child, never on the parent.
+   */
+  gate?: Extract<RunAttention, { kind: 'awaiting_response' }>;
 }
 
 interface WorkflowCancelledEvent {

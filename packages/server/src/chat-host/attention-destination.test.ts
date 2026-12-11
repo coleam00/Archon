@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { chatAttentionNoticeSchema } from '@archon/chat-contract';
+import { expect, spyOn, test } from 'bun:test';
+import { chatAttentionNoticeSchema, type ChatAttentionNotice } from '@archon/chat-contract';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeKindSchema } from '@archon/workflows/schemas/attention-notice';
 import { attentionFormSchema } from '@archon/workflows/schemas/dag-node';
@@ -8,7 +8,12 @@ import {
   terminalWorkflowRunStatusSchema,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import { PAUSED_RUN_FIXTURES, pauseAnswerProblems } from '@archon/workflows/test-utils';
+import * as owner from '@archon/workflows/pause-answer';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+} from '@archon/workflows/test-utils';
 import { chatAttentionNotice } from './attention-destination';
 
 test('wire copies of engine vocabularies match the engine', () => {
@@ -127,18 +132,37 @@ test("the reserved 'other' option is an answer line, never a control", () => {
   );
 });
 
-test.each(PAUSED_RUN_FIXTURES.map(({ name, run }) => [name, run] as const))(
-  'a %s notice says how to answer it through the owner',
-  (_name, run) => {
-    const projected = chatAttentionNotice({
-      kind: run.metadata.wait === undefined ? 'gate' : 'attention',
-      destination: 'fixture-chat:ops',
-      key: 'key',
-      run,
-    });
-    const answerLines =
-      projected.type === 'gate' || projected.type === 'attention' ? projected.answerLines : [];
-    expect(pauseAnswerProblems((answerLines ?? []).join('\n'), run)).toEqual([]);
+function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
+  return chatAttentionNotice({
+    kind: run.metadata.wait === undefined ? 'gate' : 'attention',
+    destination: 'fixture-chat:ops',
+    key: 'key',
+    run,
+  });
+}
+
+const answerText = (projected: ChatAttentionNotice): string =>
+  (projected.type === 'gate' || projected.type === 'attention'
+    ? (projected.answerLines ?? [])
+    : []
+  ).join('\n');
+
+test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  'a %s notice says how to answer it: exactly its answers, by its ref',
+  (_name, fixture) => {
+    expect(pauseAnswerProblems(answerText(fixtureNotice(fixture.run)), fixture)).toEqual([]);
+  }
+);
+
+test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  "a %s notice's answer lines are what the owner returns",
+  (_name, fixture) => {
+    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+    try {
+      expect(answerText(fixtureNotice(fixture.run))).toBe(OWNER_SENTINEL);
+    } finally {
+      lines.mockRestore();
+    }
   }
 );
 

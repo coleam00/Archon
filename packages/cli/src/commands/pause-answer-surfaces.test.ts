@@ -4,19 +4,24 @@
  * list and `workflow wait`, and the item tracker's question comment. The engine's own
  * surfaces are checked beside the owner, and the chat host's in the server.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { renderQuestion } from '@archon/adapters/item-tracker/item-tracker-render';
 import { assertResponseAccepted } from '@archon/core/operations/workflow-operations';
 import { formatPausedGateSection } from '@archon/core/orchestrator/prompt-builder';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import { pauseAnswerChoices } from '@archon/workflows/pause-answer';
+import * as owner from '@archon/workflows/pause-answer';
 import { toAttentionQueueItems } from '@archon/workflows/run-queue-items';
 import {
   queuedRunAttention,
   runAttention,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import { PAUSED_RUN_FIXTURES, pauseAnswerProblems } from '@archon/workflows/test-utils';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+  printedAnswers,
+} from '@archon/workflows/test-utils';
 import { attentionItemLines, type AttentionItemDetail } from './workflow-attention-text';
 import { formatWaitOutcome } from './workflow-inspect';
 
@@ -48,27 +53,37 @@ const SURFACES: [string, (run: WorkflowRun) => string][] = [
   ['item tracker', run => renderQuestion(run, pause(run)).body],
 ];
 
-describe.each(PAUSED_RUN_FIXTURES.map(({ name, run }) => [name, run] as const))(
+describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
   '%s',
-  (_name, run) => {
-    test.each(SURFACES)('%s renders the answer through the owner', (_surface, render) => {
-      expect(pauseAnswerProblems(render(run), run)).toEqual([]);
-    });
+  (_name, fixture) => {
+    const { run } = fixture;
 
-    test('every choice printed is one the engine accepts', () => {
-      const attention = pause(run);
-      const ids =
-        attention.kind === 'awaiting_response'
-          ? attention.decisions.map(d => d.id)
-          : attention.options.map(o => o.id);
-      expect(ids.length).toBeGreaterThan(0);
-      for (const id of ids) {
-        expect(pauseAnswerChoices(attention).some(c => c.command.includes(`--choose ${id}`))).toBe(
-          true
-        );
-        expect(() => {
-          assertResponseAccepted(run, id, 'because');
-        }).not.toThrow();
+    test.each(SURFACES)(
+      '%s prints exactly its answers by its ref, each one the engine accepts',
+      (_surface, render) => {
+        const text = render(run);
+        expect(pauseAnswerProblems(text, fixture)).toEqual([]);
+        for (const { answer } of printedAnswers(text)) {
+          if (answer.startsWith('--')) continue;
+          expect(() => {
+            assertResponseAccepted(run, answer, 'because');
+          }).not.toThrow();
+        }
+      }
+    );
+
+    test.each(SURFACES)('%s prints what the owner returns', (_surface, render) => {
+      const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+      const commands = spyOn(owner, 'pauseAnswerCommands').mockReturnValue([
+        { label: OWNER_SENTINEL, command: OWNER_SENTINEL },
+      ]);
+      try {
+        const text = render(run);
+        expect(text).toContain(OWNER_SENTINEL);
+        expect(printedAnswers(text)).toEqual([]);
+      } finally {
+        lines.mockRestore();
+        commands.mockRestore();
       }
     });
   }

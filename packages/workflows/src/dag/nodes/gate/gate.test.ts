@@ -1052,7 +1052,7 @@ describe('executeDagWorkflow -- approval node', () => {
       expect(text).not.toContain('reject');
       const pause = deps.store.pauseWorkflowRun.mock.calls[0]?.[1];
       expect(emitted.find(event => event.type === 'approval_pending')).toMatchObject({
-        decisions: pause?.decisions,
+        gate: { decisions: pause?.decisions },
         pauseId: pause?.pauseId,
       });
       expect(pause?.decisions).toEqual(decisions);

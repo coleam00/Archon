@@ -1,12 +1,10 @@
 /**
  * Paused runs for the tests that check every surface renders a pause's answer through
  * `pause-answer`: one of each pause an operator answers (a top-level gate, a sub-run gate,
- * a fan-out child gate, an interactive-loop gate, and an attention wait), and the check
- * that a rendered text carries the owner's commands and no other answer form.
+ * a fan-out child gate, an interactive-loop gate, and an attention wait), each with the
+ * answers it accepts written out by hand, and the check that a rendered text prints exactly
+ * those answers by the pause's ref and no other answer form.
  */
-import { CLI_WORKFLOW_SURFACE, type WorkflowCommandSurface } from './deps';
-import { pauseAnswerCommands } from './pause-answer';
-import { runAttention } from './schemas/run-attention';
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -41,11 +39,29 @@ function pausedRun(id: string, overrides: Partial<WorkflowRun>): WorkflowRun {
 
 const PARENT_RUN_ID = '0b5f7a2e-0000-4000-8000-000000000001';
 
+/**
+ * A paused run, the ref that answers its pause, and every answer it accepts: a gate's
+ * decision ids, a wait's option ids, and `--recommended` when it recommends one. Written
+ * out here rather than read from the owner, so a surface is checked against the pause.
+ */
+export interface PausedRunFixture {
+  name: string;
+  run: WorkflowRun;
+  ref: string;
+  answers: readonly string[];
+}
+
+const TOP = '1a2b3c4d-0000-4000-8000-00000000000a';
+const SUB = '2b3c4d5e-0000-4000-8000-00000000000b';
+const FAN = '3c4d5e6f-0000-4000-8000-00000000000c';
+const LOOP = '4d5e6f70-0000-4000-8000-00000000000d';
+const WAIT = '5e6f7081-0000-4000-8000-00000000000e';
+
 /** One paused run of each kind of pause that takes an answer. */
-export const PAUSED_RUN_FIXTURES: readonly { name: string; run: WorkflowRun }[] = [
+export const PAUSED_RUN_FIXTURES: readonly PausedRunFixture[] = [
   {
     name: 'top-level gate with authored decisions',
-    run: pausedRun('1a2b3c4d-0000-4000-8000-00000000000a', {
+    run: pausedRun(TOP, {
       metadata: {
         approval: {
           nodeId: 'review',
@@ -57,19 +73,23 @@ export const PAUSED_RUN_FIXTURES: readonly { name: string; run: WorkflowRun }[] 
         },
       },
     }),
+    ref: `${TOP}:p-top`,
+    answers: ['ship', 'hold'],
   },
   {
     name: 'sub-run gate',
-    run: pausedRun('2b3c4d5e-0000-4000-8000-00000000000b', {
+    run: pausedRun(SUB, {
       parent_run_id: PARENT_RUN_ID,
       metadata: {
         approval: { nodeId: 'check', pauseId: 'p-sub', message: 'Looks right?', type: 'approval' },
       },
     }),
+    ref: `${SUB}:p-sub`,
+    answers: ['approve', 'reject'],
   },
   {
     name: 'fan-out child gate',
-    run: pausedRun('3c4d5e6f-0000-4000-8000-00000000000c', {
+    run: pausedRun(FAN, {
       parent_run_id: PARENT_RUN_ID,
       metadata: {
         [SUBRUN_METADATA_KEYS.parentNodeId]: 'each',
@@ -77,10 +97,12 @@ export const PAUSED_RUN_FIXTURES: readonly { name: string; run: WorkflowRun }[] 
         approval: { nodeId: 'check', pauseId: 'p-fan', message: 'Item ok?', type: 'approval' },
       },
     }),
+    ref: `${FAN}:p-fan`,
+    answers: ['approve', 'reject'],
   },
   {
     name: 'interactive-loop gate',
-    run: pausedRun('4d5e6f70-0000-4000-8000-00000000000d', {
+    run: pausedRun(LOOP, {
       metadata: {
         approval: {
           nodeId: 'refine',
@@ -91,10 +113,12 @@ export const PAUSED_RUN_FIXTURES: readonly { name: string; run: WorkflowRun }[] 
         },
       },
     }),
+    ref: `${LOOP}:p-loop`,
+    answers: ['approve', 'reject'],
   },
   {
     name: 'attention wait',
-    run: pausedRun('5e6f7081-0000-4000-8000-00000000000e', {
+    run: pausedRun(WAIT, {
       metadata: {
         wait: {
           owner: 'node',
@@ -114,26 +138,49 @@ export const PAUSED_RUN_FIXTURES: readonly { name: string; run: WorkflowRun }[] 
         },
       },
     }),
+    ref: `${WAIT}:p-wait`,
+    answers: ['--recommended', 'main', 'dev', 'other'],
   },
 ];
 
+/** The marker a test makes the owner return, to see that a surface prints what it returns. */
+export const OWNER_SENTINEL = 'OWNER-SENTINEL';
+
+const ANSWER_COMMAND = /answer --ref ([^\s`]+) (?:--choose ([^\s`]+)|(--recommended)|(--text))/gu;
+
 /**
- * What is wrong with `text` as the answer text for paused `run`: each of the owner's
- * commands it lacks, and each other answer form it prints (a legacy verb, an answer by run
- * id, an `--occurrence` pin). Empty when it renders the pause's answer as the owner does.
+ * Every `answer --ref` command `text` prints: the ref it names and what it answers with,
+ * a chosen id, `--recommended`, or `--text` for a text-only answer.
+ */
+export function printedAnswers(text: string): { ref: string; answer: string }[] {
+  return [...text.matchAll(ANSWER_COMMAND)].map(([, ref = '', choose, recommended, text]) => ({
+    ref,
+    answer: choose ?? recommended ?? text ?? '',
+  }));
+}
+
+/**
+ * What is wrong with `text` as the answer text for `fixture`'s pause: a printed command
+ * that names any ref but the pause's (a bare run id included), an accepted answer it does
+ * not print, an answer it prints that the pause does not accept, and any other answer
+ * form (a legacy verb, an answer by run id, an `--occurrence` pin). Empty when it prints
+ * exactly the pause's answers by its ref.
  */
 export function pauseAnswerProblems(
   text: string,
-  run: WorkflowRun,
-  surface: WorkflowCommandSurface = CLI_WORKFLOW_SURFACE
+  fixture: Pick<PausedRunFixture, 'run' | 'ref' | 'answers'>
 ): string[] {
-  const pause = runAttention(run);
-  if (pause?.kind !== 'awaiting_response' && pause?.kind !== 'attention')
-    return [`run ${run.id} holds no answerable pause`];
-  const problems = pauseAnswerCommands(surface, pause)
-    .filter(({ command }) => !text.includes(command))
-    .map(({ command }) => `missing: ${command}`);
-  const shortId = run.id.slice(0, 8);
+  const printed = printedAnswers(text);
+  const problems = printed
+    .filter(({ ref }) => ref !== fixture.ref)
+    .map(({ ref, answer }) => `answers ${answer} by ref ${ref}, not ${fixture.ref}`);
+  const answers = new Set(printed.map(({ answer }) => answer));
+  for (const answer of fixture.answers)
+    if (!answers.has(answer)) problems.push(`does not print ${answer}`);
+  for (const answer of answers)
+    if (!fixture.answers.includes(answer))
+      problems.push(`prints ${answer}, which it does not accept`);
+  const shortId = fixture.run.id.slice(0, 8);
   const forbidden: [RegExp, string][] = [
     [/workflow (approve|reject|respond)\b/u, 'a legacy answer verb'],
     [new RegExp(`\\b(approve|reject|respond) ${shortId}`, 'u'), 'a legacy verb on the run id'],
