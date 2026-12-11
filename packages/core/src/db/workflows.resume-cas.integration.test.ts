@@ -702,6 +702,74 @@ describe('terminal workflow transitions — real SQLite', () => {
     expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ error: 'node exploded' });
   });
 
+  test('records the failure when stored metadata is malformed text', async () => {
+    // A key removal before the merge would throw `malformed JSON` on this text and leave
+    // the run unfailed. The merge treats it as {} and records the terminal status.
+    await seed('terminal-malformed', 'running', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      'not json{',
+      'terminal-malformed',
+    ]);
+
+    await failWorkflowRun('terminal-malformed', 'node exploded');
+
+    const run = await getWorkflowRun('terminal-malformed');
+    expect(run?.status).toBe('failed');
+    expect(run?.metadata).toEqual({ error: 'node exploded', run_failed: true });
+  });
+
+  test('malformed metadata reads as no execution claim for an expected-null failure', async () => {
+    await seed('terminal-malformed-unclaimed', 'running', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      'not json{',
+      'terminal-malformed-unclaimed',
+    ]);
+
+    expect(
+      await failWorkflowRun('terminal-malformed-unclaimed', 'node exploded', {
+        expectedExecutionClaim: null,
+      })
+    ).toEqual({ failed: true });
+    expect((await getWorkflowRun('terminal-malformed-unclaimed'))?.status).toBe('failed');
+  });
+
+  test.each(['not json{', JSON.stringify({ execution_claim: 'other-pass' })])(
+    'a non-null expected claim that does not match refuses the failure on metadata %p',
+    async stored => {
+      const id = `terminal-claim-mismatch-${stored.length}`;
+      await seed(id, 'running', "datetime('now')");
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      expect(
+        await failWorkflowRun(id, 'node exploded', {
+          expectedExecutionClaim: 'claim-of-the-pass',
+        })
+      ).toEqual({ failed: false });
+      expect((await getWorkflowRun(id))?.status).toBe('running');
+    }
+  );
+
+  test('a new failure clears the prior failure keys and keeps unrelated ones', async () => {
+    await seed('terminal-restale', 'running', "datetime('now')", {
+      scheduled_resume: { resumeAt: '2025-06-01T00:00:00.000Z' },
+      stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
+      pause_cause: { kind: 'x' },
+      change_size: { files: 1 },
+      unrelated: 'keep me',
+    });
+
+    await failWorkflowRun('terminal-restale', 'Bash node failed');
+
+    expect((await getWorkflowRun('terminal-restale'))?.metadata).toEqual({
+      error: 'Bash node failed',
+      run_failed: true,
+      unrelated: 'keep me',
+    });
+  });
+
   test('refuses to fail a run that does not exist', async () => {
     await expect(failWorkflowRun('ghost-fail', 'boom')).rejects.toThrow('not found');
   });

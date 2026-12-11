@@ -252,6 +252,62 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     expect(metadata.unrelated).toBe('keep me');
   });
 
+  test.each(['null', '[1]', '[]', '7', '"hello"', 'true', null])(
+    'merging metadata into non-object stored JSONB %p stores the patch object',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.updateWorkflowRun(id, { metadata: { a: 1, cleared: null } });
+
+      expect(await storedMetadata(id)).toEqual({ a: 1 });
+      expect((await workflows.getWorkflowRun(id))?.metadata).toEqual({ a: 1 });
+    }
+  );
+
+  test.each(['7', '"hello"', '[1]', 'null', null])(
+    'failing a run whose stored JSONB is %p records the status and the failure',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.failWorkflowRun(id, 'node exploded', {
+        exitReason: 'process_terminated',
+        signal: 'SIGINT',
+      });
+
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('failed');
+      expect(await storedMetadata(id)).toEqual({
+        error: 'node exploded',
+        run_failed: true,
+        stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
+      });
+    }
+  );
+
+  test.each(['7', '\"hello\"', '[1]', 'null', null])(
+    'claiming a pending run whose stored JSONB is %p starts it and clears the start wait',
+    async stored => {
+      const id = await seed('pending', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      const claimed = await workflows.claimPendingWorkflowRun(id);
+
+      expect(claimed?.status).toBe('running');
+      expect(await storedMetadata(id)).not.toHaveProperty('start_wait');
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('running');
+    }
+  );
+
   test('releasing a write-back claim removes the key and lets it be claimed again', async () => {
     const id = await seed('running', {});
 

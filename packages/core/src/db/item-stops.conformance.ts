@@ -18,6 +18,7 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { readItemOfRun } from '@archon/workflows/item-read';
+import { recordRunRefusedStart } from './item-stops';
 import { answerAttentionItem } from '../operations/attention-items';
 import {
   ask,
@@ -574,6 +575,34 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           refused: [refused],
         }),
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a refused start recorded on a run with legacy array metadata keeps the stop', async () => {
+    const harness = await makeHarness();
+    try {
+      const run = await completeOnItem(harness, 'host', 'done', 'waiting');
+      // Legacy rows stored a JSON array. A raw concatenation of the stop patch onto it
+      // would lose the patch; the writer must merge into {}.
+      await harness.db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+        '[1]',
+        run,
+      ]);
+      const refused = {
+        receiptId: crypto.randomUUID(),
+        bindingId: 'land',
+        workflow: 'land',
+        reason: 'no_default_provider' as const,
+        refusedAt: new Date().toISOString(),
+      };
+
+      await harness.db.withTransaction(query => recordRunRefusedStart(query, run, { refused }));
+
+      expect((await harness.store.getWorkflowRun(run))?.metadata.item_stopped).toMatchObject({
+        refused: [refused],
+      });
     } finally {
       await harness.close();
     }

@@ -456,11 +456,15 @@ export const postgresDialect: SqlDialect = {
   },
 
   jsonMerge(column: string, paramIndex: number): string {
+    // Non-object values (JSON null, array, scalar, or SQL NULL) read as {} everywhere,
+    // so merge into {} instead: `||` on a non-object concatenates into an array and hides
+    // the patch from readers, and `||` on SQL NULL yields SQL NULL.
     // `||` alone stores a patch's null values. Subtracting the null-valued top-level
     // keys makes `{ key: null }` remove the key, as the SQLite merge does, so both
     // databases hold the same shape after a clear.
+    const base = `CASE WHEN jsonb_typeof(${column}) = 'object' THEN ${column} ELSE '{}'::jsonb END`;
     const patch = `$${String(paramIndex)}::jsonb`;
-    return `(${column} || ${patch}) - ARRAY(SELECT key FROM jsonb_each(${patch}) WHERE jsonb_typeof(value) = 'null')`;
+    return `(${base} || ${patch}) - ARRAY(SELECT key FROM jsonb_each(${patch}) WHERE jsonb_typeof(value) = 'null')`;
   },
 
   nowMinusDays(paramIndex: number): string {

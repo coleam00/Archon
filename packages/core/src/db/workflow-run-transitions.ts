@@ -56,6 +56,7 @@ import type { TransactionQuery } from './resource-slots';
 import { decideClaim, runLimitFact } from './start-facts';
 import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
+import { validJson } from './workflow-run-shared';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -279,14 +280,17 @@ export async function claimPendingWorkflowRun(
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              metadata = ${getDialect().jsonMerge(getDialect().jsonRemove('metadata', START_WAIT_METADATA_KEY), 3)}
+              metadata = ${getDialect().jsonMerge('metadata', 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
           AND ${admissionHeld}`,
       [
         id,
         workingPath ?? null,
-        JSON.stringify({ [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner() }),
+        JSON.stringify({
+          [START_WAIT_METADATA_KEY]: null,
+          [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
+        }),
       ]
     );
     if (claimed.rowCount !== 1) {
@@ -510,23 +514,18 @@ export async function failWorkflowRun(
   } = options;
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
-  // Both keys belong to ONE failure: the stop reason is written wholesale below, and a
+  // These keys belong to ONE failure: the stop reason is written wholesale below, and a
   // quota schedule an older binary wrote with a previous failure is spent once the run
-  // ran again. A previous failure's copy is removed before the merge, since a run can
-  // reach 'running' again carrying a stale stop reason (resume, or a fan-out cancel
-  // recovery) and a new failure need not write one. A failed run is not paused at
-  // anything, so its last pause cause goes too, and so does an earlier pass's change size.
-  const metadataWithoutPriorFailure = dialect.jsonRemove(
-    'metadata',
-    'scheduled_resume',
-    RUN_STOP_REASON_METADATA_KEY,
-    PAUSE_CAUSE_METADATA_KEY,
-    CHANGE_SIZE_METADATA_KEY
-  );
+  // ran again. A previous failure's copy is cleared by a top-level `null` in the merge patch,
+  // since a run can reach 'running' again carrying a stale stop reason (resume, or a
+  // fan-out cancel recovery) and a new failure need not write one. A failed run is not
+  // paused at anything, so its last pause cause goes too, and so does an earlier pass's
+  // change size. Clearing inside the patch, not with `jsonRemove` first, keeps the merge the
+  // only reader of stored metadata, so scalar JSONB or malformed text cannot fail the write.
   const claimPredicate =
     expectedExecutionClaim === undefined
       ? ''
-      : ` AND status IN (${claimed.join(', ')}) AND ${dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY)} ${
+      : ` AND status IN (${claimed.join(', ')}) AND ${validJson('metadata', dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY))} ${
           expectedExecutionClaim === null
             ? 'IS NULL'
             : `= $${pendingLaunchToken !== undefined ? 4 : 3}`
@@ -540,7 +539,7 @@ export async function failWorkflowRun(
       const locked = await lockedRunRow(query, id);
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge(metadataWithoutPriorFailure, 2)}
+         SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND ${
            pendingLaunchToken !== undefined
              ? `status = 'pending' AND ${dialect.jsonText('metadata', DETACHED_LAUNCH_METADATA_KEY)} = $3`
@@ -549,6 +548,10 @@ export async function failWorkflowRun(
         [
           id,
           JSON.stringify({
+            scheduled_resume: null,
+            [RUN_STOP_REASON_METADATA_KEY]: null,
+            [PAUSE_CAUSE_METADATA_KEY]: null,
+            [CHANGE_SIZE_METADATA_KEY]: null,
             error,
             ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
