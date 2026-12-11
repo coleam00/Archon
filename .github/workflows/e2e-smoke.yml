@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes]
     if: ${{ needs.changes.outputs.container == 'true' }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,48 +157,64 @@ jobs:
           }
           trap cleanup EXIT
 
-          SCRATCH="$(mktemp -d)"
-          mkdir -p "$SCRATCH/.archon/workflows"
-          cp .archon/workflows/test-workflows/e2e-container-smoke.yaml "$SCRATCH/.archon/workflows/"
-          echo "scratch folder project: $SCRATCH"
+          # A container run that changed files pauses at the engine-raised write-back
+          # attention wait (apply|discard), with its container stopped and kept.
+          # `answer` records the choice; `resume` carries it out and removes the
+          # container and its volume. Each outcome runs in its own scratch folder.
+          smoke_outcome() {
+            local choice="$1" scratch run_id waited occ final marker leaked_c leaked_v
+            scratch="$(mktemp -d)"
+            mkdir -p "$scratch/.archon/workflows"
+            cp .archon/workflows/test-workflows/e2e-container-smoke.yaml "$scratch/.archon/workflows/"
+            echo "[$choice] scratch folder project: $scratch"
 
-          # Register the scratch folder project on first use + run in a container.
-          # A non-zero exit here means an in-container assertion failed OR the
-          # container teardown failed — either way the run did not cleanly finish.
-          bun run cli workflow run e2e-container-smoke --folder --container --cwd "$SCRATCH" "container smoke"
+            # Registers the scratch folder project on first use; the detached ack names the run.
+            run_id="$(bun run cli workflow run e2e-container-smoke --folder --container --cwd "$scratch" --detach --json "container smoke ($choice)" | jq -er '.runId')"
+            waited="$(bun run cli workflow wait "$run_id" --json --timeout 300)"
+            echo "$waited"
+            # The run wrote a marker, so it must pause at the write-back wait offering $choice.
+            printf '%s' "$waited" | jq -e --arg c "$choice" \
+              '.result == "attention" and .attention.kind == "attention" and any(.attention.options[]; .id == $c)' >/dev/null \
+              || { echo "FAIL [$choice]: run did not pause at a write-back wait offering $choice"; exit 1; }
+            occ="$(printf '%s' "$waited" | jq -er '.attention.occurrence')"
 
-          # Phase C (#2160): a container run that produced changes ends PAUSED at
-          # the approval-gated write-back, with its container suspended and KEPT
-          # (paused runs are resumable by contract — that is not a leak). Reject
-          # the gate to discard the overlay and destroy the container — the
-          # Phase B semantic this smoke asserts. Guard on paused: a run with no
-          # changes finalizes without a gate.
-          RUN_ID="$(bun run cli workflow runs --status paused --limit 1 --all --json | jq -r '.runs[0].id // empty')"
-          if [ -n "$RUN_ID" ]; then
-            echo "rejecting write-back gate on paused run $RUN_ID (discard overlay)"
-            bun run cli workflow reject "$RUN_ID" "e2e smoke: discard overlay"
-          fi
+            bun run cli workflow answer --ref "$run_id:$occ" --choose "$choice" --text "e2e smoke: $choice overlay"
+            bun run cli workflow resume "$run_id"
+            final="$(bun run cli workflow wait "$run_id" --json --timeout 300)"
+            printf '%s' "$final" | jq -e '.result == "attention" and .attention.kind == "terminal" and .attention.status == "completed"' >/dev/null \
+              || { echo "FAIL [$choice]: run did not complete after resume: $final"; exit 1; }
 
-          # Host untouched: the rejected write-back discards the overlay, so the
-          # marker the run wrote into the workspace must NOT exist on the host.
-          if [ -f "$SCRATCH/container-smoke-overlay-marker.txt" ]; then
-            echo "FAIL: overlay write leaked to the host folder (rejected write-back must discard)"; exit 1
-          fi
-          echo "PASS: host folder unchanged after the container run"
+            marker="$scratch/container-smoke-overlay-marker.txt"
+            if [ "$choice" = apply ]; then
+              if [ "$(cat "$marker" 2>/dev/null)" != archon-overlay-smoke ]; then
+                echo "FAIL [apply]: overlay marker missing or wrong on the host folder"; exit 1
+              fi
+              echo "PASS [apply]: overlay write reached the host folder"
+            else
+              if [ -e "$marker" ]; then
+                echo "FAIL [discard]: overlay write leaked to the host folder"; exit 1
+              fi
+              echo "PASS [discard]: host folder unchanged"
+            fi
 
-          # No managed containers left (teardown removed them).
-          leaked_c="$(docker ps -a --filter label=diy.archon.managed=true --format '{{.Names}}')"
-          if [ -n "$leaked_c" ]; then
-            echo "FAIL: managed containers leaked:"; echo "$leaked_c"; exit 1
-          fi
-          echo "PASS: no managed containers left"
+            # No managed containers left (teardown removed them).
+            leaked_c="$(docker ps -a --filter label=diy.archon.managed=true --format '{{.Names}}')"
+            if [ -n "$leaked_c" ]; then
+              echo "FAIL [$choice]: managed containers leaked:"; echo "$leaked_c"; exit 1
+            fi
+            echo "PASS [$choice]: no managed containers left"
 
-          # No archon-* volumes left (match by name prefix — volumes are unlabeled).
-          leaked_v="$(docker volume ls --format '{{.Name}}' | grep '^archon-' || true)"
-          if [ -n "$leaked_v" ]; then
-            echo "FAIL: archon volumes leaked:"; echo "$leaked_v"; exit 1
-          fi
-          echo "PASS: no archon-* volumes left"
+            # No archon-* volumes left (match by name prefix — volumes are unlabeled).
+            leaked_v="$(docker volume ls --format '{{.Name}}' | grep '^archon-' || true)"
+            if [ -n "$leaked_v" ]; then
+              echo "FAIL [$choice]: archon volumes leaked:"; echo "$leaked_v"; exit 1
+            fi
+            echo "PASS [$choice]: no archon-* volumes left"
+          }
+
+          # Discard first: it is the outcome the old smoke proved.
+          smoke_outcome discard
+          smoke_outcome apply
 
   # ─── Tier 2a: Claude provider ──────────────────────────────────────────
   e2e-claude:
