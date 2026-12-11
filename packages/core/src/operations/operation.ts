@@ -110,6 +110,12 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   input: { readonly [K in keyof Input & string]?: CliFlagOf<NonNullable<Input[K]>> };
   /**
+   * The input keys the words after the command fill, in order, as an alternative to their
+   * flags: `archon capacity set build 4` is `--resource build --limit 4`. Name only keys one
+   * word carries, a string or an integer flag.
+   */
+  positionals?: readonly (keyof Input & string)[];
+  /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */

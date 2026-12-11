@@ -49,15 +49,9 @@ import {
 } from './run-ended';
 import { runEndedBindingCheck } from './run-ended-checks';
 import type { RunFailedBinding } from './trigger-files';
-import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
-    /**
-     * The slots of the resources named, as admission reads them. A reader without it reports
-     * no limit and nothing held.
-     */
-    listResourceSlots?: IResourceStartStore['listResourceSlots'];
     /**
      * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
      * result while the files discovery reads are unchanged; without it every read discovers.
@@ -65,27 +59,18 @@ type GraphDeps = BindingDefinitionsDeps &
     discover?: (root: string) => Promise<WorkflowLoadResult>;
   };
 
-/** Each resource the registered arrows start work on, with its stages, limit and slots held. */
-async function packCapacity(
-  installed: readonly InstalledArrow[],
-  deps: GraphDeps
-): Promise<PackGraph['capacity']> {
+/**
+ * Each resource the registered arrows start work on, with its stages and the capacity their
+ * files declare. Its limit, holders and queue are `capacity list`'s, not the graph's.
+ */
+function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity'] {
   const resources = [...new Set(installed.map(arrow => arrow.resource))];
-  const slots = new Map(
-    resources.length === 0
-      ? []
-      : ((await deps.listResourceSlots?.({ resources })) ?? []).map(slot => [slot.resource, slot])
-  );
   return resources.map(resource => {
     const arrows = installed.filter(arrow => arrow.resource === resource);
-    const slot = slots.get(resource);
     return {
       resource,
       stages: [...new Set(arrows.map(arrow => arrow.launchWorkflow))],
       declared: arrows.find(arrow => arrow.capacity !== null)?.capacity ?? null,
-      limit: slot?.limit ?? null,
-      limitSource: slot?.source ?? null,
-      held: slot?.holders.length ?? 0,
     };
   });
 }
@@ -285,7 +270,7 @@ export async function readPackGraph(
     metricViews: views === null ? null : { names: {}, cards: [], problem: null, ...views },
     groups: checked.groups,
     ...(await packSettings(cwd, packKey, workflows)),
-    capacity: await packCapacity(installed, deps),
+    capacity: packCapacity(installed),
     unreadTriggerFiles: unread,
   };
 }

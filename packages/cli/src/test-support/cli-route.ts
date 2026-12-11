@@ -64,6 +64,8 @@ export const route = {
   answer: workflowRoute(runWorkflowAnswer),
   // Dispatch selects the withdraw operation from the table before the subcommand runs.
   withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  // `capacity list` and `capacity set` are operations only.
+  capacity: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),

@@ -596,7 +596,9 @@ signed-in user who is not an admin), 409 for `config_refused` (the install confi
 read, or cannot take the change; nothing was written), 400 for `input_invalid` (a name that is
 not a resource name, or a limit that is not a positive whole number). A set over HTTP drains
 only this server's host: a start queued for another host stays in `slot.queued` with its
-`hostId` until that host drains.
+`hostId` until that host's own next pass. The pack graph's `capacity` lists each resource a
+pack's arrows start work on with its stages and `declared` capacity only; its limit, holders
+and queue are this read's.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:

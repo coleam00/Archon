@@ -1,7 +1,16 @@
 import { requestJson } from '../lib/http';
 import type { components } from '@/lib/api.generated';
 
+export type ListCapacityResponse = components['schemas']['ListCapacityResponse'];
 export type SetCapacityResponse = components['schemas']['SetCapacityResponse'];
+
+/**
+ * Every resource admission knows: its limit and where it comes from, the runs holding it and
+ * the starts queued on it, as `archon capacity list` reads them.
+ */
+export function listCapacity(): Promise<ListCapacityResponse> {
+  return requestJson('/api/capacity', 'get');
+}
 
 /**
  * Set how many runs a resource admits at once in the install config; the server then drains

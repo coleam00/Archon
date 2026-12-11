@@ -62,6 +62,20 @@ test('an integer flag carries a number, and text that is not one is refused by t
   }
 });
 
+test('the words after the command fill its declared positional keys, as their flags do', async () => {
+  const { status, stdout } = await echo('x', '3', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
+  expect(status).toBe(0);
+  const mixed = await echo('x', '--times', '2', '--json');
+  expect(JSON.parse(mixed.stdout)).toEqual({ ok: true, value: 'xx' });
+  const both = await echo('x', '--value', 'y', '--json');
+  expect(JSON.parse(both.stdout).error).toContain('not both');
+  expect(both.status).toBe(1);
+  const extra = await echo('x', '3', 'more', '--json');
+  expect(JSON.parse(extra.stdout).error).toContain("'more' does not apply");
+  expect(extra.status).toBe(1);
+});
+
 test('an operation whose every input is optional runs with no input', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
   const table = { capacityList: operatorOperations.capacityList };
@@ -109,13 +123,10 @@ test('its typed refusal and an input its schema refuses exit 2 with the refusal'
   expect(invalid.status).toBe(2);
 });
 
-test('a flag it does not read, a positional, or no input at all is a usage error', async () => {
+test('a flag it does not read, or no input at all, is a usage error', async () => {
   const stray = await echo('--value', 'x', '--ref', 'r', '--json');
   expect(JSON.parse(stray.stdout).error).toContain('--ref does not apply');
   expect(stray.status).toBe(1);
-  const positional = await echo('extra', '--value', 'x', '--json');
-  expect(JSON.parse(positional.stdout).error).toContain("'extra' does not apply");
-  expect(positional.status).toBe(1);
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,

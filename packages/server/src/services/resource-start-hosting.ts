@@ -14,6 +14,8 @@ import {
 } from '@archon/core/workflows/resource-start-host';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { createLogger } from '@archon/paths';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
+import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
 const log = createLogger('resource-start-hosting');
@@ -31,6 +33,11 @@ export interface ServerResourceStartHost {
    * afterwards.
    */
   requestDrain(): Promise<ResourceStartDrainOutcome>;
+  /**
+   * `requestDrain`, as a capacity change reports it: this host, and its failure redacted for
+   * whoever reads it. The failures behind it are in the log.
+   */
+  drain(): Promise<CapacityDrain>;
 }
 
 export function createServerResourceStartHost(
@@ -104,14 +111,21 @@ export function createServerResourceStartHost(
     return outcome;
   };
 
-  return {
-    requestDrain(): Promise<ResourceStartDrainOutcome> {
-      if (running) {
-        again = true;
-        return running;
-      }
-      running = pass();
+  const requestDrain = (): Promise<ResourceStartDrainOutcome> => {
+    if (running) {
+      again = true;
       return running;
+    }
+    running = pass();
+    return running;
+  };
+  return {
+    requestDrain,
+    async drain(): Promise<CapacityDrain> {
+      const { error } = await requestDrain();
+      if (error === undefined) return { hostIds: [hostId], failures: [] };
+      const reason = error instanceof Error ? error.message : String(error);
+      return { hostIds: [hostId], failures: [{ hostId, error: redactCredentialText(reason) }] };
     },
   };
 }

@@ -10,7 +10,6 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { listResourceSlots } from '@archon/core/db/resource-starts';
 import * as userDb from '@archon/core/db/users';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
@@ -186,7 +185,7 @@ export function registerApiRoutes(
     capacity: {
       store: createWorkflowStore(),
       drainStarts,
-      roleOf: async userId => (await userDb.getUserById(userId))?.role,
+      roleOf: async (userId: string) => (await userDb.getUserById(userId))?.role,
     },
   });
   registerItemRoutes(app);
@@ -232,7 +231,6 @@ export function registerApiRoutes(
     loadConfig,
     providers: providerRegistry,
     triggersDirectory: getTriggersPath,
-    listResourceSlots,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).

@@ -75,7 +75,8 @@ export const operatorDeclarations = {
     cli: {
       command: ['capacity', 'list'],
       input: { resource: 'string' },
-      usage: 'Usage: archon capacity list [--resource <name>] [--json]',
+      positionals: ['resource'],
+      usage: 'Usage: archon capacity list [<resource> | --resource <name>] [--json]',
     },
     http: {
       method: 'get',
@@ -90,8 +91,9 @@ export const operatorDeclarations = {
     cli: {
       command: ['capacity', 'set'],
       input: { resource: 'string', limit: 'integer' },
+      positionals: ['resource', 'limit'],
       usage:
-        'Usage: archon capacity set --resource <name> --limit <n> | --data-file <path|-> [--json]',
+        'Usage: archon capacity set <resource> <n> | --resource <name> --limit <n> | --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',

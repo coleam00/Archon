@@ -9,7 +9,7 @@
  * `// @archon-test-isolated`, so the process has no other database open.
  */
 import { afterAll, beforeAll, describe } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -35,6 +35,8 @@ export interface OperationSurface<Name extends string> {
 
 /** The install a surface acts on: the deps of the operations, and the store behind them. */
 export interface ConformanceInstall {
+  /** `ARCHON_HOME`: a surface that builds its own deps, as the CLI does, opens the install here. */
+  home: string;
   deps: OperatorDeps;
   store: IWorkflowStore;
 }
@@ -45,7 +47,6 @@ export interface ConformanceInstall {
  * whose outcome comes back through JSON as the wire would carry it.
  */
 export interface ConformanceHost extends ConformanceInstall {
-  home: string;
   /** The one host the install's capacity drain drains (`deps.capacity.drainStarts`). */
   hostId: string;
   codebaseId: string;
@@ -114,6 +115,30 @@ export function runOperatorConformance(
       const home = await mkdtemp(join(tmpdir(), 'archon-operator-conformance-'));
       process.env.ARCHON_HOME = home;
       process.env.DATABASE_URL = '';
+      // A trigger file naming the conformance host, so a surface that drains the hosts its
+      // install's trigger files name (the CLI) drains the host the fixtures queue starts on.
+      await mkdir(join(home, 'triggers'), { recursive: true });
+      await writeFile(
+        join(home, 'triggers', 'conformance.json'),
+        JSON.stringify({
+          version: 1,
+          sourceInstanceId: 'conformance',
+          binding: {
+            bindingId: 'conformance',
+            bindingRevision: null,
+            hostId: CONFORMANCE_HOST_ID,
+            runAsUserId: 'operator',
+            resource: 'conformance',
+            overlap: 'queue',
+            launch: {
+              cwd: home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        })
+      );
       // Loaded only now, so the database they open is the scratch home's.
       const { attentionQueueSource } = await import('./attention-queue');
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
@@ -144,7 +169,7 @@ export function runOperatorConformance(
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
         },
       };
-      const connected = await connect({ deps, store });
+      const connected = await connect({ home, deps, store });
       open = {
         home,
         codebaseId,

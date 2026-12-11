@@ -11,7 +11,12 @@ import { Link, useParams } from 'react-router';
 import * as skill from '../skills';
 import { relativeTime } from '../lib/format';
 import { getObserving, getPackGraph, type Observing, type PackGraph } from '../skills/items';
-import { setCapacity } from '../skills/capacity';
+import {
+  listCapacity,
+  setCapacity,
+  type ListCapacityResponse,
+  type SetCapacityResponse,
+} from '../skills/capacity';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { projectPath } from '../primitives/run';
@@ -209,17 +214,43 @@ function ObservingCheck(): ReactElement | null {
   );
 }
 
-type CapacityEntry = PackGraph['capacity'][number];
+type ResourceSlot = ListCapacityResponse['resources'][number];
 
-const LIMIT_SOURCE: Record<NonNullable<CapacityEntry['limitSource']>, string> = {
+const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
   install_config: 'install config',
-  declared: 'declared',
+  declared: 'declared by its starts',
 };
 
 /**
+ * What a set did, in words: the number it saved, each drain that failed and how to retry it,
+ * and the starts still queued for a host this set did not drain, which wait for that host.
+ */
+export function capacitySetLines(result: SetCapacityResponse): string[] {
+  const lines = [
+    `Saved: ${result.resource} runs ${String(result.limit)} at once${result.previous === null ? '' : ` (was ${String(result.previous)})`}.`,
+  ];
+  for (const failure of result.failures)
+    lines.push(
+      failure.hostId === undefined
+        ? `A trigger file did not read, so its host was not drained: ${failure.error}`
+        : `Draining host ${failure.hostId} failed: ${failure.error}. Its next pass tries again; archon trigger drain --host ${failure.hostId} retries now.`
+    );
+  const elsewhere = [
+    ...new Set(
+      (result.slot?.queued ?? [])
+        .map(start => start.hostId)
+        .filter(host => !result.drainedHosts.includes(host))
+    ),
+  ];
+  if (elsewhere.length > 0)
+    lines.push(`Starts queued for host(s) ${elsewhere.join(', ')} wait for that host's own drain.`);
+  return lines;
+}
+
+/**
  * Set a resource's limit in the install config, through the same operation as `archon
- * capacity set`; the server drains its host, and `onSet` reads the graph again. A refusal
- * shows its message beside the field.
+ * capacity set`; the server drains its host, and `onSet` reads the capacity again. What the
+ * set did, or why it was refused, shows beside the field.
  */
 export function CapacitySetter({
   resource,
@@ -232,53 +263,161 @@ export function CapacitySetter({
 }): ReactElement {
   const [value, setValue] = useState(String(limit));
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ lines: string[]; refused: boolean } | null>(null);
   const submit = async (): Promise<void> => {
     setBusy(true);
-    setRefusal(null);
+    setSaid(null);
     try {
-      await setCapacity(resource, Number(value));
+      setSaid({
+        lines: capacitySetLines(await setCapacity(resource, Number(value))),
+        refused: false,
+      });
       onSet();
     } catch (error) {
-      setRefusal(error instanceof Error ? error.message : String(error));
+      setSaid({ lines: [error instanceof Error ? error.message : String(error)], refused: true });
     } finally {
       setBusy(false);
     }
   };
   return (
-    <span className="ml-2 inline-flex items-center gap-1">
-      <input
-        aria-label={`Runs at once on ${resource}`}
-        className="w-14 rounded border border-border bg-transparent px-1 text-console-12"
-        type="number"
-        min={1}
-        step={1}
-        value={value}
-        onChange={event => {
-          setValue(event.target.value);
-        }}
-      />
-      <button
-        type="button"
-        className="rounded border border-border px-2 text-console-12"
-        disabled={busy}
-        onClick={() => void submit()}
-      >
-        Set
-      </button>
-      {refusal === null ? null : <span className="text-error">{refusal}</span>}
-    </span>
+    <div className="mt-1 flex flex-col gap-1">
+      <span className="inline-flex items-center gap-1">
+        <input
+          aria-label={`Runs at once on ${resource}`}
+          className="w-14 rounded border border-border bg-transparent px-1 text-console-12"
+          type="number"
+          min={1}
+          step={1}
+          value={value}
+          onChange={event => {
+            setValue(event.target.value);
+          }}
+        />
+        <button
+          type="button"
+          className="rounded border border-border px-2 text-console-12"
+          disabled={busy}
+          onClick={() => void submit()}
+        >
+          Set
+        </button>
+      </span>
+      {said === null
+        ? null
+        : said.lines.map(line => (
+            <span key={line} data-set-said className={said.refused ? 'text-error' : undefined}>
+              {line}
+            </span>
+          ))}
+    </div>
   );
 }
 
-export function PackSetup({
-  graph,
-  onCapacitySet,
+/** One resource: how many runs hold it of its limit, who holds it, what waits, and the setter. */
+function CapacityRow({
+  resource,
+  label,
+  slot,
+  declared,
 }: {
-  graph: PackGraph;
-  /** Called after a capacity set lands, to read the graph again. */
-  onCapacitySet: () => void;
+  resource: string;
+  label: string;
+  /** The resource as `capacity list` reads it; absent for one no start has used and no number names. */
+  slot: ResourceSlot | undefined;
+  declared: number | null;
 }): ReactElement {
+  const limit = slot?.limit ?? declared ?? 1;
+  return (
+    <li data-resource={resource}>
+      <span className="font-mono text-text-primary">{label}</span>:{' '}
+      <span data-held>{slot?.holders.length ?? 0}</span> of <span data-limit>{limit}</span> running
+      {slot === undefined ? '' : ` (${LIMIT_SOURCE[slot.source]})`}
+      {slot !== undefined && declared !== null && slot.limit !== declared
+        ? ` (the binding declares ${String(declared)})`
+        : ''}
+      , <span data-queued>{slot?.queued.length ?? 0}</span> queued
+      {slot === undefined || slot.holders.length + slot.queued.length === 0 ? null : (
+        <ul className="ml-4 text-console-11 text-text-tertiary">
+          {slot.holders.map(holder => (
+            <li key={holder.runId} data-holder={holder.runId}>
+              holds: {holder.workflowName ?? 'a run'}{' '}
+              <span className="font-mono">{holder.runId}</span>
+            </li>
+          ))}
+          {slot.queued.map(start => (
+            <li key={start.requestId} data-waiting={start.requestId}>
+              waits: {start.workflowName ?? 'a start'} for host{' '}
+              <span className="font-mono">{start.hostId}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <CapacitySetter
+        resource={resource}
+        limit={limit}
+        onSet={() => {
+          invalidate(K.capacity);
+        }}
+      />
+    </li>
+  );
+}
+
+/**
+ * How much runs at once: the pack's resources, then every other resource on the install, each
+ * as `capacity list` reads it (`GET /api/capacity`), the one read of a resource's limit,
+ * holders and queue.
+ */
+export function CapacitySection({
+  pack,
+  heading,
+}: {
+  pack: PackGraph['capacity'];
+  heading: string;
+}): ReactElement | null {
+  const { data, error } = useEntity<ListCapacityResponse>(K.capacity, listCapacity);
+  const listed = data?.resources ?? [];
+  const named = new Set(pack.map(entry => entry.resource));
+  const others = listed.filter(slot => !named.has(slot.resource));
+  if (pack.length === 0 && others.length === 0 && error === undefined) return null;
+  return (
+    <section data-setup="capacity" className="mb-8">
+      <h2 className={heading}>How much runs at once</h2>
+      {error === undefined ? null : <p className="text-console-12 text-error">{error.message}</p>}
+      <ul className="mt-2 flex flex-col gap-2 text-console-12 text-text-secondary">
+        {pack.map(entry => (
+          <CapacityRow
+            key={entry.resource}
+            resource={entry.resource}
+            label={entry.stages.join(' · ')}
+            slot={listed.find(slot => slot.resource === entry.resource)}
+            declared={entry.declared}
+          />
+        ))}
+      </ul>
+      {others.length === 0 ? null : (
+        <>
+          <h3 className="mt-3 text-console-12 text-text-primary">
+            Other resources on this install
+          </h3>
+          <ul className="mt-2 flex flex-col gap-2 text-console-12 text-text-secondary">
+            {others.map(slot => (
+              <CapacityRow
+                key={slot.resource}
+                resource={slot.resource}
+                label={slot.resource}
+                slot={slot}
+                declared={null}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
   const state = bindingState(graph);
   const heading = 'text-sm font-medium text-text-primary';
   return (
@@ -352,29 +491,7 @@ export function PackSetup({
           </ul>
         </section>
       ) : null}
-      {graph.capacity.length > 0 ? (
-        <section data-setup="capacity" className="mb-8">
-          <h2 className={heading}>How much runs at once</h2>
-          <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
-            {graph.capacity.map(slot => (
-              <li key={slot.resource} data-resource={slot.resource}>
-                <span className="font-mono text-text-primary">{slot.stages.join(' · ')}</span>:{' '}
-                <span data-held>{slot.held}</span> of{' '}
-                <span data-limit>{slot.limit ?? slot.declared ?? 1}</span> running
-                {slot.limitSource === null ? '' : ` (${LIMIT_SOURCE[slot.limitSource]})`}
-                {slot.limit !== null && slot.declared !== null && slot.limit !== slot.declared
-                  ? ` (the binding declares ${String(slot.declared)})`
-                  : ''}
-                <CapacitySetter
-                  resource={slot.resource}
-                  limit={slot.limit ?? slot.declared ?? 1}
-                  onSet={onCapacitySet}
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <CapacitySection pack={graph.capacity} heading={heading} />
       {graph.discoveryErrors.length > 0 ? (
         <section data-setup="errors" className="mb-8">
           <h2 className={heading}>Workflows that did not load</h2>
@@ -412,14 +529,7 @@ export function PackSetupPage(): ReactElement {
           <p className="text-console-12 text-text-tertiary">Reading the pack…</p>
         ) : null}
         <ProviderCheck />
-        {graph === undefined ? null : (
-          <PackSetup
-            graph={graph}
-            onCapacitySet={() => {
-              invalidate(K.packGraph(projectId, pack));
-            }}
-          />
-        )}
+        {graph === undefined ? null : <PackSetup graph={graph} />}
       </div>
     </section>
   );

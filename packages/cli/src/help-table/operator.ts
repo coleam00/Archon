@@ -53,14 +53,13 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'capacity',
       subcommand: 'list',
-      spec: 'capacity list',
-      description:
-        "Show each resource's limit and its source, holders and queue (--resource <name> for one)",
+      spec: 'capacity list [resource]',
+      description: "Show each resource's limit and its source, holders and queue",
     },
     {
       command: 'capacity',
       subcommand: 'set',
-      spec: 'capacity set --resource <name> --limit <n>',
+      spec: 'capacity set <resource> <n>',
       description:
         'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run',
     },

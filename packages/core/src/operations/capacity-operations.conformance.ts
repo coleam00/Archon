@@ -75,13 +75,29 @@ export function capacityConformance(host: ConformanceHost): void {
         ok: true,
         result: { resource: 'unused', limit: 4, slot: null },
       });
+      const unused = {
+        resource: 'unused',
+        limit: 4,
+        source: 'install_config',
+        holders: [],
+        queued: [],
+      };
       expect(await call('capacityList', { resource: 'unused' })).toEqual({
         ok: true,
+        result: { resources: [unused] },
+      });
+      // With no resource named, every slot admission reads and every configured number.
+      const everything = await call('capacityList', {});
+      expect(everything).toEqual({
+        ok: true,
         result: {
-          resources: [
-            { resource: 'unused', limit: 4, source: 'install_config', holders: [], queued: [] },
-          ],
+          resources: [...(await host.store.listResourceSlots()), unused].sort((a, b) =>
+            a.resource < b.resource ? -1 : 1
+          ),
         },
+      });
+      expect(everything).toMatchObject({
+        result: { resources: expect.arrayContaining([...slots, unused]) },
       });
     });
 
@@ -97,23 +113,26 @@ export function capacityConformance(host: ConformanceHost): void {
       ])
         expect(await call('capacitySet', input)).toMatchObject({
           ok: false,
-          refusal: { code: 'input_invalid' },
+          refusal: { code: 'input_invalid', message: expect.stringMatching(/\S/) },
         });
       expect(await config()).toBe(before);
     });
 
-    test('a config that does not read is refused, and nothing is written', async () => {
+    // A file that reads but that no write may keep: a write is checked against every provider
+    // cap, and this one names no registered provider. A file that does not parse at all fails
+    // the CLI before any command runs, so only a file that reads is refused on every surface.
+    test('a config that cannot take the change is refused with its reason, and nothing is written', async () => {
       const before = await config();
-      await writeFile(configPath(), 'concurrency: [broken\n');
+      const written = 'concurrency:\n  providers:\n    no-such-provider: 1\n';
+      await writeFile(configPath(), written);
       try {
-        expect(await call('capacitySet', { resource: 'broken', limit: 2 })).toMatchObject({
+        expect(await call('capacitySet', { resource: 'refused', limit: 2 })).toMatchObject({
           ok: false,
-          refusal: { code: 'config_refused' },
+          refusal: { code: 'config_refused', message: expect.stringContaining('no-such-provider') },
         });
-        expect(await readFile(configPath(), 'utf8')).toBe('concurrency: [broken\n');
+        expect(await readFile(configPath(), 'utf8')).toBe(written);
       } finally {
-        if (before === null) await writeFile(configPath(), '');
-        else await writeFile(configPath(), before);
+        await writeFile(configPath(), before ?? '');
       }
     });
 
@@ -152,6 +171,7 @@ export function capacityConformance(host: ConformanceHost): void {
         await admit(intent('lowered'), 'admitted'),
         await admit(intent('lowered'), 'admitted'),
       ];
+      for (const runId of held) await host.store.claimPendingWorkflowRun(runId);
       const waiting = await admit(intent('lowered'), 'queued');
       const outcome = await call('capacitySet', { resource: 'lowered', limit: 1 });
       expect(outcome).toEqual({
@@ -171,7 +191,7 @@ export function capacityConformance(host: ConformanceHost): void {
           },
         },
       });
-      for (const runId of held) expect(await statusOf(runId)).toBe('pending');
+      for (const runId of held) expect(await statusOf(runId)).toBe('running');
     });
   });
 }

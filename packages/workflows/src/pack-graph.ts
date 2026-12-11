@@ -14,7 +14,6 @@
 import { observesItem } from './schemas/item-role';
 import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
-import { resourceCapacitySourceSchema } from './schemas/resource-slot';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
 import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
@@ -250,17 +249,14 @@ export const packGraphSchema = z.object({
   groups: z.array(packGroupSchema),
   /**
    * How much runs at once: each resource the pack's registered arrows start work on, its
-   * stages, the capacity those files name (`declared`), the limit admission applies and its
-   * source as `capacity list` reports them (null before any start), and the live holders (`held`).
+   * stages, and the capacity those files name (`declared`, null when none does). The limit
+   * admission applies, its holders and its queue are `capacity list`'s (`GET /api/capacity`).
    */
   capacity: z.array(
     z.object({
       resource: z.string(),
       stages: z.array(z.string()),
       declared: z.number().int().nullable(),
-      limit: z.number().int().nullable(),
-      limitSource: resourceCapacitySourceSchema.nullable(),
-      held: z.number().int(),
     })
   ),
   /** The pack's declared settings with this project's values, in declaration order. */

@@ -12919,10 +12919,6 @@ export interface components {
         resource: string;
         stages: string[];
         declared: number | null;
-        limit: number | null;
-        /** @enum {string|null} */
-        limitSource: 'install_config' | 'declared' | null;
-        held: number;
       }[];
       settings: {
         name: string;

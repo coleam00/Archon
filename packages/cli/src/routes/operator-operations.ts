@@ -74,30 +74,43 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a flag
- * only the command's other mode reads, is refused rather than dropped: `answer --ref x
- * --occurrence y` must not answer. Flags no mode of the command reads were refused before
- * dispatch (`accepted-flags.ts`).
+ * The command's input flags, with the words after the command filling the keys
+ * `cli.positionals` names, in order; or why the command refuses its argv. A word it does not
+ * name, a key given both as a word and as a flag, or a flag only the command's other mode
+ * reads is refused rather than dropped: `answer --ref x --occurrence y` must not answer.
+ * Flags no mode of the command reads were refused before dispatch (`accepted-flags.ts`).
  */
-export function operationArgvRefusal(
+export function operationArgv(
   cli: CliAddress,
   positionals: readonly string[],
   flags: Flags
-): string | undefined {
+): { values: Flags } | { refusal: string } {
   const given = Object.keys(flags).filter(flag => flags[flag] !== undefined);
   // An operation's scope is its input; a project flag would be silently ignored.
   if (given.includes(CHAT_PROJECT_ID_ARG))
-    return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
+    return {
+      refusal: `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`,
+    };
   const accepted: readonly string[] = [
     ...Object.keys(cli.input),
     ...OPERATION_FLAGS,
     ...GLOBAL_FLAGS,
   ];
   const stray = given.find(flag => !accepted.includes(flag));
-  if (stray !== undefined) return `--${stray} does not apply to this command.\n${cli.usage}`;
-  if (positionals[2] !== undefined)
-    return `'${positionals[2]}' does not apply to this command.\n${cli.usage}`;
-  return undefined;
+  if (stray !== undefined)
+    return { refusal: `--${stray} does not apply to this command.\n${cli.usage}` };
+  const words = positionals.slice(2);
+  const keys: readonly string[] = cli.positionals ?? [];
+  const values: Flags = { ...flags };
+  for (const [index, word] of words.entries()) {
+    const key = keys[index];
+    if (key === undefined)
+      return { refusal: `'${word}' does not apply to this command.\n${cli.usage}` };
+    if (values[key] !== undefined)
+      return { refusal: `Give ${key} as a word or as --${key}, not both.\n${cli.usage}` };
+    values[key] = word;
+  }
+  return { values };
 }
 
 /** Run operation `name` of `operations` from its command, once its argv is checked. */
@@ -107,7 +120,7 @@ export async function runOperation<T extends Declarations>(
   name: keyof T & string
 ): Promise<number> {
   const { positionals, values, json } = route;
-  const refusal = operationArgvRefusal(operations.declarations[name].cli, positionals, values);
-  if (refusal !== undefined) return await fail(json, refusal);
-  return await operations.run(route, name);
+  const argv = operationArgv(operations.declarations[name].cli, positionals, values);
+  if ('refusal' in argv) return await fail(json, argv.refusal);
+  return await operations.run({ ...route, values: argv.values }, name);
 }
