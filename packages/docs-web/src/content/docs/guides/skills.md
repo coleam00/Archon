@@ -293,26 +293,15 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
   the include target rather than the field, after earlier nodes have run. The refusal
   that names `allowed_tools`/`denied_tools`/`agents:` at dispatch happens only once the
   body exists and reaches the affected node. A node kind that never applies the field (a
-  `loop_group:`, an approval gate) warns at load instead. A `loop:` loaded from YAML keeps
-  only the AI fields it applies, so `agents:` on one is dropped with a load-time warning
-  and the loop runs; `allowed_tools`/`denied_tools` survive and are still refused.
-- **Codex's own multi-agent tools** keep working, except on a node that uses
-  `output_format` with a model listed in `toolFreeStructuredOutputModels`, where Archon
-  turns multi-agent off at thread start; a catalog entry with `multi_agent_version: v2`
-  keeps its collaboration tools anyway.
-- **Two kinds of fan-out** — `include:` with `fan_out:` runs each instance inside the
-  parent run, while a `workflow:` node with `fan_out:` starts independent child runs
-  that share the checkout unless the parent's `workflow:` node writes
-  `isolation: worktree` — the executor reads it there, not from the child workflow.
-- **A read-only scout needs an explicit `allowed_tools`** — `toolRestrictions` only says
-  the provider can apply these fields. On Pi a node that declares neither starts with the
-  default four (`read`, `bash`, `edit`, `write`, or the user's `defaultTools` setting),
-  while `denied_tools` alone starts from all seven built-ins (`read`, `bash`, `edit`,
-  `write`, `grep`, `find`, `ls`) and subtracts, so denying `bash` still leaves `grep`,
-  `find` and `ls`. List the read-only tools in `allowed_tools` instead.
-- **Pi's allowlist covers built-ins only** — `allowed_tools` filters Pi's built-in tools;
-  an extension tool or a separately supplied Archon tool still activates, so listing
-  read-only built-ins does not by itself make a node read-only.
+  `loop_group:`, an approval gate) warns at load instead. A `loop:` calls its provider on
+  every iteration, so `allowed_tools`/`denied_tools` and `agents:` on one are refused on
+  Codex too, even though the loop's own call applies neither role nor restriction;
+  `mcp:`, `skills:`, `plugins:` and `tools:` on a loop are still dropped with a load-time
+  warning and the loop runs.
+- **Codex's own collaboration tools** are unchanged — see
+  [AI Assistants](/getting-started/ai-assistants/).
+- **Pi** applies `allowed_tools`/`denied_tools` to its own tools; see
+  [Tool Restrictions](/reference/workflow-language/#allowed_tools-and-denied_tools-for-tool-restrictions).
 - **Omission and `skills: []`** — both keep the automatic catalog off on Codex
   workflow nodes. Exact-loading providers interpret `[]` as an empty declared set.
 - **SKILL.md format** — Codex parses the same `name`/`description` frontmatter

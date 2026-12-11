@@ -26,11 +26,12 @@ strict contracts fail closed. In particular, a node naming `mcp:`, a required
 `skills:` entry, `plugins:`, `tools:`, `agents:`, `allowed_tools`/`denied_tools` or
 `maxBudgetUsd` on a provider without that capability fails the run before any node
 starts when the node invokes a provider — an agent node, including one reached through
-a composed fan-out body, and a `loop:` node for `allowed_tools`/`denied_tools`. A
-`loop:` loaded from YAML keeps only the AI fields it applies, so `mcp:`, `skills:`,
-`plugins:`, `tools:` and `agents:` on one are dropped with a load-time warning and it
-runs instead of being refused. A node kind that never calls a provider ignores those
-fields instead, and the loader warns about each one it names. A `context.resume` node
+a composed fan-out body, and a `loop:` node for `allowed_tools`/`denied_tools` and
+`agents:`. A `loop:` calls its provider on every iteration, so it is refused for those
+even though its own call applies neither; `mcp:`, `skills:`, `plugins:` and `tools:` on
+a loop are dropped with a load-time warning and the loop runs. A node kind that never
+calls a provider ignores those fields instead, and the loader warns about each one it
+names. A `context.resume` node
 whose resolved provider cannot fork a session or differs from its source's fails the
 run before any node starts too. A resumed run checks only the nodes it may run again;
 a source it may reuse is judged on the provider it recorded. An `mcp:` declared
