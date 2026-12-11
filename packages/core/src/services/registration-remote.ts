@@ -322,12 +322,15 @@ export function remoteOwnedError(
   const name = quoteCommandArg(owner.name);
   if (removed) {
     return new ProjectRegistrationError(
-      `Project "${owner.name}" is registered at ${owner.default_cwd}, which no longer exists. ` +
-        `If this checkout is that project moved, run /update-project ${name} ` +
-        `${quoteCommandArg(registeredPath)}. If it is a different project (for example the ` +
-        `upstream of a fork), remove the registration with /remove-project ${name} and ` +
-        'register again. A CLI install that uses the file store has neither command: ' +
-        `restore a checkout of that project at ${owner.default_cwd} instead.`
+      // Each command stands on its own line so it pastes without sentence punctuation.
+      `Project "${owner.name}" is registered at ${owner.default_cwd}, which no longer exists.\n` +
+        'If this checkout is that project moved, run:\n' +
+        `  /update-project ${name} ${quoteCommandArg(registeredPath)}\n` +
+        'If it is a different project (for example the upstream of a fork), remove the ' +
+        'registration and register again:\n' +
+        `  /remove-project ${name}\n` +
+        'A CLI install that uses the file store has neither command: restore a checkout of ' +
+        `that project at ${owner.default_cwd} instead.`
     );
   }
   return new ProjectRegistrationError(
