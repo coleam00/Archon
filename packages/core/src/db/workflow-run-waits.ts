@@ -45,14 +45,13 @@ import {
 import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
-/** Replace the engine-owned wait object and remove any stale human approval. */
+/** Replace the engine-owned wait object. */
 function replaceWaitMetadata(paramIndex: number, causeIndex: number): string {
   const value = `$${String(paramIndex)}`;
   const cause = `$${String(causeIndex)}`;
-  const metadata = getDialect().jsonRemove('metadata', 'approval');
   return getDatabaseType() === 'postgresql'
-    ? `jsonb_set(jsonb_set(${metadata}, '{wait}', ${value}::jsonb, true), '{${PAUSE_CAUSE_METADATA_KEY}}', to_jsonb(${cause}::text), true)`
-    : `json_set(${metadata}, '$.wait', json(${value}), '$.${PAUSE_CAUSE_METADATA_KEY}', ${cause})`;
+    ? `jsonb_set(jsonb_set(metadata, '{wait}', ${value}::jsonb, true), '{${PAUSE_CAUSE_METADATA_KEY}}', to_jsonb(${cause}::text), true)`
+    : `json_set(metadata, '$.wait', json(${value}), '$.${PAUSE_CAUSE_METADATA_KEY}', ${cause})`;
 }
 
 /** Pause a running run on a persisted wait condition. */
@@ -146,12 +145,6 @@ export function dueWorkflowContinuationsSql(): string {
   const scheduledResumeAt = metadataText('scheduled_resume.resumeAt');
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
   const retryAt = metadataText('continuation_retry_at');
-  const answeredGate = `status = 'paused' AND ${metadataText('wait')} IS NULL
-               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
-               AND ${metadataText('approval.resolved')} IN ('approved', 'rejected')
-               AND ${metadataText('approval.pauseId')} IS NOT NULL
-               AND COALESCE(${metadataText('approval.nodeId')}, '') <> ''
-               AND COALESCE(${metadataText('approval.type')}, 'approval') NOT IN ('child_workflow', 'fan_out', 'writeback')`;
   const answeredAttention = `status = 'paused' AND ${waitKind} = 'attention'
                AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
                AND ${metadataText('wait.pauseId')} IS NOT NULL
@@ -174,9 +167,10 @@ export function dueWorkflowContinuationsSql(): string {
          AND COALESCE(${metadataText(`${CONTINUATION_GIVEN_UP_METADATA_KEY}.reason`)}, '') <> 'checkout_gone'
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
+               -- An event wait an older version recorded without a pause id is never continued.
+               AND (${waitKind} <> 'event' OR ${metadataText('wait.pauseId')} IS NOT NULL)
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
           OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
-          OR (${answeredGate})
           OR (${answeredAttention})
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
@@ -186,9 +180,9 @@ export function dueWorkflowContinuationsSql(): string {
 
 /**
  * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
- * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
- * and runs released for an unreadable source. The answered clauses mirror
- * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * waits, due quota resumes an older binary scheduled, answered attention waits, and runs
+ * released for an unreadable source. The deadline clause mirrors
+ * `pendingWorkflowWaitDeadline` and the answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
   now: Date,
@@ -326,8 +320,6 @@ export async function deferWorkflowContinuation(
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
   const waitNodeId = metadataText('wait.nodeId');
   const scheduledAttempt = jsonIntExtract('metadata', 'scheduled_resume.attempt');
-  const gatePauseId = metadataText('approval.pauseId');
-  const gateNodeId = metadataText('approval.nodeId');
   const waitPauseId = metadataText('wait.pauseId');
   const releaseNodeId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`);
   const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
@@ -340,7 +332,6 @@ export async function deferWorkflowContinuation(
            AND (${waitPauseId} = $7 OR (${waitPauseId} IS NULL AND $7 IS NULL)))
          OR (status = 'failed' AND ${scheduledResumeAt} = $3
            AND ${scheduledTriggeredAt} IS NULL AND ${scheduledAttempt} = $5)
-         OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${gatePauseId} = $6 AND ${gateNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitPauseId} = $6 AND ${waitNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} = $4 AND ${releasedAt} = $8
            AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,

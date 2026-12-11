@@ -4,12 +4,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { runSubprocess } from '@archon/workflows/subprocess';
-import { executionClaim } from '@archon/workflows/store';
+import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { createScratchWorkflowStore } from '../test-support/workflow-store';
 import { registerOwnedRunTermination } from './owned-run-termination';
 
 const trackTempRoot = trackTempRoots();
+let pauses = 0;
+/** Pause a running run at an attention wait at node `review`, a fresh occurrence each time. */
+function pauseAtReview(
+  store: Pick<IWorkflowStore, 'pauseWorkflowRunForWait'>,
+  runId: string
+): Promise<void> {
+  pauses += 1;
+  return store.pauseWorkflowRunForWait(
+    runId,
+    {
+      owner: 'node',
+      nodeId: 'review',
+      kind: 'attention',
+      waitingSince: new Date().toISOString(),
+      message: 'Review',
+      pauseId: `pause-${String(pauses)}`,
+    },
+    { kind: 'started', stepName: 'review' }
+  );
+}
 const posixOnly = process.platform === 'win32' ? test.skip : test;
 const strayPids: number[] = [];
 
@@ -287,9 +307,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       const store = await createFileWorkflowStore({ root, getCodebase: async () => null });
       const run = await store.createWorkflowRun({ workflow_name: 'signal', user_message: '' });
       await store.claimPendingWorkflowRun(run.id);
-      const approval = { nodeId: 'review', message: 'Review', type: 'approval' as const };
       if (resumed) {
-        await store.pauseWorkflowRun(run.id, approval);
+        await pauseAtReview(store, run.id);
         await store.resumeWorkflowRun(run.id);
       }
       const predecessor = await store.getWorkflowRun(run.id);
@@ -334,7 +353,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         expect(handler).toBeDefined();
         handler?.(signal);
         await writeEntered;
-        await store.pauseWorkflowRun(run.id, approval);
+        await pauseAtReview(store, run.id);
         deregister();
         await store.resumeWorkflowRun(run.id);
         const successor = await store.getWorkflowRun(run.id);
@@ -385,11 +404,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         },
       });
       try {
-        await store.pauseWorkflowRun(run.id, {
-          nodeId: 'review',
-          message: 'Review',
-          type: 'approval',
-        });
+        await pauseAtReview(store, run.id);
         if (state === 'successor') await store.resumeWorkflowRun(run.id);
         const successor = await store.getWorkflowRun(run.id);
         const events = await store.listWorkflowEvents(run.id);

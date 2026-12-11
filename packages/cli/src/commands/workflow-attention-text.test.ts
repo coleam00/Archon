@@ -125,32 +125,15 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   );
 });
 
-test('a gate is answered by its ref with the decisions it accepts', () => {
-  const block = opened({
-    ...base,
-    kind: 'awaiting_response',
-    ref: 'run-1:gate-3',
-    run: { ...held, node: 'review', occurrence: 'gate-3' },
-    message: 'Ship?',
-    decisions: [{ id: 'ship' }, { id: 'hold' }],
-  });
-  expect(block).toContain('archon workflow answer --ref run-1:gate-3 --choose ship');
-  expect(block).toContain('archon workflow answer --ref run-1:gate-3 --choose hold');
-  expect(block).not.toContain('approve');
-});
-
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
-  expect(
-    opened({
-      ...base,
-      kind: 'unreadable',
-      ref: 'run-1',
-      run: held,
-      reason: 'malformed_gate',
-      detail: 'no gate recorded',
-    })
-  ).toContain(more);
+  const unreadable = (reason: 'malformed_gate' | 'removed_approval_gate') =>
+    opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
+  expect(unreadable('malformed_gate')).toContain('archon workflow resume run-1');
+  expect(unreadable('malformed_gate')).toContain('archon workflow abandon run-1');
+  // A run an older version paused at a removed pause is offered only abandon.
+  expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon run-1');
+  expect(unreadable('removed_approval_gate')).not.toContain('resume');
   const failed = text({
     type: 'terminal',
     ...run,

@@ -96,7 +96,7 @@ describe('concurrent-run guard', () => {
       store.cancelFanOutRun,
       store.failWorkflowRun,
       store.completeWorkflowRun,
-      store.pauseWorkflowRun,
+      store.pauseWorkflowRunForWait,
     ]) {
       expect(write).not.toHaveBeenCalled();
     }
@@ -371,6 +371,7 @@ describe('checkout-in-use message', () => {
               owner: 'node',
               nodeId: 'wait-for-checks',
               kind,
+              pauseId: 'checks-1',
               waitingSince: '2026-10-05T12:00:00.000Z',
               resumeAt,
               ...(kind === 'event' ? { event: 'checks.complete' } : {}),
@@ -403,56 +404,53 @@ describe('checkout-in-use message', () => {
     }
   );
 
-  it.each(['node', 'loop_group'] as const)(
-    'describes a legacy %s attention wait with answer and resume guidance',
-    async owner => {
-      const message = await blockedBy(
-        blocker({
-          status: 'paused',
-          metadata: {
-            wait: {
-              owner,
-              nodeId: 'wait-for-access',
-              kind: 'attention',
-              waitingSince: '2026-10-05T12:00:00.000Z',
-              message: 'Restore repository access',
-              ...(owner === 'loop_group'
-                ? { bodyWaitId: 'access', iteration: 1, sessionId: null, sessionProvider: null }
-                : {}),
-            },
-          },
-        })
-      );
-      expect(message).toContain('needs attention');
-      expect(message).toContain('Restore repository access');
-      expect(message).toContain('archon workflow resume abc12345');
-      expect(message).toContain('archon workflow abandon abc12345');
-      expect(message).toContain('--branch <other>');
-      for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
-        expect(message).not.toContain(absent);
-    }
-  );
-
-  it('preserves human-pause wording and actions for an approval gate', async () => {
+  it('offers only inspect and abandon for a wait an older version recorded without a pause id', async () => {
     const message = await blockedBy(
       blocker({
         status: 'paused',
-        metadata: { approval: { type: 'approval', nodeId: 'review', message: 'Approve?' } },
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'wait-for-access',
+            kind: 'attention',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Restore repository access',
+          },
+        },
       })
     );
-    expect(message).toContain('paused waiting for user input');
-    expect(message).toMatch(
-      /archon workflow answer --ref abc12345\S*:legacy:review --choose approve/
+    expect(message).toContain('archon workflow get abc12345');
+    expect(message).toContain('archon workflow abandon abc12345');
+    for (const absent of ['answer --ref', 'workflow resume', 'legacy:'])
+      expect(message).not.toContain(absent);
+  });
+
+  it('names an approval wait and how to answer it', async () => {
+    const message = await blockedBy(
+      blocker({
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'review',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'review-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Approve?',
+          },
+        },
+      })
     );
-    expect(message).toMatch(
-      /archon workflow answer --ref abc12345\S*:legacy:review --choose reject/
-    );
+    expect(message).toContain('paused, needs attention');
+    expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose approve/);
+    expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose reject/);
     expect(message).toContain('archon workflow abandon abc12345');
     expect(message).toContain('--branch <other>');
     expect(message).not.toContain('Wait for it to finish');
   });
 
-  it('offers resume, not approve or reject, for an operator-paused run with a stale gate', async () => {
+  it('offers resume, not an answer, for an operator-paused run with a stale wait', async () => {
     const message = await blockedBy(
       blocker({
         status: 'paused',
@@ -462,45 +460,49 @@ describe('checkout-in-use message', () => {
             requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
             pausedAt: '2026-10-05T12:01:00.000Z',
           },
-          approval: { type: 'approval', nodeId: 'review', message: 'Approve?', resolved: true },
+          wait: {
+            owner: 'node',
+            nodeId: 'review',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'review-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Approve?',
+          },
         },
       })
     );
     expect(message).toContain('paused by an operator');
+    expect(message).not.toContain('answer --ref');
     expect(message).toContain('archon workflow resume abc12345');
     expect(message).toContain('archon workflow abandon abc12345');
     for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
       expect(message).not.toContain(absent);
   });
 
-  it.each([
-    [
-      'child_workflow',
-      { type: 'child_workflow', nodeId: 'sub', childRunId: 'child-1' },
-      ['child-1'],
-    ],
-    [
-      'fan_out',
-      { type: 'fan_out', nodeId: 'work', childRunIds: ['child-1', 'child-2'] },
-      ['child-1', 'child-2'],
-    ],
-  ] as const)(
-    'names the sub-runs of a %s gate instead of offering approve or reject',
-    async (_type, approval, childRunIds) => {
-      const message = await blockedBy(
-        blocker({
-          status: 'paused',
-          metadata: { approval: { ...approval, message: 'Waiting on sub-runs' } },
-        })
-      );
-      expect(message).toContain('paused waiting on sub-runs');
-      for (const id of childRunIds) expect(message).toContain(`\`${id}\``);
-      expect(message).toContain('archon workflow status`');
-      expect(message).toContain('archon workflow abandon abc12345');
-      for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
-        expect(message).not.toContain(absent);
-    }
-  );
+  it('names the sub-runs a parent waits on instead of offering an answer', async () => {
+    const message = await blockedBy(
+      blocker({
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'work',
+            kind: 'children',
+            pauseId: 'work-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            childRunIds: ['child-1', 'child-2'],
+            unspawnedItems: 0,
+          },
+        },
+      })
+    );
+    expect(message).toContain('paused waiting on sub-runs');
+    for (const id of ['child-1', 'child-2']) expect(message).toContain(`\`${id}\``);
+    expect(message).toContain('archon workflow status`');
+    expect(message).toContain('archon workflow abandon abc12345');
+    for (const absent of ['user input', 'answer --ref']) expect(message).not.toContain(absent);
+  });
 
   it('spells commands the way the platform says (the CLI adapter)', async () => {
     const message = await blockedBy(

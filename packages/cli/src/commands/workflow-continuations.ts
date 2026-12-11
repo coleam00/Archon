@@ -288,10 +288,10 @@ async function signalEvent(
     !runId ||
     args.length !== 1 ||
     values.event === undefined ||
-    (values.occurrence === undefined && values['resume-at'] === undefined)
+    values.occurrence === undefined
   ) {
     throw new Error(
-      'Usage: archon workflow signal <full-run-id> --event <name> (--occurrence <id> | --resume-at <ISO timestamp>) [--data <JSON>] [--json]'
+      'Usage: archon workflow signal <full-run-id> --event <name> --occurrence <id> [--data <JSON>] [--json]'
     );
   }
   let data: unknown;
@@ -305,21 +305,19 @@ async function signalEvent(
   const request = signalWorkflowWaitRequestSchema.parse({
     occurrence: values.occurrence,
     event: values.event,
-    resumeAt: values['resume-at'],
     payload: data,
   });
-  const { event, occurrence, resumeAt } = request;
+  const { event, occurrence } = request;
   const run = await host.deps.store.getWorkflowRun(runId);
   const wait = run && isWorkflowWaitContext(run.metadata.wait) ? run.metadata.wait : undefined;
   if (
     !run ||
     wait?.kind !== 'event' ||
     wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
+    wait.pauseId !== occurrence
   ) {
     throw new Error(
-      'Run is not waiting on that event occurrence; use its full run id and current pauseId (or resumeAt for legacy waits)'
+      'Run is not waiting on that event occurrence; use its full run id and current pauseId'
     );
   }
   const { signaled } = await host.operations.signalWorkflowWait(runId, request, {

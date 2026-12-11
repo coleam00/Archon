@@ -161,11 +161,6 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
-    spec: '--pause-at-gates',
-    description: 'Stop a dry-run at approval gates instead of auto-approving',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
     spec: '--providers <ids>',
     description: 'Add comma-separated maintained providers, skipping the setup provider question',
     owners: [{ command: 'setup' }],
@@ -208,7 +203,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--as <name>',
     description:
-      "For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
+      "For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked)",
     owners: [
       { command: 'workflow', subcommand: 'answer' },
       { command: 'workflow', subcommand: 'rule' },

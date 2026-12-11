@@ -22,7 +22,7 @@ import { createWorkflowDeps } from '../workflows/store-adapter';
 
 // Both run in the project checkout, so the second waits while the first holds it.
 export const GATED = `name: gated
-description: pauses at a gate and an attention wait
+description: pauses at two attention waits
 worktree:
   enabled: false
 nodes:
@@ -30,8 +30,9 @@ nodes:
     bash: echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the plan?
+    wait:
+      attention: Approve the plan?
+      form: approval
   - id: ask
     depends_on: [review]
     wait:
@@ -217,10 +218,9 @@ export async function postedInThread(thread: Thread, text: string): Promise<Sent
 export async function paused(runId: string, node: 'review' | 'ask'): Promise<void> {
   await waitFor(async () => {
     const run = await createWorkflowDeps().store.getWorkflowRun(runId);
-    const at = node === 'review' ? run?.metadata.approval : run?.metadata.wait;
     return (
       run?.status === 'paused' &&
-      (at as { nodeId?: string } | undefined)?.nodeId === node &&
+      (run.metadata.wait as { nodeId?: string } | undefined)?.nodeId === node &&
       (await probeRunOwner(runId)) === 'absent'
     );
   }, `run ${runId} to pause at ${node} with its owner released`);

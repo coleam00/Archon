@@ -734,12 +734,18 @@ describe('InProcessWorkflowEngine', () => {
       dagBody = async ({ workflowRun }) => {
         if (kind === 'pre-publication') throw cause;
         const context = {
-          type: 'approval' as const,
+          owner: 'node' as const,
           nodeId: 'review',
-          message: '',
+          kind: 'attention' as const,
+          form: 'approval' as const,
           pauseId: 'published',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          message: 'Review?',
         };
-        await store.pauseWorkflowRun(workflowRun.id, context);
+        await store.pauseWorkflowRunForWait(workflowRun.id, context, {
+          kind: 'started',
+          stepName: 'review',
+        });
         await store.resumeWorkflowRun(workflowRun.id);
         if (kind === 'read') {
           const get = store.getWorkflowRun.bind(store);
@@ -753,7 +759,7 @@ describe('InProcessWorkflowEngine', () => {
           throw new WorkflowExecutionHandoffError(workflowRun.id, cause);
         return {
           kind: 'container_pause',
-          pause: { kind: 'gate', context },
+          pause: { kind: 'wait', context },
         };
       };
       try {

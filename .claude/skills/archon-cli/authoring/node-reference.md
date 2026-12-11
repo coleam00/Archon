@@ -248,18 +248,20 @@ Body is sealed (no external `depends_on`); outer outputs reach bodies via
 previous iteration: prompts text-substitute it, while `when:` conditions resolve it
 as a typed condition reference. A failed body node fails the group immediately.
 
-### approval: deprecated
+### approval: removed
 
-`approval:` still loads and runs, but the loader warns once per workflow file, naming
-each node and its replacement. Do not write new ones. Replace:
+`approval:`, and `interactive:` on a loop, a loop_group or the workflow, were removed in
+0.20: a workflow that declares one fails to load, naming the replacement. Replace:
 
-- `approval: { message }` → `wait: { attention: <message>, form: approval }`. A legacy
-  reject cancels the run; the attention form continues with `{decision: 'reject'}`, so
+- `approval: { message }` → `wait: { attention: <message>, form: approval }`. The old
+  reject cancelled the run; the attention form continues with `{decision: 'reject'}`, so
   add a `cancel:` node with `when: "$<id>.output.decision == 'reject'"` where rejecting
   should end the run.
 - `approval.decisions` → `wait: { attention, form: select, options }` with the same ids
   and labels; same `{decision, text}` output.
 - `capture_response` → read the answer's `$<id>.output.text`; every form records text.
+- `loop.interactive` / `gate_message` / `$LOOP_USER_INPUT` → a `loop_group` whose body
+  ends in the wait; the next iteration reads `$LOOP_PREV.<id>.output.text`.
 - `on_reject` / `$REJECTION_REASON` → a rework node with
   `when: "$<id>.output.decision == 'reject'"` that reads `$<id>.output.text`, inside a
   `loop_group` if it should repeat.
@@ -423,18 +425,13 @@ concurrently.
   Archon deletes once the run ends and its nodes have stopped (a container run's when
   its container is removed); the rest of `$ARTIFACTS_DIR` is kept
 - In `bash:` and `script:` sources, user-controlled variables (`$ARGUMENTS`,
-  `$USER_MESSAGE`, `$LOOP_USER_INPUT`, `$LOOP_PREV_OUTPUT`, `$REJECTION_REASON`,
-  `$CONTEXT`) are **not** spliced as raw text (injection guard); they arrive as
-  environment variables (`ARGUMENTS`, `USER_MESSAGE`, `LOOP_USER_INPUT`,
-  `LOOP_PREV_OUTPUT`, `REJECTION_REASON`, `CONTEXT`, `EXTERNAL_CONTEXT`,
+  `$USER_MESSAGE`, `$LOOP_PREV_OUTPUT`, `$CONTEXT`) are **not** spliced as raw text (injection guard); they arrive as
+  environment variables (`ARGUMENTS`, `USER_MESSAGE`,
+  `LOOP_PREV_OUTPUT`, `CONTEXT`, `EXTERNAL_CONTEXT`,
   `ISSUE_CONTEXT`). Read an environment-delivered value in `bash:` as `"$ARGUMENTS"`.
   In `script:` read it via `process.env.ARGUMENTS` (bun) or `os.environ['ARGUMENTS']`
   (uv/python).
-  A `loop_group` body's `bash:` node is the exception: the loop scope splices the
-  reply (`$LOOP_USER_INPUT`) into its source, shell-quoted, so the reply arrives
-  already quoted. Read the spliced reply as an already-quoted value: assign it
-  and quote the variable (`value=$LOOP_USER_INPUT; printf '%s' "$value"`) rather
-  than reading it as `"$LOOP_USER_INPUT"`.
+  
   `$nodeId.output` refs ARE substituted; give prose producers an `output_format`
   before assigning their output directly in a script.
 
@@ -488,7 +485,7 @@ archon workflow test my-workflow        # one workflow's fixtures
 
 A reachable attention wait pauses the simulation unless the fixture stubs it; the stub
 stands in for the answer and must match the form's output, e.g.
-`review: { decision: approve, text: "" }`. Deprecated `approval:` gates auto-approve.
+`review: { decision: approve, text: "" }`. 
 
 For a multi-round route, put sequences in fixture metadata, never reinterpret an ordinary array output:
 

@@ -55,8 +55,8 @@ export class SqliteAdapter implements IDatabase {
    * "cannot start a transaction within a transaction", and a plain `query()` would
    * run inside whichever transaction is open. Chaining every transaction and every
    * plain statement onto this tail serializes them: the second waits for the first to COMMIT,
-   * then sees its committed state — exactly what the approval-gate CAS needs so a
-   * concurrent second resolver cleanly loses (rowCount 0) instead of erroring.
+   * then sees its committed state — exactly what a compare-and-swap needs so a
+   * concurrent second writer cleanly loses (rowCount 0) instead of erroring.
    */
   private txTail: Promise<unknown> = Promise.resolve();
 

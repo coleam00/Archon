@@ -224,7 +224,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       getCodebaseEnvVars: mock(async () => ({})),
       updateWorkflowActivity: mock(async () => undefined),
       completeWorkflowRun: mock(async () => ({ startReceipts: [] })),
-      pauseWorkflowRun: mock(async () => undefined),
       pauseWorkflowRunForWait: mock(async () => undefined),
       clearWorkflowWaitContext: mock(
         async (id: string, _wait: unknown, completion: { stepName: string }) => ({

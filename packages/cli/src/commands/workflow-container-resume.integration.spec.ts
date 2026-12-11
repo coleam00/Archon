@@ -138,16 +138,30 @@ async function prepare(root: string) {
         step_name: 'second',
         data: { node_output: 'second' },
       });
-    await store.pauseWorkflowRun(
+    // An answered pause: the write-back wait with its decision, or a plain question.
+    if (decision)
+      await store.updateWorkflowRun(run.id, { metadata: { pending_writeback: { envId } } });
+    const nodeId = decision ? '__writeback__' : 'review';
+    await store.pauseWorkflowRunForWait(
       run.id,
       {
-        type: decision ? 'writeback' : 'approval',
-        nodeId: decision ? '__writeback__' : 'review',
+        owner: 'node',
+        nodeId,
+        kind: 'attention',
+        waitingSince: new Date().toISOString(),
         message: 'Review',
         pauseId: 'original-pause',
-        ...(decision ? { resolved: decision } : {}),
+        ...(decision
+          ? {
+              form: 'select' as const,
+              options: [{ id: 'apply' }, { id: 'discard' }],
+              answer: { decision: decision === 'approved' ? 'apply' : 'discard', text: '' },
+            }
+          : { answer: { text: 'ok' } }),
+        answeredVia: 'cli',
+        answeredAt: new Date().toISOString(),
       },
-      decision ? { pending_writeback: { envId }, decision_evidence: decision } : {}
+      { kind: 'started', stepName: nodeId }
     );
     const candidate = await store.getWorkflowRun(run.id);
     if (!candidate) throw new Error('Missing paused run');
@@ -458,7 +472,7 @@ test.each(['restart', 'credentials'] as const)(
       expect(failed?.status).toBe('failed');
       expect(failed?.metadata).not.toHaveProperty('pause_cause');
       expect(failed?.metadata.pending_writeback).toEqual(candidate.metadata.pending_writeback);
-      expect(failed?.metadata.approval).toEqual(candidate.metadata.approval);
+      expect(failed?.metadata.wait).toEqual(candidate.metadata.wait);
       expect(await f.store.listWorkflowEvents(candidate.id)).toEqual([
         ...beforeEvents,
         expect.objectContaining({ event_type: 'workflow_unpaused' }),

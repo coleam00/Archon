@@ -7,7 +7,6 @@ export {
 export {
   assertWorkflowClaimRace,
   assertWorkflowEventFeedRace,
-  assertWorkflowGateRace,
 } from './store-conformance/races';
 import { afterEach, beforeEach, describe } from 'bun:test';
 import { describeForeignCheckoutAdmission } from './resource-start-conformance';

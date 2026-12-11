@@ -291,9 +291,9 @@ const closeFields = {
 
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
- * its close did. `run`: the pause a run holds, named by `runId`, with `cancelled` (a gate
- * rejected with no rework path) and `continues` (a continuation host continues it). When
- * neither holds, nothing continues the run until the operator does: `resumeCommand` is the
+ * its close did. `run`: the pause a run holds, named by `runId`, with `continues` (a
+ * continuation host continues it). When it does not, nothing continues the run until the
+ * operator does: `resumeCommand` is the
  * CLI command that does, which every surface prints as it is. `item` is the item answered,
  * as it was read.
  */
@@ -308,16 +308,10 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     ref: refSchema,
     answered: z.literal('run'),
     action: z.literal('answer'),
-    item: z.discriminatedUnion('kind', [
-      attentionQueueItemVariants.attention,
-      attentionQueueItemVariants.awaiting_response,
-    ]),
+    item: attentionQueueItemVariants.attention,
     runId: z.string(),
     continues: z.boolean(),
-    cancelled: z.boolean(),
     resumeCommand: z.string().optional(),
-    /** What the cancellation of a rejected gate could not clean up, when anything. */
-    cleanupWarnings: z.array(z.string()).optional(),
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -328,11 +322,6 @@ function answerRequest(input: AnswerAttentionItemInput): AttentionAnswerRequest 
     ? { recommended: true, ...text }
     : { choose: input.choose ?? [], ...text };
 }
-
-const GATE_REFUSALS = {
-  gate_has_no_recommendation: 'A gate has no recommendation. Choose one decision.',
-  gate_takes_one_decision: 'A gate takes exactly one decision.',
-} as const;
 
 const ANSWER_REFUSALS = [
   'unknown_ref',
@@ -376,11 +365,7 @@ async function answerOutcome(
           item: result.item,
           runId: result.item.run.id,
           continues: result.continues,
-          cancelled: result.cancelled,
-          ...(result.cleanupWarnings !== undefined
-            ? { cleanupWarnings: result.cleanupWarnings }
-            : {}),
-          ...(result.continues || result.cancelled
+          ...(result.continues
             ? {}
             : {
                 resumeCommand: spellWorkflowCommand(
@@ -403,12 +388,10 @@ async function answerOutcome(
     case 'run_deleted':
       return runDeleted(ref);
     case 'refused':
-      return result.reason === 'already_answered'
-        ? refuse({
-            code: 'already_answered',
-            message: `Item '${ref}' was already answered differently; that answer stands.`,
-          })
-        : refuse({ code: 'answer_invalid', message: GATE_REFUSALS[result.reason] });
+      return refuse({
+        code: 'already_answered',
+        message: `Item '${ref}' was already answered differently; that answer stands.`,
+      });
   }
 }
 
@@ -425,7 +408,7 @@ const answer = operation(operatorDeclarations.answer, {
         await answerAttentionItem(deps, input.ref, answerRequest(input), actor, via)
       );
     } catch (error) {
-      // Covers RecommendationRefusedError and a gate decision the gate does not declare.
+      // Covers RecommendationRefusedError and an option the wait does not declare.
       if (error instanceof AttentionAnswerInvalidError)
         return refuse({ code: 'answer_invalid', message: error.message });
       throw error;

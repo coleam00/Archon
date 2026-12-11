@@ -11,8 +11,6 @@ import {
   mockGetConversationById,
   mockHandleMessage,
   type MockWorkflowRun,
-  mockResolveApprovalGate,
-  mockResolveAndCancelApprovalGate,
   mockFindChildRuns,
   mockSignalWorkflowWait,
   mockResolveRunWorkflow,
@@ -721,10 +719,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
     const response = await app.request('/api/workflows/runs/run-wait-web/signal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
+      body: JSON.stringify({ event: 'checks.complete', occurrence: 'web-occurrence' }),
     });
 
     expect(response.status).toBe(200);
@@ -766,7 +761,6 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
       body: JSON.stringify({
         event: 'checks.complete',
         occurrence: 'loop-occurrence',
-        resumeAt: '2026-08-25T10:00:00.000Z',
       }),
     });
 
@@ -784,6 +778,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
           owner: 'node',
           nodeId: 'checks',
           kind: 'event',
+          pauseId: 'first',
           event: 'checks.complete',
           waitingSince: '2026-08-24T10:00:00.000Z',
           resumeAt: '2026-08-25T10:00:00.000Z',
@@ -795,10 +790,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
     const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'deploy.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
+      body: JSON.stringify({ event: 'deploy.complete', occurrence: 'first' }),
     });
 
     expect(response.status).toBe(400);
@@ -833,7 +825,6 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
         occurrence: 'first',
         payload: { conclusion: 'stale' },
       }),
@@ -847,7 +838,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
     undefined,
     { event: 'checks.complete' },
     { event: 'checks.complete', occurrence: '' },
-    { event: 'checks.complete', occurrence: 'first', resumeAt: 'today' },
+    { occurrence: 'first' },
   ])(
     'rejects a missing body or invalid signal selectors before reading the run: %j',
     async body => {
@@ -1010,16 +1001,6 @@ describe('authenticated web run-action actor forwarding', () => {
           user_id: `user-from-${identity}-clicker`,
           status: action === 'resume' ? 'failed' : 'paused',
           parent_conversation_id: 'parent-conv-uuid',
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review-gate',
-              message: 'Approve?',
-              onRejectPrompt: 'Fix: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_count: 0,
-          },
         } satisfies MockWorkflowRun;
         mockGetWorkflowRun.mockResolvedValue(run);
         mockGetConversationById.mockResolvedValue({
@@ -1146,8 +1127,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
         mockSignalWorkflowWait.mockClear();
-        mockResolveApprovalGate.mockClear();
-        mockResolveAndCancelApprovalGate.mockClear();
         mockRequestDetachedRunStop.mockClear();
         mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
@@ -1155,7 +1134,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
           action === 'signal'
             ? {
                 event: 'ready',
-                resumeAt: new Date().toISOString(),
+                occurrence: 'first',
                 payload: { secret: 'contents' },
               }
             : action === 'end-turn'
@@ -1173,8 +1152,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         expect(await response.text()).toContain('Only the user who started this run or an admin');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
         expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-        expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-        expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
         expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
         expect(run).toEqual({

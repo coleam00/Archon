@@ -20,7 +20,7 @@ prepare → container (root mounted read-only, overlay upper on a per-run volume
    claude + bash/script nodes all run INSIDE via `docker exec`
    env = the Archon-managed bag + auth only (never the host process.env)
         │
-   … approval gate?  →  docker stop (0 RAM while stopped)  →  approve/resume → docker start
+      … attention wait?  →  docker stop (0 RAM while stopped)  →  answer/resume → docker start
         │
    nodes done → WRITE-BACK WAIT: overlay diff summarized, run pauses at an attention wait
         │
@@ -80,7 +80,7 @@ Directories the run creates are listed with a trailing `/`. Where the live folde
 
 ## Pause economics
 
-On a normal pause, including unreadable-source recovery before or inside the DAG, an approval/interactive gate mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
+On a normal pause, including unreadable-source recovery before or inside the DAG, a pause mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. An answer only records the decision; `archon workflow resume <run-id>` rediscovers the container by its `diy.archon.env-id` label and `docker start`s it (or recreates one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
 
 The CLI acquires the run's authoritative resume claim before restarting its container, including write-back-only continuations. A stale or competing attempt that loses admission cannot restart or suspend the container. If restart or container credential setup fails before execution, the engine marks the admitted run failed and surfaces the setup error. The overlay and write-back decision remain available for ordinary failed-run resume; the prior pause reason is cleared and failed nodes replay on retry. During setup, SIGINT and SIGTERM wait for the in-flight operation to settle, then fail the admitted run before exiting with an error. Setup can fail or be interrupted after restart succeeds; in that case the container may remain running, and its overlay is preserved.
 
@@ -90,7 +90,7 @@ Stopping is best-effort: a backend failure is logged and reported to the operato
 
 Container pauses are only resumable **from the CLI**, where the Docker backend is wired. An answer from any surface, the CLI included, records the decision and does not continue the container; its reply names the command that does (`resumeCommand` in the HTTP and `--json` result). The run stays paused until you run `archon workflow resume <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
 
-A run that was paused at the earlier write-back approval gate, before write-back became an attention wait, still resolves with `workflow answer --ref <ref> --choose approve` or `--choose reject`.
+A run that an older version paused at the earlier write-back approval gate, before write-back became an attention wait, is not continued: attention lists it as `unreadable` with reason `removed_approval_gate`, and only `archon workflow abandon <run-id>` ends it. Apply or discard its work on the older version before upgrading.
 
 ## Selection and configuration
 

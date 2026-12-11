@@ -11,7 +11,15 @@ import {
   type ResumeClaimCursor,
 } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { approval, failWithSchedule, rejection, running, schedule, wait } from './fixtures';
+import {
+  attentionAnswer,
+  failWithSchedule,
+  pauseAtAttention,
+  rejection,
+  running,
+  schedule,
+  wait,
+} from './fixtures';
 
 /** The execution claim the run's row carries now. */
 async function claimOf(store: IWorkflowStore, id: string): Promise<string | null> {
@@ -42,16 +50,9 @@ async function heldFor(
     return { id: run.id, cursor: deadlineWaitCursor(wait) };
   }
   if (kind === 'answered') {
-    await store.pauseWorkflowRun(run.id, approval);
-    await store.resolveApprovalGate(
-      run.id,
-      { approval: { ...approval, resolved: 'approved' } },
-      []
-    );
-    return {
-      id: run.id,
-      cursor: { kind: 'answered', nodeId: approval.nodeId, pauseId: 'first' },
-    };
+    await pauseAtAttention(store, run.id);
+    await store.answerAttentionWait(run.id, attentionAnswer('use-main'));
+    return { id: run.id, cursor: { kind: 'answered', nodeId: 'ask', pauseId: 'ask-1' } };
   }
   if (kind === 'source') {
     await store.releaseRunForUnreadableSource(run.id, {
@@ -66,12 +67,18 @@ async function heldFor(
     return { id: run.id, cursor: { kind: 'source', ...rest } };
   }
   if (kind === 'child') {
-    await store.pauseWorkflowRun(run.id, {
-      nodeId: 'sub',
-      message: 'child paused',
-      type: 'child_workflow',
-      childRunId: 'child-1',
-    });
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'sub',
+        kind: 'children',
+        pauseId: 'sub-1',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        childRunIds: ['child-1'],
+      },
+      { kind: 'started', stepName: 'sub' }
+    );
     return { id: run.id, cursor: { kind: 'child', childRunId: 'child-1' } };
   }
   if (kind === 'redrive') {
@@ -227,7 +234,7 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
       const old = await claimOf(store, taken.id);
       await store.pauseWorkflowRunForWait(taken.id, wait, { kind: 'started', stepName: 'wait' });
       await store.resumeWorkflowRun(taken.id, deadlineWaitCursor(wait));
-      await store.pauseWorkflowRun(taken.id, approval);
+      await pauseAtAttention(store, taken.id);
       const before = await store.getWorkflowRun(taken.id);
       expect(
         await store.failWorkflowRun(taken.id, 'unknown', {

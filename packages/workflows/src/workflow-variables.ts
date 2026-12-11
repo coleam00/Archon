@@ -104,7 +104,7 @@ export const CONTEXT_VAR_PATTERN_STR = contextVariables.map(group => group.patte
 /**
  * Reference grammars resolved in the same pass as the workflow variables, so nothing a
  * variable inserts is scanned again (#4046). `before` wins a `$` a workflow variable could
- * also match (an enclosing loop_group's `$LOOP_USER_INPUT` over the run-level one); `after`
+ * also match; `after`
  * loses it (`$node.output` references).
  */
 export interface TemplateReferences {
@@ -137,9 +137,6 @@ export interface TemplateReferences {
  * - $BASE_BRANCH - The base branch (from config or auto-detected)
  * - $CONTEXT, $EXTERNAL_CONTEXT, $ISSUE_CONTEXT - GitHub issue/PR context (if available)
  * - $DOCS_DIR - Documentation directory path (configured or default 'docs/')
- * - $LOOP_USER_INPUT - User feedback from interactive loop approval. Only populated on the
- *   first iteration of a resumed interactive loop; empty string on all other iterations.
- * - $REJECTION_REASON - Reviewer feedback from approval node rejection (on_reject prompts only).
  * - $LOOP_PREV_OUTPUT - Output of the previous loop iteration. Empty string on the
  *   first iteration (no prior output exists). Useful for fresh_context loops that need
  *   to reference what the previous pass produced or why it failed.
@@ -161,8 +158,6 @@ export function substituteWorkflowVariables(
   baseBranch: string,
   docsDir: string,
   issueContext?: string,
-  loopUserInput?: string,
-  rejectionReason?: string,
   loopPrevOutput?: string,
   options?: {
     shellSafe?: boolean;
@@ -244,7 +239,7 @@ export function substituteWorkflowVariables(
       if (options?.typedArtifactsFile === undefined) {
         throw new Error(
           '$TYPED_ARTIFACTS_FILE is referenced but this invocation has no typed-artifact listing. ' +
-            'It is available inside bash, script, agent, loop, and approval-rework nodes; ' +
+            'It is available inside bash, script, agent and loop nodes; ' +
             'if you are seeing this from one of those, please report it as a bug.'
         );
       }
@@ -256,7 +251,7 @@ export function substituteWorkflowVariables(
       if (options?.nodeOutcomesFile === undefined) {
         throw new Error(
           '$NODE_OUTCOMES_FILE is referenced but this invocation has no node-outcome listing. ' +
-            'It is available inside bash, script, agent, loop, and approval-rework nodes; ' +
+            'It is available inside bash, script, agent and loop nodes; ' +
             'if you are seeing this from one of those, please report it as a bug.'
         );
       }
@@ -282,8 +277,6 @@ export function substituteWorkflowVariables(
   if (!options?.shellSafe) {
     const values: UserControlledVariableContext = {
       userMessage,
-      loopUserInput,
-      rejectionReason,
       loopPrevOutput,
       issueContext,
     };
@@ -343,8 +336,8 @@ export function substituteWorkflowVariables(
  * @param options - Forwarded to {@link substituteWorkflowVariables}; carries `stateDir`
  *   for `$STATE_DIR`, `typedArtifactsFile` for `$TYPED_ARTIFACTS_FILE` and
  *   `nodeOutcomesFile` for `$NODE_OUTCOMES_FILE`, each of
- *   which throws when referenced without one, `rejectionReason` for
- *   `$REJECTION_REASON`, and the `references` resolved in the same pass.
+ *   which throws when referenced without one, and the `references` resolved in the same
+ *   pass.
  * @returns The final prompt with variables substituted and context optionally appended
  */
 export function buildPromptWithContext(
@@ -362,11 +355,9 @@ export function buildPromptWithContext(
     inputs?: Record<string, JsonValue>;
     typedArtifactsFile?: string;
     nodeOutcomesFile?: string;
-    rejectionReason?: string;
     references?: TemplateReferences;
   }
 ): string {
-  const { rejectionReason, ...variableOptions } = options ?? {};
   const { prompt, contextSubstituted } = substituteWorkflowVariables(
     template,
     workflowId,
@@ -376,9 +367,7 @@ export function buildPromptWithContext(
     docsDir,
     issueContext,
     undefined,
-    rejectionReason,
-    undefined,
-    variableOptions
+    options
   );
 
   if (issueContext && !contextSubstituted) {

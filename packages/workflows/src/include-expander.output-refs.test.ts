@@ -79,33 +79,6 @@ describe('expandWorkflowIncludes — refs in Markdown code spans', () => {
     expect(bashScript(b) ?? '').toBe('echo $inc__a.output');
   });
 
-  test('rewrites approval rejection prompts to the included sibling namespace', () => {
-    const block = wf('approval-block', [
-      { id: 'plan', prompt: 'plan' },
-      {
-        id: 'gate',
-        approval: {
-          message: 'Approve $plan.output',
-          on_reject: { prompt: 'Revise $plan.output' },
-        },
-        depends_on: ['plan'],
-      },
-    ]);
-    const parent = wf('parent', [
-      { id: 'plan', prompt: 'parent plan' },
-      { id: 'inc', include: 'approval-block', depends_on: ['plan'] },
-    ]);
-    const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
-    expect(errors).toHaveLength(0);
-    const gate = nodeById(workflows.get('parent')!, 'inc__gate');
-    expect(gate && 'message' in gate ? gate.message : '').toBe('Approve $inc__plan.output');
-    expect(
-      (gate && 'decisions' in gate
-        ? gate.decisions.find(d => d.id === 'reject')?.rework?.prompt
-        : undefined) ?? ''
-    ).toBe('Revise $inc__plan.output');
-  });
-
   test('workflow: node in an included block — id namespaced, input: refs rewritten, target untouched', () => {
     const block = wf('blk', [
       { id: 'plan', bash: 'echo plan' },

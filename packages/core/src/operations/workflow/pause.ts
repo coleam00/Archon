@@ -77,7 +77,7 @@ function assertPausable(run: WorkflowRun): void {
       ? `it is already paused by an operator since ${paused.pausedAt ?? paused.requested.at}. ` +
         `Resume it with 'archon workflow resume ${run.id}'.`
       : run.status === 'paused'
-        ? 'it is paused at a gate, a wait or a sub-run, not running. Answer it or let it continue first.'
+        ? 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
         : run.status === 'pending'
           ? 'it has not started.'
           : `it is ${run.status}. Only a running run can be paused.`;

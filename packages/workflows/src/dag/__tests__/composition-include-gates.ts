@@ -191,8 +191,8 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
         ['innerWork', { state: 'completed', output: 'inner' }],
       ]);
       const loopBodyScopes = [
-        loopBodyScope(outerBody, outerPrevious, '', fixture.testDir),
-        loopBodyScope(innerBody, innerPrevious, '', fixture.testDir),
+        loopBodyScope(outerBody, outerPrevious, fixture.testDir),
+        loopBodyScope(innerBody, innerPrevious, fixture.testDir),
       ];
       const outputs = new Map<string, NodeOutput>([
         ['work', { state: 'completed', output: 'current' }],
@@ -262,7 +262,7 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       const previousOutputs = new Map<string, NodeOutput>(
         previous ? [['work', { state: 'completed', output: previous }]] : []
       );
-      const scope = loopBodyScope(body, previousOutputs, '', fixture.testDir);
+      const scope = loopBodyScope(body, previousOutputs, fixture.testDir);
       // Current output deliberately disagrees with the preceding iteration.
       const outputs = new Map<string, NodeOutput>([
         ['work', { state: 'completed', output: previous === 'go' ? 'stop' : 'go' }],

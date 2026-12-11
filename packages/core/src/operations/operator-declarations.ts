@@ -55,7 +55,7 @@ export const operatorDeclarations = {
           kind: 'strings',
           value: '<id>',
           description:
-            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
+            'A choice the pause accepts: a declared option; repeat for a multi_select (omit for a message form)',
         },
         recommended: {
           kind: 'boolean',

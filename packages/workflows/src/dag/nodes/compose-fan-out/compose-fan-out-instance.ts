@@ -186,7 +186,6 @@ function instanceRunContext(
     providerLimitDeadline: ctx.providerLimitDeadline,
     toolAttention: ctx.toolAttention,
     unfinishedInvocations: resumeSnapshot.unfinishedInvocations,
-    loopUsageBaselines: resumeSnapshot.loopUsageBaselines,
     reportedChildUsage: resumeSnapshot.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot.unattributedChildUsagePaths,
     deps: ctx.deps,

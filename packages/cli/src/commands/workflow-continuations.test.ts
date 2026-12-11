@@ -204,14 +204,11 @@ test('empty wake succeeds', async () => {
   expect(scan).toHaveBeenCalledTimes(1);
 });
 
-test('invalid payload, timestamp, extra positionals and stale event never mutate', async () => {
-  const values = { json: true, event: 'ready', 'resume-at': '2026-08-24T11:00:00.000Z' };
+test('invalid payload, extra positionals and stale event never mutate', async () => {
+  const values = { json: true, event: 'ready', occurrence: 'event-occurrence' };
   expect(await workflowContinuationCommand(host, 'signal', ['id'], { ...values, data: '{' })).toBe(
     1
   );
-  expect(
-    await workflowContinuationCommand(host, 'signal', ['id'], { ...values, 'resume-at': 'today' })
-  ).toBe(1);
   expect(await workflowContinuationCommand(host, 'signal', ['id', 'extra'], values)).toBe(1);
   expect(await workflowContinuationCommand(host, 'signal', ['id'], { ...values, event: '' })).toBe(
     1
@@ -1105,58 +1102,49 @@ test('watch exits 75 before its next pass when the installed engine changed', as
   });
 });
 
-test.each(['occurrence', 'deadline', 'both'])(
-  'signal with %s passes its selectors as the local operator and rejects a CAS loser',
-  async selector => {
-    const wait = {
-      owner: 'node' as const,
-      nodeId: 'hold',
-      kind: 'event' as const,
-      pauseId: 'event-occurrence',
-      event: 'ready',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      resumeAt: '2099-08-24T11:00:00.000Z',
-    };
-    getRun.mockResolvedValue(makeTestWorkflowRun({ metadata: { wait } }));
-    signal.mockResolvedValueOnce({ signaled: false });
-    const values = {
-      json: true,
-      event: wait.event,
-      ...(selector !== 'deadline' ? { occurrence: wait.pauseId } : {}),
-      ...(selector !== 'occurrence' ? { 'resume-at': wait.resumeAt } : {}),
-      data: '{"ready":true}',
-    };
-    expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(1);
-    expect(signal).toHaveBeenCalledWith(
-      'run',
-      {
-        event: wait.event,
-        ...(selector !== 'deadline' ? { occurrence: wait.pauseId } : {}),
-        ...(selector !== 'occurrence' ? { resumeAt: wait.resumeAt } : {}),
-        payload: { ready: true },
-      },
-      {
-        kind: 'operator',
-      }
-    );
-    expect(resume).not.toHaveBeenCalled();
-    signal.mockResolvedValueOnce({ signaled: true });
-    expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(0);
-    expect(resume).toHaveBeenCalledWith(
-      host,
-      'run',
-      expect.any(Function),
-      {
-        kind: 'wait',
-        pauseId: wait.pauseId,
-        nodeId: wait.nodeId,
-        resumeAt: wait.resumeAt,
-      },
-      undefined,
-      { deferScratchCleanup: undefined }
-    );
-  }
-);
+test('signal passes its occurrence as the local operator and rejects a CAS loser', async () => {
+  const wait = {
+    owner: 'node' as const,
+    nodeId: 'hold',
+    kind: 'event' as const,
+    pauseId: 'event-occurrence',
+    event: 'ready',
+    waitingSince: '2026-08-24T10:00:00.000Z',
+    resumeAt: '2099-08-24T11:00:00.000Z',
+  };
+  getRun.mockResolvedValue(makeTestWorkflowRun({ metadata: { wait } }));
+  signal.mockResolvedValueOnce({ signaled: false });
+  const values = {
+    json: true,
+    event: wait.event,
+    occurrence: wait.pauseId,
+    data: '{"ready":true}',
+  };
+  expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(1);
+  expect(signal).toHaveBeenCalledWith(
+    'run',
+    { event: wait.event, occurrence: wait.pauseId, payload: { ready: true } },
+    {
+      kind: 'operator',
+    }
+  );
+  expect(resume).not.toHaveBeenCalled();
+  signal.mockResolvedValueOnce({ signaled: true });
+  expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(0);
+  expect(resume).toHaveBeenCalledWith(
+    host,
+    'run',
+    expect.any(Function),
+    {
+      kind: 'wait',
+      pauseId: wait.pauseId,
+      nodeId: wait.nodeId,
+      resumeAt: wait.resumeAt,
+    },
+    undefined,
+    { deferScratchCleanup: undefined }
+  );
+});
 
 test('signal that resumes a run to its own cancel node exits 0, names the node and gives no retry advice', async () => {
   const wait = {
@@ -1194,7 +1182,7 @@ test('signal that resumes a run to its own cancel node exits 0, names the node a
   expect(output[0]).not.toHaveProperty('hint');
 });
 
-test('a stale occurrence with an equal deadline never signals or resumes', async () => {
+test('a stale occurrence never signals or resumes', async () => {
   const wait = {
     owner: 'node' as const,
     nodeId: 'hold',
@@ -1210,7 +1198,6 @@ test('a stale occurrence with an equal deadline never signals or resumes', async
       json: true,
       event: wait.event,
       occurrence: 'first',
-      'resume-at': wait.resumeAt,
     })
   ).toBe(1);
   expect(signal).not.toHaveBeenCalled();

@@ -324,6 +324,7 @@ describe('pendingDurableWait — which pauses this process owns', () => {
             sessionProvider: null,
             kind: 'event',
             event: 'checks.complete',
+            pauseId: 'checks-1',
             waitingSince: '2026-01-01T00:00:00.000Z',
             resumeAt: '2026-01-01T00:05:00.000Z',
             signaledAt: '2026-01-01T00:00:30.000Z',
@@ -332,12 +333,17 @@ describe('pendingDurableWait — which pauses this process owns', () => {
       )
     ).toEqual({
       stepName: 'poll.checks',
-      cursor: { kind: 'wait', nodeId: 'poll', resumeAt: '2026-01-01T00:05:00.000Z' },
+      cursor: {
+        kind: 'wait',
+        nodeId: 'poll',
+        resumeAt: '2026-01-01T00:05:00.000Z',
+        pauseId: 'checks-1',
+      },
       signaled: true,
     });
   });
 
-  it('returns nothing for a running run, an attention wait, or an approval gate', () => {
+  it('returns nothing for a running run or an attention wait', () => {
     expect(pendingDurableWait(run('running', {}))).toBeUndefined();
     expect(
       pendingDurableWait(
@@ -351,9 +357,6 @@ describe('pendingDurableWait — which pauses this process owns', () => {
           },
         })
       )
-    ).toBeUndefined();
-    expect(
-      pendingDurableWait(run('paused', { approval: { nodeId: 'gate', message: 'ok?' } }))
     ).toBeUndefined();
   });
 });

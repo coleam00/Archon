@@ -58,7 +58,7 @@ test(
           const inbox = runsNeedingAttentionResponseSchema.parse(await response.json());
           for (const run of inbox.runs) {
             const attention = run.attention;
-            if (attention?.kind === 'attention' || attention?.kind === 'awaiting_response') {
+            if (attention?.kind === 'attention') {
               if (!observed.has(run.workflow_name))
                 observed.set(run.workflow_name, {
                   kind: attention.kind,

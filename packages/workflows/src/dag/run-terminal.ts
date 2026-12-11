@@ -736,12 +736,12 @@ async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
 /**
  * Bail out of the final completion/failure write if the run was transitioned
  * externally. Strict `!== 'running'` check is correct here because we don't
- * want to mark a paused run as complete — the approval gate is still live.
+ * want to mark a paused run as complete — the wait is still live.
  *
  * Emitter unregister is conditional: terminal states (cancelled / deleted /
  * completed / failed) unregister to release subscription resources, but
  * `paused` keeps the emitter registered so SSE stays connected while the
- * approval gate awaits the user — crucial for resume observability.
+ * wait awaits its answer or event — crucial for resume observability.
  */
 export async function skipIfStatusChanged(
   deps: WorkflowDeps,

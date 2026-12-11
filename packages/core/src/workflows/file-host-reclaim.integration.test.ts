@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import * as gitModule from '@archon/git';
 import { existsSync } from 'node:fs';
@@ -166,11 +167,7 @@ test.each(['none', 'path', 'proof', 'partial-proof', 'env', 'completed', 'handof
       },
     });
     await host.deps.store.claimPendingWorkflowRun(run.id);
-    await host.deps.store.pauseWorkflowRun(run.id, {
-      nodeId: 'review',
-      pauseId: 'pause',
-      message: 'Choose',
-    });
+    await pauseAtAttention(host.deps.store, run.id);
     const other = await createClaimant({ host, codebase, created, env }, claimant, proof);
     const result = await host.operations.abandonWorkflow(run.id, { kind: 'operator' });
     if (claimant === 'none' || claimant === 'completed') {

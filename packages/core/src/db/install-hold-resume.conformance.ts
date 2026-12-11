@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { pauseAtAttention } from '../test/pause-at-attention';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -54,12 +55,7 @@ export function describeInstallHoldResumeConformance(
   test('under the install hold a paused run and a failed child resume', async () => {
     await withStore(async store => {
       const paused = await running(store);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const parent = await running(store);
       const child = await running(store, parent.id);
       await store.failWorkflowRun(child.id, 'boom');

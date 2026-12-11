@@ -36,13 +36,8 @@ export async function signalWorkflowWait(
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
   await ctx.assertMayAct(run, actor, 'signal');
   const wait = readWorkflowWaitContext(run.metadata?.wait);
-  const { event, occurrence, resumeAt, payload } = signalWorkflowWaitRequestSchema.parse(request);
-  if (
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
-  )
+  const { event, occurrence, payload } = signalWorkflowWaitRequestSchema.parse(request);
+  if (wait?.kind !== 'event' || wait.event !== event || wait.pauseId !== occurrence)
     return { signaled: false };
   return ctx.store.signalWorkflowWait(runId, wait, payload);
 }

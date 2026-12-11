@@ -9,11 +9,7 @@ import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
   attentionAnswererSchema,
-  attentionOccurrence,
   displayedRunOutcome,
-  gateOccurrence,
-  isApprovalContext,
-  isGateResolved,
   isWorkflowWaitContext,
   type AttentionAnswerer,
   type AttentionAnsweringRun,
@@ -44,20 +40,11 @@ export type Answered = Omit<Extract<Resolution, { reason: 'answered' }>, 'answer
 /** How `occurrence` closed, from the row when it still records the answer. */
 export function rowResolution(run: WorkflowRun, occurrence: string | null): Answered | undefined {
   if (occurrence === null) return undefined;
-  const { approval, wait } = run.metadata;
-  if (isApprovalContext(approval) && gateOccurrence(approval) === occurrence)
-    return isGateResolved(approval)
-      ? {
-          reason: 'answered',
-          answeredVia: approval.answeredVia ?? null,
-          answeredBy: null,
-          answeredAt: approval.answeredAt ?? null,
-        }
-      : undefined;
+  const { wait } = run.metadata;
   if (
     isWorkflowWaitContext(wait) &&
     wait.kind === 'attention' &&
-    attentionOccurrence(wait) === occurrence &&
+    wait.pauseId === occurrence &&
     wait.answer !== undefined
   )
     return {

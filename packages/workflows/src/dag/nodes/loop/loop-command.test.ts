@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { providerRegistry } from '@archon/providers';
-import { describe, it, expect, beforeEach, afterEach, mock, spyOn, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -15,18 +15,16 @@ import {
   createMockDeps,
   createMockPlatform,
   dagOptions,
-  ready,
   makeWorkflowRun,
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../../../schemas';
+import type { DagNode } from '../../../schemas';
 import { discoverWorkflows } from '../../../workflow-discovery';
 import {
   COMPILED_LOOP_COMMAND,
   type CompiledLoopCommand,
   type LoopWithCompiledCommand,
 } from '../../../compiled-command';
-import type { IWorkflowStore } from '../../../store';
 
 describe('loop.command (command-file-backed loop nodes)', () => {
   let testDir: string;
@@ -65,17 +63,15 @@ describe('loop.command (command-file-backed loop nodes)', () => {
   //
   // Hidden mechanics these tests pin down:
   //   • The command file is read ONCE per run/node — loaded at node start,
-  //     reused for every iteration, and persisted across an interactive gate
-  //     pause (`commandSnapshot`) so a file edited or deleted while paused
-  //     cannot change the running loop's prompt.
+  //     reused for every iteration.
   //   • A missing / empty / unsafe `loop.command` fails the node *before*
   //     any iteration runs — no `sendQuery` call, one `node_failed` event
   //     with an actionable error. The schema's superRefine catches unsafe
   //     names at parse, but a hand-constructed workflow can bypass parse;
   //     these tests exercise the executor's defense-in-depth branch.
-  //   • Loop variable substitution (`$LOOP_PREV_OUTPUT`, `$LOOP_USER_INPUT`,
-  //     and the standard workflow vars) applies to the loaded command-file
-  //     text identically to inline `loop.prompt` text.
+  //   • Loop variable substitution (`$LOOP_PREV_OUTPUT` and the standard
+  //     workflow vars) applies to the loaded command-file text identically to
+  //     inline `loop.prompt` text.
 
   it('reads loop.command file once at node start, not per iteration', async () => {
     // Regression guard for the "load once, reuse" invariant. We write a
@@ -443,17 +439,17 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     expect(data.command).toBe('../escape');
   });
 
-  it('applies $LOOP_PREV_OUTPUT and $LOOP_USER_INPUT substitution to command-loaded text', async () => {
+  it('applies $LOOP_PREV_OUTPUT substitution to command-loaded text', async () => {
     // Loop variable substitution applies to command-loaded prompt text
-    // identically to inline prompt text: both `$LOOP_PREV_OUTPUT` and
-    // `$LOOP_USER_INPUT` are embedded in the command file body, and the
-    // prompt actually sent to the AI must substitute them the same way the
+    // identically to inline prompt text: `$LOOP_PREV_OUTPUT` is embedded in
+    // the command file body, and the prompt actually sent to the AI must
+    // substitute it the same way the
     // inline-prompt tests verify for `loop.prompt`. The body itself must
     // appear in the sent prompt — proof the file contents (not the YAML
     // node body) flow through `substituteWorkflowVariables`.
     await writeFile(
       join(testDir, '.archon', 'commands', 'subst-loop.md'),
-      'Cmd-file body. PREV=<<$LOOP_PREV_OUTPUT>> USER=<<$LOOP_USER_INPUT>>'
+      'Cmd-file body. PREV=<<$LOOP_PREV_OUTPUT>>'
     );
 
     let callCount = 0;
@@ -503,247 +499,10 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     // The file body is what reached the AI — not the YAML inline-prompt path.
     expect(promptIter1).toContain('Cmd-file body.');
     expect(promptIter2).toContain('Cmd-file body.');
-    // Iteration 1: PREV substitutes to empty (no prior output); USER empty
-    // (non-interactive, no resume metadata).
+    // Iteration 1: PREV substitutes to empty (no prior output).
     expect(promptIter1).toContain('PREV=<<>>');
-    expect(promptIter1).toContain('USER=<<>>');
-    // Iteration 2: PREV carries iteration 1's cleaned output, USER stays
-    // empty (still non-interactive).
+    // Iteration 2: PREV carries iteration 1's cleaned output.
     expect(promptIter2).toContain('PREV=<<iter1 result text>>');
-    expect(promptIter2).toContain('USER=<<>>');
-  });
-
-  it('reuses the pause-time command snapshot on approval resume — file mutated and deleted while paused', async () => {
-    // Two-invocation contract: invocation 1 loads the command file and pauses
-    // at the interactive gate, persisting the loaded body (`commandSnapshot`)
-    // in the pause context. While the run sits paused, the file is rewritten
-    // AND then deleted. Invocation 2 (the approval resume) must run the next
-    // iteration from the SNAPSHOT — never from the mutated file, and without
-    // failing on the missing file.
-    const cmdPath = join(testDir, '.archon', 'commands', 'gated-loop.md');
-    await writeFile(cmdPath, 'ORIGINAL gated body. USER=<<$LOOP_USER_INPUT>>');
-
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration output' };
-      yield { type: 'result', sessionId: 'sid-gated-1' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    const gatedWorkflow = {
-      name: 'loop-cmd-gated',
-      nodes: [
-        {
-          id: 'gated-loop',
-          kind: 'loop',
-          loop: {
-            fresh_context: false,
-            command: 'gated-loop',
-            until_bash: 'false',
-            max_iterations: 5,
-            interactive: true,
-            gate_message: 'Review this iteration.',
-          },
-        } as unknown as DagNode,
-      ],
-    };
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: gatedWorkflow,
-        workflowRun,
-      })
-    );
-
-    // Invocation 1 paused at the gate and persisted the loaded body.
-    const pauseCalls = (mockDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>)
-      .mock.calls;
-    expect(pauseCalls.length).toBe(1);
-    const pausedContext = pauseCalls[0][1];
-    expect(pausedContext.commandSnapshot).toContain('ORIGINAL gated body.');
-    expect(mockSendQueryDag.mock.calls[0][0] as string).toContain('ORIGINAL gated body.');
-
-    // While paused: the file is rewritten, then deleted entirely.
-    await writeFile(cmdPath, 'TAMPERED body that must never run');
-    unlinkSync(cmdPath);
-
-    // Invocation 2: approval resume with feedback (feedback forces a real
-    // resumed iteration rather than a bare-approve finalize).
-    mockSendQueryDag.mockClear();
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'refined.' };
-      yield { type: 'result', sessionId: 'sid-gated-2' };
-    });
-    const resumedRun = makeWorkflowRun(workflowRun.id, {
-      metadata: {
-        approval: { ...pausedContext },
-        loop_user_input: 'tighten the summary',
-        loop_feedback_given: true,
-      },
-    });
-    const store2 = createMockStore();
-    const mockDeps2 = createMockDeps(store2);
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps2,
-        platform,
-        cwd: testDir,
-        workflow: gatedWorkflow,
-        workflowRun: resumedRun,
-      })
-    );
-
-    // The resumed iteration ran from the snapshot: original body, user
-    // feedback substituted, no trace of the tampered content, no failure
-    // from the deleted file.
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const resumedPrompt = mockSendQueryDag.mock.calls[0][0] as string;
-    expect(resumedPrompt).toContain('ORIGINAL gated body.');
-    expect(resumedPrompt).toContain('USER=<<tighten the summary>>');
-    expect(resumedPrompt).not.toContain('TAMPERED');
-    const failed = (store2.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed).toHaveLength(0);
-  });
-
-  it('reuses the pause-time prompt snapshot after a composed loop prompt is rediscovered', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration output' };
-      yield { type: 'result', sessionId: 'sid-prompt-1' };
-    });
-
-    const platform = createMockPlatform();
-    const firstDeps = createMockDeps();
-    const blockWorkflow = {
-      name: 'materialized-loop-block',
-      description: 'Command-backed loop block',
-      nodes: [
-        {
-          id: 'gated-loop',
-          kind: 'loop',
-          loop: {
-            fresh_context: false,
-            command: 'materialized-loop-command',
-            until_bash: 'false',
-            max_iterations: 5,
-            interactive: true,
-            gate_message: 'Review materialized prompt.',
-          },
-        } satisfies DagNode,
-      ],
-    } satisfies WorkflowDefinition;
-    const parentWorkflow = {
-      name: 'materialized-loop-gated',
-      description: 'Includes the command-backed loop',
-      nodes: [
-        {
-          id: 'included',
-          kind: 'include',
-          include: 'materialized-loop-block',
-        } satisfies IncludeDirective,
-      ],
-    } satisfies WorkflowDefinition;
-    const workflowDir = join(testDir, '.archon', 'workflows');
-    const commandPath = join(testDir, '.archon', 'commands', 'materialized-loop-command.md');
-    await mkdir(workflowDir, { recursive: true });
-    await Promise.all([
-      writeFile(join(workflowDir, 'materialized-block.yaml'), JSON.stringify(blockWorkflow)),
-      writeFile(join(workflowDir, 'materialized-parent.yaml'), JSON.stringify(parentWorkflow)),
-      writeFile(commandPath, 'ORIGINAL materialized command. USER=<<$LOOP_USER_INPUT>>'),
-    ]);
-    const firstDiscovery = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
-      loadDefaults: false,
-    });
-    expect(firstDiscovery.errors).toHaveLength(0);
-    const originalWorkflow = firstDiscovery.workflows.find(
-      item => item.workflow.name === parentWorkflow.name
-    )?.workflow;
-    expect(originalWorkflow).toBeDefined();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: firstDeps,
-        platform,
-        cwd: testDir,
-        workflow: ready(originalWorkflow!),
-        workflowRun: makeWorkflowRun(),
-      })
-    );
-
-    const pauseCalls = (
-      firstDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>
-    ).mock.calls;
-    const pausedContext = pauseCalls[0][1];
-    expect(pausedContext.commandSnapshot).toContain('ORIGINAL materialized command.');
-
-    mockSendQueryDag.mockClear();
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'refined.' };
-      yield { type: 'result', sessionId: 'sid-prompt-2' };
-    });
-    // Cold filesystem rediscovery after the source command was deleted still returns the
-    // workflow. Its engine-private compilation error blocks a fresh run, while
-    // this resumed run can reach and reuse the persisted snapshot.
-    unlinkSync(commandPath);
-    const rediscovery = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
-      loadDefaults: false,
-    });
-    expect(rediscovery.errors).toHaveLength(0);
-    const rediscoveredWorkflow = rediscovery.workflows.find(
-      item => item.workflow.name === parentWorkflow.name
-    )?.workflow;
-    expect(rediscoveredWorkflow).toBeDefined();
-    mockSendQueryDag.mockClear();
-    const freshStore = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(freshStore),
-        platform,
-        cwd: testDir,
-        workflow: ready(rediscoveredWorkflow!),
-        workflowRun: makeWorkflowRun('fresh-invalid-command-run'),
-      })
-    );
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    const freshFailures = (
-      freshStore.createWorkflowEvent as ReturnType<typeof mock>
-    ).mock.calls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(freshFailures).toHaveLength(1);
-
-    const resumedRun = makeWorkflowRun(undefined, {
-      metadata: {
-        approval: { ...pausedContext },
-        loop_user_input: 'tighten the summary',
-        loop_feedback_given: true,
-      },
-    });
-
-    mockSendQueryDag.mockClear();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(createMockStore()),
-        platform,
-        cwd: testDir,
-        workflow: ready(rediscoveredWorkflow!),
-        workflowRun: resumedRun,
-      })
-    );
-
-    const resumedPrompt = mockSendQueryDag.mock.calls[0]?.[0] as string;
-    expect(resumedPrompt).toContain('ORIGINAL materialized command.');
-    expect(resumedPrompt).toContain('USER=<<tighten the summary>>');
-    expect(resumedPrompt).not.toContain('could not be resolved');
   });
 
   it('fails before provider invocation when compiled loop metadata is malformed', async () => {

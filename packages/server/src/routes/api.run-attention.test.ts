@@ -63,6 +63,7 @@ test('the attention endpoint and detail expose the shared projection with wire d
         kind: 'attention',
         waitingSince: '2026-10-12T00:00:00.000Z',
         message: 'Rotate key',
+        pauseId: 'p1',
       },
     },
   };
@@ -76,8 +77,8 @@ test('the attention endpoint and detail expose the shared projection with wire d
     kind: 'attention',
     runId: run.id,
     nodeId: 'hold',
-    occurrence: 'legacy:hold',
-    ref: `${run.id}:legacy:hold`,
+    occurrence: 'p1',
+    ref: `${run.id}:p1`,
     message: 'Rotate key',
     form: 'message',
     options: [],
@@ -172,7 +173,14 @@ describe('the attention queue over HTTP', () => {
       id: 'run-parent',
       status: 'paused',
       metadata: {
-        approval: { nodeId: 'parts', message: '', type: 'fan_out', childRunIds: ['run-child'] },
+        wait: {
+          kind: 'children',
+          owner: 'node',
+          nodeId: 'parts',
+          pauseId: 'c1',
+          waitingSince: '2026-10-14T00:00:00.000Z',
+          childRunIds: ['run-child'],
+        },
       },
     };
     mockListAttentionQueueRows.mockImplementationOnce(async () => [
@@ -359,9 +367,18 @@ describe('the attention queue over HTTP', () => {
 test('batch list and counts preserve degraded reports even when scope or labels exclude readable items', async () => {
   const run = makeDashboardWorkflowRun({
     ...MOCK_RUNNING_RUN,
-    id: 'valid-gate',
+    id: 'valid-wait',
     status: 'paused',
-    metadata: { approval: { nodeId: 'review', message: 'Approve?' } },
+    metadata: {
+      wait: {
+        owner: 'node',
+        nodeId: 'review',
+        kind: 'attention',
+        waitingSince: '2026-10-14T00:00:00.000Z',
+        message: 'Approve?',
+        pauseId: 'p1',
+      },
+    },
   });
   const degraded = ['bad-a', 'bad-b'].map(runId => ({
     type: 'degraded' as const,

@@ -12,7 +12,7 @@ import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRefusal } from './attention-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { RunActionForbiddenError } from './run-authorization';
-import { StaleGateAnswerError } from './workflow-operations';
+import { StalePauseAnswerError } from './workflow-operations';
 
 const ASK: ItemAsk = {
   question: 'Keep the flag?',
@@ -55,16 +55,23 @@ export function attentionConformance(host: ConformanceHost): void {
       return askItemRef(ask.id);
     }
 
-    /** Pause `runId` at a gate and return the ref the queue lists it under. */
-    async function pauseAtGate(runId: string, pauseId: string): Promise<string> {
-      await host.store.pauseWorkflowRun(runId, {
-        nodeId: 'review',
-        message: 'Ship it?',
-        type: 'approval',
-        pauseId,
-      });
+    /** Pause `runId` at an approval-form attention wait and return the ref the queue lists it under. */
+    async function pauseAtWait(runId: string, pauseId: string): Promise<string> {
+      await host.store.pauseWorkflowRunForWait(
+        runId,
+        {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          form: 'approval',
+          pauseId,
+          waitingSince: new Date().toISOString(),
+          message: 'Ship it?',
+        },
+        { kind: 'started', stepName: 'review' }
+      );
       const item = await readAttentionQueueItem(host.deps.queue, runId);
-      if (item === null || item === undefined) throw new Error('the gate is not in the queue');
+      if (item === null || item === undefined) throw new Error('the wait is not in the queue');
       return item.ref;
     }
 
@@ -195,12 +202,12 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('get', { ref })).toEqual(refused('item_closed', { closedAs: 'withdrawn' }));
     });
 
-    test('a paused gate takes one decision, is not withdrawn, and closes once decided', async () => {
+    test('a paused approval wait takes one option, is not withdrawn, and closes once answered', async () => {
       const runId = await runningRun('ship');
-      const ref = await pauseAtGate(runId, 'first');
+      const ref = await pauseAtWait(runId, 'first');
       expect(await call('get', { ref })).toEqual({
         ok: true,
-        result: { item: expect.objectContaining({ ref, kind: 'awaiting_response' }) },
+        result: { item: expect.objectContaining({ ref, kind: 'attention' }) },
       });
       expect(await call('answer', { ref, recommended: true })).toEqual(refused('answer_invalid'));
       expect(await call('answer', { ref, choose: ['approve', 'reject'] })).toEqual(
@@ -214,10 +221,9 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'awaiting_response' }),
+          item: expect.objectContaining({ ref, kind: 'attention' }),
           runId,
-          continues: expect.any(Boolean),
-          cancelled: false,
+          continues: true,
         },
       });
       expect(await call('get', { ref })).toEqual(refused('item_closed'));
@@ -254,7 +260,6 @@ export function attentionConformance(host: ConformanceHost): void {
           item: expect.objectContaining({ ref: item.ref, kind: 'attention' }),
           runId,
           continues: false,
-          cancelled: false,
           resumeCommand: `archon workflow resume ${runId}`,
         },
       });
@@ -266,9 +271,9 @@ export function attentionConformance(host: ConformanceHost): void {
 
     test('a pause that is over points to what its run asks now', async () => {
       const runId = await runningRun('ship');
-      const first = await pauseAtGate(runId, 'first');
+      const first = await pauseAtWait(runId, 'first');
       await host.store.resumeWorkflowRun(runId);
-      const second = await pauseAtGate(runId, 'second');
+      const second = await pauseAtWait(runId, 'second');
       expect(second).not.toBe(first);
       expect(await call('get', { ref: first })).toEqual(refused('item_moved', { movedTo: second }));
       expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
@@ -305,34 +310,34 @@ export function attentionConformance(host: ConformanceHost): void {
     });
 
     /**
-     * Run `move` inside the gate's answer, before it is recorded, then refuse the answer as
+     * Run `move` inside the wait's answer, before it is recorded, then refuse the answer as
      * stale: the run left the pause between the read by ref and the write.
      */
-    async function withGateMovedDuringAnswer(
+    async function withWaitMovedDuringAnswer(
       move: () => Promise<void>,
       act: () => Promise<void>
     ): Promise<void> {
       const operations = host.deps.operations;
-      const respond = operations.respondToWorkflow;
-      operations.respondToWorkflow = async () => {
+      const answer = operations.answerWorkflow;
+      operations.answerWorkflow = async () => {
         await move();
-        throw new StaleGateAnswerError('The run is no longer paused at the expected gate.');
+        throw new StalePauseAnswerError('The run is no longer paused at the expected pause.');
       };
       try {
         await act();
       } finally {
-        operations.respondToWorkflow = respond;
+        operations.answerWorkflow = answer;
       }
     }
 
-    test('a gate that moves on while it is answered is reported where it went', async () => {
+    test('a wait that moves on while it is answered is reported where it went', async () => {
       const runId = await runningRun('ship');
-      const first = await pauseAtGate(runId, 'first');
+      const first = await pauseAtWait(runId, 'first');
       let second = '';
-      await withGateMovedDuringAnswer(
+      await withWaitMovedDuringAnswer(
         async () => {
           await host.store.resumeWorkflowRun(runId);
-          second = await pauseAtGate(runId, 'second');
+          second = await pauseAtWait(runId, 'second');
         },
         async () => {
           expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
@@ -342,30 +347,38 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
-    test('a gate reject whose cleanup fails is cancelled and reports what was left', async () => {
+    test('a run an older version paused at a removed gate takes no answer, also by its legacy ref, and stays as stored', async () => {
       const runId = await runningRun('ship');
-      const ref = await pauseAtGate(runId, 'first');
-      const operations = host.deps.operations;
-      const respond = operations.respondToWorkflow;
-      // The cancellation's cleanup is the host's; this one reports a leftover it could not remove.
-      operations.respondToWorkflow = async (...args) => ({
-        ...(await respond(...args)),
-        cleanupWarnings: ['container archon-1 was not removed'],
+      const metadata = {
+        approval: { nodeId: 'review', message: 'Ship it?', type: 'approval', pauseId: 'old-1' },
+      };
+      // Only an older binary writes this shape, so the row is written directly.
+      const { getDatabase } = await import('../db/connection');
+      const stored = async (): Promise<unknown> => {
+        const run = await host.store.getWorkflowRun(runId);
+        return { status: run?.status, metadata: run?.metadata };
+      };
+      await getDatabase().query(
+        `UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $2 WHERE id = $1`,
+        [runId, JSON.stringify(metadata)]
+      );
+      const before = await stored();
+      const item = await readAttentionQueueItem(host.deps.queue, runId);
+      expect(item).toMatchObject({ kind: 'unreadable', reason: 'removed_approval_gate' });
+      if (item === null || item === undefined) throw new Error('the run is not in the queue');
+      expect(await call('answer', { ref: item.ref, choose: ['approve'] })).toMatchObject({
+        ok: false,
+        refusal: { code: 'takes_no_answer' },
       });
-      try {
-        expect(await call('answer', { ref, choose: ['reject'] })).toMatchObject({
-          ok: true,
-          result: { cancelled: true, cleanupWarnings: ['container archon-1 was not removed'] },
-        });
-      } finally {
-        operations.respondToWorkflow = respond;
-      }
+      for (const ref of [`${runId}:legacy:review`, `${runId}:old-1`])
+        expect(await call('answer', { ref, choose: ['approve'] })).toMatchObject({ ok: false });
+      expect(await stored()).toEqual(before);
     });
 
-    test('a gate whose run ends while it is answered is closed', async () => {
+    test('a wait whose run ends while it is answered is closed', async () => {
       const runId = await runningRun('ship');
-      const ref = await pauseAtGate(runId, 'first');
-      await withGateMovedDuringAnswer(
+      const ref = await pauseAtWait(runId, 'first');
+      await withWaitMovedDuringAnswer(
         async () => {
           await host.store.resumeWorkflowRun(runId);
           await host.store.completeWorkflowRun(runId, { duration_ms: 1 });

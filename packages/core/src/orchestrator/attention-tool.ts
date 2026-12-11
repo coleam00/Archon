@@ -39,10 +39,7 @@ const SURFACE = 'attention_tool';
 
 export interface AttentionToolContext {
   actor: RunActor;
-  operations: Pick<
-    WorkflowOperations,
-    'answerWorkflow' | 'respondToWorkflow' | 'assertRunActionAllowed'
-  >;
+  operations: Pick<WorkflowOperations, 'answerWorkflow' | 'assertRunActionAllowed'>;
   /** The queue the CLI's `workflow attention` and the API's attention routes read. */
   queue: AttentionItemDeps['queue'];
   /** Resolve a project the agent named: a codebase id, a codebase name or a project key. */
@@ -191,11 +188,9 @@ async function listItems(ctx: AttentionToolContext, project: string): Promise<st
 const HOW_TO_ANSWER: Record<AttentionQueueItem['kind'], string> = {
   attention:
     'kind attention: choose=<JSON array of option ids> (one id, several only for form multi_select), or recommended=true; form message takes text only.',
-  awaiting_response:
-    'kind awaiting_response: choose=<JSON array with one decision id>, e.g. ["approve"] or ["reject"].',
   usage_limit: 'kind usage_limit continues by itself at resetAt. It takes no answer.',
   unreadable:
-    'kind unreadable needs someone to look at the run, then resume or abandon it. It takes no answer.',
+    'kind unreadable needs someone to look at the run, then resume or abandon it; with reason removed_approval_gate or wait_without_pause_id an older version paused it at a shape this one cannot continue, so it can only be abandoned. It takes no answer.',
   stalled:
     'kind stalled is a running run whose open calls (calls) made no progress since quietSince. It takes no answer: tell the user what is open; they stop that one process, end the turn with archon workflow end-turn <run.id>, which discards its unfinished work, or keep waiting.',
   owner_lost:
@@ -426,8 +421,6 @@ async function answerItem(
   const { item } = result;
   const subject =
     item.run === undefined ? `run ${result.runId}` : `run ${result.runId} (${item.run.workflow})`;
-  if (result.cancelled)
-    return `Answered ${subject} with ${describe(answer)}. The gate has no rework path, so the run is cancelled and nothing further runs.`;
   log.info({ runId: result.runId, kind: item.kind }, 'attention_tool.answered');
   const continues =
     result.resumeCommand === undefined

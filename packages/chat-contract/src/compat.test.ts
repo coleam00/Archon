@@ -5,12 +5,12 @@ import {
   streamPair,
 } from '@archon/provider-contract/plugin';
 import { z } from 'zod';
-import type { ChatAttentionNoticeRequest } from './attention-notices';
+import { chatAttentionNoticeSchema, type ChatAttentionNoticeRequest } from './attention-notices';
 import { connectChat, inspectChat } from './connect';
 import { CHAT_PLUGIN_PROTOCOL } from './descriptor';
 import baseline from './fixtures/archon-chat-1-baseline.schema.json';
 import { descriptor } from './fixtures/descriptor';
-import type { ChatRunEvent } from './run-events';
+import { chatRunEventSchema, type ChatRunEvent } from './run-events';
 import { runActionResultSchema } from './run-actions';
 import { serveChat } from './serve';
 import type { ChatResultFooter, ChatSend } from './wire';
@@ -52,16 +52,6 @@ const runEvents: ChatRunEvent[] = [
     error: 'exit 1',
   },
   {
-    type: 'approval_pending',
-    runId: 'run',
-    nodeId: 'gate',
-    message: 'Choose',
-    decisions: [{ id: 'ship', label: 'Ship it' }],
-    pauseId: 'pause',
-    ref: 'run:pause',
-    authoredOutcome: 'succeeded',
-  },
-  {
     type: 'terminal',
     runId: 'run',
     status: 'failed',
@@ -72,20 +62,6 @@ const runEvents: ChatRunEvent[] = [
   },
 ];
 const notices: ChatAttentionNoticeRequest[] = [
-  {
-    destination: 'ops',
-    notice: {
-      type: 'gate',
-      runId: 'run',
-      workflowName: 'nightly',
-      nodeId: 'review',
-      pauseId: 'pause',
-      ref: 'run:pause',
-      gateType: 'approval',
-      message: 'Review',
-      decisions: [{ id: 'approve', label: 'Approve' }],
-    },
-  },
   {
     destination: 'ops',
     notice: {
@@ -115,18 +91,29 @@ const notices: ChatAttentionNoticeRequest[] = [
   },
 ];
 
-test('the samples are baseline-shaped and cover every variant', () => {
+// A baseline variant the host no longer sends (the removed `gate` notice and
+// `approval_pending` event) breaks no baseline plugin: it is simply never sent.
+const current = (types: readonly string[], kept: readonly { shape: { type: { value: string } } }[]) =>
+  types.filter(type => kept.some(variant => variant.shape.type.value === type));
+test('the samples are baseline-shaped and cover every baseline variant the host still sends', () => {
   for (const send of sends) baselineDef('ChatSend').parse(send);
   for (const footer of footers) baselineDef('ChatResultFooter').parse(footer);
   for (const event of runEvents) baselineDef('ChatRunEvent').parse(event);
   for (const notice of notices) baselineDef('ChatAttentionNoticeRequest').parse(notice);
   expect(runEvents.map((event): string => event.type)).toEqual(
-    baseline.$defs.ChatRunEvent.oneOf.map(variant => variant.properties.type.const)
+    current(
+      baseline.$defs.ChatRunEvent.oneOf.map(variant => variant.properties.type.const),
+      chatRunEventSchema.options
+    )
   );
   expect(notices.map(({ notice }): string => notice.type)).toEqual(
-    baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const)
+    current(
+      baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const),
+      chatAttentionNoticeSchema.options
+    )
   );
 });
+
 
 test("a continuation refusal is additive: a baseline plugin parses the host's result, and a current plugin parses a baseline host's", () => {
   const refused = {

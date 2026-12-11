@@ -132,7 +132,7 @@ test.each([true, false])(
       const cancelRun = spyOn(store, 'cancelWorkflowRun');
       const cancel = spyOn(store, 'cancelFanOutRun');
       const complete = spyOn(store, 'completeWorkflowRun');
-      const pause = spyOn(store, 'pauseWorkflowRun');
+      const pause = spyOn(store, 'pauseWorkflowRunForWait');
       const create = spyOn(store, 'createWorkflowRun');
       const result = executeWorkflow(
         deps,
@@ -217,7 +217,7 @@ test.each([false, true])(
         spyOn(store, 'cancelWorkflowRun'),
         spyOn(store, 'cancelFanOutRun'),
         spyOn(store, 'completeWorkflowRun'),
-        spyOn(store, 'pauseWorkflowRun'),
+        spyOn(store, 'pauseWorkflowRunForWait'),
         spyOn(store, 'createWorkflowRun'),
       ];
       const workflow = makeTestResolvedWorkflow({

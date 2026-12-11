@@ -12,11 +12,6 @@ type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
  */
 export type AnswerFields = Pick<ItemAsk, 'form' | 'options' | 'other' | 'recommendation'>;
 
-/** True for a wait paused before answers existed; only `resume` continues it. */
-export function isLegacyAttention(attention: Attention): boolean {
-  return attention.occurrence.startsWith('legacy:');
-}
-
 /**
  * The reserved option of a wait declared with `other: true` is answered with text. The
  * engine adds it after the declared options, so the flag names it without its id.
@@ -40,8 +35,7 @@ export function AttentionAnswerPanel({
 }: {
   run: Run;
   attention: Attention;
-}): ReactElement | null {
-  if (isLegacyAttention(attention)) return null;
+}): ReactElement {
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
     await skill.answerAttentionItem(attention.ref, choose, text);
     invalidate('runs');

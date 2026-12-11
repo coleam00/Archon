@@ -863,6 +863,20 @@ describe('unknown flag rejection (#2769)', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--dryrun');
   });
+
+  it('refuses the removed workflow signal --resume-at; --occurrence is the one selector', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-signal-resume-at-'));
+    try {
+      const result = await captureCli(
+        ['workflow', 'signal', 'run-1', '--event', 'e', '--resume-at', '2026-12-11T00:00:00.000Z'],
+        { ARCHON_HOME: root }
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--resume-at');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
 });
 
 describe('flags a command does not read (#7443)', () => {

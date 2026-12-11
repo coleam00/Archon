@@ -105,8 +105,30 @@ function putRun(id: string, over: Partial<WorkflowRun> = {}): WorkflowRun {
   return run;
 }
 
-const gate = (over: Record<string, unknown> = {}) => ({
-  approval: { nodeId: 'review', message: 'Approve the plan.', ...over },
+/** A run paused at an approval-form attention wait at `nodeId`. */
+const ask = (nodeId = 'review', over: Record<string, unknown> = {}) => ({
+  wait: {
+    owner: 'node',
+    nodeId,
+    kind: 'attention',
+    pauseId: `${nodeId}-1`,
+    waitingSince: '2026-08-28T10:00:00.000Z',
+    message: 'Approve the plan.',
+    form: 'approval',
+    ...over,
+  },
+});
+
+/** A run paused at `nodeId` on its sub-runs. */
+const children = (nodeId: string, ...childRunIds: string[]) => ({
+  wait: {
+    owner: 'node',
+    nodeId,
+    kind: 'children',
+    pauseId: `${nodeId}-1`,
+    waitingSince: '2026-08-28T10:00:00.000Z',
+    childRunIds,
+  },
 });
 
 const stalledCall = {
@@ -165,7 +187,7 @@ describe('waitForRunAttention', () => {
       if (child)
         putRun('parent', {
           status: 'paused',
-          metadata: gate({ type: 'child_workflow', childRunId: 'affected' }),
+          metadata: children('sub', 'affected'),
         });
       const result = await wait(child ? 'parent' : 'affected');
       expect(result).toMatchObject({
@@ -517,22 +539,22 @@ describe('waitForRunAttention', () => {
     }
   );
 
-  test('wakes with awaiting_response when the run parks on a gate', async () => {
+  test('wakes with attention when the run parks on an attention wait', async () => {
     putRun('r1', { status: 'running' });
     const pending = wait('r1');
     await Bun.sleep(20);
-    putRun('r1', { status: 'paused', metadata: gate() });
+    putRun('r1', { status: 'paused', metadata: ask() });
 
-    expect(await pending).toEqual({
+    expect(await pending).toMatchObject({
       kind: 'attention',
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: 'r1',
-        respondTo: { runId: 'r1', nodeId: 'review' },
-        occurrence: 'legacy:review',
-        ref: 'r1:legacy:review',
+        nodeId: 'review',
+        occurrence: 'review-1',
+        ref: 'r1:review-1',
         message: 'Approve the plan.',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
+        form: 'approval',
       },
     });
   });
@@ -559,7 +581,7 @@ describe('waitForRunAttention', () => {
     expect(mockWatchRunLiveOwner).not.toHaveBeenCalled();
   });
 
-  test('an attention wait wakes with its authored message', async () => {
+  test('an attention wait an older version recorded without a pause id wakes as needing the operator', async () => {
     putRun('r1', {
       status: 'paused',
       metadata: {
@@ -576,27 +598,25 @@ describe('waitForRunAttention', () => {
     expect(await wait('r1')).toEqual({
       kind: 'attention',
       attention: {
-        kind: 'attention',
+        kind: 'unreadable',
         runId: 'r1',
-        nodeId: 'rerun-ci',
-        occurrence: 'legacy:rerun-ci',
-        ref: 'r1:legacy:rerun-ci',
-        message: 'Rerun the failed check.',
-        form: 'message',
-        options: [],
+        reason: 'wait_without_pause_id',
+        detail: expect.stringContaining("attention wait 'rerun-ci'"),
       },
     });
   });
 
-  test('a resolved gate awaiting auto-resume does not wake the waiter', async () => {
-    putRun('r1', { status: 'paused', metadata: gate({ resolved: 'approved' }) });
+  test('an answered wait awaiting its continuation does not wake the waiter', async () => {
+    putRun('r1', {
+      status: 'paused',
+      metadata: ask('review', { answer: { decision: 'approve', text: '' } }),
+    });
 
     expect(await wait('r1', { deadlineMs: 60 })).toMatchObject({ kind: 'deadline' });
   });
 
   describe('the sub-run chain', () => {
-    const blockedOn = (childRunId: string) =>
-      gate({ type: 'child_workflow', nodeId: 'sub', childRunId });
+    const blockedOn = (childRunId: string) => children('sub', childRunId);
 
     test('a parent blocked on a merely running child wakes nobody', async () => {
       // The dangerous direction the parent row alone gets wrong: this is normal
@@ -607,23 +627,22 @@ describe('waitForRunAttention', () => {
       expect(await wait('parent', { deadlineMs: 60 })).toMatchObject({ kind: 'deadline' });
     });
 
-    test('the same parent wakes once the child hits its own gate', async () => {
+    test('the same parent wakes once the child pauses at its own attention wait', async () => {
       putRun('parent', { status: 'paused', metadata: blockedOn('child') });
       putRun('child', { status: 'running' });
       const pending = wait('parent');
       await Bun.sleep(20);
-      putRun('child', { status: 'paused', metadata: gate({ nodeId: 'child-gate' }) });
+      putRun('child', { status: 'paused', metadata: ask('child-gate') });
 
-      expect(await pending).toEqual({
+      expect(await pending).toMatchObject({
         kind: 'attention',
         attention: {
-          kind: 'awaiting_response',
+          kind: 'attention',
           runId: 'child',
-          respondTo: { runId: 'child', nodeId: 'child-gate' },
-          occurrence: 'legacy:child-gate',
-          ref: 'child:legacy:child-gate',
+          nodeId: 'child-gate',
+          occurrence: 'child-gate-1',
+          ref: 'child:child-gate-1',
           message: 'Approve the plan.',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
         },
       });
     });
@@ -631,14 +650,11 @@ describe('waitForRunAttention', () => {
     test('a chain resolves to the deepest run that needs a human', async () => {
       putRun('grandparent', { status: 'paused', metadata: blockedOn('parent') });
       putRun('parent', { status: 'paused', metadata: blockedOn('child') });
-      putRun('child', { status: 'paused', metadata: gate({ nodeId: 'deep-gate' }) });
+      putRun('child', { status: 'paused', metadata: ask('deep-gate') });
 
       expect(await wait('grandparent')).toMatchObject({
         kind: 'attention',
-        attention: {
-          kind: 'awaiting_response',
-          respondTo: { runId: 'child', nodeId: 'deep-gate' },
-        },
+        attention: { kind: 'attention', runId: 'child', nodeId: 'deep-gate' },
       });
     });
 
@@ -741,8 +757,7 @@ describe('waitForRunAttention', () => {
     });
 
     describe('a fan-out parent blocked on several children', () => {
-      const blockedOnAll = (...childRunIds: string[]) =>
-        gate({ type: 'fan_out', nodeId: 'work', childRunIds });
+      const blockedOnAll = (...childRunIds: string[]) => children('work', ...childRunIds);
 
       test('wakes with the first child that needs an answer, never the parent', async () => {
         putRun('parent', { status: 'paused', metadata: blockedOnAll('c1', 'c2') });
@@ -750,16 +765,12 @@ describe('waitForRunAttention', () => {
         putRun('c2', {
           status: 'paused',
           parent_run_id: 'parent',
-          metadata: gate({ nodeId: 'c2-gate' }),
+          metadata: ask('c2-gate'),
         });
 
         expect(await wait('parent')).toMatchObject({
           kind: 'attention',
-          attention: {
-            kind: 'awaiting_response',
-            runId: 'c2',
-            respondTo: { runId: 'c2', nodeId: 'c2-gate' },
-          },
+          attention: { kind: 'attention', runId: 'c2', nodeId: 'c2-gate' },
         });
       });
 
@@ -828,7 +839,7 @@ describe('waitForRunAttention', () => {
       for (let i = 0; i < 520; i += 1) {
         putRun(`r${String(i)}`, { status: 'paused', metadata: blockedOn(`r${String(i + 1)}`) });
       }
-      putRun('r520', { status: 'paused', metadata: gate({ nodeId: 'deep' }) });
+      putRun('r520', { status: 'paused', metadata: ask('deep') });
 
       expect(await wait('r0')).toMatchObject({
         kind: 'attention',
@@ -965,7 +976,7 @@ describe('runOwnerLossWatch', () => {
 
   test('reports a lost owner with its observed status, and any other end as null', async () => {
     putRun('orphan', { status: 'running' });
-    putRun('asking', { status: 'paused', metadata: { ...localOwner, ...gate() } });
+    putRun('asking', { status: 'paused', metadata: { ...localOwner, ...ask() } });
     reachableOwners = new Set();
     const watchOwner = runOwnerLossWatch(store);
     const signal = new AbortController().signal;
@@ -1009,7 +1020,7 @@ describe('observeRunOwner', () => {
   test('a paused parent whose sub-run this process owns is reachable without a probe', async () => {
     const parent = putRun('parent', {
       status: 'paused',
-      metadata: gate({ type: 'child_workflow', nodeId: 'sub', childRunId: 'child' }),
+      metadata: children('sub', 'child'),
     });
     putRun('child', { status: 'running', parent_run_id: 'parent' });
     ownedInProcess = new Set(['child']);

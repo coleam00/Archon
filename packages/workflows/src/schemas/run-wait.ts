@@ -392,13 +392,19 @@ export function pendingScheduledResume(
 
 export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeAt: string }>;
 
-/** The validated deadline-bearing wait for a paused run, if it has one. */
+/**
+ * The validated deadline-bearing wait for a paused run, if it has one. An event wait an
+ * older version recorded without a `pauseId` is not one: nothing continues it on its
+ * deadline, and `runAttention` reports it for the operator. A time wait without one
+ * still continues, since nothing selects it.
+ */
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
-  return wait !== undefined && 'resumeAt' in wait ? wait : undefined;
+  if (wait === undefined || !('resumeAt' in wait)) return undefined;
+  return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }
 
 /**

@@ -9,17 +9,11 @@ import { INVOKE_WORKFLOW_SCHEMA, REGISTER_PROJECT_SCHEMA } from './chat-tools';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
-import {
-  authoredGateDecisions,
-  isApprovalContext,
-  isContainerRun,
-  runAttention,
-  type RunAttention,
-} from '@archon/workflows/schemas/workflow-run';
-import { pauseAnswerCommands, pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { runAttention } from '@archon/workflows/schemas/workflow-run';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { childBlockLines } from '@archon/workflows/attention-text';
+import { childBlockLines, unreadableRunLines } from '@archon/workflows/attention-text';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 
@@ -106,22 +100,14 @@ export function formatWorkflowContextSection(results: readonly WorkflowResultCon
   return section.trimEnd();
 }
 
-/** The paused run a conversation's approval gate belongs to. */
+/** The paused run a conversation's pause belongs to. */
 export interface PausedGateContext {
   /**
-   * The paused run itself. The whole row, not a pre-chewed gate: `runAttention`
+   * The paused run itself. The whole row, not a pre-chewed pause: `runAttention`
    * decides what the run needs from outside, and a hand-copied subset would be a
    * second place that decision could be made differently.
    */
   run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'status' | 'metadata'>;
-  /**
-   * This turn has a route to answer the gate — i.e. the conversation is
-   * project-scoped, which is what gates the CLI-pointer section. Default `true`.
-   * When false the section must not tell the agent to resolve the gate itself;
-   * handing out instructions for a route that is not wired is the same dishonesty
-   * this issue removed.
-   */
-  agentCanResolve?: boolean;
   /**
    * The surface the user reads the agent's answer on. Spells the explicit commands the
    * agent may tell the user to type. Omitted means the CLI's `archon workflow <command>`.
@@ -129,187 +115,67 @@ export interface PausedGateContext {
   surface?: WorkflowCommandSurface;
 }
 
-const PAUSED_GATE_HEADER = '## Paused Approval Gate\n\n';
+const PAUSED_RUN_HEADER = '## Paused run\n\n';
 
 /**
- * Format the "there is a human gate waiting in this conversation" section.
+ * Format the "a run in this conversation is paused" section.
  *
- * This is the ONLY thing that tells the chat agent a gate is open. It states the
- * facts of the gate and the decision policy; it does NOT name a tool, because the
- * answer reaches different providers by different routes (the `attention` native
- * tool on Claude/Codex/Pi, the `archon workflow answer --ref` CLI section on the
- * others). Both routes are described elsewhere in the same prompt.
+ * This is the ONLY thing that tells the chat agent a pause is open. It states the
+ * facts of the pause; it does NOT name a tool, because the answer reaches different
+ * providers by different routes (the `attention` native tool on Claude/Codex/Pi, the
+ * `archon workflow answer --ref` CLI section on the others). Both routes are described
+ * elsewhere in the same prompt.
  *
- * Returns '' when there is nothing for the agent to decide — an already-resolved
- * gate is awaiting resume, not a human.
+ * Returns '' when there is nothing for the agent to decide: an answered wait is
+ * awaiting its continuation, not a human.
  */
 export function formatPausedGateSection(gate: PausedGateContext): string {
   const runId = gate.run.id;
   const workflowName = gate.run.workflow_name;
   const attention = runAttention(gate.run);
-  const cmd = (command: string): string => spellWorkflowCommand(gate.surface ?? {}, command);
+  const surface = gate.surface ?? {};
+  const cmd = (command: string): string => spellWorkflowCommand(surface, command);
 
-  // Nothing needs a person: a resolved gate awaiting resume, a durable `wait:`, or a
-  // run that already finished. Offering any of those to the agent invites a second
+  // Nothing needs a person: an answered wait awaiting continuation, a durable `wait:`, or
+  // a run that already finished. Offering any of those to the agent invites a second
   // decision the operations reject.
-  if (
-    attention === null ||
-    attention.kind === 'terminal' ||
-    attention.kind === 'stalled_tool_calls'
-  )
-    return '';
-
-  if (attention.kind === 'unreadable' && attention.reason === 'source_release_not_continued') {
-    return (
-      PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) has no gate: it is ${attention.detail}. ` +
-      `Tell the user to resume it with \`${cmd(`resume ${runId}`)}\` once a host can read ` +
-      `its source, or to abandon it with \`${cmd(`abandon ${runId}`)}\`.`
-    );
+  switch (attention?.kind) {
+    case undefined:
+    case 'terminal':
+    case 'stalled_tool_calls':
+      return '';
+    case 'unreadable':
+      return (
+        PAUSED_RUN_HEADER +
+        `Run \`${runId}\` (**${workflowName}**) is paused with nothing you can answer. ` +
+        'Do not resolve it. Tell the user what it needs:\n' +
+        unreadableRunLines(surface, attention).join('\n')
+      );
+    case 'blocked_on_children':
+      return (
+        PAUSED_RUN_HEADER +
+        `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-runs. This run has ` +
+        'nothing you can answer; each sub-run is its own attention item.\n' +
+        childBlockLines(attention).join('\n')
+      );
+    case 'usage_limit':
+      return (
+        PAUSED_RUN_HEADER +
+        `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
+        `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
+        `again. It has nothing you can answer. Resume it only if the user wants to try sooner: \`${cmd(`resume ${runId}`)}\`. ` +
+        `Abandon it only if the user wants it stopped: \`${cmd(`abandon ${runId}`)}\`.`
+      );
+    case 'attention':
+      return (
+        '## Paused, needs attention\n\n' +
+        `Run \`${runId}\` (**${workflowName}**) is paused until it gets an answer in the '${attention.form}' form:\n\n` +
+        `> ${attention.message.replace(/\n/g, '\n> ')}\n\n` +
+        pauseAnswerLines(surface, attention).join('\n') +
+        `\nAbandon it if it should not continue: \`${cmd(`abandon ${runId}`)}\`` +
+        '\n\nOnly answer what the user actually decided; an undeclared option is refused.'
+      );
   }
-
-  if (attention.kind === 'unreadable') {
-    return (
-      PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused, but its approval context is ` +
-      'missing or malformed, so the gate cannot be described. Do not resolve it. ' +
-      `Tell the user to inspect it with \`${cmd(`get ${runId}`)}\` before choosing an action; ` +
-      `if it should not continue, they can abandon it with \`${cmd(`abandon ${runId}`)}\`.`
-    );
-  }
-
-  if (attention.kind === 'blocked_on_children') {
-    return (
-      PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-runs. This run has no ` +
-      'gate you can resolve; each sub-run is its own attention item.\n' +
-      childBlockLines(attention).join('\n')
-    );
-  }
-
-  if (attention.kind === 'usage_limit') {
-    return (
-      PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
-      `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-      `again. It has no gate you can resolve. Resume it only if the user wants to try sooner: \`${cmd(`resume ${runId}`)}\`. ` +
-      `Abandon it only if the user wants it stopped: \`${cmd(`abandon ${runId}`)}\`.`
-    );
-  }
-
-  if (attention.kind === 'attention') {
-    return (
-      '## Paused, needs attention\n\n' +
-      `Run \`${runId}\` (**${workflowName}**) is paused until it gets an answer in the '${attention.form}' form:\n\n` +
-      `> ${attention.message.replace(/\n/g, '\n> ')}\n\n` +
-      pauseAnswerLines(gate.surface ?? {}, attention).join('\n') +
-      `\nAbandon it if it should not continue: \`${cmd(`abandon ${runId}`)}\`` +
-      '\n\nOnly answer what the user actually decided; an undeclared option is refused.'
-    );
-  }
-
-  return formatAwaitingResponse(gate, attention);
-}
-
-function formatAwaitingResponse(
-  gate: PausedGateContext,
-  attention: Extract<RunAttention, { kind: 'awaiting_response' }>
-): string {
-  const runId = gate.run.id;
-  const workflowName = gate.run.workflow_name;
-
-  // `awaiting_response`. The projection reports it only for a well-formed, unresolved
-  // gate; the context read here carries the DETAIL the attention value omits.
-  const rawApproval = gate.run.metadata.approval;
-  const approval = isApprovalContext(rawApproval) ? rawApproval : undefined;
-
-  const facts = [
-    `- Run id: \`${runId}\``,
-    `- Workflow: **${workflowName}**`,
-    `- Gate node: \`${attention.respondTo.nodeId}\``,
-  ];
-  if (approval?.type === 'interactive_loop' && typeof approval.iteration === 'number') {
-    facts.push(`- Loop iteration: ${String(approval.iteration)}`);
-  }
-
-  const authoredDecisions = approval === undefined ? undefined : authoredGateDecisions(approval);
-  const explicitCommands = pauseAnswerCommands(gate.surface ?? {}, attention)
-    .map(choice => `\`${choice.command}\``)
-    .join(' or ');
-
-  const preamble =
-    PAUSED_GATE_HEADER +
-    'A workflow run in this conversation is PAUSED waiting for a human decision. It does not ' +
-    'continue until the gate is resolved.\n\n' +
-    facts.join('\n') +
-    (authoredDecisions
-      ? '\n- Declared decisions: ' +
-        authoredDecisions.map(d => `\`${d.id}\`${d.label ? ` (${d.label})` : ''}`).join(', ')
-      : '') +
-    '\n\nWhat the run is asking:\n\n' +
-    `> ${attention.message.replace(/\n/g, '\n> ')}\n\n`;
-
-  // No project is attached, so the CLI-pointer section is not present this turn.
-  // Relay the gate rather than instructing the agent to use verbs it may not have.
-  if (gate.agentCanResolve === false) {
-    return (
-      preamble +
-      'You have no way to resolve this gate yourself in this conversation — no project is ' +
-      'attached, so the run-management verbs are not available. If the user is answering the ' +
-      `gate, tell them to decide it explicitly with ${explicitCommands}. Do not claim you ` +
-      'resolved anything.'
-    );
-  }
-
-  // A container run can only be resumed where the container can be rewired. The
-  // section promises continuation, and that promise is false here — the executor
-  // refuses a resume it cannot rewire.
-  const continuation = isContainerRun(gate.run)
-    ? 'This run executed inside an isolation container, so resolving the gate records the ' +
-      'decision but CANNOT continue the run from here — only the CLI can rewire the ' +
-      `container. Tell the user to finish it with \`archon workflow resume ${runId}\` ` +
-      'from the CLI in the same project.'
-    : 'Once the answer is recorded the run continues from it — there is no separate resume step.';
-
-  if (authoredDecisions) {
-    return (
-      preamble +
-      "Read the user's full message and judge which declared decision, if any, it expresses. " +
-      'Answer it with that exact declared decision ID and pass their own words verbatim as text. ' +
-      'Only these declared IDs are accepted. If the message asks a question, is unrelated, or does not ' +
-      'clearly select a decision, resolve NOTHING. Answer them or ask for clarification and leave the gate open. ' +
-      'An unambiguous decision is the human confirmation: resolve it in the same turn.\n\n' +
-      continuation +
-      ` The user can always decide it themselves with ${explicitCommands}.`
-    );
-  }
-
-  return (
-    preamble +
-    "Read the user's message and judge what it means for THIS gate:\n\n" +
-    '- It clearly approves → resolve the gate as APPROVED, passing their own words verbatim as ' +
-    'the comment (a workflow may read that comment as the gate node’s output).\n' +
-    '- It clearly objects, refuses, or asks to stop → resolve the gate as REJECTED, passing ' +
-    'their own words verbatim as the reason.\n' +
-    '- Anything else — a question, a request for detail, an unrelated message → resolve ' +
-    'NOTHING. Answer them and leave the gate open.\n\n' +
-    // Demonstration, not just the rule: the reason a rejection carries is what an
-    // on_reject prompt reworks the code from, so a paraphrase there is a different
-    // artifact from what the user asked for.
-    'The words that travel are the user’s, not your summary:\n\n' +
-    '  User: "no, stop — why is it editing the schema?"\n' +
-    '  → REJECT, reason: "no, stop — why is it editing the schema?"\n' +
-    '    (NOT "the user objected to the schema change" — the reason is what an on_reject\n' +
-    '     prompt reworks from, so a summary reworks the wrong thing.)\n\n' +
-    '  User: "looks good, but add error handling for the edge cases"\n' +
-    '  → APPROVE, comment: "looks good, but add error handling for the edge cases"\n\n' +
-    'An unambiguous decision from the user IS the human confirmation a gate action needs — ' +
-    'resolve it in the same turn rather than making them repeat themselves. When you are not ' +
-    'sure what they meant, ask: leaving the gate open costs nothing, and resolving it against ' +
-    'their intent cannot be undone.\n\n' +
-    continuation +
-    ` The user can always decide it themselves with ${explicitCommands}.`
-  );
 }
 
 /** The provider transport for launching and managing workflow runs. */
@@ -542,7 +408,7 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
 - \`archon workflow run <workflow> "<message>" --detach\` — start a run in the background (returns immediately)
-- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's gate or question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: a workflow may read the text as the gate node's output, and a rejection's text is what an \`on_reject\` prompt reworks from. The command says whether the run continues on its own; when it says to resume, run \`archon workflow resume <run-id>\` or the run stays stranded.
+- \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. The command says whether the run continues on its own; when it says to resume, run \`archon workflow resume <run-id>\` or the run stays stranded.
 - \`archon workflow resume <run-id>\` — re-run a failed/paused run, skipping completed nodes (run as a background task; \`--json\` validates only)
 - \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a sub-run with no owner of its own stops at its root's next status check when the root's owner answers; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded

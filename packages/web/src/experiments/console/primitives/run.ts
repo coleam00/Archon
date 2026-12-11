@@ -5,7 +5,6 @@ import type { components } from '@/lib/api.generated';
 /** How a run completed: `succeeded` or `failed` for the boolean form, or a named outcome. */
 export type RunOutcome = components['schemas']['WorkflowRun']['completed_outcome'];
 type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
-type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
 type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
@@ -110,34 +109,8 @@ export interface Run {
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
   queuedNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['queued_nodes']>;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
-  /**
-   * Pending human gate. Null once the gate is resolved (see gateResolved).
-   * `completionSignaled` is true when an interactive-loop gate paused on an
-   * iteration that emitted its completion signal (#2074) — a bare approve
-   * finalizes the node (no re-run); a comment runs another iteration.
-   * `decisions`/`decisionsAuthored` (#2707 step 2) are the gate's declared
-   * decision vocabulary, snapshotted at pause time — always populated
-   * (default `approve`/`reject` pair when the author wrote none explicitly);
-   * `decisionsAuthored` is the signal that the author declared a vocabulary
-   * beyond the default pair.
-   */
-  approval?: {
-    nodeId: string;
-    pauseId?: WorkflowApproval['pauseId'];
-    message: string;
-    completionSignaled: boolean;
-    decisions: NonNullable<WorkflowApproval['decisions']>;
-    decisionsAuthored: boolean;
-  } | null;
-  /** Active durable wait cursor. Mutually exclusive with approval metadata. */
+  /** Active durable wait cursor. */
   wait?: NormalizedWorkflowWait | null;
-  /**
-   * Set when a paused run's gate was already approved/rejected and the run is
-   * only awaiting auto-resume (server: metadata.approval.resolved). The
-   * approval surfaces hide (approval is null) and the card shows a
-   * "resuming" hint instead of stale approve/reject buttons.
-   */
-  gateResolved?: WorkflowApproval['resolved'];
   /**
    * Why the run stopped, as the owning process recorded it (#3479). Null when it
    * stopped without one, or has not stopped. The run's `status` is unaffected: a
@@ -287,24 +260,6 @@ export function runMessageConversationId(run: Run | undefined): string | null {
   return run.conversationPlatformId ?? run.workerPlatformId;
 }
 
-function readApproval(approval: WorkflowApproval | undefined): Run['approval'] {
-  return approval !== undefined && (approval.resolved ?? null) === null
-    ? {
-        nodeId: approval.nodeId,
-        pauseId: approval.pauseId,
-        message:
-          approval.type === 'child_workflow'
-            ? approval.childRunId
-              ? `Waiting on sub-run ${approval.childRunId}. Review the child run to continue.`
-              : 'Waiting on a sub-run. Review the child run to continue.'
-            : approval.message,
-        completionSignaled: approval.completionSignaled === true,
-        decisions: approval.decisions ?? [],
-        decisionsAuthored: approval.decisionsAuthored === true,
-      }
-    : null;
-}
-
 function readRunProvenance(raw: RawWorkflowRun) {
   return {
     projectId: raw.codebase_id,
@@ -332,21 +287,13 @@ export function readOutcome(
   return raw.completed_outcome ?? (raw.status === 'completed' ? (raw.outcome ?? null) : null);
 }
 
-/** The gate or wait the run is paused at; a gate or wait beside an operator pause is history. */
-function readCurrentPause(raw: RawWorkflowRun): Pick<Run, 'approval' | 'wait' | 'gateResolved'> {
-  if (raw.operator_pause?.state === 'paused')
-    return { approval: null, wait: null, gateResolved: null };
-  // The server could not read this pause, so there is no gate or wait here to draw from it.
-  if (raw.attention?.kind === 'unreadable')
-    return { approval: null, wait: null, gateResolved: null };
+/** The wait the run is paused at; a wait beside an operator pause is history. */
+function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
+  if (raw.operator_pause?.state === 'paused') return null;
+  // The server could not read this pause, so there is no wait here to draw from it.
+  if (raw.attention?.kind === 'unreadable') return null;
   const wait = raw.metadata?.wait;
-  const parsedWait: NormalizedWorkflowWait | null =
-    wait === undefined ? null : normalizeWorkflowWait(wait);
-  return {
-    approval: parsedWait === null ? readApproval(raw.metadata?.approval) : null,
-    wait: parsedWait,
-    gateResolved: raw.metadata?.approval?.resolved ?? null,
-  };
+  return wait === undefined ? null : normalizeWorkflowWait(wait);
 }
 
 /** The run's queued nodes; a run from a server that predates them has none. */
@@ -387,7 +334,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     activeNodes,
     queuedNodes: readQueuedNodes(raw),
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
-    ...readCurrentPause(raw),
+    wait: readCurrentWait(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
     cancelledByNode: readCancelledByNode(raw.metadata),
   };

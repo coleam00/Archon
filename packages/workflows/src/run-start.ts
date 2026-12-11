@@ -12,7 +12,6 @@ import { sendCriticalMessage, type SendMessageContext } from './platform-message
 import type { RunDispatch } from './run-dispatch';
 import {
   isExecNode,
-  isGateNode,
   isLoopGroupNode,
   isLoopNode,
   runMayPersistSessions,
@@ -121,7 +120,6 @@ function captureRunTelemetry(
     nodeCount: telemetryNodes.length,
     usesLoop: telemetryNodes.some(isLoopNode),
     usesLoopGroup: telemetryNodes.some(isLoopGroupNode),
-    usesApproval: telemetryNodes.some(isGateNode),
     usesScript: telemetryNodes.some(n => isExecNode(n) && n.runtime !== 'sh'),
     usesBash: telemetryNodes.some(n => isExecNode(n) && n.runtime === 'sh'),
     usesOutputFormat: telemetryNodes.some(n => n.output_format !== undefined),

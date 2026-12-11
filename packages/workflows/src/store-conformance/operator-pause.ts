@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { continuablePauseCursor, executionClaim, type IWorkflowStore } from '../store';
 import { operatorPause, readOperatorPauseRecord, type OperatorPauseRecord } from '../schemas';
-import { approval, types } from './fixtures';
+import { attentionAnswer, pauseAtAttention, types } from './fixtures';
 
 const request: OperatorPauseRecord = {
   requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null },
@@ -49,7 +49,7 @@ export function describeOperatorPauseConformance(getStore: () => IWorkflowStore)
         user_message: '',
       });
       const gated = await running(store);
-      await store.pauseWorkflowRun(gated.id, approval);
+      await pauseAtAttention(store, gated.id);
       for (const id of [pending.id, gated.id]) {
         const before = await store.getWorkflowRun(id);
         expect(await store.requestOperatorPause(id, request.requested)).toBeUndefined();
@@ -64,7 +64,7 @@ export function describeOperatorPauseConformance(getStore: () => IWorkflowStore)
       const cancelled = await requested(store);
       await store.cancelWorkflowRun(cancelled.id);
       const gated = await requested(store);
-      await store.pauseWorkflowRun(gated.id, approval);
+      await pauseAtAttention(store, gated.id);
       const unrequested = await running(store);
       const otherClaim = await requested(store);
       const refusals: [string, string | null][] = [
@@ -82,9 +82,10 @@ export function describeOperatorPauseConformance(getStore: () => IWorkflowStore)
       }
     });
 
-    test('an operator-paused run is never continued through a stale gate and resumes clean', async () => {
+    test('an operator-paused run is never continued through a stale answered wait and resumes clean', async () => {
       const first = await running(store);
-      await store.pauseWorkflowRun(first.id, { ...approval, resolved: 'approved' });
+      await pauseAtAttention(store, first.id);
+      await store.answerAttentionWait(first.id, attentionAnswer('use-main'));
       const run = await store.resumeWorkflowRun(first.id);
       await store.updateWorkflowRunMetadataIfRunning(run.id, { operator_pause: request });
 

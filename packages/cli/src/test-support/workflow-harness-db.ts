@@ -144,10 +144,6 @@ mock.module('@archon/core/db/workflows', () => ({
   findAdoptingRuns: mock(() => Promise.resolve([])),
   findWorkflowRunsByIdPrefix: mock(() => Promise.resolve([])),
   updateWorkflowRun: mock(() => Promise.resolve()),
-  // CAS gate resolvers (#2113) — approve/reject stamp the resolution here;
-  // resolveAndCancelApprovalGate atomically resolves+cancels terminal rejects.
-  resolveApprovalGate: mock(() => Promise.resolve({ resolved: true })),
-  resolveAndCancelApprovalGate: mock(() => Promise.resolve({ resolved: true })),
   listWorkflowRuns: mock(() => Promise.resolve([])),
   listDashboardRuns: mockListDashboardRuns,
   findOpenWorkRuns: mock(() => Promise.resolve([])),

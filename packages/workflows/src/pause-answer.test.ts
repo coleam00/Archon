@@ -2,9 +2,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { runAttentionLines } from './attention-text';
 import { checkoutInUseMessage } from './checkout-in-use-message';
-import { gatePauseNotice } from './dag/nodes/gate/gate';
-import { sendLoopGateNotice } from './dag/loop-completion';
-import { createMockDeps, createMockPlatform } from './dag/test-utils';
+import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import * as owner from './pause-answer';
@@ -15,32 +13,15 @@ import {
   pauseAnswerProblems,
   printedAnswers,
 } from './pause-answer-fixtures';
-import { acceptedGateDecisions, isApprovalContext } from './schemas/approval-context';
-import { runAttention } from './schemas/run-attention';
 import { isWorkflowWaitContext } from './schemas/run-wait';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /** What the engine sent through `platform` when the run's pause opened. */
-async function pauseNotice(run: WorkflowRun): Promise<string> {
-  const { approval, wait } = run.metadata;
-  if (isWorkflowWaitContext(wait) && wait.kind === 'attention')
-    return attentionNotification(CLI_WORKFLOW_SURFACE, run.id, wait);
-  if (!isApprovalContext(approval)) throw new Error(`fixture ${run.id} has no pause`);
-  if (approval.type !== 'interactive_loop')
-    return gatePauseNotice(CLI_WORKFLOW_SURFACE, run.id, approval);
-  const platform = { ...createMockPlatform(), ...CLI_WORKFLOW_SURFACE };
-  await sendLoopGateNotice(
-    { deps: createMockDeps(), platform, conversationId: 'conv-1', workflowRun: run },
-    { kind: 'loop', id: approval.nodeId },
-    {
-      stepName: approval.nodeId,
-      approval,
-      iteration: approval.iteration ?? 1,
-      honestMessage: approval.message,
-      completionDetected: false,
-    }
-  );
-  return platform.sendMessage.mock.calls.map(call => call[1]).join('\n');
+function pauseNotice(run: WorkflowRun): string {
+  const { wait } = run.metadata;
+  if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || wait.pauseId === undefined)
+    throw new Error(`fixture ${run.id} has no attention wait`);
+  return attentionNotification(CLI_WORKFLOW_SURFACE, run.id, { ...wait, pauseId: wait.pauseId });
 }
 
 const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
@@ -77,13 +58,6 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
 );
 
 describe('pauseAnswerChoices', () => {
-  const gate = (decisions: { id: string; label?: string }[]): AnswerablePause => ({
-    kind: 'awaiting_response',
-    runId: 'r',
-    occurrence: 'p',
-    ref: 'r:p',
-    decisions,
-  });
   const wait = (
     over: Partial<Extract<AnswerablePause, { kind: 'attention' }>>
   ): AnswerablePause => ({
@@ -98,21 +72,16 @@ describe('pauseAnswerChoices', () => {
   const commands = (pause: AnswerablePause): string[] =>
     pauseAnswerChoices(pause).map(choice => choice.command);
 
-  test("a gate offers exactly the decisions it accepts, by the run's ref", () => {
-    for (const { run } of PAUSED_RUN_FIXTURES) {
-      const approval = run.metadata.approval;
-      if (!isApprovalContext(approval)) continue;
-      const attention = runAttention(run);
-      if (attention?.kind !== 'awaiting_response') throw new Error('not a gate');
-      expect(commands(attention)).toEqual(
-        acceptedGateDecisions(approval).map(
-          d => `answer --ref ${run.id}:${approval.pauseId ?? ''} --choose ${d.id} [--text <text>]`
-        )
-      );
-    }
-    expect(pauseAnswerChoices(gate([{ id: 'ship', label: 'Ship it' }]))[0]?.label).toBe(
-      'Ship it (ship)'
-    );
+  test('an approval takes approve or reject; an authored label names its option', () => {
+    expect(
+      commands(wait({ form: 'approval', options: [{ id: 'approve' }, { id: 'reject' }] }))
+    ).toEqual([
+      'answer --ref r:p --choose approve [--text <text>]',
+      'answer --ref r:p --choose reject [--text <text>]',
+    ]);
+    expect(
+      pauseAnswerChoices(wait({ options: [{ id: 'ship', label: 'Ship it' }] }))[0]?.label
+    ).toBe('Ship it (ship)');
   });
 
   test('a message takes text', () => {
@@ -148,9 +117,5 @@ describe('pauseAnswerChoices', () => {
     expect(commands(wait({ recommendation: { option: 'a', why: 'Because.' } }))[0]).toBe(
       'answer --ref r:p --recommended [--text <why>]'
     );
-  });
-
-  test('a wait paused before answers existed resumes', () => {
-    expect(commands(wait({ occurrence: 'legacy:pick' }))).toEqual(['resume r']);
   });
 });

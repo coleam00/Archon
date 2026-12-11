@@ -1916,7 +1916,6 @@ describe('validateWorkflowResources — loose output schemas', () => {
       { id: 'bash', bash: 'echo {}' },
       { id: 'script', script: 'console.log("{}")', runtime: 'bun' },
       { id: 'loop', loop: { prompt: 'decide', until_bash: 'exit 0', max_iterations: 1 } },
-      { id: 'gate', approval: { message: 'approve' } },
       { id: 'halt', cancel: 'stop' },
       {
         id: 'group',
@@ -2105,20 +2104,6 @@ describe('validateWorkflowResources — provider resolution', () => {
     expect(providerIssues(byConfig)).toEqual([]);
   });
 
-  test('a gate rework prompt names the rework node', async () => {
-    const workflow = makeWorkflow('test', [
-      dagNodeSchema.parse({
-        id: 'review',
-        approval: { message: 'Look at the diff', on_reject: { prompt: 'Fix the finding.' } },
-      }),
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-
-    expect(providerIssues(issues)).toEqual([
-      expect.objectContaining({ level: 'error', nodeId: 'review:on_reject' }),
-    ]);
-  });
-
   test('a workflow-level tier without a default does not escape validation', async () => {
     const workflow = {
       ...makeWorkflow('test', [
@@ -2165,8 +2150,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     /** Where the hint sends the operator: the node unless the field came from elsewhere. */
     hint?: string;
   }[] = [
-    // One case per place a field can come from: the node, the workflow, a tier, config,
-    // and a gate's rework node.
+    // One case per place a field can come from: the node, the workflow, a tier and config.
     { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     {
       field: 'effort',
@@ -2193,7 +2177,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     {
       field: 'fallbackModel',
       provider: 'codex',
-      node: { approval: { message: 'Look', on_reject: { prompt: 'Fix it.' } } },
+      node: {},
       workflow: { fallbackModel: 'gpt-5' },
       nodeId: null,
       hint: 'workflow level',
@@ -2404,8 +2388,8 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         ...providerRunStart(provider, buildAiProfile(provider, { repoAliases: aliases })),
         persistSessions: false,
       },
-      ({ invoked, resolved: r }) => {
-        resolved[invoked.id] = r.ok ? r.resolution.provider : undefined;
+      ({ node, resolved: r }) => {
+        resolved[node.id] = r.ok ? r.resolution.provider : undefined;
       }
     );
     return resolved;

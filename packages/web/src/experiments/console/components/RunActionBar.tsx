@@ -4,7 +4,6 @@ import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
 import type { Run } from '../primitives/run';
-import { isLegacyAttention } from './AttentionAnswerPanel';
 import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
 import { extractStructuredReturnEntries } from './RunReturnDetails';
 
@@ -25,9 +24,8 @@ function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
  *               be stopped. Abandon is then how the operator releases a run whose
  *               process is gone.
  *   paused    → Abandon for attention and provider-limit waits; Resume too for a
- *               provider-limit wait (it continues by itself, Resume tries sooner) and for
- *               an attention wait paused before answers existed; AttentionAnswerPanel
- *               answers attention waits, gates use ApprovalPanel
+ *               provider-limit wait (it continues by itself, Resume tries sooner);
+ *               AttentionAnswerPanel answers attention waits
  *   failed    → Resume · Abandon · Re-run; no Resume for a run that failed at launch,
  *               which has no checkout to resume in
  *   completed → Re-run when the run has a project
@@ -79,8 +77,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 function offersResume(run: Run): boolean {
   return (
     (run.status === 'failed' && run.stopReason?.reason !== 'launch_failed') ||
-    run.attention?.kind === 'usage_limit' ||
-    (run.attention?.kind === 'attention' && isLegacyAttention(run.attention))
+    run.attention?.kind === 'usage_limit'
   );
 }
 

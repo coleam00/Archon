@@ -15,7 +15,7 @@ import {
   type AttentionItemDeps,
 } from '@archon/core/operations/attention-items';
 import {
-  StaleGateAnswerError,
+  StalePauseAnswerError,
   assertLabelable,
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
@@ -327,14 +327,14 @@ export function registerRunAttentionRoutes(
       try {
         assertLabelable(run, request, 'api');
       } catch (refusal) {
-        if (refusal instanceof StaleGateAnswerError) return apiError(c, 409, refusal.message);
+        if (refusal instanceof StalePauseAnswerError) return apiError(c, 409, refusal.message);
         return apiError(c, 400, (refusal as Error).message);
       }
       return c.json(await labelAttentionWait(runId, request, actor, 'api'));
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
       // A race lost after the pre-check above: the run moved to another pause meanwhile.
-      if (error instanceof StaleGateAnswerError) return apiError(c, 409, error.message);
+      if (error instanceof StalePauseAnswerError) return apiError(c, 409, error.message);
       getLog().error({ err: error, runId }, 'api.run_attention_label_failed');
       return apiError(c, 500, 'Failed to label the attention wait');
     }

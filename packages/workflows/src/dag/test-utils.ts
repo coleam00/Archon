@@ -1,5 +1,5 @@
 import { inMemoryEventRows, workflowStoreDouble } from '../test-utils';
-import { afterEach, expect, mock, spyOn, type Mock } from 'bun:test';
+import { afterEach, mock, spyOn, type Mock } from 'bun:test';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as git from '@archon/git';
@@ -241,11 +241,6 @@ export function createMockStore(): MockWorkflowStore {
         async (_id, _completion, _metadata) => ({ startReceipts: [] })
       ),
       failWorkflowRun: mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true })),
-      pauseWorkflowRun: mock<IWorkflowStore['pauseWorkflowRun']>(
-        async (_id, _approvalContext, _extraMetadata, event) => {
-          if (event) await createWorkflowEvent(event);
-        }
-      ),
       pauseWorkflowRunForWait: mock<NonNullable<IWorkflowStore['pauseWorkflowRunForWait']>>(
         async (_id, _waitContext) => undefined
       ),
@@ -659,31 +654,6 @@ export function makeWorkflowRun(
     user_message: 'dag test message',
     ...overrides,
   };
-}
-
-export function expectLoopGateEvidence(
-  store: MockWorkflowStore,
-  platform: MockWorkflowPlatform,
-  statusLine: string,
-  completionSignaled: boolean
-): void {
-  const pauseCalls = store.pauseWorkflowRun.mock.calls;
-  expect(pauseCalls.length).toBe(1);
-  const approval = pauseCalls[0][1];
-  expect(approval).toMatchObject({ completionSignaled });
-  expect(approval.message.startsWith(statusLine)).toBe(true);
-
-  const approvalRequested = store.createWorkflowEvent.mock.calls
-    .map(([event]) => event)
-    .filter(event => event.event_type === 'approval_requested');
-  expect(approvalRequested.length).toBe(1);
-  expect(approvalRequested[0].data).toMatchObject({
-    message: approval.message,
-    completionSignaled,
-  });
-
-  const sentMessages = platform.sendMessage.mock.calls.map(([, message]) => message);
-  expect(sentMessages.some(message => message.includes(approval.message))).toBe(true);
 }
 
 /**

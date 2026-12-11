@@ -85,23 +85,16 @@ function pauseNotice(
   destination: string
 ): RunNotice | undefined {
   const attention = runAttention(run);
-  if (attention?.kind !== 'awaiting_response' && attention?.kind !== 'attention') return undefined;
+  if (attention?.kind !== 'attention') return undefined;
   if (toldInline(input, run.id, attention.occurrence)) return undefined;
-  const nodeId =
-    attention.kind === 'awaiting_response' ? attention.respondTo.nodeId : attention.nodeId;
-  const key = `${nodeId}:${attention.occurrence}`;
+  const key = `${attention.nodeId}:${attention.occurrence}`;
   if (
     input.ledger.some(
       row => row.runId === run.id && row.data.destination === destination && row.data.key === key
     )
   )
     return undefined;
-  return {
-    run,
-    kind: attention.kind === 'awaiting_response' ? 'gate' : 'attention',
-    destination,
-    key,
-  };
+  return { run, kind: 'attention', destination, key };
 }
 
 // An inline platform tells its own users about a pause, so a push would duplicate it.

@@ -15,7 +15,7 @@ import { isRunBlockedOnChild, readChildBlock } from '../schemas/child-block';
 export type WorkflowResumeCursor =
   | { kind: 'wait'; nodeId: string; resumeAt: string; pauseId?: string }
   | { kind: 'quota'; attempt: number; resumeAt: string }
-  /** An answered gate or attention wait (`answeredPauseContinuation`). */
+  /** An answered attention wait (`answeredPauseContinuation`). */
   | { kind: 'answered'; nodeId: string; pauseId: string }
   /** A run released after a host-local source read failure (`readSourceRelease`). */
   | ({ kind: 'source' } & Omit<SourceRelease, 'path'>);
@@ -147,7 +147,7 @@ export function resumeCursorMatches(
       return run.status === 'running' && executionClaim(run.metadata) === cursor.executionClaim;
     case 'child': {
       if (cursor.childRunId !== undefined) return isRunBlockedOnChild(run, cursor.childRunId);
-      return readChildBlock(run)?.kind === 'block';
+      return readChildBlock(run) !== undefined;
     }
     case 'redrive':
       return run.status === 'failed';
@@ -195,9 +195,9 @@ export type PauseCursor =
 
 /**
  * The pause a paused run sits at, if the continuation host continues it by itself: a time
- * or event wait on its deadline, or a gate or attention wait, answered or not
+ * or event wait on its deadline, or an attention wait, answered or not
  * (`continuablePause`). Only such a pause gives back the run's resource slot. A parent
- * blocked on a child workflow, a fan-out or a write-back keeps its slot: nothing retries
+ * blocked on a child workflow or a fan-out keeps its slot: nothing retries
  * it if its continuation is refused for capacity. A run released for an unreadable source
  * keeps its slot too: it is due again within a minute and re-enters without competing for
  * capacity. Container runs are excluded because the host refuses to continue them.

@@ -41,29 +41,6 @@ nodes:
     workflow: ask-child
 `;
 
-const GATE_CHILD = `name: gate-child
-description: Holds at an approval gate that declares its own decisions.
-mutates_checkout: false
-nodes:
-  - id: review
-    approval:
-      message: "Ship it?"
-      decisions:
-        - id: ship
-        - id: hold
-  - id: done
-    depends_on: [review]
-    bash: printf 'approved'
-`;
-
-const GATE_PARENT = `name: gate-parent
-description: One sub-run held at a gate.
-mutates_checkout: false
-nodes:
-  - id: sub
-    workflow: gate-child
-`;
-
 const ASK_FAN = `name: ask-fan
 description: Two sub-runs that ask.
 mutates_checkout: false
@@ -84,8 +61,6 @@ async function fixtureWithWorkflows(label: string): Promise<Fixture> {
   writeFileSync(join(workflows, 'ask-child.yaml'), ASK_CHILD);
   writeFileSync(join(workflows, 'ask-parent.yaml'), ASK_PARENT);
   writeFileSync(join(workflows, 'ask-fan.yaml'), ASK_FAN);
-  writeFileSync(join(workflows, 'gate-child.yaml'), GATE_CHILD);
-  writeFileSync(join(workflows, 'gate-parent.yaml'), GATE_PARENT);
   return fixture;
 }
 
@@ -109,17 +84,12 @@ const runs = (fixture: Fixture): (RunRow & { meta: Record<string, unknown> })[] 
     .rows<RunRow>(RUNS_SQL)
     .map(row => ({ ...row, meta: JSON.parse(row.metadata) as Record<string, unknown> }));
 
-/** The parent paused on a `children` wait for exactly these sub-runs, with no gate. */
-function expectBlockedOn(
-  fixture: Fixture,
-  parentWorkflow: string,
-  childWorkflow = 'ask-child'
-): string[] {
+/** The parent paused on a `children` wait for exactly these sub-runs. */
+function expectBlockedOn(fixture: Fixture, parentWorkflow: string): string[] {
   const all = runs(fixture);
   const parent = all.find(run => run.workflow_name === parentWorkflow);
-  const children = all.filter(run => run.workflow_name === childWorkflow).map(run => run.id);
+  const children = all.filter(run => run.workflow_name === 'ask-child').map(run => run.id);
   expect(parent?.status).toBe('paused');
-  expect(parent?.meta.approval).toBeUndefined();
   const wait = parent?.meta.wait as { kind?: string; childRunIds?: string[] } | undefined;
   expect(wait?.kind).toBe('children');
   expect([...(wait?.childRunIds ?? [])].sort()).toEqual([...children].sort());
@@ -129,8 +99,7 @@ function expectBlockedOn(
 async function refOf(fixture: Fixture, childRunId: string): Promise<string> {
   const item = (await listed(fixture)).find(
     entry =>
-      (entry.kind === 'attention' || entry.kind === 'awaiting_response') &&
-      entry.run?.id === childRunId
+      entry.kind === 'attention' && entry.run?.id === childRunId
   );
   if (item === undefined) throw new Error(`No attention item for sub-run ${childRunId}`);
   return item.ref;
@@ -280,26 +249,5 @@ describe('a parent blocked on sub-runs', () => {
     expect([...refs].sort()).toEqual(
       [await refOf(fixture, first), await refOf(fixture, second)].sort()
     );
-  });
-
-  test('a sub-run held at an approval gate is answered by its ref with only its own decisions', async () => {
-    const fixture = await fixtureWithWorkflows('sub-run-gate');
-    const output = await fixture.cli(route.run, [
-      'workflow',
-      'run',
-      'gate-parent',
-      '--no-worktree',
-    ]);
-    const [child] = expectBlockedOn(fixture, 'gate-parent', 'gate-child');
-    if (child === undefined) throw new Error('No sub-run');
-    const ref = await refOf(fixture, child);
-    // Every surface offers exactly the gate's declared decisions, never approve or reject.
-    await expectAnsweredByRef(fixture, { output, parent: parentOf(fixture, 'gate-parent') }, [
-      child,
-    ]);
-
-    await fixture.cli(route.answer, ['workflow', 'answer', '--ref', ref, '--choose', 'ship']);
-    await fixture.cli(route.wake, ['workflow', 'wake']);
-    expect(runs(fixture).map(run => run.status)).toEqual(['completed', 'completed']);
   });
 });

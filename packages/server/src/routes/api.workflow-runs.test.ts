@@ -24,7 +24,6 @@ import {
   MOCK_EVENTS,
   makeApp,
 } from '../test/api-workflow-runs-harness';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import {
   RUN_GRAPH_METADATA_KEY,
@@ -49,7 +48,6 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
 import { z } from '@hono/zod-openapi';
-import type { ApprovalContext } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEventRecord } from '@archon/workflows/schemas/provider-event';
 import {
   dashboardWorkflowRunSchema as apiDashboardWorkflowRunSchema,
@@ -496,35 +494,6 @@ describe('GET /api/workflows/runs/:runId', () => {
     mockListWorkflowEvents.mockReset();
     mockGetConversationById.mockReset();
   });
-
-  const approvalContexts: ApprovalContext[] = [
-    { nodeId: 'gate', message: 'Choose' },
-    {
-      nodeId: 'gate',
-      message: 'Choose',
-      decisionsAuthored: true,
-      decisions: [
-        { id: 'accept', label: 'Accept plan' },
-        { id: 'revise', label: 'Revise plan' },
-      ],
-    },
-  ];
-
-  test.each(approvalContexts)(
-    'projects engine-owned decisions without changing persisted metadata: %j',
-    async approval => {
-      const run = { ...MOCK_RUNNING_RUN, status: 'paused' as const, metadata: { approval } };
-      mockGetWorkflowRun.mockImplementationOnce(async () => run);
-      mockListWorkflowEvents.mockImplementationOnce(async () => []);
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${run.id}`);
-      expect(response.status).toBe(200);
-      const body = z.object({ run: apiWorkflowRunSchema }).parse(await response.json());
-      expect(body.run.metadata.approval?.decisions).toEqual(getApprovalDecisions(approval));
-      expect(run.metadata.approval).toEqual(approval);
-      if (!('decisions' in approval)) expect(run.metadata.approval).not.toHaveProperty('decisions');
-    }
-  );
 
   test('returns run with events for a known runId', async () => {
     mockGetWorkflowRun.mockImplementation(async () => MOCK_RUNNING_RUN);
@@ -1037,29 +1006,6 @@ describe('GET /api/workflows/runs/:runId', () => {
 describe('GET /api/dashboard/runs', () => {
   beforeEach(() => {
     mockListDashboardRuns.mockReset();
-  });
-
-  test('projects legacy decisions on dashboard runs from the engine owner', async () => {
-    const approval = { nodeId: 'gate', message: 'Choose' };
-    mockListDashboardRuns.mockImplementationOnce(async () =>
-      makeDashboardRunsResult({
-        runs: [
-          makeDashboardWorkflowRun({
-            ...MOCK_RUNNING_RUN,
-            status: 'paused',
-            metadata: { approval },
-          }),
-        ],
-      })
-    );
-    const { app } = makeApp();
-    const response = await app.request('/api/dashboard/runs');
-    expect(response.status).toBe(200);
-    const body = z
-      .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
-      .parse(await response.json());
-    expect(body.runs[0]?.metadata.approval?.decisions).toEqual(getApprovalDecisions({}));
-    expect(approval).not.toHaveProperty('decisions');
   });
 
   test("serves the title of a run's item beside its key, and null for an item with none", async () => {

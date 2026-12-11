@@ -509,7 +509,6 @@ describe('workflowRunCommand — progress rendering', () => {
         `\nWorkflow execution handed off. Observed status: ${observedStatus ?? 'run removed'}.`
       );
       const text = consoleSpy.mock.calls.map((args: unknown[]) => args.join(' ')).join('\n');
-      expect(text).not.toContain('Waiting for a response');
       expect(text).not.toContain('Workflow completed successfully');
       expect(text).not.toContain('Authored outcome:');
     }
@@ -585,50 +584,25 @@ describe('workflowRunCommand — progress rendering', () => {
     expect(text).toContain('Needs attention');
     expect(text).toContain('archon workflow attention run-ask');
     expect(text).toContain('archon workflow answer --ref run-ask:ask-1 --text <your answer>');
-    expect(text).not.toContain('Waiting for a response');
     expect(text).not.toContain('Usage');
     expect(text).not.toContain('Authored outcome');
   });
 
-  it.each([undefined, 'approval'] as const)('reports an approval gate (type=%s)', async type => {
-    const text = await runPauseFixture({
-      pause_cause: 'gate',
-      approval: { nodeId: 'review', message: 'Ready to proceed?', pauseId: 'gate-1', type },
-    });
-    expect(text).toContain("Waiting for a response at gate 'review': Ready to proceed?");
-    expect(text).toContain(
-      'approve: `archon workflow answer --ref run-ask:gate-1 --choose approve [--text <text>]`'
-    );
-    expect(text).toContain(
-      'reject: `archon workflow answer --ref run-ask:gate-1 --choose reject [--text <text>]`'
-    );
-    expect(text).toContain('Read the full question: archon workflow attention run-ask');
-  });
-
-  it('reports the recorded interactive-loop gate with its approve command', async () => {
-    const text = await runPauseFixture({
-      pause_cause: 'gate',
-      approval: {
-        nodeId: 'revise',
-        message: 'Give feedback for the next iteration',
-        pauseId: 'loop-1',
-        type: 'interactive_loop',
-        iteration: 2,
-        sessionId: null,
-        completionSignaled: false,
-        signaledOutput: null,
-        signaledStructuredOutput: null,
-        iterationOutput: 'Draft report',
-        signaledTokens: null,
-        signaledCostUsd: null,
-        commandSnapshot: 'Revise the report',
-      },
-    });
-    expect(text).toContain("Waiting for a response at gate 'revise'");
-    expect(text).toContain(
-      'archon workflow answer --ref run-ask:loop-1 --choose approve [--text <text>]'
-    );
-  });
+  it.each([
+    { pause_cause: 'gate', approval: { nodeId: 'review', message: 'Ready?', pauseId: 'gate-1' } },
+    { approval: { nodeId: 'review', message: 'Ready?', type: 'approval', resolved: 'approved' } },
+    { approval: { nodeId: 'sub', message: '', type: 'child_workflow', childRunId: 'child-1' } },
+    { approval: { nodeId: 'review' } },
+  ])(
+    'offers only abandon for a run an older version paused at an approval gate: %j',
+    async metadata => {
+      const text = await runPauseFixture(metadata);
+      expect(text).toContain('Needs the operator:');
+      expect(text).toContain('archon workflow abandon run-ask');
+      expect(text).not.toContain('resume');
+      expect(text).not.toContain('answer');
+    }
+  );
 
   it.each([
     {
@@ -653,15 +627,14 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     expect(text).toContain('Needs attention');
     expect(text).toContain(command);
-    expect(text).not.toContain('Waiting for a response');
   });
 
-  it('gives legacy attention waits their usable resume command', async () => {
+  it('offers only abandon for an attention wait an older version recorded without a pause id', async () => {
     const { pauseId: _pauseId, form: _form, ...legacyWait } = attentionWait;
     const text = await runPauseFixture({ wait: legacyWait });
-    expect(text).toContain('Needs attention');
-    expect(text).toContain('archon workflow resume run-ask');
-    expect(text).not.toContain('archon workflow approve');
+    expect(text).toContain('Needs the operator:');
+    expect(text).toContain('archon workflow abandon run-ask');
+    expect(text).not.toContain('resume');
     expect(text).not.toContain('archon workflow answer');
   });
 
@@ -681,7 +654,6 @@ describe('workflowRunCommand — progress rendering', () => {
         wait: attentionWait,
         approval: { nodeId: 'old-review', message: 'Old gate', type: 'interactive_loop' },
       });
-      expect(text).not.toContain('Waiting for a response');
       expect(text).not.toContain('Needs attention');
       if (pauseCause === 'operator') {
         expect(text).toContain('Paused by an operator');
@@ -701,12 +673,7 @@ describe('workflowRunCommand — progress rendering', () => {
     { name: 'missing row', metadata: null },
     { name: 'read failure', metadata: new Error('pause read failed') },
     { name: 'missing metadata', metadata: {} },
-    { name: 'malformed gate', metadata: { approval: { nodeId: 'review' } } },
     { name: 'malformed wait', metadata: { wait: { kind: 'attention' } } },
-    {
-      name: 'unknown gate',
-      metadata: { approval: { nodeId: 'review', message: 'Unrecognized gate', type: 'future' } },
-    },
   ])('does not invent approval when pause metadata is $name', async ({ metadata }) => {
     const text = await runPauseFixture(metadata);
     expect(text).toContain('Workflow paused');
@@ -717,7 +684,6 @@ describe('workflowRunCommand — progress rendering', () => {
         : 'Needs a look:'
     );
     expect(text).not.toContain('approve');
-    expect(text).not.toContain('Waiting for a response');
     expect(text).not.toContain('Needs attention');
     if (metadata instanceof Error)
       expect(mockLogger.warn).toHaveBeenCalledWith(
@@ -726,19 +692,11 @@ describe('workflowRunCommand — progress rendering', () => {
       );
   });
 
-  it.each(['attention', 'approval'] as const)(
-    'does not ask again for an answered %s pause',
-    async kind => {
-      const text = await runPauseFixture(
-        kind === 'attention'
-          ? { wait: { ...attentionWait, answer: { text: 'Email' } } }
-          : { approval: { nodeId: 'review', message: 'Ready?', resolved: 'approved' } }
-      );
-      expect(text).not.toContain('Needs attention');
-      expect(text).not.toContain('Waiting for a response');
-      expect(text).toContain('archon workflow get run-ask');
-    }
-  );
+  it('does not ask again for an answered attention wait', async () => {
+    const text = await runPauseFixture({ wait: { ...attentionWait, answer: { text: 'Email' } } });
+    expect(text).not.toContain('Needs attention');
+    expect(text).toContain('archon workflow get run-ask');
+  });
 
   it('keeps the durable wait cursor and its original destination', async () => {
     const { mockWorkflowRun } = await import('../../../core/src/test/mocks/workflow-run');
@@ -1007,12 +965,6 @@ describe('workflowRunCommand — progress rendering', () => {
     });
     commitTestEvent({
       workflow_run_id: OWNED_RUN,
-      event_type: 'approval_requested',
-      step_name: 'review',
-      data: { message: 'Please review the changes' },
-    });
-    commitTestEvent({
-      workflow_run_id: OWNED_RUN,
       event_type: 'pause_notice_undelivered',
       step_name: 'review',
       data: { nodeId: 'review', platform: 'cli' },
@@ -1051,7 +1003,6 @@ describe('workflowRunCommand — progress rendering', () => {
     '[deploy] Skipped (condition: $plan.output == deploy)',
     '[plan-cmd] Skipped (prior_success)',
     '[review] Completed (500ms)',
-    '[review] Waiting for approval: Please review the changes',
     '[review] Pause notice not delivered; the run is still waiting',
     '[container] stopped abcdef012345',
     '[container] writeback_requested',

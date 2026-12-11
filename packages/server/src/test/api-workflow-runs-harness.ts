@@ -393,17 +393,6 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   createIsolationStore,
 }));
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
-// CAS gate resolvers (#2113) — the real approve/reject operations stamp the
-// resolution here. resolveAndCancelApprovalGate is the atomic resolve+cancel for
-// terminal reject outcomes. Default to "won the race".
-// The 3rd arg (approve) / 2nd arg (cancel) is the audit-event batch written in the
-// same transaction as the resolution (#2146).
-export const mockResolveApprovalGate = mock<
-  typeof import('@archon/core/db/workflows')['resolveApprovalGate']
->(async () => ({ resolved: true }));
-export const mockResolveAndCancelApprovalGate = mock<
-  typeof import('@archon/core/db/workflows')['resolveAndCancelApprovalGate']
->(async () => ({ resolved: true }));
 export const mockFindChildRuns = mock(async (_parentRunId: string): Promise<unknown[]> => []);
 export const mockFindAdoptingRuns = mock(async (_runId: string): Promise<WorkflowRun[]> => []);
 export const mockSignalWorkflowWait = mock(
@@ -434,8 +423,6 @@ mock.module('@archon/core/db/workflows', () => ({
   findAdoptingRuns: mockFindAdoptingRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
   labelAttentionWait: mockLabelAttentionWait,

@@ -878,6 +878,7 @@ describe('workflowRunsCommand', () => {
               kind: 'attention',
               waitingSince: '2026-09-27T09:00:01.000Z',
               message: 'Check the plan',
+              pauseId: 'p1',
             },
           },
           completed_at: null,
@@ -944,7 +945,7 @@ describe('workflowRunsCommand', () => {
       expect(parsed.runs[1]?.nodes).toEqual([]);
     });
 
-    it("carries each run's attention: a gate awaits a response, an attention wait its answer", async () => {
+    it("carries each run's attention: an old gate needs the operator, an attention wait its answer", async () => {
       const eventsSpy = await listOnce();
       eventsSpy.mockResolvedValueOnce(new Map());
 
@@ -957,20 +958,17 @@ describe('workflowRunsCommand', () => {
         runs: Array<{ attention: Record<string, unknown> | null }>;
       };
       expect(parsed.runs[0]?.attention).toEqual({
-        kind: 'awaiting_response',
+        kind: 'unreadable',
         runId: 'run-gate',
-        respondTo: { runId: 'run-gate', nodeId: 'approve' },
-        occurrence: 'legacy:approve',
-        ref: 'run-gate:legacy:approve',
-        message: 'Ship it?',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
+        reason: 'removed_approval_gate',
+        detail: expect.any(String),
       });
       expect(parsed.runs[1]?.attention).toEqual({
         kind: 'attention',
         runId: 'run-wait',
         nodeId: 'plan',
-        occurrence: 'legacy:plan',
-        ref: 'run-wait:legacy:plan',
+        occurrence: 'p1',
+        ref: 'run-wait:p1',
         message: 'Check the plan',
         form: 'message',
         options: [],

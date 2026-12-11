@@ -146,7 +146,6 @@ test('bidirectional requests preserve messages, every action result, send, foote
     });
     const responses: ChatRunActionResponse[] = [
       { status: 'done', result: { kind: 'answered', resumed: true } },
-      { status: 'done', result: { kind: 'answered', resumed: false, cancelled: true } },
       { status: 'done', result: { kind: 'resumed', resumed: false } },
       { status: 'done', result: { kind: 'cooperative', cancelled: false } },
       {
@@ -196,25 +195,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
       {
         destination: 'ops',
         notice: {
-          type: 'gate',
-          runId: 'run',
-          workflowName: 'nightly',
-          nodeId: 'review',
-          pauseId: 'pause',
-          ref: 'run:pause',
-          gateType: 'interactive_loop',
-          message: 'Review',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
-        },
-      },
-      {
-        destination: 'ops',
-        notice: {
           type: 'attention',
           runId: 'run',
           workflowName: 'nightly',
           nodeId: 'hold',
-          ref: 'run:legacy:hold',
+          pauseId: 'pause',
+          ref: 'run:pause',
           message: 'Pick',
           form: 'multi_select',
           options: [{ id: 'a', label: 'A' }, { id: 'b' }],
@@ -261,14 +247,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
       tokens: { input: 1, output: 2 },
     });
     const event: ChatRunEvent = {
-      type: 'approval_pending',
+      type: 'node_state',
       runId: 'run',
-      nodeId: 'gate',
-      pauseId: 'pause',
-      ref: 'run:pause',
-      message: 'Choose',
-      authoredOutcome: 'succeeded',
-      decisions: [{ id: 'ship', label: 'Ship it' }],
+      nodeId: 'build',
+      nodeName: 'Build',
+      state: 'completed',
+      durationMs: 10,
     };
     await f.chat.runEvent(event);
     await f.chat.send({ conversationId: 'thread', text: 'barrier' });
@@ -470,7 +454,7 @@ test('schemas constrain actor, identity, protocol, events and answers by ref', (
     },
   ] satisfies ChatRunEvent[])
     expect(chatRunEventSchema.parse(event)).toEqual(event);
-  // A pause is decided only by `answer`, by the ref a notice or gate event carries.
+  // A pause is decided only by `answer`, by the ref a notice carries.
   // Each legacy payload is complete, so only the removal of its variant refuses it.
   const sender = { platformUserId: 'user' };
   const gate = { nodeId: 'node', pauseId: 'pause' };
@@ -588,11 +572,3 @@ for (const invalid of [
     await rpc.close();
   });
 }
-
-test('approval wire events require resolved decisions', () => {
-  const event = { type: 'approval_pending', runId: 'run', nodeId: 'gate', message: 'Choose' };
-  expect(chatRunEventSchema.safeParse(event).success).toBe(false);
-  expect(chatRunEventSchema.safeParse({ ...event, decisions: [{ id: 'ship' }] }).success).toBe(
-    true
-  );
-});

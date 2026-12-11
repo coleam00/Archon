@@ -49,11 +49,9 @@ worktree:
   enabled: false
 nodes:
   - id: review
-    approval:
-      message: Ready to call Claude?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Ready to call Claude?
+      form: approval
   - id: ai
     depends_on: [review]
     prompt: Say hello
@@ -92,11 +90,9 @@ worktree:
   enabled: false
 nodes:
   - id: review
-    approval:
-      message: Ready?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Ready?
+      form: approval
   - id: ai
     depends_on: [review]
     ${nodeOverride ? 'settingSources: [project]' : ''}
@@ -148,11 +144,9 @@ nodes:
     bash: echo executed > before-count
   - id: review
     depends_on: [before]
-    approval:
-      message: Ready?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Ready?
+      form: approval
   - id: ai
     depends_on: [review]
     prompt: Say hello
@@ -228,13 +222,12 @@ nodes:
     expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
   }, 30000);
 }
-test('a run paused on its gate is answered and resumed by later hosts over the store', async () => {
+test('a run paused at its attention wait is answered and resumed by later hosts over the store', async () => {
   const f = fixture();
   // The pause, the approval and the resume each build their own file host, so each reads only
   // what the store persisted.
   const started = await workflow(f, ['run', 'portable'], inPlace);
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
-  expect(started.error).toContain('[review] Waiting for approval: Approve?');
   const listed = await workflow(f, ['runs'], { json: true });
   expect(listed.code).toBe(0);
   const rows = JSON.parse(listed.output).runs;
@@ -244,9 +237,9 @@ test('a run paused on its gate is answered and resumed by later hosts over the s
   const paused = await (
     await createFileWorkflowStore({ root: join(f.home, 'store') })
   ).getWorkflowRun(id);
-  const gate = paused && runAttention(paused);
-  if (gate?.kind !== 'awaiting_response') throw new Error('Run not at its gate');
-  const { ref } = gate;
+  const question = paused && runAttention(paused);
+  if (question?.kind !== 'attention') throw new Error('Run not at its attention wait');
+  const { ref } = question;
   const approved = await workflow(f, ['answer'], {
     ref,
     choose: ['approve'],
@@ -259,7 +252,6 @@ test('a run paused on its gate is answered and resumed by later hosts over the s
     ref,
     answered: 'run',
     runId: id,
-    cancelled: false,
   });
   const resumed = await workflow(f, ['resume', id]);
   expect(resumed.code, resumed.output + resumed.error).toBe(0);
@@ -285,7 +277,7 @@ test('a run paused on its gate is answered and resumed by later hosts over the s
       return workflowEventRowSchema.array().parse(record.events);
     });
   expect(log.filter(event => event.event_type === 'workflow_completed')).toHaveLength(1);
-  expect(log.filter(event => event.event_type === 'approval_received')).toHaveLength(1);
+  expect(log.filter(event => event.event_type === 'wait_answered')).toHaveLength(1);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 60000);
 test('trigger check refuses a run-ended binding on the file store', async () => {

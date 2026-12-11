@@ -17,7 +17,6 @@
  */
 import { INPUTS_SCOPE } from '../reference-scopes';
 import { z } from 'zod';
-import { deprecatedFields } from './field-deprecation';
 import { agentDefinitionSchema } from '@archon/provider-contract';
 export { agentDefinitionSchema, type AgentDefinition } from '@archon/provider-contract';
 import { loopRetryConfigSchema, stepRetryConfigSchema } from './retry';
@@ -53,12 +52,6 @@ import {
   scriptExecFlatSchema,
   type ExecNode,
 } from './exec-node';
-import {
-  approvalConfigSchema,
-  approvalDecisionConfigSchema,
-  approvalOnRejectSchema,
-  type GateNode,
-} from './gate-node';
 import type { HaltNode } from './halt-node';
 import {
   composeFanOutConfigSchema,
@@ -80,7 +73,6 @@ export {
   attentionLabelsSchema,
   OTHER_ATTENTION_OPTION,
 } from './wait-node';
-export { getApprovalDecisions } from './gate-node';
 
 /**
  * Loop-group node config — iteration control (`loopControlSchema`) plus a `nodes:` sub-DAG
@@ -150,7 +142,6 @@ export type LoopGroupNode = z.infer<typeof loopGroupNodeSchema>;
 export type DagNode =
   | AgentNode
   | ExecNode
-  | GateNode
   | HaltNode
   | WaitNode
   | LoopNode
@@ -176,7 +167,6 @@ const NODE_MODE_SHAPES = {
   bash: bashExecFlatSchema.shape,
   loop: { loop: loopNodeConfigSchema, timeout: execTimeoutInputSchema },
   loop_group: { loop_group: loopGroupNodeConfigSchema, timeout: execTimeoutInputSchema },
-  approval: { approval: approvalConfigSchema },
   wait: { wait: waitConfigSchema },
   cancel: { cancel: z.string() },
   script: scriptExecFlatSchema.shape,
@@ -269,7 +259,6 @@ export const dagNodeFlatSchema = dagNodeBaseSchema.extend({
   ...z.object(NODE_MODE_SHAPES.bash).partial().shape,
   ...z.object(NODE_MODE_SHAPES.loop).partial().shape,
   ...z.object(NODE_MODE_SHAPES.loop_group).partial().shape,
-  ...z.object(NODE_MODE_SHAPES.approval).partial().shape,
   ...z.object(NODE_MODE_SHAPES.wait).partial().shape,
   ...z.object(NODE_MODE_SHAPES.cancel).partial().shape,
   ...z.object(NODE_MODE_SHAPES.script).partial().shape,
@@ -438,11 +427,10 @@ export function definedOutputPaths(node: DagNode): DeclaredOutputPaths | undefin
  * Known-key description for a nested config object, one level at a time.
  *
  * `object` — a fixed shape; `keys` are the accepted keys and `children`
- *            describes object-valued keys inside it (e.g. `approval.on_reject`).
+ *            describes object-valued keys inside it.
  * `record` — author-chosen keys (e.g. `agents`, whose keys are agent ids); only
  *            the VALUES have a fixed shape, described by `entry`.
- * `array`  — a list whose ENTRIES share one fixed shape, described by `entry`
- *            (e.g. `approval.decisions`, a list of `{id, label?}` objects).
+ * `array`  — a list whose ENTRIES share one fixed shape, described by `entry`.
  */
 export type NestedKeySpec =
   | {
@@ -493,7 +481,7 @@ const loopGroupShape = (loopGroupNodeConfigSchema as unknown as z.ZodObject<z.Zo
  * nodes, so the loader recurses into them with KNOWN_DAG_NODE_KEYS instead.
  *
  * Constructed with `keyof typeof dagNodeFlatSchema.shape` as the key type, not
- * `string`: a typo'd registration (`'aproval'`) would otherwise compile and
+ * `string`: a typo'd registration (`'loop_grup'`) would otherwise compile and
  * silently disable that nested check forever, indistinguishable from "this
  * field needs no spec". The exported type widens the key back to `string` so
  * callers can look up an arbitrary YAML key without a cast — the constraint is
@@ -503,28 +491,6 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
   keyof typeof dagNodeFlatSchema.shape,
   NestedKeySpec
 >([
-  [
-    'approval',
-    {
-      kind: 'object',
-      keys: new Set(Object.keys(approvalConfigSchema.shape)),
-      // Same typo protection one level down: keyed by the parent's shape, so
-      // `'on_rejct'` is a compile error rather than a silently disabled check.
-      children: new Map<keyof typeof approvalConfigSchema.shape, NestedKeySpec>([
-        ['on_reject', { kind: 'object', keys: new Set(Object.keys(approvalOnRejectSchema.shape)) }],
-        [
-          'decisions',
-          {
-            kind: 'array',
-            entry: {
-              kind: 'object',
-              keys: new Set(Object.keys(approvalDecisionConfigSchema.shape)),
-            },
-          },
-        ],
-      ]),
-    },
-  ],
   ['retry', { kind: 'object', keys: new Set(Object.keys(stepRetryConfigSchema.shape)) }],
   ['context', { kind: 'object', keys: new Set(Object.keys(nodeContextResumeSchema.shape)) }],
   ['loop', { kind: 'object', keys: new Set(Object.keys(loopNodeConfigSchema.shape)) }],
@@ -544,7 +510,7 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
 ]);
 
 /**
- * Loop settings (`until_bash`, `interactive`, `max_iterations`, …) mapped to the
+ * Loop settings (`until_bash`, `max_iterations`, …) mapped to the
  * modes whose config reads them. Derived from the loop schemas, minus keys that
  * are also node keys (`prompt`, `command`). Read only at parse time, so it may
  * sit here with `loopGroupShape` (see the ordering note there).
@@ -567,7 +533,7 @@ const LOOP_SETTING_OWNERS: ReadonlyMap<string, readonly NodeMode[]> = (() => {
 /**
  * A key owned by another mode asserts something this node will not do — run a
  * script under `runtime:`, bound its time, pass a child `input:` — and a loop
- * setting at the top level asserts iteration or a gate the node never gets. Both
+ * setting at the top level asserts iteration the node never gets. Both
  * fail the load rather than being dropped (#2478). Check placement on the raw node
  * before the flat schema strips loop settings or checks the misplaced value's type.
  */
@@ -580,39 +546,70 @@ function validateRawDagNode(value: unknown, ctx: z.RefinementCtx): unknown {
   // Without an id or a single mode the variant schema's own error comes first.
   if (id && modes.length === 1) rejectForeignModeKeys(node, modes[0], id, ctx);
   rejectTopLevelLoopSettings(node, id, ctx);
-  rejectProseUntil(node, id, ctx);
+  rejectRemovedFields(node, id, ctx);
   return value;
 }
 
 /**
- * The prose `until:` completion signal was removed. It is refused here, on the raw node,
- * because the loop schemas' `.shape` feeds the known-keys tables and the OpenAPI
- * rendering, so the field cannot carry a refusing schema of its own; without this
- * check it would only warn as an unknown key and the loop would lose its exit.
+ * The pause that replaces the removed approval gate and interactive loop gate. A reject
+ * at an attention wait continues with `decision: reject`, where the removed gate's reject
+ * cancelled the run, so the `cancel:` node is part of the migration.
  */
-const PROSE_UNTIL_REPLACEMENT: Readonly<Record<'loop' | 'loop_group', string>> = {
-  loop:
-    "declare 'loop.until_bash' (a deterministic check, exit 0 = complete) or " +
-    "'loop.until_field' (a declared boolean in output_format) instead.",
-  loop_group:
-    "declare 'loop_group.until_bash' instead; it can read a body node's structured output, " +
-    'e.g. \'clean=$check.output.clean; [ "$clean" = true ]\'.',
-};
+const ATTENTION_WAIT_REPLACEMENT =
+  "write 'wait: { attention: <message>, form: approval }' instead; the next node reads " +
+  "'$<id>.output.decision' and '$<id>.output.text'. Where a reject should end the run, add a " +
+  "'cancel:' node with when: \"$<id>.output.decision == 'reject'\".";
 
-function rejectProseUntil(
+const INTERACTIVE_LOOP_REPLACEMENT =
+  "write a 'loop_group' whose body ends in a 'wait: { attention: <message>, form: approval }' " +
+  "node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' " +
+  "checks the answer at '$<id>.output'. Where a reject should end the run, add a 'cancel:' " +
+  "node with when: \"$<id>.output.decision == 'reject'\".";
+
+/**
+ * Removed fields, each with what replaces it. They are refused here, on the raw node,
+ * because the node and loop schemas' `.shape` feed the known-keys tables and the OpenAPI
+ * rendering, so a removed field cannot carry a refusing schema of its own; without this
+ * check it would only warn as an unknown key and the node would load as something else.
+ */
+const REMOVED_NODE_FIELDS: readonly {
+  path: readonly [string] | readonly [string, string];
+  message: string;
+}[] = [
+  { path: ['approval'], message: `was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}` },
+  { path: ['loop', 'interactive'], message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}` },
+  {
+    path: ['loop_group', 'interactive'],
+    message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
+  },
+  {
+    path: ['loop', 'until'],
+    message:
+      "the prose completion signal has been removed; declare 'loop.until_bash' (a deterministic " +
+      "check, exit 0 = complete) or 'loop.until_field' (a declared boolean in output_format) instead.",
+  },
+  {
+    path: ['loop_group', 'until'],
+    message:
+      "the prose completion signal has been removed; declare 'loop_group.until_bash' instead; it " +
+      "can read a body node's structured output, e.g. 'clean=$check.output.clean; [ \"$clean\" = true ]'.",
+  },
+];
+
+function rejectRemovedFields(
   node: Readonly<Record<string, unknown>>,
   id: string,
   ctx: z.RefinementCtx
 ): void {
-  for (const mode of ['loop', 'loop_group'] as const) {
-    const config = node[mode];
-    if (typeof config !== 'object' || config === null || !Object.hasOwn(config, 'until')) continue;
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: [mode, 'until'],
-      message: `the prose completion signal has been removed; ${PROSE_UNTIL_REPLACEMENT[mode]}`,
-      params: { nodeId: id },
-    });
+  for (const { path, message } of REMOVED_NODE_FIELDS) {
+    const [key, child] = path;
+    const value = node[key];
+    const present =
+      child === undefined
+        ? Object.hasOwn(node, key)
+        : typeof value === 'object' && value !== null && Object.hasOwn(value, child);
+    if (!present) continue;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path], message, params: { nodeId: id } });
   }
 }
 
@@ -646,21 +643,11 @@ function rejectTopLevelLoopSettings(
   for (const key of Object.keys(node)) {
     const owners = LOOP_SETTING_OWNERS.get(key);
     if (owners === undefined) continue;
-    const pauseHint =
-      key === 'interactive'
-        ? " Nothing on this node pauses. To ask for an answer, add a 'wait: { attention: <message> }'" +
-          " node; to ask on each iteration of a loop, use a 'loop_group' whose body ends in one."
-        : '';
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: [key],
-      message: `is only honoured inside ${joinOr(owners.map(o => `'${o}:'`))}; at the top level nothing reads it.${pauseHint}`,
+      message: `is only honoured inside ${joinOr(owners.map(o => `'${o}:'`))}; at the top level nothing reads it.`,
       params: { nodeId: id },
     });
   }
-}
-
-/** Resolve after initialization: loop_group's body schema references dagNodeSchema. */
-export function nodeFieldDeprecations() {
-  return deprecatedFields(dagNodeFlatSchema);
 }

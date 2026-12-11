@@ -340,7 +340,7 @@ export function registerSameContextTests(): void {
       }
     );
 
-    it('a gate pause inside the loop keeps the cursor, and the next round continues it', async () => {
+    it('a wait pause inside the loop keeps the cursor, and the next round continues it', async () => {
       const nodes: DagNode[] = [
         {
           id: 'group',
@@ -359,7 +359,7 @@ export function registerSameContextTests(): void {
               dagNodeSchema.parse({
                 id: 'pause',
                 depends_on: ['build'],
-                approval: { message: 'Continue?' },
+                wait: { attention: 'Continue?', form: 'approval' },
               }),
             ],
           },
@@ -369,11 +369,11 @@ export function registerSameContextTests(): void {
       await run(nodes, { store: firstStore });
       expect(firstStore.getState().status).toBe('paused');
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
-      expect(metadata.approval.bodySessionCursors).toEqual({
+      expect(metadata.wait.bodySessionCursors).toEqual({
         build: { sessionId: 'build1', provider: 'claude' },
       });
 
-      metadata.approval.resolved = 'approved';
+      metadata.wait.answer = { decision: 'approve', text: '' };
       calls = [];
       const resumedStore = createEscalationStore('run-1');
       await executeDagWorkflow(
@@ -407,7 +407,7 @@ export function registerSameContextTests(): void {
               dagNodeSchema.parse({
                 id: 'pause',
                 depends_on: ['build'],
-                approval: { message: 'Continue?' },
+                wait: { attention: 'Continue?', form: 'approval' },
               }),
             ],
           },
@@ -416,7 +416,7 @@ export function registerSameContextTests(): void {
       const firstStore = createEscalationStore('run-1');
       await run(nodes(), { store: firstStore });
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
-      metadata.approval.resolved = 'approved';
+      metadata.wait.answer = { decision: 'approve', text: '' };
       calls = [];
       const resumedStore = createEscalationStore('run-1');
       const platform = createMockPlatform();

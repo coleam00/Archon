@@ -144,10 +144,6 @@ export function workflowEventLine(
       return typeof row.data.transcriptPath === 'string'
         ? `[workflow] Transcript: ${row.data.transcriptPath}`
         : undefined;
-    case 'approval_requested':
-      return typeof row.data.message === 'string'
-        ? `[${row.step_name}] Waiting for approval: ${row.data.message}`
-        : undefined;
     case 'pause_notice_undelivered':
       return `[${row.step_name}] Pause notice not delivered; the run is still waiting`;
     case 'container_created':
@@ -202,7 +198,7 @@ export async function presentRunResult(
   // Check result and exit appropriately
   if ('paused' in result) {
     // A durable wait with a deadline (time, event or usage limit) is this process's own
-    // cursor to wake; a gate or `attention` pause has no deadline and stays with whoever resolves it.
+    // cursor to wake; an `attention` pause has no deadline and stays with whoever answers it.
     if (result.waitCursor !== undefined) {
       return presentDurableWait(host, result.workflowRunId, result.waitCursor, destination);
     }
@@ -244,16 +240,15 @@ function printPausedRun(run: WorkflowRun | null, runId: string): void {
   // Answers printed here name the pause this launch showed by its ref; a later one is refused.
   const lines = run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run);
   if (run === null || lines.length === 0) {
-    // An unavailable row or unclassified pause must not invent an approval request.
+    // An unavailable row or unclassified pause must not invent a question.
     const detail = run === null ? ' — persisted pause details unavailable' : '';
     console.log(`\nWorkflow paused${detail}. Inspect: archon workflow get ${runId}`);
     return;
   }
   console.log('\nWorkflow paused.');
   for (const line of lines) console.log(`  ${line}`);
-  const kind = runAttention(run)?.kind;
   // The queue entry holds the full question and the commands pinned to this occurrence.
-  if (kind === 'attention' || kind === 'awaiting_response')
+  if (runAttention(run)?.kind === 'attention')
     console.log(`  Read the full question: archon workflow attention ${runId}`);
 }
 

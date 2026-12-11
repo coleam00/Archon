@@ -14,9 +14,9 @@ import { validateStructuredOutput } from '@archon/workflows/structured-output';
 import { RunActionForbiddenError } from '../run-authorization';
 import {
   ResumeRefusedError,
-  StaleGateAnswerError,
+  StalePauseAnswerError,
   createWorkflowOperations,
-  expectedGateForOccurrence,
+  expectedPauseForOccurrence,
   type WorkflowOperations,
 } from '../workflow-operations';
 
@@ -163,13 +163,13 @@ describe('answering an attention wait', () => {
     const id = await paused('select');
     const run = await store.getWorkflowRun(id);
     if (!run) throw new Error('missing run');
-    const stale = { via: 'cli' as const, expectedGate: expectedGateForOccurrence(run, 'old') };
+    const stale = { via: 'cli' as const, expectedPause: expectedPauseForOccurrence(run, 'old') };
     const refusal = operations.answerWorkflow(id, { choose: ['undeclared'] }, operator, stale);
-    await expect(refusal).rejects.toBeInstanceOf(StaleGateAnswerError);
+    await expect(refusal).rejects.toBeInstanceOf(StalePauseAnswerError);
     await expect(refusal).rejects.toThrow("It is now awaiting occurrence 'pause-1'");
     const current = {
       via: 'cli' as const,
-      expectedGate: expectedGateForOccurrence(run, 'pause-1'),
+      expectedPause: expectedPauseForOccurrence(run, 'pause-1'),
     };
     await operations.answerWorkflow(id, { choose: ['a'] }, operator, current);
     await expect(operations.answerWorkflow(id, { choose: ['b'] }, operator, cli)).rejects.toThrow(
@@ -214,13 +214,29 @@ describe('answering an attention wait', () => {
     });
   });
 
-  test('a wait from before answers resumes; an unanswered form wait refuses resume', async () => {
+  test('a wait an older version recorded without a pause id takes no answer and stays unchanged', async () => {
     await setup();
     const legacy = await paused(undefined, null);
-    await expect(operations.answerWorkflow(legacy, { choose: [] }, operator, cli)).rejects.toThrow(
-      'Continue it with resume'
-    );
-    expect((await operations.resumeWorkflow(legacy, operator)).id).toBe(legacy);
+    const before = await storedWait(legacy);
+    await expect(
+      operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, cli)
+    ).rejects.toThrow('recorded without a pause identity');
+    // Its `legacy:<step>` ref, as older versions named it, is a stale occurrence.
+    const run = await store.getWorkflowRun(legacy);
+    if (!run) throw new Error('missing run');
+    const legacyRef = {
+      via: 'cli' as const,
+      expectedPause: expectedPauseForOccurrence(run, 'legacy:ask'),
+    };
+    await expect(
+      operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, legacyRef)
+    ).rejects.toBeInstanceOf(StalePauseAnswerError);
+    expect(await storedWait(legacy)).toEqual(before);
+    expect((await store.getWorkflowRun(legacy))?.status).toBe('paused');
+  });
+
+  test('an unanswered form wait refuses resume', async () => {
+    await setup();
     const refusal = operations.resumeWorkflow(await paused('select'), operator);
     await expect(refusal).rejects.toBeInstanceOf(ResumeRefusedError);
     await expect(refusal).rejects.toThrow("waiting for an answer to its 'select' attention wait");
@@ -257,7 +273,7 @@ describe('labeling an attention wait', () => {
     const id = await paused('message');
     const write = { occurrence: 'pause-0', set: { ci: 'other' }, unset: [] };
     const refusal = operations.labelAttentionWait(id, write, operator, 'cli');
-    await expect(refusal).rejects.toBeInstanceOf(StaleGateAnswerError);
+    await expect(refusal).rejects.toBeInstanceOf(StalePauseAnswerError);
     await expect(operations.labelAttentionWait(id, write, operator, 'cli')).rejects.toThrow(
       "awaiting occurrence 'pause-1'"
     );
@@ -283,17 +299,17 @@ describe('labeling an attention wait', () => {
           operator,
           'cli'
         )
-      ).rejects.toBeInstanceOf(StaleGateAnswerError);
+      ).rejects.toBeInstanceOf(StalePauseAnswerError);
       // The lookup failure is kept as evidence rather than swallowed.
       expect(logs.lines).toContainEqual(
-        expect.objectContaining({ msg: 'operations.workflow_gate_occurrence_lookup_failed' })
+        expect.objectContaining({ msg: 'operations.workflow_pause_occurrence_lookup_failed' })
       );
     } finally {
       logs.restore();
     }
   });
 
-  test('refuses a malformed write, a gate, an answered wait and an unauthorized actor', async () => {
+  test('refuses a malformed write, an answered wait and an unauthorized actor', async () => {
     await setup();
     const id = await paused('message');
     const label = (
@@ -310,18 +326,6 @@ describe('labeling an attention wait', () => {
     await expect(
       label(id, { occurrence: 'pause-1', set: {}, unset: ['bad key'] })
     ).rejects.toThrow();
-
-    const gate = await store.createWorkflowRun({ workflow_name: 'gate', user_message: '' });
-    await store.claimPendingWorkflowRun(gate.id);
-    await store.pauseWorkflowRun(gate.id, {
-      nodeId: 'review',
-      message: 'Ship?',
-      type: 'approval',
-      pauseId: 'gate-1',
-    });
-    await expect(
-      label(gate.id, { occurrence: 'gate-1', set: { ci: 'x' }, unset: [] })
-    ).rejects.toThrow('Only attention waits carry labels');
 
     await operations.answerWorkflow(id, { choose: [], text: 'done' }, operator, cli);
     await expect(label(id, { occurrence: 'pause-1', set: { ci: 'x' }, unset: [] })).rejects.toThrow(

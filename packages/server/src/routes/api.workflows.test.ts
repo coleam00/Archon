@@ -281,7 +281,7 @@ describe('GET /api/workflows', () => {
       name: 'deliver',
       nodes: [
         { id: 'sh', bash: 'echo []' },
-        { id: 'gate', approval: { message: 'ok?' }, depends_on: ['sh'] },
+        { id: 'gate', wait: { attention: 'ok?', form: 'approval' }, depends_on: ['sh'] },
         { id: 'child', workflow: 'other', depends_on: ['gate'] },
         {
           id: 'rounds',
@@ -310,7 +310,7 @@ describe('GET /api/workflows', () => {
 
     expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([
       { id: 'sh', kind: 'bash', depends_on: undefined },
-      { id: 'gate', kind: 'approval', depends_on: ['sh'] },
+      { id: 'gate', kind: 'wait', depends_on: ['sh'] },
       { id: 'child', kind: 'workflow', depends_on: ['gate'] },
       { id: 'rounds', kind: 'loop_group', depends_on: undefined },
       { id: 'fan', kind: 'compose_fan_out', depends_on: ['sh'] },

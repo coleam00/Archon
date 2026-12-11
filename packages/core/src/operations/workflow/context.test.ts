@@ -39,8 +39,6 @@ describe('run action authorization precedes effects and state validation', () =>
           store: {
             ...store,
             getWorkflowRun: async () => run,
-            resolveApprovalGate: write,
-            resolveAndCancelApprovalGate: write,
             cancelWorkflowRun: write,
             requestOperatorPause: async (_id, requested) => {
               await write();
@@ -56,14 +54,13 @@ describe('run action authorization precedes effects and state validation', () =>
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          approve: () =>
-            operations.respondToWorkflow(run.id, 'approve', 'secret comment', actor, {
-              via: 'cli',
-            }),
-          reject: () =>
-            operations.respondToWorkflow(run.id, 'reject', 'secret comment', actor, { via: 'cli' }),
           respond: () =>
-            operations.respondToWorkflow(run.id, 'custom', 'secret comment', actor, { via: 'cli' }),
+            operations.answerWorkflow(
+              run.id,
+              { choose: ['approve'], text: 'secret comment' },
+              actor,
+              { via: 'cli' }
+            ),
           resume: () => operations.resumeWorkflow(run.id, actor),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
@@ -71,7 +68,7 @@ describe('run action authorization precedes effects and state validation', () =>
           signal: () =>
             operations.signalWorkflowWait(
               run.id,
-              { event: 'event', resumeAt: 'now', payload: 'secret payload' },
+              { event: 'event', occurrence: 'pause-1', payload: 'secret payload' },
               actor
             ),
         } satisfies Record<RunAction, () => Promise<unknown>>;
@@ -151,24 +148,22 @@ describe('starter, admin and operator can act through core', () => {
         const run = makePausedRun({
           user_id: 'starter',
           status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
-          metadata: {
-            approval: {
-              nodeId: 'review',
-              message: 'Choose',
-              type: 'approval',
-              decisionsAuthored: true,
-              decisions: [{ id: 'approve' }, { id: 'reject' }, { id: 'custom' }],
-            },
-            wait: {
-              owner: 'node',
-              waitingSince: '2026-10-05T00:00:00.000Z',
-              kind: 'event',
-              nodeId: 'wait',
-              event: 'ready',
-              futureField: true,
-              resumeAt: '2026-10-06T00:00:00.000Z',
-            },
-          },
+          // Answering needs an attention wait; every other action reads an event wait.
+          metadata:
+            action === 'respond'
+              ? makePausedRun().metadata
+              : {
+                  wait: {
+                    owner: 'node',
+                    waitingSince: '2026-10-05T00:00:00.000Z',
+                    kind: 'event',
+                    nodeId: 'wait',
+                    event: 'ready',
+                    pauseId: 'pause-wait',
+                    futureField: true,
+                    resumeAt: '2026-10-06T00:00:00.000Z',
+                  },
+                },
         });
         const write = mock(async (..._args: unknown[]) => ({
           resolved: true,
@@ -180,9 +175,11 @@ describe('starter, admin and operator can act through core', () => {
           store: {
             ...store,
             getWorkflowRun: async () => run,
-            resolveApprovalGate: write,
-            resolveAndCancelApprovalGate: write,
             cancelWorkflowRun: write,
+            answerAttentionWait: async () => {
+              await write();
+              return { answered: true };
+            },
             requestOperatorPause: async (_id, requested) => {
               await write();
               return { requested, alreadyRequested: false };
@@ -201,12 +198,8 @@ describe('starter, admin and operator can act through core', () => {
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          approve: () =>
-            operations.respondToWorkflow(run.id, 'approve', undefined, actor, { via: 'cli' }),
-          reject: () =>
-            operations.respondToWorkflow(run.id, 'reject', undefined, actor, { via: 'cli' }),
           respond: () =>
-            operations.respondToWorkflow(run.id, 'custom', undefined, actor, { via: 'cli' }),
+            operations.answerWorkflow(run.id, { choose: ['approve'] }, actor, { via: 'cli' }),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
@@ -214,7 +207,7 @@ describe('starter, admin and operator can act through core', () => {
           signal: () =>
             operations.signalWorkflowWait(
               run.id,
-              { event: 'ready', resumeAt: '2026-10-06T00:00:00.000Z' },
+              { event: 'ready', occurrence: 'pause-wait' },
               actor
             ),
         } satisfies Record<RunAction, () => Promise<unknown>>;

@@ -30,7 +30,7 @@ import { hydrateResumableRun } from './run-resume';
 import { noExecutorCanWrite } from './run-scratch';
 import type { ReleaseVerificationImages } from './deps';
 import type { ContainerPauseReceipt } from './dag/pause';
-import type { WorkflowRunNodeSession } from './schemas';
+import type { WorkflowRunNodeSession, WorkflowWaitContext } from './schemas';
 import type { DagResumeSnapshot, IWorkflowStore } from './store';
 import {
   workflowRunStatusSchema,
@@ -178,17 +178,35 @@ it.each(['This is the workflow summary', undefined])(
   }
 );
 
+/** An approval wait at `review` with occurrence `pauseId`. */
+const review = (pauseId: string): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId: 'review',
+  kind: 'attention',
+  form: 'approval',
+  pauseId,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  message: 'Review?',
+});
+
+/** A parent's wait on its sub-runs at `nodeId`. */
+const childrenWait = (nodeId: string, childRunIds: string[]): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId,
+  kind: 'children',
+  pauseId: `${nodeId}-1`,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  childRunIds,
+  unspawnedItems: 0,
+});
+
 describe('paused exit', () => {
-  const pausedAt = (approval: Record<string, unknown>) =>
-    makeRun({ status: 'paused', metadata: { approval } });
+  const pausedAt = (wait: WorkflowWaitContext) => makeRun({ status: 'paused', metadata: { wait } });
   const run = (store: IWorkflowStore) => startWorkflow({ store });
 
   const receipt: ContainerPauseReceipt = {
     kind: 'container_pause',
-    pause: {
-      kind: 'gate',
-      context: { type: 'approval', nodeId: 'review', message: '', pauseId: 'old-pause' },
-    },
+    pause: { kind: 'wait', context: review('old-pause') },
   };
 
   it.each([...workflowRunStatusSchema.options, null])(
@@ -204,14 +222,7 @@ describe('paused exit', () => {
             ? null
             : makeRun({
                 status,
-                metadata: {
-                  approval: {
-                    type: 'approval',
-                    nodeId: 'review',
-                    message: '',
-                    pauseId: 'successor-pause',
-                  },
-                },
+                metadata: { wait: review('successor-pause') },
               })
         ),
         getWorkflowRunStatus: mock(async () => status),
@@ -299,7 +310,7 @@ describe('paused exit', () => {
     it(`gives back the resource slot of a pause the host continues (${kind})`, async () => {
       const paused =
         kind === 'approval'
-          ? pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' })
+          ? pausedAt(review('p1'))
           : makeRun({
               status: 'paused',
               metadata: {
@@ -378,19 +389,13 @@ describe('paused exit', () => {
     const releasePausedRunSlot = mock<IWorkflowStore['releasePausedRunSlot']>(async () => ({
       released: true,
     }));
-    const paused = pausedAt({
-      type: 'child_workflow',
-      nodeId: 'child',
-      message: '',
-      pauseId: 'p1',
-      childRunId: 'child-run',
-    });
+    const paused = pausedAt(childrenWait('child', ['child-run']));
     await run(makeStore({ getWorkflowRun: mock(async () => paused), releasePausedRunSlot }));
     expect(releasePausedRunSlot).not.toHaveBeenCalled();
   });
 
   it('still reports the pause when the release fails', async () => {
-    const paused = pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' });
+    const paused = pausedAt(review('p1'));
     const result = await run(
       makeStore({
         getWorkflowRun: mock(async () => paused),
@@ -569,14 +574,7 @@ describe('finally backstop', () => {
     const parent = makeRun({
       status: 'paused',
       working_path: '/project',
-      metadata: {
-        approval: {
-          type: 'fan_out',
-          nodeId: 'children',
-          message: '',
-          childRunIds: ['child'],
-        },
-      },
+      metadata: { wait: childrenWait('children', ['child']) },
     });
     const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
       workflow: makeWorkflow(),
@@ -600,20 +598,9 @@ describe('finally backstop', () => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
       parent.metadata = {
         execution_claim: 'successor',
-        approval: { type: 'approval', nodeId: 'review', message: '', pauseId: 'next' },
+        wait: review('next'),
       };
-      return {
-        kind: 'container_pause',
-        pause: {
-          kind: 'gate',
-          context: {
-            type: 'approval',
-            nodeId: 'review',
-            message: '',
-            pauseId: 'next',
-          },
-        },
-      };
+      return { kind: 'container_pause', pause: { kind: 'wait', context: review('next') } };
     });
     try {
       const result = await startWorkflow({ store });

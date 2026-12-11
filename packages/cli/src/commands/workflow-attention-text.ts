@@ -14,7 +14,11 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
-import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
+import {
+  attentionItemWithoutRunLines,
+  stalledLines,
+  unreadableRunLines,
+} from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
@@ -51,12 +55,11 @@ const question = (message: string, detail: AttentionItemDetail): string =>
  * the occurrence the reader saw.
  */
 function pauseLines(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>,
+  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>,
   detail: AttentionItemDetail
 ): string[] {
-  const where = item.kind === 'awaiting_response' ? `gate '${item.run.node}'` : item.run.node;
   return [
-    `${where}: ${question(item.message, detail)}`,
+    `${item.run.node}: ${question(item.message, detail)}`,
     ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, queueItemPause(item)),
     ...(detail === 'brief' ? [`full question: ${command(`attention ${item.run.id}`)}`] : []),
   ];
@@ -67,7 +70,6 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
   const { run } = item;
   switch (item.kind) {
     case 'attention':
-    case 'awaiting_response':
       return pauseLines(item, detail);
     case 'usage_limit':
       return [
@@ -77,10 +79,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
     case 'stalled':
       return stalledLines(item);
     case 'unreadable':
-      return [
-        `needs a look: ${item.detail}`,
-        `show more: ${command(`get ${run.id}`)}, then resume or abandon it`,
-      ];
+      return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: run.id });
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;

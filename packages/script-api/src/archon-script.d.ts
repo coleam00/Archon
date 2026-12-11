@@ -2835,47 +2835,6 @@ declare module 'archon:script' {
         readonly workflow: string;
       };
     } | {
-      readonly kind: 'awaiting_response';
-      readonly ref: string;
-      readonly project: {
-        readonly key: string;
-        readonly codebaseId: string | null;
-        readonly name: string;
-      } | null;
-      readonly item?: {
-        readonly id: string;
-        readonly projectKey: string;
-        readonly key: string;
-        readonly title?: string | null;
-      };
-      readonly priority: boolean;
-      readonly revision: number;
-      readonly labels: Readonly<Record<string, string>>;
-      readonly pausedAt: string | null;
-      readonly run: {
-        readonly id: string;
-        readonly workflow: string;
-        readonly parentRunId: string | null;
-        readonly fanOut: {
-          readonly parentRunId: string;
-          readonly nodeId: string;
-          readonly index: number;
-        } | null;
-        readonly context: {
-          readonly artifactsDir: string | null;
-          readonly transcript: string | null;
-          readonly workingPath: string | null;
-          readonly branch: string | null;
-        };
-        readonly node: string;
-        readonly occurrence: string;
-      };
-      readonly message: string;
-      readonly decisions: ReadonlyArray<{
-        readonly id: string;
-        readonly label?: string;
-      }>;
-    } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
       readonly project: {
@@ -2990,7 +2949,7 @@ declare module 'archon:script' {
           readonly branch: string | null;
         };
       };
-      readonly reason: 'malformed_tool_call_attention' | 'malformed_gate' | 'unrecognized_gate_type' | 'child_pointer_missing' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
+      readonly reason: 'malformed_tool_call_attention' | 'malformed_gate' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
       readonly detail: string;
     } | {
       readonly kind: 'owner_lost';
@@ -3922,47 +3881,6 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
       } | {
-        readonly kind: 'awaiting_response';
-        readonly ref: string;
-        readonly project: {
-          readonly key: string;
-          readonly codebaseId: string | null;
-          readonly name: string;
-        } | null;
-        readonly item?: {
-          readonly id: string;
-          readonly projectKey: string;
-          readonly key: string;
-          readonly title?: string | null;
-        };
-        readonly priority: boolean;
-        readonly revision: number;
-        readonly labels: Readonly<Record<string, string>>;
-        readonly pausedAt: string | null;
-        readonly run: {
-          readonly id: string;
-          readonly workflow: string;
-          readonly parentRunId: string | null;
-          readonly fanOut: {
-            readonly parentRunId: string;
-            readonly nodeId: string;
-            readonly index: number;
-          } | null;
-          readonly context: {
-            readonly artifactsDir: string | null;
-            readonly transcript: string | null;
-            readonly workingPath: string | null;
-            readonly branch: string | null;
-          };
-          readonly node: string;
-          readonly occurrence: string;
-        };
-        readonly message: string;
-        readonly decisions: ReadonlyArray<{
-          readonly id: string;
-          readonly label?: string;
-        }>;
-      } | {
         readonly kind: 'usage_limit';
         readonly ref: string;
         readonly project: {
@@ -4077,7 +3995,7 @@ declare module 'archon:script' {
             readonly branch: string | null;
           };
         };
-        readonly reason: 'malformed_tool_call_attention' | 'malformed_gate' | 'unrecognized_gate_type' | 'child_pointer_missing' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
+        readonly reason: 'malformed_tool_call_attention' | 'malformed_gate' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up';
         readonly detail: string;
       } | {
         readonly kind: 'owner_lost';

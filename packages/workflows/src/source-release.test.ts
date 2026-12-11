@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from './file-store/store';
 import { executionClaim } from './store';
+import { pauseAtAttention } from './store-conformance/fixtures';
 import { describe, expect, it, mock } from 'bun:test';
 import {
   createMockDeps,
@@ -108,12 +109,7 @@ describe('source release suspension', () => {
     });
     const active = await store.claimPendingWorkflowRun(pending.id);
     if (!active) throw new Error('run was not claimed');
-    await store.pauseWorkflowRun(active.id, {
-      nodeId: 'review',
-      message: 'Choose',
-      type: 'approval',
-      pauseId: 'first',
-    });
+    await pauseAtAttention(store, active.id);
     const resumed = await store.resumeWorkflowRun(active.id);
     const claimId = executionClaim(resumed.metadata);
     expect(claimId).not.toBeNull();

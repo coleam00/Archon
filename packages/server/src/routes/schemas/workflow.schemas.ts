@@ -37,7 +37,6 @@ import {
   createRunAttentionSchema,
   declaredAnswererNameSchema,
   itemKeySchema,
-  approvalContextSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -99,7 +98,6 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
 export const workflowRunMetadataSchema = z
   .object({
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
-    approval: approvalContextSchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),

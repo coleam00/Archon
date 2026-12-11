@@ -11,7 +11,6 @@ import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
 import { loopNodeSchema } from './loop-node';
 import { loopGroupNodeSchema } from './dag-node';
-import { gateNodeSchema } from './gate-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
 import { workflowNodeSchema } from './workflow-node';
@@ -93,7 +92,8 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     .pick({ id: true, kind: true })
     .extend({ ...composedField, command: z.string().optional() }),
   loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
-  gateNodeSchema.pick({ id: true, kind: true }).extend(composedField),
+  // An approval gate an older version ran; its records stay readable.
+  z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
   haltNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   waitNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   workflowNodeSchema
@@ -284,6 +284,7 @@ export const executionDiagnosticsSchema = z.object({
   fanOutOutcome: fanOutOutcomeSchema.optional(),
   identity: z.string().optional(),
   ordinal: z.number().optional(),
+  /** The decision an approval gate an older version ran recorded. */
   approvalDecision: z.string().optional(),
   expr: z.string().optional(),
   /** The node's optional MCP servers were not loaded, and why. */

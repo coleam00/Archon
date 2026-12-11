@@ -27,19 +27,20 @@ function run(id: string, over: Partial<Run> = {}): Run {
   };
 }
 
-function gateAttention(
+function approvalAttention(
   runId: string,
   occurrence = 'pause-one',
   nodeId = 'review'
 ): Run['attention'] {
   return {
-    kind: 'awaiting_response',
+    kind: 'attention',
     runId,
-    respondTo: { runId, nodeId },
+    nodeId,
     message: 'Approve?',
     occurrence,
     ref: `${runId}:${occurrence}`,
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
+    form: 'approval',
+    options: [{ id: 'approve' }, { id: 'reject' }],
   };
 }
 
@@ -49,14 +50,6 @@ function terminalRun(
 ): Run {
   return run(id, { status, attention: { kind: 'terminal', runId: id, status, at: null } });
 }
-
-const gate: Run['approval'] = {
-  nodeId: 'review',
-  message: 'Approve?',
-  completionSignaled: false,
-  decisions: [],
-  decisionsAuthored: false,
-};
 
 const flush = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -132,8 +125,7 @@ describe('watchRunAttention', () => {
     const h = harness([
       run('paused', {
         status: 'paused',
-        approval: gate,
-        attention: gateAttention('paused'),
+        attention: approvalAttention('paused'),
       }),
       terminalRun('done', 'completed'),
     ]);
@@ -158,8 +150,7 @@ describe('watchRunAttention', () => {
       'r1',
       run('r1', {
         status: 'paused',
-        approval: gate,
-        attention: gateAttention('r1'),
+        attention: approvalAttention('r1'),
       })
     );
     await h.seed();
@@ -169,15 +160,14 @@ describe('watchRunAttention', () => {
     expect(h.alerted).toEqual(['r1:completed']);
   });
 
-  test('alerts once when a run pauses on a gate, however often the change is reported', async () => {
+  test('alerts once when a run pauses at an attention wait, however often the change is reported', async () => {
     const h = harness([run('r1')]);
     await h.seed();
 
     await h.change(
       run('r1', {
         status: 'paused',
-        approval: gate,
-        attention: gateAttention('r1'),
+        attention: approvalAttention('r1'),
       })
     );
     h.watcher.runChanged('r1');
@@ -244,8 +234,8 @@ describe('watchRunAttention', () => {
           runId: 'action',
           nodeId: 'w',
           message: 'Rotate key',
-          occurrence: 'legacy:w',
-          ref: 'action:legacy:w',
+          occurrence: 'pause-w',
+          ref: 'action:pause-w',
           form: 'message',
           options: [],
         },
@@ -254,6 +244,7 @@ describe('watchRunAttention', () => {
           nodeId: 'w',
           waitingSince: '2026-10-01T10:00:00.000Z',
           message: 'Rotate the key',
+          pauseId: 'pause-w',
         },
       })
     );
@@ -283,8 +274,7 @@ describe('watchRunAttention', () => {
     await h.change(
       run('r1', {
         status: 'paused',
-        approval: gate,
-        attention: gateAttention('r1'),
+        attention: approvalAttention('r1'),
       })
     );
 
@@ -357,16 +347,8 @@ test('running tool advisories alert only on new occurrence identities', async ()
   h.watcher.stop();
 });
 
-test('a new occurrence at the same gate alerts without an intermediate running cue', async () => {
-  const attention = {
-    kind: 'awaiting_response' as const,
-    runId: 'r1',
-    respondTo: { runId: 'r1', nodeId: 'review' },
-    message: 'Approve?',
-    occurrence: 'first',
-    ref: 'r1:first',
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
-  };
+test('a new occurrence at the same wait alerts without an intermediate running cue', async () => {
+  const attention = approvalAttention('r1', 'first');
   const h = harness([run('r1', { status: 'paused', attention })]);
   await h.seed();
   await h.change(run('r1', { status: 'paused', attention }));
@@ -374,13 +356,13 @@ test('a new occurrence at the same gate alerts without an intermediate running c
   await h.change(
     run('r1', {
       status: 'paused',
-      attention: { ...attention, occurrence: 'second', ref: 'r1:second' },
+      attention: approvalAttention('r1', 'second'),
     })
   );
   await h.change(
     run('r1', {
       status: 'paused',
-      attention: { ...attention, occurrence: 'second', ref: 'r1:second' },
+      attention: approvalAttention('r1', 'second'),
     })
   );
   expect(h.alerted).toEqual(['r1:paused']);
@@ -390,7 +372,19 @@ test('a new occurrence at the same gate alerts without an intermediate running c
 test('metadata cannot manufacture attention when the server says none is owed', async () => {
   const h = harness([run('r1')]);
   await h.seed();
-  await h.change(run('r1', { status: 'paused', approval: gate, attention: null }));
+  await h.change(
+    run('r1', {
+      status: 'paused',
+      wait: {
+        kind: 'attention',
+        nodeId: 'review',
+        waitingSince: '2026-10-01T10:00:00.000Z',
+        message: 'Approve?',
+        pauseId: 'p1',
+      },
+      attention: null,
+    })
+  );
   expect(h.alerted).toEqual([]);
   h.watcher.stop();
 });

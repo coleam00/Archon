@@ -20,7 +20,6 @@ import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
-  attentionOccurrence,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -82,6 +81,9 @@ function resumableWaitContext(
         raw.bodyWaitId === node.id &&
         raw.iteration === loopOwner.iteration;
   if (!owned) return { persisted: undefined };
+  // An attention wait an older version recorded without a pause identity cannot be
+  // answered by ref, so an operator's resume asks it again with one.
+  if (raw.kind === 'attention' && raw.pauseId === undefined) return { persisted: undefined };
   const discarded = staleAnswer(ctx, node, raw, render);
   return discarded === undefined ? { persisted: raw } : { persisted: undefined, discarded };
 }
@@ -101,7 +103,12 @@ function staleAnswer(
   persisted: WorkflowNodeWaitContext,
   render: (text: string) => string
 ): DiscardedAnswer | undefined {
-  if (persisted.kind !== 'attention' || persisted.answer === undefined) return undefined;
+  if (
+    persisted.kind !== 'attention' ||
+    persisted.answer === undefined ||
+    persisted.pauseId === undefined
+  )
+    return undefined;
   if (persisted.reaskedFrom !== undefined) return undefined;
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
@@ -131,7 +138,7 @@ function staleAnswer(
     { workflowRunId: ctx.workflowRun.id, nodeId: node.id, changedDependencies: changed },
     'dag.wait_answer_discarded_stale_question'
   );
-  return { occurrence: attentionOccurrence(persisted), changed };
+  return { occurrence: persisted.pauseId, changed };
 }
 
 /** One invocation of a wait node: what it resumes, when it runs, and its execution record. */
@@ -330,16 +337,21 @@ async function pauseWait(
           : { kind: 'continued' },
         ctx.containerPause
       );
-      if (paused && context.kind === 'attention') {
+      if (paused && context.kind === 'attention' && context.pauseId !== undefined) {
         await sendPauseNotice(
           deps,
           platform,
           ctx.conversationId,
           workflowRun.id,
           node.id,
-          attentionOccurrence(context),
+          context.pauseId,
           stepNamePrefix + node.id,
-          attentionNotification(platform, workflowRun.id, context, pass.discarded)
+          attentionNotification(
+            platform,
+            workflowRun.id,
+            { ...context, pauseId: context.pauseId },
+            pass.discarded
+          )
         );
       }
       if (paused && stagedOutput !== undefined) return stagedOutput;
@@ -447,7 +459,7 @@ function attentionOutput(
 export function attentionNotification(
   surface: WorkflowCommandSurface,
   runId: string,
-  wait: WorkflowAttentionWaitContext,
+  wait: WorkflowAttentionWaitContext & { pauseId: string },
   discarded?: DiscardedAnswer
 ): string {
   const answer = pauseAnswerLines(surface, openAttention(runId, wait));

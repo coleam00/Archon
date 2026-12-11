@@ -22,9 +22,7 @@ import {
   RUN_GRAPH_METADATA_KEY,
 } from '@archon/workflows/schemas/terminal-record';
 import { getTerminalRecord } from '@archon/workflows/terminal-record';
-import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
-import type { GateResolutionEvent } from './workflows';
 import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
@@ -61,9 +59,8 @@ afterEach(() => {
 
 mock.module('./connection', () => ({
   pool: db,
-  // The gate CAS functions run their UPDATE + audit-event INSERT inside one
-  // withTransaction (#2146) — hand them the real adapter so the transaction is
-  // exercised end-to-end.
+  // The CAS writers run their UPDATE + audit-event INSERT inside one withTransaction
+  // (#2146): hand them the real adapter so the transaction is exercised end-to-end.
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
@@ -73,53 +70,18 @@ const {
   resumeWorkflowRun,
   cancelWorkflowRun,
   cancelFanOutRun,
-  pauseWorkflowRun,
   pauseWorkflowRunForWait,
   clearWorkflowWaitContext,
   listWorkflowEventSignalCandidates,
   getWorkflowRun,
-  listResumableRunsByParentConversation,
   cancelResumableRunsForConversation,
-  resolveApprovalGate,
-  resolveAndCancelApprovalGate,
   completeWorkflowRun,
   failWorkflowRun,
-  WorkflowNotResumableError,
 } = await import('./workflows');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
 const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuations } =
   createWorkflowStore();
 const workflowDb = await import('./workflows');
-const { createWorkflowOperations } = await import('../operations/workflow-operations');
-const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
-  '../operations/workflow/answer-admission'
-);
-const { createIsolationStore } = await import('./isolation-environments');
-const { requestDetachedRunStop } = await import('../services/run-owner-stop');
-const { isRunOwnedByThisProcess, probeRunOwner } = await import('../services/run-live-owner');
-const operationDeps = {
-  getUserRole: async () => undefined,
-  store: {
-    ...workflowDb,
-    persistWorkflowEvent: createWorkflowStore().persistWorkflowEvent,
-    listWorkflowEvents: createWorkflowStore().listWorkflowEvents,
-    getCodebase: createWorkflowStore().getCodebase,
-    listWorkflowRuns: workflowDb.listDashboardRuns,
-    findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
-    deleteWorkflowNodeSessions: async () => {
-      throw new Error('Unexpected session deletion');
-    },
-  },
-  hostStore: { isolation: createIsolationStore() },
-  requestDetachedRunStop,
-  isRunOwnedByThisProcess,
-  probeRunOwner,
-  reclaimRunWorktree: async () => ({ warnings: [] }),
-  reclaimContainerEnv: async () => {
-    throw new Error('Unexpected container cleanup');
-  },
-};
-const { respondToWorkflow } = createWorkflowOperations(operationDeps);
 
 // workflow_runs.conversation_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -262,343 +224,6 @@ describe('cancelResumableRunsForConversation — real SQLite', () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Gate approve/reject staging (#2075) — the run stays 'paused' after a gate
-// resolution instead of masquerading as 'failed'. This exercises the REAL
-// SQLite JSON write path end-to-end: staging write, resumable pickup (both the
-// parent-conversation query the orchestrator uses and the working-path query
-// the CLI uses), the resume CAS, the double-resolution guard, and — critically
-// — that a fresh pause carries nothing from the previous gate, which only a
-// real engine can prove (the mock suite runs the Postgres dialect).
-// ---------------------------------------------------------------------------
-
-/**
- * Seed a codebase + paused run with approval context; returns the run id.
- * Distinct workflow names per test group — the latest-run pickup queries
- * order by started_at, which only has second precision in SQLite.
- */
-async function seedPausedRun(
-  id: string,
-  workflowName: string,
-  approval: Record<string, unknown>,
-  extraMetadata: Record<string, unknown> = {}
-): Promise<string> {
-  await db.query(
-    `INSERT OR IGNORE INTO remote_agent_codebases (id, name, default_cwd)
-     VALUES ('cb-1', 'repo', '/repo')`,
-    []
-  );
-  await db.query(
-    `INSERT INTO remote_agent_workflow_runs
-       (id, workflow_name, conversation_id, parent_conversation_id, codebase_id,
-        user_message, status, metadata, working_path, started_at, last_activity_at)
-     VALUES ($1, $2, 'conv-1', 'conv-1', 'cb-1', 'msg', 'paused', $3, '/repo/wt',
-             datetime('now'), datetime('now'))`,
-    [id, workflowName, JSON.stringify({ approval, ...extraMetadata })]
-  );
-  return id;
-}
-
-describe('gate approve staging — real SQLite end-to-end (#2075)', () => {
-  test('approve keeps the run paused, stages resolution, and the resume machinery picks it up', async () => {
-    await seedPausedRun('gate-1', 'wf-gate', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    await respondToWorkflow('gate-1', 'approve', 'ship it', { kind: 'operator' }, { via: 'cli' });
-
-    // Status is honest: still paused, not a fake failure; no completion stamp.
-    const staged = await getWorkflowRun('gate-1');
-    expect(staged?.status).toBe('paused');
-    expect(staged?.completed_at).toBeNull();
-    const approval = staged?.metadata.approval as Record<string, unknown>;
-    expect(approval.resolved).toBe('approved');
-    expect(staged?.metadata.approval_response).toBe('approved');
-
-    // Double-approve guard (the status check alone no longer blocks it).
-    await expect(
-      respondToWorkflow('gate-1', 'approve', 'again', { kind: 'operator' }, { via: 'cli' })
-    ).rejects.toThrow('already approved and is awaiting resume');
-
-    // The orchestrator's parent-conversation pickup finds the staged run.
-    const byParent = await listResumableRunsByParentConversation('wf-gate', 'conv-1', 'cb-1');
-    expect(byParent.map(run => run.id)).toEqual(['gate-1']);
-
-    // Resume CAS flips it to running; a concurrent second resume loses the race.
-    const resumed = await resumeWorkflowRun('gate-1');
-    expect(resumed.status).toBe('running');
-    await expect(resumeWorkflowRun('gate-1')).rejects.toThrow(WorkflowNotResumableError);
-  });
-
-  test('a fresh pause replaces the previous gate context, clearing its resolution', async () => {
-    // Continue the run from the previous test: it is 'running' with
-    // approval.resolved = 'approved' still in metadata (never cleared on
-    // resume by design). The next gate's pause MUST reset it — the write
-    // replaces the whole approval object, so a key this gate does not set
-    // cannot carry the stale 'approved' over and falsely block it.
-    await pauseWorkflowRun('gate-1', {
-      nodeId: 'second-gate',
-      message: 'Approve step 2?',
-      type: 'approval',
-    });
-
-    const repaused = await getWorkflowRun('gate-1');
-    expect(repaused?.status).toBe('paused');
-    const approval = repaused?.metadata.approval as Record<string, unknown>;
-    expect(approval.nodeId).toBe('second-gate');
-    expect(approval.resolved ?? null).toBeNull();
-
-    // And the second gate is approvable again.
-    await respondToWorkflow(
-      'gate-1',
-      'approve',
-      'step 2 fine',
-      { kind: 'operator' },
-      { via: 'cli' }
-    );
-    const staged = await getWorkflowRun('gate-1');
-    expect((staged?.metadata.approval as Record<string, unknown>).resolved).toBe('approved');
-    expect(staged?.status).toBe('paused');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// #2673 — a later gate must not inherit an earlier gate's approval data. The
-// numeric half is the dangerous one: SQLite's json_patch is RFC 7396 and
-// recurses, so before the wholesale-replace write, interior keys of the nested
-// `signaledTokens` object survived from the previous gate and became real token
-// accounting on resume (readSignaledTokens in dag/nodes/loop). Only a real engine
-// can catch this; the mock suite runs the Postgres dialect, where `||` already
-// replaced the object.
-// ---------------------------------------------------------------------------
-describe('fresh gate usage is its own — real SQLite end-to-end (#2673)', () => {
-  /** Pause `runId` on a gate carrying `signaledTokens` and read the stored object back. */
-  async function pauseWithTokens(
-    runId: string,
-    nodeId: string,
-    signaledTokens: TokenUsage
-  ): Promise<Record<string, unknown> | undefined> {
-    await pauseWorkflowRun(runId, {
-      nodeId,
-      message: `gate ${nodeId}`,
-      type: 'interactive_loop',
-      iteration: 1,
-      signaledTokens,
-    });
-    const run = await getWorkflowRun(runId);
-    const approval = run?.metadata.approval as Record<string, unknown> | undefined;
-    return approval?.signaledTokens as Record<string, unknown> | undefined;
-  }
-
-  test('a second gate whose usage omits the cache axes does not inherit them', async () => {
-    await seedPausedRun('usage-cache', 'wf-usage-cache', { nodeId: 'seed', message: 'seed' });
-
-    // Gate 1: a provider that reports cache telemetry.
-    await resumeWorkflowRun('usage-cache');
-    const first = await pauseWithTokens('usage-cache', 'gate-1', {
-      input: 40,
-      output: 4,
-      cacheRead: 20,
-      cacheWrite: 3,
-    });
-    expect(first).toEqual({ input: 40, output: 4, cacheRead: 20, cacheWrite: 3 });
-
-    // Gate 2: a provider with no cache telemetry at all.
-    await resumeWorkflowRun('usage-cache');
-    const second = await pauseWithTokens('usage-cache', 'gate-2', { input: 90, output: 9 });
-
-    // Exactly the second gate's usage — no fabricated cache counts.
-    expect(second).toEqual({ input: 90, output: 9 });
-  });
-
-  test("a second gate's exact total is not flagged as a floor by the first gate", async () => {
-    await seedPausedRun('usage-partial', 'wf-usage-partial', { nodeId: 'seed', message: 'seed' });
-
-    // Gate 1 paused on a FLOOR (#2671): its cache totals are known-incomplete.
-    await resumeWorkflowRun('usage-partial');
-    await pauseWithTokens('usage-partial', 'gate-1', {
-      input: 10,
-      output: 1,
-      cacheRead: 50,
-      cacheWrite: 2,
-      cachePartial: true,
-    });
-
-    // Gate 2 knows its complete usage, so it declares no cachePartial.
-    await resumeWorkflowRun('usage-partial');
-    const second = await pauseWithTokens('usage-partial', 'gate-2', {
-      input: 90,
-      output: 9,
-      cacheRead: 5,
-      cacheWrite: 1,
-    });
-
-    expect(second).toEqual({ input: 90, output: 9, cacheRead: 5, cacheWrite: 1 });
-    expect(second?.cachePartial).toBeUndefined();
-  });
-
-  test('a gate that sets no optional fields stores none of them', async () => {
-    await seedPausedRun('usage-reset', 'wf-usage-reset', { nodeId: 'seed', message: 'seed' });
-
-    // A loop gate with the full optional payload.
-    await resumeWorkflowRun('usage-reset');
-    await pauseWorkflowRun('usage-reset', {
-      nodeId: 'loop-gate',
-      message: 'Review?',
-      type: 'interactive_loop',
-      iteration: 2,
-      sessionId: 'sess-1',
-      sessionProvider: 'claude',
-      completionSignaled: true,
-      signaledOutput: 'REPORT',
-      signaledTokens: { input: 40, output: 4, cacheRead: 20, cacheWrite: 3 },
-      signaledCostUsd: 0.02,
-      commandSnapshot: 'loop body',
-      onRejectPrompt: 'Fix: $REJECTION_REASON',
-      childRunId: 'child-1',
-    });
-
-    // A plain approval gate that declares none of them.
-    await resumeWorkflowRun('usage-reset');
-    await pauseWorkflowRun('usage-reset', {
-      nodeId: 'plain-gate',
-      message: 'Approve?',
-      type: 'approval',
-    });
-
-    const run = await getWorkflowRun('usage-reset');
-    expect(run?.metadata.approval).toEqual({
-      nodeId: 'plain-gate',
-      message: 'Approve?',
-      type: 'approval',
-    });
-  });
-
-  test('run-level metadata outside the approval object still merges', async () => {
-    await seedPausedRun(
-      'usage-extra',
-      'wf-usage-extra',
-      { nodeId: 'seed', message: 'seed' },
-      { rejection_count: 2 }
-    );
-
-    await resumeWorkflowRun('usage-extra');
-    await pauseWorkflowRun(
-      'usage-extra',
-      { nodeId: 'writeback', message: 'Apply changes?', type: 'writeback' },
-      { pending_writeback: true }
-    );
-
-    const run = await getWorkflowRun('usage-extra');
-    expect(run?.metadata.pending_writeback).toBe(true);
-    // Pre-existing top-level key untouched by the approval replace.
-    expect(run?.metadata.rejection_count).toBe(2);
-  });
-});
-
-describe('gate reject staging — real SQLite end-to-end (#2075)', () => {
-  test('reject with on_reject stays paused with staged rework and resumes', async () => {
-    await seedPausedRun(
-      'gate-reject',
-      'wf-gate-reject',
-      {
-        nodeId: 'review',
-        message: 'Approve?',
-        type: 'approval',
-        onRejectPrompt: 'Fix: $REJECTION_REASON',
-        onRejectMaxAttempts: 3,
-        resolved: null,
-      },
-      { rejection_count: 0 }
-    );
-
-    const result = await respondToWorkflow(
-      'gate-reject',
-      'reject',
-      'needs tests',
-      { kind: 'operator' },
-      { via: 'cli' }
-    );
-    expect(result).toMatchObject({ cancelled: false });
-
-    const staged = await getWorkflowRun('gate-reject');
-    expect(staged?.status).toBe('paused');
-    expect(staged?.completed_at).toBeNull();
-    const approval = staged?.metadata.approval as Record<string, unknown>;
-    expect(approval.resolved).toBe('rejected');
-    expect(staged?.metadata.rejection_reason).toBe('needs tests');
-    expect(staged?.metadata.rejection_count).toBe(1);
-
-    // Double-reject guard.
-    await expect(
-      respondToWorkflow('gate-reject', 'reject', 'again', { kind: 'operator' }, { via: 'cli' })
-    ).rejects.toThrow('already rejected and is awaiting resume');
-
-    // The staged rework is resumable.
-    const byParent = await listResumableRunsByParentConversation(
-      'wf-gate-reject',
-      'conv-1',
-      'cb-1'
-    );
-    expect(byParent.map(run => run.id)).toEqual(['gate-reject']);
-    expect((await resumeWorkflowRun('gate-reject')).status).toBe('running');
-  });
-
-  test('reject without on_reject cancels the run and records the terminal event', async () => {
-    await seedPausedRun('gate-cancel', 'wf-gate-cancel', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    const result = await respondToWorkflow(
-      'gate-cancel',
-      'reject',
-      'no',
-      { kind: 'operator' },
-      { via: 'cli' }
-    );
-    expect(result).toMatchObject({ cancelled: true });
-    expect((await getWorkflowRun('gate-cancel'))?.status).toBe('cancelled');
-
-    // #2906: the terminal status write and its lifecycle event are one thing.
-    // Before the fix this path wrote 'cancelled' with only the approval_received
-    // row, so a consumer reading the event log missed the cancellation entirely.
-    expect(await countEvents('gate-cancel', 'approval_received')).toBe(1);
-    expect(await countEvents('gate-cancel', 'workflow_cancelled')).toBe(1);
-    expect((await terminalRecord('gate-cancel')).status).toBe('cancelled');
-    const cancelled = await db.query<{ step_name: string | null; data: string }>(
-      `SELECT step_name, data FROM remote_agent_workflow_events
-       WHERE workflow_run_id = $1 AND event_type = 'workflow_cancelled'`,
-      ['gate-cancel']
-    );
-    expect(cancelled.rows[0]?.step_name).toBe('review');
-    // A stable token, not the user's rejection prose (that stays on the
-    // approval_received row).
-    expect(JSON.parse(cancelled.rows[0]?.data ?? '{}')).toMatchObject({
-      reason: 'approval_rejected',
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// resolveApprovalGate — the compare-and-swap that closes the approve/reject
-// read-then-write TOCTOU window (#2113). Exercises the REAL SQLite JSON
-// predicate (unresolvedGateClause: json_extract(...,'$.approval.resolved') IS
-// NULL) end-to-end: it must match an open gate (resolved: null), merge the
-// resolution atomically, and then MISS for any already-resolved or non-paused
-// row so a concurrent second resolver loses cleanly.
-// ---------------------------------------------------------------------------
-
-/** A minimal audit event for the gate CAS calls (content is not asserted here). */
-function approvalEvent(decision: 'approved' | 'rejected'): GateResolutionEvent {
-  return { event_type: 'approval_received', step_name: 'review', data: { decision } };
-}
 
 /** Count workflow_events rows of a given type for a run (atomicity assertions). */
 async function countEvents(runId: string, eventType: string): Promise<number> {
@@ -950,6 +575,7 @@ describe('durable wait continuation races — real SQLite', () => {
     sessionId: null,
     sessionProvider: null,
     kind: 'event' as const,
+    pauseId: 'checks-1',
     event: 'checks.complete',
     waitingSince: '2026-08-24T10:00:00.000Z',
     resumeAt: '2099-08-25T10:00:00.000Z',
@@ -1085,6 +711,7 @@ describe('durable wait continuation races — real SQLite', () => {
       kind: 'wait',
       nodeId: waitA.nodeId,
       resumeAt: waitA.resumeAt,
+      pauseId: waitA.pauseId,
     });
     await clearWorkflowWaitContext('wait-signal-cursor', waitA, {
       stepName: 'release-loop.await-checks',
@@ -1094,6 +721,7 @@ describe('durable wait continuation races — real SQLite', () => {
     const waitB = {
       ...waitA,
       iteration: 2,
+      pauseId: 'checks-2',
       waitingSince: '2026-08-24T10:01:00.000Z',
       resumeAt: '2099-08-25T10:01:00.000Z',
     };
@@ -1110,6 +738,7 @@ describe('durable wait continuation races — real SQLite', () => {
       kind: 'wait',
       nodeId: waitA.nodeId,
       resumeAt: waitA.resumeAt,
+      pauseId: waitA.pauseId,
     });
     const run = await getWorkflowRun('wait-signal-cursor');
     expect(run?.metadata.continuation_retry_at).toBeUndefined();
@@ -1172,257 +801,6 @@ describe('durable wait continuation races — real SQLite', () => {
     expect(consumed?.metadata.wait).toBeUndefined();
     expect(await countEvents('wait-three-way-race', 'wait_completed')).toBe(1);
     expect(await countEvents('wait-three-way-race', 'node_completed')).toBe(1);
-  });
-});
-
-describe('stale gate actions — real SQLite', () => {
-  /**
-   * The gate is judged twice: `assertAnswerAdmissible` refuses a stale answer before any
-   * write (the CLI runs it as a read-only pre-flight), and the gate compare-and-swap decides
-   * the race. Both must call the same gates open, or an answer passes the pre-flight and is
-   * lost at the write, or is refused for a gate the write would have taken.
-   */
-  const pinGate = { nodeId: 'review', message: 'Choose', type: 'approval' };
-  const pinRows = [
-    { name: 'open', status: 'paused', approval: { ...pinGate, pauseId: 'p1' } },
-    {
-      name: 'open, resolved stored as null',
-      status: 'paused',
-      approval: { ...pinGate, pauseId: 'p1', resolved: null },
-    },
-    { name: 'open, legacy', status: 'paused', approval: pinGate },
-    {
-      name: 'resolved',
-      status: 'paused',
-      approval: { ...pinGate, pauseId: 'p1', resolved: 'approved' },
-    },
-    { name: 'not paused', status: 'running', approval: { ...pinGate, pauseId: 'p1' } },
-  ];
-  const pinExpectedGates = [
-    'review',
-    'other',
-    { nodeId: 'review', pauseId: 'p1' },
-    { nodeId: 'review', pauseId: 'p2' },
-    { nodeId: 'other', pauseId: 'p1' },
-  ];
-  type PinRun = Parameters<typeof assertAnswerAdmissible>[0];
-  type PinExpected = (typeof pinExpectedGates)[number];
-  const preflightAdmits = (run: PinRun, expectedGate: PinExpected): boolean => {
-    try {
-      assertAnswerAdmissible(run, { via: 'cli', expectedGate });
-      return true;
-    } catch (error) {
-      if (error instanceof StaleGateAnswerError) return false;
-      throw error;
-    }
-  };
-  test.each(
-    pinRows.flatMap((row, r) =>
-      pinExpectedGates.map((expectedGate, e) => ({
-        row,
-        expectedGate,
-        runId: `pin-${String(r)}-${String(e)}`,
-      }))
-    )
-  )(
-    'the answer pre-flight admits a gate exactly when the compare-and-swap resolves it (%#)',
-    async ({ row, expectedGate, runId }) => {
-      await seedPausedRun(runId, 'wf-pin', row.approval);
-      if (row.status !== 'paused')
-        await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
-          runId,
-          row.status,
-        ]);
-      const run = await getWorkflowRun(runId);
-      if (!run) throw new Error(`run ${runId} was not seeded`);
-      const admitted = preflightAdmits(run, expectedGate);
-      const { resolved } = await resolveApprovalGate(
-        runId,
-        { approval: { ...row.approval, resolved: 'approved' } },
-        [],
-        expectedGate
-      );
-      expect({ row: row.name, expectedGate, admitted }).toEqual({
-        row: row.name,
-        expectedGate,
-        admitted: resolved,
-      });
-    }
-  );
-
-  test.each(['resolve', 'cancel'] as const)(
-    '%s requires the current pause occurrence',
-    async mode => {
-      const runId = `occurrence-${mode}`;
-      const approval = { nodeId: 'review', pauseId: 'current', message: 'Choose' };
-      await seedPausedRun(runId, 'wf-occurrence', approval);
-      const resolve = (expected: string | { nodeId: string; pauseId: string }) =>
-        mode === 'resolve'
-          ? resolveApprovalGate(
-              runId,
-              { approval: { ...approval, resolved: 'approved' } },
-              [],
-              expected
-            )
-          : resolveAndCancelApprovalGate(runId, [], { step_name: 'review' }, expected);
-      expect(await resolve('review')).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'review', pauseId: 'old' })).toEqual({ resolved: false });
-      expect((await getWorkflowRun(runId))?.metadata.approval).toEqual(approval);
-      expect(await resolve({ nodeId: 'review', pauseId: 'current' })).toEqual({ resolved: true });
-    }
-  );
-
-  test.each([
-    { name: 'approve', decision: 'approve', extra: {} },
-    { name: 'declared reject', decision: 'reject', extra: {} },
-    { name: 'custom', decision: 'revise', extra: {} },
-    { name: 'writeback reject', decision: 'reject', extra: { type: 'writeback' } },
-    {
-      name: 'rework reject',
-      decision: 'reject',
-      extra: { decisionsAuthored: false, onRejectPrompt: 'Improve it' },
-    },
-    { name: 'terminal reject', decision: 'reject', extra: { decisionsAuthored: false } },
-  ])(
-    'a $name action cannot resolve a gate opened after its read',
-    async ({ name, decision, extra }) => {
-      const runId = `stale-${name}`;
-      const earlier = {
-        nodeId: 'earlier',
-        pauseId: 'pause-one',
-        message: 'Choose',
-        type: 'approval',
-        decisionsAuthored: true,
-        decisions: [{ id: 'approve' }, { id: 'reject' }, { id: 'revise' }],
-        ...extra,
-      };
-      const later = {
-        nodeId: 'earlier',
-        pauseId: 'pause-two',
-        message: 'Next choice',
-        type: 'approval' as const,
-      };
-      await seedPausedRun(runId, 'wf-stale', earlier);
-      const operations = createWorkflowOperations({
-        ...operationDeps,
-        store: {
-          ...operationDeps.store,
-          getWorkflowRun: async id => {
-            const snapshot = await getWorkflowRun(id);
-            expect(
-              (
-                await resolveApprovalGate(
-                  id,
-                  { approval: { ...earlier, resolved: 'approved' } },
-                  []
-                )
-              ).resolved
-            ).toBe(true);
-            await resumeWorkflowRun(id);
-            await pauseWorkflowRun(id, later);
-            return snapshot;
-          },
-        },
-      });
-
-      await expect(
-        operations.respondToWorkflow(
-          runId,
-          decision,
-          'feedback',
-          { kind: 'operator' },
-          { via: 'cli', expectedGate: { nodeId: 'earlier', pauseId: 'pause-one' } }
-        )
-      ).rejects.toThrow('no longer paused at the expected gate');
-      const current = await getWorkflowRun(runId);
-      expect(current?.status).toBe('paused');
-      expect(current?.metadata.approval).toEqual(later);
-      expect(await countEvents(runId, 'approval_received')).toBe(0);
-      expect(await countEvents(runId, 'node_completed')).toBe(0);
-      expect(await countEvents(runId, 'workflow_cancelled')).toBe(0);
-    }
-  );
-});
-
-describe('resolveApprovalGate — CAS at the DB layer (#2113)', () => {
-  test('misses a non-paused run even when the gate looks unresolved', async () => {
-    // status='running' with resolved:null — the status arm of the clause excludes it.
-    await db.query(
-      `INSERT INTO remote_agent_workflow_runs
-         (id, workflow_name, conversation_id, user_message, status, metadata, started_at, last_activity_at)
-       VALUES ('cas-running', 'wf-cas-running', 'conv-1', 'msg', 'running', $1,
-               datetime('now'), datetime('now'))`,
-      [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?', resolved: null } })]
-    );
-
-    const outcome = await resolveApprovalGate(
-      'cas-running',
-      {
-        approval: { nodeId: 'review', message: 'Approve?', resolved: 'approved' },
-      },
-      [approvalEvent('approved')]
-    );
-    expect(outcome.resolved).toBe(false);
-    // Untouched — still running, gate still open.
-    const row = await getWorkflowRun('cas-running');
-    expect(row?.status).toBe('running');
-    expect((row?.metadata.approval as Record<string, unknown>).resolved ?? null).toBeNull();
-  });
-
-  test('rolls back the resolution when the audit event write fails (atomic, #2146)', async () => {
-    // Seed an open gate, then attempt a CAS whose event INSERT violates the
-    // NOT NULL on event_type — the whole transaction (UPDATE + INSERT) must roll
-    // back, leaving the gate open so a well-formed retry can still win it.
-    await seedPausedRun('cas-atomic', 'wf-cas-atomic', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    const circularData: Record<string, unknown> = {};
-    circularData.self = circularData;
-    const badEvent: GateResolutionEvent = {
-      // JSON serialization fails inside the event write transaction.
-      event_type: 'approval_received',
-      step_name: 'review',
-      data: circularData,
-    };
-    await expect(
-      resolveApprovalGate(
-        'cas-atomic',
-        {
-          approval: {
-            nodeId: 'review',
-            message: 'Approve?',
-            type: 'approval',
-            resolved: 'approved',
-          },
-        },
-        [badEvent]
-      )
-    ).rejects.toThrow(/Failed to resolve approval gate/);
-
-    // The resolution rolled back — gate still open, no partial event written.
-    const afterFailure = await getWorkflowRun('cas-atomic');
-    expect(afterFailure?.status).toBe('paused');
-    expect(
-      (afterFailure?.metadata.approval as Record<string, unknown>).resolved ?? null
-    ).toBeNull();
-    expect(await countEvents('cas-atomic', 'approval_received')).toBe(0);
-
-    // The retry with a well-formed event now wins the still-open gate.
-    const retry = await resolveApprovalGate(
-      'cas-atomic',
-      {
-        approval: { nodeId: 'review', message: 'Approve?', type: 'approval', resolved: 'approved' },
-      },
-      [approvalEvent('approved')]
-    );
-    expect(retry.resolved).toBe(true);
-    const resolvedRow = await getWorkflowRun('cas-atomic');
-    expect((resolvedRow?.metadata.approval as Record<string, unknown>).resolved).toBe('approved');
-    expect(await countEvents('cas-atomic', 'approval_received')).toBe(1);
   });
 });
 
@@ -1614,9 +992,6 @@ test('reset authorization rolls back the whole SQLite snapshot and preserves the
 });
 
 for (const [kind, metadata] of Object.entries({
-  gate: {
-    approval: { resolved: 'approved', nodeId: 'gate', pauseId: 'pause', message: 'Continue?' },
-  },
   attention: {
     wait: {
       owner: 'node',

@@ -375,11 +375,13 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'sub',
-          message: 'Blocked on sub-run',
-          type: 'child_workflow',
-          childRunId: 'child-1',
+          kind: 'children',
+          pauseId: 'pause-sub',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          childRunIds: ['child-1'],
         },
       },
     });
@@ -391,7 +393,7 @@ describe('abandonWorkflow', () => {
     expect(blockedParentRunId).toBe('parent-1');
 
     // Parent paused on a DIFFERENT child → not blocked on us → null.
-    (parent.metadata as { approval: { childRunId: string } }).approval.childRunId = 'other-child';
+    (parent.metadata as { wait: { childRunIds: string[] } }).wait.childRunIds = ['other-child'];
     const second = await abandonWorkflow('child-1', operator);
     expect(second.blockedParentRunId).toBeNull();
     mockGetWorkflowRun.mockReset();
@@ -404,10 +406,12 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'work',
-          message: 'Waiting on sub-runs',
-          type: 'fan_out',
+          kind: 'children',
+          pauseId: 'pause-work',
+          waitingSince: '2026-01-01T00:00:00.000Z',
           childRunIds: ['child-1', 'child-2'],
           unspawnedItems: 0,
         },
@@ -769,18 +773,19 @@ describe('abandonResumableRunsForConversation', () => {
     ]);
     mockGetWorkflowRun.mockImplementation((id: unknown) => {
       if (id === 'parent-paused') {
-        // The parent is paused blocked-on-child: a child_workflow approval
-        // pointing at the child run. isRunBlockedOnChild is the shared predicate
-        // findParentBlockedOn uses.
+        // The parent is paused blocked on the child: a children wait naming it.
+        // isRunBlockedOnChild is the shared predicate findParentBlockedOn uses.
         return Promise.resolve(
           makePausedRun({
             id: 'parent-paused',
             metadata: {
-              approval: {
+              wait: {
+                owner: 'node',
                 nodeId: 'workflow',
-                message: 'waiting on sub-run',
-                type: 'child_workflow',
-                childRunId: 'child',
+                kind: 'children',
+                pauseId: 'pause-workflow',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                childRunIds: ['child'],
               },
             },
           })

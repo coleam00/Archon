@@ -37,8 +37,6 @@ import {
   mockLoadConfig,
   mockLogger,
   mockRegisterFolder,
-  mockResolveAndCancelApprovalGate,
-  mockResolveApprovalGate,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateWorkflowRun,
@@ -313,7 +311,7 @@ describe('typed chat tools', () => {
   });
 
   afterEach(() => {
-    // Restore the shared baseline, not a subset (see 'paused approval gate routing').
+    // Restore the shared baseline, not a subset (see 'paused run routing').
     capsMock.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
   });
 
@@ -662,15 +660,25 @@ describe('removed chat commands', () => {
   });
 });
 
-// ─── Natural-language approval routing ──────────────────────────────────────
+// ─── A paused run in the chat ───────────────────────────────────────────────
 
-describe('paused approval gate routing', () => {
+describe('paused run routing', () => {
   const approvalWorkflow = makeTestResolvedWorkflow({ name: 'prd' });
 
   function makePausedRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     return makeRun({
       workflow_name: 'prd',
-      metadata: { approval: { nodeId: 'gate-1', message: 'Please review the plan' } },
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          pauseId: 'review-1',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          message: 'Please review the plan',
+          form: 'approval',
+        },
+      },
       ...overrides,
     });
   }
@@ -682,7 +690,7 @@ describe('paused approval gate routing', () => {
   }
 
   /**
-   * Wire a project-scoped, native-tool chat sitting on an unresolved gate.
+   * Wire a project-scoped, native-tool chat sitting on an unanswered attention wait.
    * Returns the paused run so a test can assert against the same object the
    * continuation receives.
    */
@@ -730,10 +738,6 @@ describe('paused approval gate routing', () => {
     mockHydrateResumableRun.mockClear();
     mockUpdateWorkflowRun.mockClear();
     mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
-    mockResolveApprovalGate.mockClear();
-    mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
-    mockResolveAndCancelApprovalGate.mockClear();
-    mockResolveAndCancelApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
     mockCaptureApprovalResolved.mockClear();
     mockSendQuery.mockClear();
     mockDiscoverWorkflowsWithConfig.mockReset();
@@ -781,34 +785,31 @@ describe('paused approval gate routing', () => {
       actor: operator,
     });
 
-    // The regression this issue exists for: an objection used to resolve the
-    // gate as APPROVED and store the objection itself as the approval comment.
-    expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-    expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
+    // An objection once resolved the pause as approved; now only the agent answers it.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockSendQuery).toHaveBeenCalled();
   });
 
-  // ── The gate reaches the agent as context ──────────────────────────────────
+  // ── The pause reaches the agent as context ─────────────────────────────────
 
-  test('an open gate is handed to the agent as prompt context', async () => {
+  test('an open attention wait is handed to the agent as prompt context', async () => {
     arrangeGatedChat();
 
     await handleMessage(makePlatform(), 'conv-1', 'what would that change?', { actor: operator });
 
     expect(mockGetPausedWorkflowRun).toHaveBeenCalledWith('conv-1-db', 'codebase-1');
     const prompt = lastPrompt();
-    expect(prompt).toContain('## Paused Approval Gate');
+    expect(prompt).toContain('## Paused, needs attention');
     expect(prompt).toContain('run-1');
     expect(prompt).toContain('Please review the plan');
-    expect(prompt).toContain('gate-1');
-    // The gate must sit immediately before the message it is most likely about.
-    expect(prompt.indexOf('## Paused Approval Gate')).toBeLessThan(
+    expect(prompt).toContain('run-1:review-1');
+    // The pause must sit immediately before the message it is most likely about.
+    expect(prompt.indexOf('## Paused, needs attention')).toBeLessThan(
       prompt.indexOf('## User Message')
     );
   });
 
-  test('no paused run means no gate section', async () => {
+  test('no paused run means no pause section', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(
       Promise.resolve(makeConversation({ codebase_id: null }))
     );
@@ -816,38 +817,39 @@ describe('paused approval gate routing', () => {
 
     await handleMessage(makePlatform(), 'conv-1', 'hello world', { actor: operator });
 
-    expect(lastPrompt()).not.toContain('## Paused Approval Gate');
+    expect(lastPrompt()).not.toContain('## Paused');
   });
 
-  test('a gate already resolved and awaiting resume produces no gate section', async () => {
+  test('an answered wait awaiting its continuation produces no pause section', async () => {
+    const answered = makePausedRun();
     arrangeGatedChat({
       metadata: {
-        approval: { nodeId: 'gate-1', message: 'Please review the plan', resolved: 'approved' },
+        wait: {
+          ...(answered.metadata.wait as Record<string, unknown>),
+          answer: { decision: 'approve', text: '' },
+        },
       },
     });
 
     await handleMessage(makePlatform(), 'conv-1', 'sounds good', { actor: operator });
 
-    // Nothing for a human to decide — the run is only waiting to be resumed.
-    expect(lastPrompt()).not.toContain('## Paused Approval Gate');
-    expect(mockResolveApprovalGate).not.toHaveBeenCalled();
+    // Nothing for a human to decide: the run is only waiting to be continued.
+    expect(lastPrompt()).not.toContain('## Paused');
   });
 
-  test('a paused run with a malformed legacy approval context sends the user to inspect or abandon it', async () => {
-    arrangeGatedChat({ metadata: {} });
+  test('a run an older version paused at a removed gate sends the user to abandon it', async () => {
+    arrangeGatedChat({
+      metadata: { approval: { nodeId: 'gate-1', message: 'Please review the plan' } },
+    });
 
     await handleMessage(makePlatform(), 'conv-1', 'looks good', { actor: operator });
 
-    // An unreadable gate takes no answer by ref, so the prompt offers inspection and abandon,
-    // never a decision.
+    // It takes no answer and cannot continue, so the prompt offers only abandon.
     const prompt = lastPrompt();
-    expect(prompt).toContain('## Paused Approval Gate');
-    expect(prompt).toContain('missing or malformed');
-    expect(prompt).toContain('archon workflow get run-1');
-    expect(prompt).not.toContain('archon workflow approve run-1');
+    expect(prompt).toContain('## Paused run');
     expect(prompt).toContain('archon workflow abandon run-1');
-    expect(prompt).not.toContain('archon workflow reject');
-    expect(mockResolveApprovalGate).not.toHaveBeenCalled();
+    expect(prompt).not.toContain('archon workflow resume run-1');
+    expect(prompt).not.toContain('archon workflow answer');
   });
 
   test('slash command with leading whitespace still bypasses approval interception (regression)', async (): Promise<void> => {
@@ -869,20 +871,5 @@ describe('paused approval gate routing', () => {
     // The platform rides along so command suggestions use its spelling.
     expect(mockHandleCommand).toHaveBeenCalledWith(conversation, '   /status', operator, platform);
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
-  });
-
-  test('an unscoped conversation gets the gate but no instruction to resolve it', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeConversation({ codebase_id: null }))
-    );
-    mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(makePausedRun()));
-
-    await handleMessage(makePlatform(), 'conv-1', 'looks good', { actor: operator });
-
-    expect(mockGetPausedWorkflowRun).toHaveBeenCalledWith('conv-1-db', undefined);
-    const prompt = lastPrompt();
-    expect(prompt).toContain('## Paused Approval Gate');
-    expect(prompt).toContain('no project is attached');
-    expect(prompt).not.toContain('resolve the gate as APPROVED');
   });
 });

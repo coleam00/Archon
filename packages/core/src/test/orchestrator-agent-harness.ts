@@ -41,8 +41,6 @@ import {
   mockRegisterFolder,
   mockRegisterRepository,
   mockRepairCodebaseRegistration,
-  mockResolveAndCancelApprovalGate,
-  mockResolveApprovalGate,
   mockResumedEnvironment,
   mockStoredProviderCredentials,
   mockTransitionSession,
@@ -508,8 +506,6 @@ mock.module('../db/workflows', () => ({
   updateWorkflowRun: mockUpdateWorkflowRun,
   cancelWorkflowRun: mockCancelWorkflowRun,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
   listDashboardRuns: mockListDashboardRuns,
   WorkflowNotResumableError: MockWorkflowNotResumableError,
@@ -764,8 +760,6 @@ export function resetDispatchMocks(): void {
   mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
   mockCancelWorkflowRun.mockClear();
   mockCancelResumableRunsForConversation.mockClear();
-  mockResolveApprovalGate.mockClear();
-  mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
   mockHandleCommand.mockImplementation(realHandleCommand);
   mockStartWorkflow.mockClear();

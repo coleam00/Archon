@@ -1513,7 +1513,17 @@ describe('workflowResumeCommand — detach', () => {
     working_path: '/distro/only/path',
     conversation_id: 'conv-123',
     user_message: 'hello',
-    metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
+    metadata: {
+      wait: {
+        kind: 'attention',
+        owner: 'node',
+        nodeId: 'gate',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        message: 'Approve?',
+        pauseId: 'pause-1',
+        form: 'approval',
+      },
+    },
     files_retired_at: null,
   };
 

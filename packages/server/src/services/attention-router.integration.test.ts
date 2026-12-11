@@ -83,6 +83,17 @@ afterEach(async () => {
   else process.env.DATABASE_URL = savedDatabase;
   await removeTempTree(root);
 });
+/** A paused run's metadata at an attention wait at node 'review'. */
+const reviewWait = (pauseId: string, message: string) => ({
+  wait: {
+    kind: 'attention',
+    owner: 'node',
+    nodeId: 'review',
+    waitingSince: '2026-10-13T01:00:00.000Z',
+    message,
+    pauseId,
+  },
+});
 async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Promise<string> {
   const run = await createWorkflowRun({
     workflow_name: 'nightly',
@@ -93,7 +104,7 @@ async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Pro
     "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
     [
       JSON.stringify(
-        metadata ?? { approval: { nodeId: 'review', pauseId, message: 'private gate' } }
+        metadata ?? reviewWait(pauseId, 'private question')
       ),
       run.id,
     ]
@@ -164,13 +175,10 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
     baseline: true,
   });
   const current = await pause('first', {
-    approval: {
-      nodeId: 'review',
-      pauseId: 'first',
-      message: 'private declared decision',
-      type: 'approval',
-      decisionsAuthored: true,
-      decisions: [
+    wait: {
+      ...reviewWait('first', 'private declared decision').wait,
+      form: 'select',
+      options: [
         { id: 'ship', label: 'Ship' },
         { id: 'rework', label: 'Rework' },
       ],
@@ -187,17 +195,10 @@ test('activation is quiet; new occurrences and terminal follow-ups survive repea
   expect(JSON.parse(String(sender.mock.calls[0]?.[1]))).toEqual({
     runId: current,
     workflowName: 'nightly',
-    kind: 'gate',
+    kind: 'attention',
   });
   await getDatabase().query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
-    JSON.stringify({
-      approval: {
-        nodeId: 'review',
-        pauseId: 'second',
-        message: 'private second gate',
-        type: 'interactive_loop',
-      },
-    }),
+    JSON.stringify(reviewWait('second', 'private second question')),
     current,
   ]);
   await router.scan();
@@ -278,6 +279,7 @@ test.each([404, 410])(
         nodeId: 'hold',
         waitingSince: '2026-10-13T01:00:00.000Z',
         message: 'private action',
+        pauseId: 'action',
       },
     });
     await new AttentionRouter([destination], new Set()).scan();
@@ -291,7 +293,7 @@ test.each([404, 410])(
     expect((await listWebPushSubscriptions()).map(row => row.endpoint)).toEqual([
       subscription('live').endpoint,
     ]);
-    expect((await listAttentionNotices([runId]))[0]?.data.key).toBe('hold:legacy:hold');
+    expect((await listAttentionNotices([runId]))[0]?.data.key).toBe('hold:action');
   }
 );
 
@@ -586,7 +588,7 @@ test('a run pushed for a pause and a stall still gets its finish notice', async 
   await router.scan();
   await router.scan();
   expect(payloads(sender)).toMatchObject([
-    { kind: 'gate' },
+    { kind: 'attention' },
     { kind: 'stalled' },
     { kind: 'terminal' },
   ]);

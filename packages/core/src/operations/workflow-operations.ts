@@ -12,7 +12,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SignalWorkflowWaitRequest } from '../schemas/workflow-run';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
-import type { GateAnswerOrigin } from './workflow/answer-admission';
+import type { AnswerOrigin } from './workflow/answer-admission';
 import {
   answerWorkflow,
   type AttentionAnswerOperationResult,
@@ -23,9 +23,6 @@ import {
   type AttentionLabelRequest,
   type AttentionLabelResult,
 } from './workflow/label';
-import type { ApprovalOperationResult } from './workflow/approve';
-import type { RejectionOperationResult } from './workflow/reject';
-import { respondToWorkflow } from './workflow/respond';
 import {
   abandonResumableRunsForConversation,
   abandonWorkflow,
@@ -46,10 +43,10 @@ export type { WorkflowOperationsDeps } from './workflow/context';
 export {
   assertAnswerAdmissible,
   ChildRunRedirectError,
-  expectedGateForOccurrence,
-  StaleGateAnswerError,
+  expectedPauseForOccurrence,
+  StalePauseAnswerError,
   workflowOperationErrorMessage,
-  type GateAnswerOrigin,
+  type AnswerOrigin,
 } from './workflow/answer-admission';
 export {
   assertAnswerable,
@@ -64,8 +61,6 @@ export {
   type AttentionLabelRequest,
   type AttentionLabelResult,
 } from './workflow/label';
-export type { ApprovalOperationResult } from './workflow/approve';
-export type { RejectionOperationResult } from './workflow/reject';
 export {
   describeAbandonOwner,
   type AbandonOwnerOutcome,
@@ -111,19 +106,11 @@ export interface WorkflowOperations {
     conversationId: string,
     actor: RunActor
   ) => Promise<AbandonConversationRunsResult>;
-  /** Decide a gate with one of its decisions; the attention answer's gate path calls it. */
-  respondToWorkflow: (
-    runId: string,
-    decision: string,
-    text: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<ApprovalOperationResult | RejectionOperationResult>;
   answerWorkflow: (
     runId: string,
     request: AttentionAnswerRequest,
     actor: RunActor,
-    origin: GateAnswerOrigin
+    origin: AnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
   labelAttentionWait: (
     runId: string,
@@ -151,8 +138,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
-    respondToWorkflow: (runId, decision, text, actor, origin) =>
-      respondToWorkflow(ctx, runId, decision, text, actor, origin),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
     labelAttentionWait: (runId, request, actor, via) =>

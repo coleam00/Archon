@@ -96,11 +96,9 @@ nodes:
     bash: echo executed >> before-count; echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the result?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve the result?
+      form: approval
   - id: after
     depends_on: [review]
     bash: echo finished > "$ARTIFACTS_DIR/result.txt"; printf '%s' "$ARTIFACTS_DIR" > artifact-dir; echo finished
@@ -156,7 +154,7 @@ nodes:
     const paused = (await store.listWorkflowRuns()).runs[0];
     expect(paused?.status).toBe('paused');
     if (!paused) throw new Error('Run not recorded');
-    expect(runAttention(paused)?.kind).toBe('awaiting_response');
+    expect(runAttention(paused)?.kind).toBe('attention');
     expect(paused.origin).toBeNull();
     expect(paused.conversation_id).toBeNull();
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
@@ -166,7 +164,7 @@ nodes:
     expect(JSON.parse(output.join('').trim()).runs[0].id).toBe(paused.id);
     output.length = 0;
     const attention = runAttention(paused);
-    if (attention?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
+    if (attention?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
     // An answer prepared for an earlier pause is refused and names the current one.
     const answer = { choose: ['approve'], text: 'Ship it' };
     await operatorOperationCommand(
@@ -194,17 +192,12 @@ nodes:
       runId: paused.id,
     });
     output.length = 0;
-    expect((await store.getWorkflowRun(paused.id))?.metadata.approval).toMatchObject({
-      resolved: 'approved',
+    expect((await store.getWorkflowRun(paused.id))?.metadata.wait).toMatchObject({
+      answer: { decision: 'approve', text: 'Ship it' },
       answeredVia: 'cli',
       answeredAt: expect.any(String),
     });
     expect((await store.getWorkflowRun(paused.id))?.status).toBe('paused');
-    const snapshot = await store.getDagResumeSnapshot(paused.id);
-    expect(snapshot.completedNodeOutputs.get('review')?.structuredOutput).toEqual({
-      decision: 'approve',
-      text: 'Ship it',
-    });
     await workflowResumeCommand(host, paused.id, false, project);
     const completed = await store.getWorkflowRun(paused.id);
     expect(completed?.status).toBe('completed');
@@ -259,11 +252,9 @@ nodes:
     bash: echo executed >> before-count
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the wait?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve the wait?
+      form: approval
   - id: hold
     depends_on: [review]
     wait:
@@ -312,12 +303,12 @@ nodes:
     if (!paused) throw new Error('Run not recorded');
     expect(paused.origin).toBeNull();
     expect(await workflowWaitCommand(host, paused.id, true, project)).toBe(0);
-    const gate = runAttention(paused);
-    if (gate?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
+    const question = runAttention(paused);
+    if (question?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
     await operatorOperationCommand(
       host,
       'answer',
-      { ref: gate.ref, choose: ['approve'], text: 'Proceed' },
+      { ref: question.ref, choose: ['approve'], text: 'Proceed' },
       true,
       process.env
     );
@@ -338,7 +329,7 @@ nodes:
       await workflowContinuationCommand(host, 'signal', [paused.id], {
         json: true,
         event: 'ready',
-        'resume-at': new Date(Date.parse(wait.resumeAt) + 1000).toISOString(),
+        occurrence: 'stale',
       })
     ).toBe(1);
     expect((await store.getWorkflowRun(paused.id))?.metadata.wait).toEqual(wait);

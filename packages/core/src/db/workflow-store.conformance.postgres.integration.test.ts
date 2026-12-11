@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
@@ -850,7 +851,19 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const id of [valid.id, bad.id]) {
         await db.query(
           "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-          [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?' } }), id]
+          [
+            JSON.stringify({
+              wait: {
+                owner: 'node',
+                nodeId: 'review',
+                kind: 'attention',
+                pauseId: 'review-1',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                message: 'Approve?',
+              },
+            }),
+            id,
+          ]
         );
       }
       const snapshot = async () => ({
@@ -882,11 +895,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         let run = await store.createWorkflowRun({ workflow_name: 'source-lock', user_message: '' });
         await store.claimPendingWorkflowRun(run.id);
         if (resumed) {
-          await store.pauseWorkflowRun(run.id, {
-            nodeId: 'gate',
-            type: 'approval',
-            message: 'Review',
-          });
+          await pauseAtAttention(store, run.id);
           run = await store.resumeWorkflowRun(run.id);
         }
         const order: string[] = [];
@@ -1172,12 +1181,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
       await store.claimPendingWorkflowRun(paused.id);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const failed = await store.createWorkflowRun({
         workflow_name: 'reset',
         user_message: 'test',

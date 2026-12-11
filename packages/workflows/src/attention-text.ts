@@ -24,7 +24,12 @@ import {
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
+import {
+  runAttention,
+  type RunAttention,
+  type RunAttentionInput,
+  type RunAttentionUnreadableReason,
+} from './schemas/run-attention';
 import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
@@ -442,7 +447,7 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
  * a stall's next steps are CLI-spelled on every surface.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
- * operator paused needs only a resume: any gate beside the pause is history. A gate or a
+ * operator paused needs only a resume: any wait beside the pause is history. An attention
  * wait is answered by its ref, which names the pause shown, as `pauseAnswerLines` says it.
  */
 export function runAttentionLines(
@@ -467,12 +472,6 @@ export function runAttentionLines(
         `Inspect: \`${command(`logs ${run.id}`)}\``,
         capitalize(stallActionsLine(run.id)),
       ];
-    case 'awaiting_response':
-      return [
-        ...lines,
-        `Waiting for a response at gate '${attention.respondTo.nodeId}': ${oneLine(attention.message)}`,
-        ...pauseAnswerLines(surface, attention),
-      ];
     case 'attention':
       return [
         ...lines,
@@ -490,11 +489,34 @@ export function runAttentionLines(
     case 'blocked_on_children':
       return [...lines, ...childBlockLines(attention)];
     case 'unreadable':
+      return [...lines, ...unreadableRunLines(surface, attention)];
+  }
+}
+
+/**
+ * What a paused run nothing can describe or will continue says, and what moves it. A run
+ * an older version paused at a pause shape this build removed is offered only `abandon`:
+ * nothing here can continue it, and a resume would run it from a workflow that no longer
+ * loads. Any other may be resumed once someone has looked.
+ */
+export function unreadableRunLines(
+  surface: WorkflowCommandSurface,
+  attention: { runId: string; reason: RunAttentionUnreadableReason; detail: string }
+): string[] {
+  const cmd = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
+  const abandon = `Abandon: ${cmd(`abandon ${attention.runId}`)}`;
+  switch (attention.reason) {
+    case 'removed_approval_gate':
+    case 'wait_without_pause_id':
       return [
-        ...lines,
+        `Needs the operator: ${attention.detail}; this version cannot continue it.`,
+        abandon,
+      ];
+    default:
+      return [
         `Needs a look: ${attention.detail}`,
-        `Resume: ${cmd(`resume ${run.id}`)}`,
-        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+        `Resume: ${cmd(`resume ${attention.runId}`)}`,
+        abandon,
       ];
   }
 }

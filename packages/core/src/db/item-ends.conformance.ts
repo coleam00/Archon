@@ -5,6 +5,7 @@
  * not undo it. An end is refused, naming it, while anything on the item is live. The runs
  * follow each other at once, as fast stages do, so on SQLite they share one second.
  */
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -711,11 +712,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(await refusedBy()).toEqual({ kind: 'run', runId: child, status: 'running' });
       await harness.store.completeWorkflowRun(child, { duration_ms: 1 });
       const paused = await startOnItem(harness);
-      await harness.store.pauseWorkflowRun(paused, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-      });
+      await pauseAtAttention(harness.store, paused);
       expect(await refusedBy()).toEqual({ kind: 'run', runId: paused, status: 'paused' });
       await harness.store.cancelWorkflowRun(paused);
 

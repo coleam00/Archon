@@ -260,9 +260,9 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
     const check = dagNodeSchema.parse({
       id: 'check',
       depends_on: ['work'],
-      approval: { message: 'Continue?' },
+      wait: { attention: 'Continue?', form: 'approval' },
     });
-    if (check.kind !== 'gate') throw new Error('Expected gate');
+    if (check.kind !== 'wait') throw new Error('Expected wait');
     const group = dagNodeSchema.parse({
       id: 'grp',
       loop_group: {
@@ -271,18 +271,18 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
           'test $work.output = second && test $LOOP_PREV.work.output.value = first && test $LOOP_PREV.outerWork.output = outer-first',
         nodes: [
           { id: 'work', bash: 'true' },
-          { id: 'check', depends_on: ['work'], approval: { message: 'Continue?' } },
+          { id: 'check', depends_on: ['work'], wait: { attention: 'Continue?', form: 'approval' } },
         ],
       },
     });
     if (group.kind !== 'loop_group') throw new Error('Expected group');
-    const historicalGate = event(
+    const historicalWait = event(
       lineage,
       { status: 'skipped', reason: 'when_condition', cause: { kind: 'condition', expr: 'false' } },
       undefined,
       'outer.grp.check'
     );
-    const { run: history } = fixture([event(), historicalGate]);
+    const { run: history } = fixture([event(), historicalWait]);
     const store = createMockStore();
     store.listEventsForRuns.mockImplementation(history.ctx.deps.store.listEventsForRuns);
     const options = dagOptions({
@@ -346,20 +346,14 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       workflowTier: undefined,
       workflowPreset: undefined,
       resume: {
-        loopGateMeta: undefined,
         loopOwnedWaitMeta: undefined,
-        isLegacyInteractiveLoopResume: false,
-        isEscalatedGateResume: true,
-        isEscalatedWaitResume: false,
-        isLoopResume: true,
+        isEscalatedWaitResume: true,
         interruptedRound: undefined,
         bodySessionCursors: undefined,
         bodySessionCursorAncestry: new Map(),
         resumeIteration: 2,
         startIteration: 3,
-        feedbackGiven: false,
         iterationLimit: 2,
-        loopUserInput: '',
       },
     };
     const completed = await completeEscalatedResume(

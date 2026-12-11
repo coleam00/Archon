@@ -82,7 +82,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
   const fixture = await makeFixture(track, 'resume-null');
   expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
   const started = await fixture.attempt(route.run, run('resumes-null'));
-  expect(started.stdout).toContain('Waiting for a response at gate');
+  expect(started.stdout).toContain('Needs attention: please approve');
   const [, pausedRun] = await itemRuns(fixture);
   expect(pausedRun?.status).toBe('paused');
   const row = fixture.rows().find(candidate => candidate.id === pausedRun?.id);
@@ -91,7 +91,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
     status: 'paused',
     metadata: JSON.parse(row?.metadata ?? '{}') as Record<string, unknown>,
   });
-  if (attention?.kind !== 'awaiting_response') throw new Error('The run is not at its gate');
+  if (attention?.kind !== 'attention') throw new Error('The run is not at its attention wait');
   await fixture.cli(route.answer, [
     'workflow',
     'answer',

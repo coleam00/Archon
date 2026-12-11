@@ -161,7 +161,6 @@ interface DryRunOptions {
   execCode?: boolean;
   /** Fill reached nodes without explicit stubs using schema-valid deterministic placeholders. */
   defaultStubs?: boolean;
-  pauseAtGates?: boolean;
   /**
    * The install's resolved config and AI profile. Supplying them is what makes the
    * per-node provider/model report match what a real run would do; without them the
@@ -201,7 +200,6 @@ function createDryRunContext(
     logDir: join(tempRoot, 'logs'),
     execCode: options.execCode ?? false,
     defaultStubs: options.defaultStubs ?? false,
-    pauseAtGates: options.pauseAtGates ?? false,
     trace: [],
     consumedStubs: new Set<string>(),
     missingStubs: new Set<string>(),

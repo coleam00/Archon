@@ -312,13 +312,18 @@ async function leaveIn(
   if (state === 'completed') await files.completeWorkflowRun(runId, { duration_ms: 1 }, undefined);
   else if (state === 'cancelled') await files.cancelWorkflowRun(runId);
   else if (typeof state === 'object')
-    await files.pauseWorkflowRun(runId, {
-      nodeId: 'work',
-      message: '',
-      ...(state.pausedOn.length === 1
-        ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
-        : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
-    });
+    await files.pauseWorkflowRunForWait(
+      runId,
+      {
+        owner: 'node',
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: 'work-1',
+        waitingSince: new Date().toISOString(),
+        childRunIds: state.pausedOn.map(id),
+      },
+      { kind: 'started', stepName: 'work' }
+    );
 }
 
 /** Create `tree` in `files`; the runs' ids and names, each from the other. */

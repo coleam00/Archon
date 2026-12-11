@@ -440,7 +440,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
       expect(workflowRun.status).toBe('running');
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(
         store.createWorkflowEvent.mock.calls.some(
           ([event]) => event.event_type === 'node_started' && event.step_name === 'implement'

@@ -7,9 +7,8 @@ export const chatSenderSchema = z.object({
 });
 const target = { runId: id, sender: chatSenderSchema };
 /**
- * `answer` decides a run's pause, a gate or an attention wait, by the ref a notice or a
- * gate event carries, through the host's one attention answer. `resume` continues a wait
- * paused before answers existed; `cancel` cancels the run.
+ * `answer` decides a run's attention wait by the ref a notice carries, through the host's
+ * one attention answer. `resume` continues a paused run; `cancel` cancels it.
  */
 export const chatRunActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -43,10 +42,6 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('answered'),
     resumed: z.boolean(),
-    /** True when the answer was a gate rejection that ended the run. */
-    cancelled: z.boolean().optional(),
-    /** What that cancellation could not clean up, when anything. */
-    cleanupWarnings: z.array(z.string()).optional(),
     waitingForCapacity,
     refusal,
   }),

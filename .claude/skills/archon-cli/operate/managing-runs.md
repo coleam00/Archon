@@ -69,7 +69,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Every change in the queue, for a program that syncs it | `archon workflow attention --watch --protocol --json [--all] [--label k=v] [--after <cursor>]` |
 | Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
-| Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
+| Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause <run-id>` |
@@ -122,12 +122,7 @@ result says so with `continues: true`. When no host continues it, as for a conta
 run (including a container write-back), it carries `resumeCommand`: run that
 `archon workflow resume <run-id>` yourself, as a background task, or with `--detach`.
 
-A gate (`kind: "awaiting_response"`) takes exactly one of its `decisions`:
 
-```bash
-archon workflow answer --ref <ref> --choose approve --text "ship it" --json
-archon workflow answer --ref <ref> --choose reject --text "needs tests" --json
-```
 
 A `wait: attention` pause (`kind: "attention"`) is answered in the `form` it reports,
 with the `options` ids it lists:
@@ -139,14 +134,11 @@ archon workflow answer --ref <ref> --choose a --choose b --json          # multi
 archon workflow answer --ref <ref> --recommended --text "why" --json     # the recommendation
 ```
 
-`--recommended` is refused when the item has no recommendation, and at a gate. Text
+`--recommended` is refused when the item has no recommendation. Text
 goes in `--text`. `--as <name>` records the name you declare as the answerer, which is
 how an agent's answers are told from a person's later. It is recorded on attention
-waits and asks, and refused at a gate. In the `approval` form `reject` is an answer and
-does not cancel the run; at a gate without a rework path it cancels the run
-(`cancelled: true`). Answer only what the user actually decided; an undeclared option
-is refused. A `legacy:` occurrence is a wait paused before answers existed: it takes no
-answer, so `workflow resume` it once its action is done.
+waits and asks. In the `approval` form `reject` is an answer and does not cancel the
+run. Answer only what the user actually decided; an undeclared option is refused.
 
 To work the whole queue instead of one run, `archon workflow attention --json` lists
 every item that needs someone, each with its `kind`, `ref`, `form`, `options`,
@@ -160,8 +152,8 @@ item and what moves it, `not_permitted` means only the run's starter or an admin
 `--label ci=other` selects one class, and `attention label` writes a classification
 without answering. Archon never routes by them.
 
-Only `attention` (a question) and `awaiting_response` (a gate) take an answer, and
-their lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
+Only `attention` (a question) takes an answer, and
+its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
 and the run, then act with the verbs above. The kinds name what happened, for example
 `run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or
 `usage_limited_start` (a queued start a provider usage limit holds until `resetAt`;
@@ -219,24 +211,13 @@ engine acceptance clears the old pause, so immediately follow it with `workflow 
 A new pause is still reported. If acceptance is unconfirmed after 60 seconds, inspect
 the run before retrying; the child may still continue.
 
-## Deprecated interactive-loop gates: comment or no comment is a decision
+## A run an older version paused at a removed pause
 
-Read the gate state first:
-
-```bash
-archon workflow get <run-id> --json | jq .metadata.approval.completionSignaled
-```
-
-- `true` and you choose `approve` **without** `--text` → accept & complete: the
-  node finalizes from its already-computed output, no re-run.
-- You choose `approve` **with** `--text` → another full iteration runs using your
-  text as feedback.
-- Reject always needs a reason. Gates with authored `decisions:` expose it as
-  `$gate.output.text`; only deprecated `approval.on_reject` prompts receive
-  `$REJECTION_REASON`. At an attention wait, reject is an answer
-  (`decision: reject`) and the run continues.
-
-Choose deliberately after reading what the gate produced, not by reflex.
+An `unreadable` item with reason `removed_approval_gate` (an approval gate, interactive
+loop gate, old sub-run or write-back gate) or `wait_without_pause_id` (an event or
+attention wait from before pauses had an identity) was paused by a version before 0.20.
+Nothing resumes, answers or fails it. Tell the user; with their decision, end it with
+`archon workflow abandon <run-id>` and start the work again from a migrated workflow.
 
 ## Cancel vs abandon
 
@@ -361,7 +342,7 @@ When the user asks about one run's discoveries before a drain has run:
 ## When a run looks wrong
 
 - Paused unexpectedly → `get --verbose`; look at the failing node's error and the
-  gate metadata.
+  run's `attention` (an `unreadable` one names its `reason`).
 - Failed mid-flight → fix the cause if you can name it, then `resume <run-id>`
   (background task). Resume skips completed nodes.
 - A "running" row with nothing alive → `workflow status --lost` lists runs whose

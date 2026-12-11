@@ -13,7 +13,7 @@ import { route } from '../test-support/cli-route';
 const track = trackTempRoots();
 
 const GATED =
-  'name: gated\ndescription: Waits.\nnodes:\n  - id: gate\n    approval: { message: Go on? }\n';
+  'name: gated\ndescription: Waits.\nnodes:\n  - id: gate\n    wait: { attention: Go on?, form: approval }\n';
 const FAILS = 'name: fails\ndescription: Fails.\nnodes:\n  - id: fail\n    bash: exit 1\n';
 
 /** An ended `first` run whose worktree a paused run holds. */

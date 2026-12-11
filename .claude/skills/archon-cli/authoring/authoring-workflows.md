@@ -75,7 +75,7 @@ Work through these questions in order, with the user where marked:
      workflow with any `wait:` node under container isolation before creating the
      run. Reject is an answer, not a cancel: add a `cancel:` node behind
      `when: "$<id>.output.decision == 'reject'"` where rejecting should end the run.
-     The older `approval:` node is deprecated.
+          The older `approval:` node was removed in 0.20 and fails to load.
 
    On a project-specific workflow the user often already knows some of these,
    "never push before I see the diff", "stop if the migration touches billing",

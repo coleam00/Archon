@@ -76,7 +76,7 @@ function agentApprovingFirstItem(replies: string[]): IAgentProvider {
   return provider;
 }
 
-test("the run's starter answers its gate through the chat's attention tool", async () => {
+test("the run's starter answers its attention wait through the chat's attention tool", async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const run = await runOf('gated');
@@ -94,13 +94,12 @@ test("the run's starter answers its gate through the chat's attention tool", asy
 
   // Answered as the thread's user, at the pause the run is on, through the shared operation.
   expect(replies.at(-1)).not.toContain('attention error');
-  const approval = (await createWorkflowDeps().store.getWorkflowRun(run.id))?.metadata.approval as
-    | { nodeId?: string; resolved?: string; answeredVia?: string }
-    | undefined;
-  expect(approval).toMatchObject({
-    nodeId: 'review',
-    resolved: 'approved',
-    answeredVia: 'attention_tool',
+  const answered = (await createWorkflowDeps().store.listWorkflowEvents(run.id)).find(
+    event => event.event_type === 'wait_answered'
+  );
+  expect(answered).toMatchObject({
+    step_name: 'review',
+    data: { via: 'attention_tool', answer: { decision: 'approve' } },
   });
   await thread.settled();
   await operations.abandonWorkflow(run.id, starter(thread.userId));

@@ -72,14 +72,16 @@ async function setRun(id: string, status: string, metadata: Record<string, unkno
     [status, JSON.stringify(metadata), id]
   );
 }
-const gate = (pauseId: string) => ({
-  approval: {
+const review = (pauseId: string) => ({
+  wait: {
+    kind: 'attention',
+    owner: 'node',
     nodeId: 'review',
-    pauseId,
+    waitingSince: '2026-10-13T01:00:00.000Z',
     message: 'Ship it?',
-    type: 'approval',
-    decisionsAuthored: true,
-    decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+    pauseId,
+    form: 'select',
+    options: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
   },
 });
 const routes = [
@@ -109,7 +111,7 @@ test(
   'a chat route is quiet on activation, sends one notice per occurrence across scans and restart, and threads the terminal follow-up',
   async () => {
     const { file, received } = noticeLog();
-    const stale = await pause(gate('stale'));
+    const stale = await pause(review('stale'));
     const host = createChatHost(
       [
         {
@@ -139,7 +141,7 @@ test(
         { id: 'missing-chat:ops', state: 'misconfigured' },
       ]);
 
-      const gated = await pause(gate('first'));
+      const reviewing = await pause(review('first'));
       const waiting = await pause({
         wait: {
           kind: 'attention',
@@ -159,18 +161,18 @@ test(
       expect(opened.map(request => request.notice)).toEqual(
         expect.arrayContaining([
           {
-            type: 'gate',
-            runId: gated,
+            type: 'attention',
+            runId: reviewing,
             workflowName: 'nightly',
             nodeId: 'review',
             pauseId: 'first',
-            ref: `${gated}:first`,
-            gateType: 'approval',
+            ref: `${reviewing}:first`,
             message: 'Ship it?',
-            decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+            form: 'select',
+            options: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
             answerLines: [
-              `Ship (ship): \`archon workflow answer --ref ${gated}:first --choose ship [--text <text>]\``,
-              `rework: \`archon workflow answer --ref ${gated}:first --choose rework [--text <text>]\``,
+              `Ship (ship): \`archon workflow answer --ref ${reviewing}:first --choose ship [--text <text>]\``,
+              `rework: \`archon workflow answer --ref ${reviewing}:first --choose rework [--text <text>]\``,
             ],
           },
           {
@@ -194,11 +196,11 @@ test(
       expect(opened.every(request => request.destination === 'ops')).toBe(true);
       expect(opened.some(request => request.conversationId !== undefined)).toBe(false);
 
-      await setRun(gated, 'paused', gate('second'));
+      await setRun(reviewing, 'paused', review('second'));
       await router.scan();
       await router.scan();
       expect(received().length).toBe(3);
-      const rows = await listAttentionNotices([gated]);
+      const rows = await listAttentionNotices([reviewing]);
       expect(rows.map(row => row.data.destination)).toEqual([
         'fixture-chat:ops',
         'fixture-chat:ops',
@@ -206,7 +208,7 @@ test(
       const threadOfSecond = rows[1]?.data.conversationId;
       expect(threadOfSecond).toMatch(/^thread-\d+$/);
 
-      await setRun(gated, 'completed', { total_cost_usd: 0.5 });
+      await setRun(reviewing, 'completed', { total_cost_usd: 0.5 });
       await router.scan();
       await router.scan();
       const all = received();
@@ -216,17 +218,17 @@ test(
         conversationId: threadOfSecond,
         notice: {
           type: 'terminal',
-          runId: gated,
+          runId: reviewing,
           workflowName: 'nightly',
           status: 'completed',
           totalCostUsd: 0.5,
         },
       });
-      expect((await listAttentionNotices([gated])).length).toBe(3);
+      expect((await listAttentionNotices([reviewing])).length).toBe(3);
 
-      // A restart re-activates the route; once it has ledger rows, a gate opened while the
+      // A restart re-activates the route; once it has ledger rows, a pause opened while the
       // server was down is sent, not baselined.
-      const openedWhileDown = await pause(gate('while-down'));
+      const openedWhileDown = await pause(review('while-down'));
       await route.activate();
       await router.scan();
       expect(received().length).toBe(5);
@@ -246,7 +248,7 @@ test(
 );
 
 test('a route whose plugin lacks the capability is misconfigured and activation writes nothing', async () => {
-  const stale = await pause(gate('stale'));
+  const stale = await pause(review('stale'));
   const { attentionDestinations } = createChatHost(
     [
       {
@@ -295,7 +297,7 @@ test.each([
     try {
       await untilLive(route);
       const router = new AttentionRouter(host.attentionDestinations, new Set());
-      const runId = await pause(gate('first'));
+      const runId = await pause(review('first'));
       await router.scan();
       const told = (await listAttentionNotices([runId])).map(row => row.data);
       await setRun(runId, 'running', {

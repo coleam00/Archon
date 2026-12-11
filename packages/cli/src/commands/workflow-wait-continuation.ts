@@ -40,7 +40,7 @@ export interface PendingWaitContinuation {
  * Read the wait this process owns off a run row, if any.
  *
  * `undefined` means the run is not paused on a time, event or usage-limit wait — a terminal
- * run, a gate, or an `attention` wait, none of which has a deadline to enforce.
+ * run, or an `attention` wait, which has no deadline to enforce.
  */
 export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefined {
   const wait = pendingWorkflowWaitDeadline(run);

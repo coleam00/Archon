@@ -497,8 +497,9 @@ name: gating-child
 description: pauses at a gate
 nodes:
   - id: gate
-    approval:
-      message: needs review
+    wait:
+      attention: needs review
+      form: approval
 `
     );
     await writeWorkflow(

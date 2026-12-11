@@ -11,9 +11,8 @@ import { parseAllowlist } from '@archon/core/utils/allowlist';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import * as userDb from '@archon/core/db/users';
-import { createWorkflowRun, getWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
+import { createWorkflowRun, getWorkflowRun } from '@archon/core/db/workflows';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
-import * as sqlHost from '@archon/core/workflows/sql-host';
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { descriptor } from './fixtures/descriptor';
@@ -114,7 +113,7 @@ afterEach(async () => {
   }
   await removeTempTree(root);
 });
-const gateRef = (runId: string): string => `${runId}:pause-1`;
+const pauseRef = (runId: string): string => `${runId}:pause-1`;
 const answer = (
   ref: string,
   choose: string[],
@@ -140,7 +139,23 @@ async function run(paused = false) {
     [run.id]
   );
   if (paused)
-    await pauseWorkflowRun(run.id, { nodeId: 'gate', message: 'Review', pauseId: 'pause-1' });
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
+      [
+        JSON.stringify({
+          wait: {
+            kind: 'attention',
+            owner: 'node',
+            nodeId: 'review',
+            waitingSince: '2026-10-13T01:00:00.000Z',
+            message: 'Review',
+            pauseId: 'pause-1',
+            form: 'approval',
+          },
+        }),
+        run.id,
+      ]
+    );
   return run;
 }
 
@@ -279,67 +294,10 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
   const admin = await findOrCreateUserByPlatformIdentity(descriptor.id, 'admin');
   await setUserRole(admin.id, 'admin');
   const paused = await run(true);
-  expect(await answer(gateRef(paused.id), ['approve'], 'admin')).toMatchObject({
+  expect(await answer(pauseRef(paused.id), ['approve'], 'admin')).toMatchObject({
     status: 'done',
     result: { resumed: true },
   });
-});
-
-test('a gate answered by ref is authorized, pinned to its occurrence, records the surface and resumes', async () => {
-  const paused = await run(true);
-  expect(await answer(gateRef(paused.id), ['approve'], 'other')).toMatchObject({
-    status: 'forbidden',
-  });
-  expect(resume).not.toHaveBeenCalled();
-  expect(await answer(`${paused.id}:wrong`, ['approve'])).toEqual({
-    status: 'refused',
-    message: expect.stringContaining(`as '${gateRef(paused.id)}'`),
-  });
-  expect(resume).not.toHaveBeenCalled();
-  expect(await answer(gateRef(paused.id), ['approve'])).toEqual({
-    status: 'done',
-    result: { kind: 'answered', resumed: true },
-  });
-  // A chat-plugin answer records the plugin's own id as the surface it came through.
-  expect((await getWorkflowRun(paused.id))?.metadata.approval).toMatchObject({
-    answeredVia: descriptor.id,
-  });
-  expect(resume.mock.calls[0]?.[2]).toBe(userId);
-  expect(resume.mock.calls[0]?.[3]).toBe(target);
-});
-
-test('a gate rejection that ends the run is answered and cancelled, not resumed', async () => {
-  const paused = await run(true);
-  expect(await answer(gateRef(paused.id), ['reject'])).toEqual({
-    status: 'done',
-    result: { kind: 'answered', resumed: false, cancelled: true },
-  });
-  expect((await getWorkflowRun(paused.id))?.status).toBe('cancelled');
-  expect(resume).not.toHaveBeenCalled();
-});
-
-test('a gate rejection whose cleanup fails reports what was left', async () => {
-  const paused = await run(true);
-  const operations = sqlHost.createSqlWorkflowOperations();
-  const respond = operations.respondToWorkflow;
-  operations.respondToWorkflow = async (...args) => ({
-    ...(await respond(...args)),
-    cleanupWarnings: ['container archon-1 was not removed'],
-  });
-  const factory = spyOn(sqlHost, 'createSqlWorkflowOperations').mockReturnValue(operations);
-  try {
-    expect(await answer(gateRef(paused.id), ['reject'])).toEqual({
-      status: 'done',
-      result: {
-        kind: 'answered',
-        resumed: false,
-        cancelled: true,
-        cleanupWarnings: ['container archon-1 was not removed'],
-      },
-    });
-  } finally {
-    factory.mockRestore();
-  }
 });
 
 async function waiting(wait: Record<string, unknown>) {
@@ -393,22 +351,18 @@ test('an attention wait answered by ref is authorized, records the surface and r
   });
 });
 
-test('resume continues a wait paused before answers, and refuses an unanswered form', async () => {
-  const legacy = await waiting({});
-  expect(
-    await action({ runId: legacy, action: 'resume', sender: { platformUserId: 'other' } })
-  ).toMatchObject({ status: 'forbidden' });
-  expect(
-    await action({ runId: legacy, action: 'resume', sender: { platformUserId: 'starter' } })
-  ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: true } });
+test('resume is authorized, and refuses an unanswered form', async () => {
   const unanswered = await waiting(select);
+  expect(
+    await action({ runId: unanswered, action: 'resume', sender: { platformUserId: 'other' } })
+  ).toMatchObject({ status: 'forbidden' });
   expect(
     await action({ runId: unanswered, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({
     status: 'refused',
     message: expect.stringContaining("waiting for an answer to its 'select' attention wait"),
   });
-  expect(resume).toHaveBeenCalledTimes(1);
+  expect(resume).not.toHaveBeenCalled();
 });
 
 test('resume of a running run whose owner is gone carries the claim the owner check read', async () => {
@@ -475,18 +429,12 @@ test('a resume this host cannot run is not resumed and carries no refusal', asyn
 });
 
 test('a recorded rejection whose continuation is refused carries the refusal', async () => {
-  const paused = await run();
-  await pauseWorkflowRun(paused.id, {
-    nodeId: 'gate',
-    message: 'Review',
-    pauseId: 'pause-1',
-    onRejectPrompt: 'Fix it: $REJECTION_REASON',
-  });
+  const paused = await run(true);
   resume.mockImplementationOnce(async () => ({
     kind: 'refused',
     refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
   }));
-  expect(await answer(gateRef(paused.id), ['reject'], 'starter', 'no')).toEqual({
+  expect(await answer(pauseRef(paused.id), ['reject'], 'starter', 'no')).toEqual({
     status: 'done',
     result: {
       kind: 'answered',
@@ -552,12 +500,12 @@ test('a failed resume reports the recorded answer as not resumed, not refused', 
   resume.mockImplementationOnce(async () => {
     throw new Error('resume failed');
   });
-  expect(await answer(gateRef(paused.id), ['approve'])).toEqual({
+  expect(await answer(pauseRef(paused.id), ['approve'])).toEqual({
     status: 'done',
     result: { kind: 'answered', resumed: false },
   });
-  expect((await getWorkflowRun(paused.id))?.metadata).toMatchObject({
-    approval: { resolved: 'approved' },
+  expect((await getWorkflowRun(paused.id))?.metadata.wait).toMatchObject({
+    answer: { decision: 'approve' },
   });
 });
 
