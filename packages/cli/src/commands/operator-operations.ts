@@ -14,6 +14,7 @@ import {
   runOperation,
   type AnyOperation,
   type CliFlagKind,
+  type CliInputFlag,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -89,14 +90,14 @@ function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
  * validates it, not this.
  */
 async function readInput(
-  input: Readonly<Record<string, CliFlagKind | undefined>>,
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
   flags: OperationFlags
 ): Promise<unknown> {
   const given = Object.keys(input).filter(key => flags[key] !== undefined);
   const fromFlags =
     given.length === 0
       ? undefined
-      : Object.fromEntries(given.map(key => [key, flagValue(input[key], flags[key])]));
+      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)

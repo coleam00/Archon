@@ -21,7 +21,10 @@ const echo = operationOver<object>()(
     name: 'echo',
     cli: {
       command: ['test', 'echo'],
-      input: { value: 'string', times: 'integer' },
+      input: {
+        value: { kind: 'string', value: '<value>', description: 'The value to echo' },
+        times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
+      },
       usage: 'Usage: archon test echo --value <value> [--times <n>] | --data-file <path|->',
     },
     http: {

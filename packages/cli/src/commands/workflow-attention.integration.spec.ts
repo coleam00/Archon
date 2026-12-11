@@ -603,7 +603,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
   });
 });
 
-test('watch streams the queue by project, refuses list-only flags, and exits 4 on a foreign cursor', async () => {
+test('watch streams the queue by project, refuses a run id or a stray cursor, and exits 4 on a foreign cursor', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const host = await createHost();
@@ -681,17 +681,11 @@ test('watch streams the queue by project, refuses list-only flags, and exits 4 o
     ])
   );
 
-  for (const opts of [{ watch: false, after: 'x' }, { sort: 'age' }, { countBy: 'project' }]) {
-    const refused = await captured(() =>
-      workflowAttentionCommand(host, alphaDir, undefined, {
-        json: true,
-        labels: [],
-        watch: true,
-        ...opts,
-      })
-    );
-    expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-  }
+  // `--sort` and `--count-by` are refused before dispatch (`modeOf`); see cli.test.ts.
+  const refused = await captured(() =>
+    workflowAttentionCommand(host, alphaDir, undefined, { json: true, labels: [], after: 'x' })
+  );
+  expect(refused).toMatchObject({ code: 1, json: { ok: false } });
   expect(
     await captured(() =>
       workflowAttentionCommand(host, alphaDir, alpha, { json: true, labels: [], watch: true })
