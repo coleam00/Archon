@@ -1,5 +1,3 @@
-import { clearRegistry } from '@archon/providers';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { afterAll, afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { Codebase, ConversationLockManager } from '@archon/core';
@@ -387,13 +385,11 @@ describe('GET /api/workflows', () => {
   });
 });
 
-test('a request without a usable definition body is refused with 400', async () => {
-  const app = makeApp();
-  for (const [path, init] of [
-    ['/api/workflows/my-workflow', sendJson('PUT', { other: 'data' })],
-  ] as const) {
-    expect((await app.request(path, init)).status).toBe(400);
-  }
+test('the removed validate route is not in the published API', async () => {
+  const response = await makeApp().request('/api/openapi.json');
+  expect(response.status).toBe(200);
+  const doc = (await response.json()) as { paths: Record<string, unknown> };
+  expect(doc.paths['/api/workflows/validate']).toBeUndefined();
 });
 
 test('a workflow name that could climb out of the workflows folder is refused', async () => {
@@ -504,6 +500,19 @@ describe('cwd resolution', () => {
   // These cases act on real files, so the by-name routes find them through real discovery.
   beforeEach(() => mockDiscoverWorkflows.mockImplementation(realDiscoverWorkflows));
   afterEach(() => mockDiscoverWorkflows.mockImplementation(mockCatalog));
+
+  test('a save without a usable definition body is refused with 400 and writes nothing', async () => {
+    await withProject({}, async (dir, app) => {
+      const query = `?cwd=${encodeURIComponent(dir)}`;
+      for (const body of [{ other: 'data' }, 'not json at all {{{']) {
+        const response = await app.request(`/api/workflows/x${query}`, sendJson('PUT', body));
+        expect(response.status).toBe(400);
+      }
+      await expect(access(join(dir, '.archon'))).rejects.toThrow();
+      // The same project saves a usable definition.
+      expect((await app.request(`/api/workflows/x${query}`, save())).status).toBe(200);
+    });
+  });
 
   test('every workflow route refuses a missing cwd, a global save or delete included', async () => {
     const home = await mkdtemp(join(tmpdir(), 'archon-home-'));
