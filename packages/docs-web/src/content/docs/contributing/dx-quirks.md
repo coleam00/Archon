@@ -133,3 +133,10 @@ without preventing later requested groups from running. Bun can omit JUnit outpu
 successful zero-file runs. An absent report after exit 0 emits a diagnostic and contributes
 no results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
+Every package group writes a private JUnit report, and when a group fails the runner prints
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
+report names no failing test or was never written. A root-owned request with
+`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
+output can be missing from the CI log; the runner's own lines arrive. A request that names
+a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
+only the last `--reporter`.
