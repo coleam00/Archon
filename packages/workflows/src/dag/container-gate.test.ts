@@ -89,8 +89,9 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     writeBack?: 'approve' | 'auto';
     runMetadata?: Record<string, unknown>;
     platform?: ReturnType<typeof createMockPlatform>;
+    store?: ReturnType<typeof createMockStore>;
   }): Promise<ReturnType<typeof createMockStore>> {
-    const store = createMockStore();
+    const store = opts.store ?? createMockStore();
     store.getWorkflowRunStatus = mock(() => Promise.resolve('running' as const));
     store.getWorkflowRun = mock(() =>
       Promise.resolve(makeWorkflowRun('wb-run', { metadata: opts.runMetadata ?? {} }))
@@ -855,7 +856,23 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       })),
     });
     const platform = createMockPlatform();
-    const store = await runGate({ backend, platform });
+    // Hold the `pending_writeback` write open: no pause may publish until the marker that
+    // keeps the volume is durable.
+    const store = createMockStore();
+    const markerWriting = Promise.withResolvers<void>();
+    const releaseMarker = Promise.withResolvers<void>();
+    store.updateWorkflowRun = mock(async (_id, updates) => {
+      if (updates.metadata?.pending_writeback === undefined) return;
+      markerWriting.resolve();
+      await releaseMarker.promise;
+    });
+    const gate = runGate({ backend, platform, store });
+    await markerWriting.promise;
+    // Let every step that could follow the marker write run before checking it waited.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
+    releaseMarker.resolve();
+    await gate;
     // No legacy `type:'writeback'` approval gate is raised or written.
     expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
     for (const [, update] of store.updateWorkflowRun.mock.calls) {
