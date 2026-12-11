@@ -56,6 +56,7 @@ import {
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { startOriginText } from '@archon/workflows/schemas/resource-start';
 import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
@@ -1118,10 +1119,22 @@ describe('GET /api/dashboard/runs', () => {
     const body = z
       .object({ runs: z.array(listedWorkflowRunSchema) })
       .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    // Each origin carries the CLI's wording of it, so the console shows the same text.
     expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
-      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+      origins.map(origin => [
+        origin.id,
+        origin.item_key,
+        origin.start_origin === null
+          ? null
+          : { ...origin.start_origin, text: startOriginText(origin.start_origin) },
+      ])
     );
-    expect(body.runs.at(-1)?.start_origin).toBeNull();
+    expect(body.runs.map(listed => listed.start_origin?.text ?? null)).toEqual([
+      'binding after-plan · after run run-befo ended',
+      'binding research-lane',
+      'binding nightly · trigger cron-nightly',
+      null,
+    ]);
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {

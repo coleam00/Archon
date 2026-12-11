@@ -8,11 +8,14 @@ import { activeRuns, visible } from './run-views.test-fixtures';
 
 const { keyOnlyRun, noItemRun, titledRun } = activeRuns();
 
+// The console shows the wording the server serves; the owner (`startOriginText`) is tested
+// where it lives.
+const LABEL = 'binding research-lane · trigger manual-research';
 const ORIGIN: NonNullable<Run['startOrigin']> = {
   bindingId: 'research-lane',
   cause: { kind: 'receipt', receiptId: 'r-1', sourceInstanceId: 'manual-research' },
+  text: LABEL,
 };
-const LABEL = 'binding research-lane · trigger manual-research';
 
 function feed(runs: Run[], view: RunsFeedProps['view']): string {
   return visible(
@@ -66,6 +69,7 @@ describe('a run a binding started with no message', () => {
         startOrigin: {
           bindingId: 'after-plan',
           cause: { kind: 'run_ended', runId: '1a2b3c4d-ffff', sourceInstanceId: 'after-plan' },
+          text: 'binding after-plan · after run 1a2b3c4d ended',
         },
       };
       const document = new Window().document;

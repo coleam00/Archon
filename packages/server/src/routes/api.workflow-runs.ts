@@ -13,6 +13,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { startOriginText } from '@archon/workflows/schemas/resource-start';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
@@ -168,7 +169,10 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
             ),
-            start_origin: run.start_origin,
+            start_origin:
+              run.start_origin === null
+                ? null
+                : { ...run.start_origin, text: startOriginText(run.start_origin) },
           }))
         ),
       });

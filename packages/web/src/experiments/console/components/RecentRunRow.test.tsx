@@ -85,6 +85,7 @@ function rowText(
 const LANE = {
   bindingId: 'wiz-lane-research',
   cause: { kind: 'receipt', receiptId: 'r-1', sourceInstanceId: 'wiz-lane-research' },
+  text: 'binding wiz-lane-research',
 } as const;
 
 test('a run a binding started with no message names its item and binding', () => {
@@ -92,25 +93,9 @@ test('a run a binding started with no message names its item and binding', () =>
   expect(new Set(rows).size).toBe(9);
   for (const [n, row] of rows.entries()) {
     expect(row).toContain(`acme/web#${String(n + 1)}`);
+    // The served wording, as the CLI prints it.
     expect(row).toContain('binding wiz-lane-research');
-    // A trigger named like its binding is not repeated.
-    expect(row).not.toContain('trigger');
   }
-});
-
-test('a binding run on no item names its binding and the trigger that fired it', () => {
-  expect(
-    rowText('', {
-      bindingId: 'nightly',
-      cause: { kind: 'receipt', receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
-    })
-  ).toContain('binding nightly · trigger cron-nightly');
-  expect(
-    rowText('', {
-      bindingId: 'after-plan',
-      cause: { kind: 'run_ended', runId: '1a2b3c4d-0000', sourceInstanceId: 'after-plan' },
-    })
-  ).toContain('binding after-plan · after run 1a2b3c4d ended');
 });
 
 test('a run with a message shows the message, not why it started', () => {

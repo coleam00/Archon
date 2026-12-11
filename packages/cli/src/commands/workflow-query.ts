@@ -11,7 +11,8 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
-import { itemReadLines, startOriginText } from './workflow-item-text';
+import { startOriginText } from '@archon/workflows/schemas/resource-start';
+import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { servedHosts } from '../utils/install-hosts';

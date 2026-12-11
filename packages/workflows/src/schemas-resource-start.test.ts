@@ -25,6 +25,9 @@ import {
   AdmissionMetadataError,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
+  startCauseText,
+  startOriginText,
+  type RunStartOrigin,
 } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
@@ -472,5 +475,43 @@ describe('a binding file cannot choose its starts’ config', () => {
         binding: { ...file.binding, startOverrides: { config: { path: '/cfg.yaml' } } },
       }).success
     ).toBe(false);
+  });
+});
+
+describe('why a binding started a run, in words', () => {
+  const run = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+
+  test('every cause kind is worded, with the run cut to 8 characters', () => {
+    const cases: [RunStartOrigin['cause'], string][] = [
+      [null, 'binding b'],
+      [
+        { kind: 'run_ended', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d ended',
+      ],
+      [
+        { kind: 'run_failed', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d failed',
+      ],
+      [{ kind: 'asks_settled', runId: run }, 'binding b · after the asks of run 1a2b3c4d settled'],
+      [{ kind: 'run_fired', runId: run, node: null }, 'binding b · fired by run 1a2b3c4d'],
+      [
+        { kind: 'run_fired', runId: run, node: 'plan.fire' },
+        'binding b · fired by run 1a2b3c4d (plan.fire)',
+      ],
+      [
+        { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · trigger cron-nightly',
+      ],
+      // A trigger named like its binding (pack-generated files) is not repeated.
+      [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],
+    ];
+    for (const [cause, text] of cases)
+      expect(startOriginText({ bindingId: 'b', cause })).toBe(text);
+  });
+
+  test('a cause alone carries no binding', () => {
+    expect(startCauseText({ kind: 'run_ended', runId: run, sourceInstanceId: 'b' })).toBe(
+      'after run 1a2b3c4d ended'
+    );
   });
 });

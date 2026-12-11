@@ -660,10 +660,11 @@ item of its own, so both fields are `null` on it even though it works on its roo
 read them from the root run.
 
 Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
-started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
-`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
-gone. It is `null` for a run no binding started, and is read for display only: the console
-shows it where the message would be when the run has none. The `runs` of
+started it: `{ bindingId, cause, text }`, where `cause` is the cause its start receipt records
+(a `StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt
+is gone, and `text` is the same wording `archon workflow runs` prints for the run. It is `null`
+for a run no binding started, and is read for display only: the console shows its `text` where
+the message would be when the run has none. The `runs` of
 `GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of

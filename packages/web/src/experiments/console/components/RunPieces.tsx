@@ -11,7 +11,6 @@ import { RunningDot } from './LiveDot';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, type Run } from '../primitives/run';
-import { startOriginLabel } from '../lib/start-origin';
 import { elapsedSince, formatClock, formatCost, formatElapsed, shortRunId } from '../lib/format';
 import { runElapsedLabel } from '../lib/run-status';
 import { runPosition, type RunActivity, type RunPosition } from '../lib/run-view';
@@ -88,8 +87,7 @@ export function RunItemLine({
   className: string;
 }): ReactElement | null {
   const headline = runHeadline(run);
-  const origin =
-    run.userMessage === '' && run.startOrigin != null ? startOriginLabel(run.startOrigin) : null;
+  const origin = run.userMessage === '' && run.startOrigin != null ? run.startOrigin.text : null;
   // Under a title the key is not shown, and the key is what tells a lane's runs apart.
   const originKey =
     origin !== null && headline?.source === 'title' && hasValue(run.itemKey) ? run.itemKey : null;
