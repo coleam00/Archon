@@ -364,9 +364,6 @@ async function dispatchCommand(operations: CliOperations, base: CliRouteContext)
     return await workflowRoutes.runWorkflowTypes(ctx);
   }
 
-  // An unknown subcommand is refused as such, not by the project gate below.
-  if (command === 'workflow' && !workflowRoutes.WORKFLOW_SUBCOMMANDS.includes(subcommand ?? ''))
-    return await workflowRoutes.runUnknownWorkflowSubcommand(ctx);
   const effectiveCwd = await resolveEffectiveCwd(ctx, operations);
   if (typeof effectiveCwd === 'number') return effectiveCwd;
   return await dispatchGatedCommand(operations, { ...ctx, effectiveCwd });
@@ -429,6 +426,8 @@ function requiresGitRepo(
   // An operator operation's scope is its input, never the working project.
   if (operationOf(operations.declarations, command, subcommand, values) !== undefined) return false;
   if (command !== 'workflow') return true;
+  // An unknown subcommand is refused as such by its route, not by the project gate.
+  if (!workflowRoutes.WORKFLOW_SUBCOMMANDS.includes(subcommand ?? '')) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   // Run-file retention and the orphan listing cover the whole install and never read the
   // working project.

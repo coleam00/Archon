@@ -98,9 +98,11 @@ test('the CLI list, the watch, the API route and the chat tool list the same ite
   expect(lastJson(run([ROUTE]))).toEqual(items);
   expect(lastJson(run([TOOL]))).toEqual(items);
 
-  const answered = cli('answer', held.id, '--occurrence', held.occurrence, '--text', 'yes');
+  const answered = cli('answer', '--ref', item.ref, '--text', 'yes');
   expect(answered.status, answered.stderr).toBe(0);
-  // The answering CLI continues the run it answered, so the run is done when it returns.
+  // An answer records the decision; with no continuation host running, resume continues it.
+  const resumed = cli('resume', held.id);
+  expect(resumed.status, resumed.stderr).toBe(0);
   expect(JSON.parse(cli('get', held.id, '--json').stdout)).toMatchObject({ status: 'completed' });
   expect(listed()).toEqual([]);
 }, 120_000);
