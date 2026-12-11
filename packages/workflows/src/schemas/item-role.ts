@@ -86,8 +86,9 @@ export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;
 /**
  * Whether a start with no run yet moves its item on: a step, or an unprepared start, whose
  * role is not recorded yet. An observer does not, as a run that observes the item does not.
- * The one reader of that for where an item stands (`itemStanding`) and for whether a start
- * holds back its item's stop (`listStoppedItemRuns` in the store adapter).
+ * The one reader of that for where an item stands (`itemStanding`), for whether a start
+ * holds back its item's stop (`listStoppedItemRuns` in the store adapter), and for the item
+ * read's `movesItem` on each queued start, which clients that cannot import the engine read.
  */
 export function startMovesItem(start: { readonly role: QueuedItemRole | 'unprepared' }): boolean {
   return start.role !== 'observer';

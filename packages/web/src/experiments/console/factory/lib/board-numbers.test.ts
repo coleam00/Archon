@@ -17,7 +17,7 @@ function item(
     outcome?: string;
     observes?: boolean;
     queued?: boolean;
-    queuedRole?: 'step' | 'observer';
+    queuedMovesItem?: boolean;
     held?: boolean;
     skipped?: boolean;
     refused?: boolean;
@@ -35,7 +35,7 @@ function item(
       outcome: rest.outcome ?? null,
       observes: rest.observes ?? false,
     })),
-    queued: rest.queued === true ? [{ role: rest.queuedRole ?? 'step' }] : [],
+    queued: rest.queued === true ? [{ movesItem: rest.queuedMovesItem ?? true }] : [],
     held: rest.held === true ? [{}] : [],
     skipped: rest.skipped === true ? [{}] : [],
     questions: rest.refused === true ? [{ kind: 'refused_start' }] : [],
@@ -409,7 +409,7 @@ test('a queued observer rerun keeps its earlier verdict and stays out of Set asi
     observes: true,
     outcome: 'drop',
     queued: true,
-    queuedRole: 'observer',
+    queuedMovesItem: false,
   });
   expect(isSurveyedBacklog(rerun)).toBe(true);
   expect(projectSurveyed([rerun], surveyWords).map(entry => entry.verdict)).toEqual([

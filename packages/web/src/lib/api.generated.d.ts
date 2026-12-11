@@ -9285,6 +9285,7 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         waitsForRunLimit: boolean;
+        movesItem: boolean;
       }[];
       skipped: {
         requestId: string;
@@ -10099,6 +10100,7 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         waitsForRunLimit: boolean;
+        movesItem: boolean;
       }[];
       skipped: {
         requestId: string;

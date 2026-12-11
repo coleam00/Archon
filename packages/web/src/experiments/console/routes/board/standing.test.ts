@@ -173,7 +173,9 @@ test('a queued item reads as preparing only while nothing else of it waits to st
     }) as unknown as ItemRead;
   expect(stateChip(read({}))).toBe('preparing');
   expect(stateChip(read({ preparing: [] }))).toBe('queued');
-  expect(stateChip(read({ queued: [{ requestId: 'q' }] }))).toBe('queued');
+  expect(stateChip(read({ queued: [{ requestId: 'q', movesItem: true }] }))).toBe('queued');
+  // An observer's queued start moves the item nowhere, so its step being prepared still shows.
+  expect(stateChip(read({ queued: [{ requestId: 'obs', movesItem: false }] }))).toBe('preparing');
   expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending' }] }))).toBe('queued');
   // Its preparer is gone: the engine stands it stopped, and the card says why.
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(

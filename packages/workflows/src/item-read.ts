@@ -39,7 +39,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
-import { observesItemRecorded } from './schemas/item-role';
+import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -161,11 +161,14 @@ export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
  * A start on the item still waiting for admission, which has no run yet. `heldBehind`
  * names the run of its workflow that holds the item now, when one does; null when it
  * waits for capacity or its checkout only, or its workflow does not read. `waitsForRunLimit`:
- * only the run limit holds it now (`RunLimitState.waiting`).
+ * only the run limit holds it now (`RunLimitState.waiting`). `movesItem` is `startMovesItem`
+ * of the start: an observer's start moves the item nowhere, so `standing` does not count it
+ * and a client must not show the item waiting on it.
  */
 export const itemQueuedStartSchema = queuedItemStartSchema.extend({
   heldBehind: itemHeldBehindSchema.nullable(),
   waitsForRunLimit: z.boolean(),
+  movesItem: z.boolean(),
 });
 export type ItemQueuedStart = z.infer<typeof itemQueuedStartSchema>;
 
@@ -720,6 +723,7 @@ export async function placeItem(
         ...start,
         heldBehind: (await holds.queuedHeldBehind(start)) ?? null,
         waitsForRunLimit: runLimit?.waiting.includes(start.requestId) ?? false,
+        movesItem: startMovesItem(start),
       });
     const skipped: ItemSkippedStart[] = [];
     for (const start of await source.store.listSkippedItemStarts(found.item.id))
