@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import type { ItemWait, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
+import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
   type ResourceStartBindingIntent,
@@ -48,7 +48,7 @@ const wakes = {
 export const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 
-export function checks(about: string, withinMinutes = 60): ItemWait {
+export function checks(about: ItemWaitAbout, withinMinutes = 60): ItemWait {
   return { event: 'checks', about, subject: null, within_minutes: withinMinutes };
 }
 
@@ -86,7 +86,7 @@ export async function projectKey(harness: Harness): Promise<string> {
 
 /** A source plugin's receipt for a check at `about`, whose one binding wakes `checks`. */
 export function wakeReceipt(
-  about: string,
+  about: ItemWaitAbout,
   options: {
     deliveryId?: string;
     workflow?: string;
@@ -126,7 +126,7 @@ export function wakeReceipt(
       id: randomUUID(),
       sourceInstanceId: 'github',
       deliveryId: options.deliveryId ?? randomUUID(),
-      contentDigest: `digest-${options.deliveryId ?? about}`,
+      contentDigest: `digest-${options.deliveryId ?? JSON.stringify(about)}`,
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: null,
@@ -433,6 +433,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
             reads.push(`${request.remote}@${request.revision}`);
             return {} as never;
           },
+          branchChecks: unread,
           prReviews: unread,
           prChecks: unread,
           issuesWithLabel: unread,
@@ -586,6 +587,36 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(read.reason).toContain('pr-7');
       expect(read.reason).toContain('issue-3');
       expect(await harness.store.listOpenItemWaits()).toHaveLength(2);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a wait about a branch meets only a wake about that branch, and text meets only text', async () => {
+    const harness = await makeHarness();
+    try {
+      const onBranch = await completeWithWaits(harness, [checks({ branch: 'dev' })]);
+      const onText = await completeWithWaits(harness, [checks('dev')], { item: 'issue-3' });
+      expect((await harness.store.listOpenItemWaits()).map(wait => wait.about)).toEqual([
+        { branch: 'dev' },
+        'dev',
+      ]);
+      const project = await projectKey(harness);
+      // Each wake finds one wait, not both: the form is part of what is compared.
+      const text = await accept(wakeReceipt('dev', { deliveryId: 'text-dev' }), project);
+      expect(await readReceipt(harness, text)).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'issue-3', waited: { about: 'dev', runId: onText } }],
+      });
+      const branch = await accept(wakeReceipt({ branch: 'dev' }, { deliveryId: 'dev' }), project);
+      expect(await readReceipt(harness, branch)).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'pr-7', waited: { about: { branch: 'dev' }, runId: onBranch } }],
+      });
+      const again = await accept(wakeReceipt({ branch: 'dev' }, { deliveryId: 'dev-2' }), project);
+      expect((await readReceipt(harness, again)).reason).toBe(
+        "no open wait 'checks' about 'branch dev' from 'host'"
+      );
     } finally {
       await harness.close();
     }
@@ -771,6 +802,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         store: harness.store,
         forge: {
           commitChecks: unexpected,
+          branchChecks: unexpected,
           prReviews: async () => ({}) as never,
           prChecks: unexpected,
           issuesWithLabel: unexpected,
@@ -870,6 +902,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         store: harness.store,
         forge: {
           commitChecks: unexpected,
+          branchChecks: unexpected,
           prChecks: unexpected,
           prReviews: async request => {
             reads.push(`${request.remote}#${String(request.number)}`);

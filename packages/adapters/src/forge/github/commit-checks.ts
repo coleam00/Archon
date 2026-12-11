@@ -2,7 +2,7 @@
  * Checks on one GitHub commit: `checks.state` reads them at a pull request's head,
  * `checks.commit` at a given revision, at the default branch's head or at a named branch's
  * head. A pull request's base and a named branch both get their required set from
- * `required-checks.ts`.
+ * `required-checks.ts`. A named branch's head counts only the checks its pushes ran.
  */
 import { z } from 'zod';
 import { checkPhase, checkResult } from './normalize-event';
@@ -141,12 +141,20 @@ function latestCheckRuns(
   return runs.filter(run => newest.get(checkKey(run))?.check_suite?.id === run.check_suite?.id);
 }
 
-/** The newest run of every check and the latest status per context on `revision`, with each run's rerun group. */
+/**
+ * The newest run of every check and the latest status per context on `revision`, with each
+ * run's rerun group. With `pushOnly`, the Actions runs a push did not start (a dispatch, a
+ * schedule) and their checks are left out first, so a newer dispatched run of a workflow
+ * never hides the push's check, and its pending state does not hold the read open. A check
+ * of another app, a commit status, and an Actions check whose run is not listed say nothing
+ * typed about their trigger, so they stay.
+ */
 async function readCommitChecks(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
-  revision: string
+  revision: string,
+  pushOnly: boolean
 ): Promise<{
   units: CheckObservation[];
   summary: ReturnType<typeof summarizeChecks>;
@@ -158,8 +166,16 @@ async function readCommitChecks(
   // Actions runs are read before the checks, so a run this read saw completed has every job
   // of it in the check read. Read together, a run could complete between the two reads, and
   // its last job's check would be missing while `runsPending` already says finished.
-  const workflows = await readWorkflowRuns(fetchImpl, token, repo, revision);
-  const [runs, allStatuses] = await Promise.all([
+  const listed = await readWorkflowRuns(fetchImpl, token, repo, revision);
+  const otherTrigger = (run: ListedWorkflowRun): boolean => pushOnly && run.event !== 'push';
+  const workflows = listed.filter(run => !otherTrigger(run));
+  // A run's checks are the check runs of its check suite.
+  const otherSuites = new Set(
+    listed.flatMap(run =>
+      otherTrigger(run) && run.check_suite_id !== null ? [run.check_suite_id] : []
+    )
+  );
+  const [allRuns, allStatuses] = await Promise.all([
     githubPages(
       fetchImpl,
       token,
@@ -170,6 +186,11 @@ async function readCommitChecks(
       statusesPageSchema.parse(value)
     ),
   ]);
+  const runs = allRuns.filter(run => {
+    const suite = run.check_suite?.id;
+    return suite == null || !otherSuites.has(suite);
+  });
+
   // GitHub returns statuses newest first. Context names are case-insensitive, so the
   // first row for each folded context is the authoritative latest status unit.
   const contexts = new Set<string>();
@@ -242,7 +263,8 @@ export async function handleGithubChecksState(
           token,
           request.ref.repo,
           revision,
-          pull.base.ref
+          pull.base.ref,
+          false
         )),
       },
     },
@@ -252,16 +274,18 @@ export async function handleGithubChecksState(
 /**
  * The checks on `revision` and the set `branch` requires of them. The policy read runs
  * beside the checks read and is bounded, so a slow policy costs `required`, never the checks.
+ * `pushOnly` as for `readCommitChecks`.
  */
 async function readChecksRequiredBy(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   revision: string,
-  branch: string
+  branch: string,
+  pushOnly: boolean
 ) {
   const [checks, policy] = await Promise.all([
-    readCommitChecks(fetchImpl, token, repo, revision),
+    readCommitChecks(fetchImpl, token, repo, revision, pushOnly),
     readRequiredContexts(fetchImpl, token, repo, branch),
   ]);
   return {
@@ -324,11 +348,12 @@ export async function handleGithubChecksCommit(
           ? `${repo.path} has no branch ${at.name}`
           : `${repo.path} reports no default branch`,
     });
-  // Only a named branch carries its required set: the other forms answer as they always have.
+  // Only a named branch carries its required set, and reads only the checks its pushes ran
+  // (see `checksCommitRequestSchema`): the other forms answer as they always have.
   const value =
     at.kind === 'branch'
-      ? await readChecksRequiredBy(fetchImpl, token, repo, head.revision, at.name)
-      : await readCommitChecks(fetchImpl, token, repo, head.revision);
+      ? await readChecksRequiredBy(fetchImpl, token, repo, head.revision, at.name, true)
+      : await readCommitChecks(fetchImpl, token, repo, head.revision, false);
   return {
     operationId: request.operationId,
     ok: true,

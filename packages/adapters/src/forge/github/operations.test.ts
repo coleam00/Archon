@@ -509,6 +509,105 @@ test('passes the public read conformance kit for the head of an unprotected bran
   expect(failures).toEqual([]);
 });
 
+test('a branch head counts only the checks its pushes ran; the same commit read as a revision counts all', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const headSha = 'dev-head';
+  const run = (id: number, suite: number, workflow: number, event: string, status: string) => ({
+    id,
+    head_sha: headSha,
+    check_suite_id: suite,
+    workflow_id: workflow,
+    event,
+    run_attempt: 1,
+    status,
+    conclusion: status === 'completed' ? (event === 'push' ? 'success' : 'failure') : null,
+  });
+  const check = (
+    id: number,
+    suite: number,
+    name: string,
+    status: string,
+    conclusion: string | null
+  ) => ({
+    id,
+    name,
+    head_sha: headSha,
+    app: { slug: 'github-actions' },
+    check_suite: { id: suite },
+    status,
+    conclusion,
+  });
+  const invoke = (request: ForgeRequest) =>
+    handleGithubOperation(request, {
+      token: 'fixture',
+      fetch: async input => {
+        const url = String(input);
+        if (url.endsWith('/graphql'))
+          return json({
+            data: { repository: { ref: { name: 'dev', target: { oid: headSha } } } },
+          });
+        if (url.endsWith('/branches/dev')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
+        // The push's run passed. A hand dispatch of the same workflow, newer, failed on the
+        // same commit, and a scheduled run of another workflow is still running there.
+        if (url.includes('/actions/runs'))
+          return json({
+            total_count: 3,
+            workflow_runs: [
+              run(100, 10, 7, 'push', 'completed'),
+              run(200, 20, 7, 'workflow_dispatch', 'completed'),
+              run(300, 30, 9, 'schedule', 'in_progress'),
+            ],
+          });
+        if (url.includes('/check-runs'))
+          return json({
+            check_runs: [
+              check(1, 10, 'test', 'completed', 'success'),
+              check(2, 20, 'test', 'completed', 'failure'),
+              check(3, 30, 'nightly', 'in_progress', null),
+            ],
+          });
+        return json([]);
+      },
+    });
+  const failures = await runForgeReadConformance(invoke, [
+    {
+      name: 'dev head with a dispatched and a scheduled run',
+      request: {
+        operationId: 'conformance',
+        op: 'checks.commit',
+        repo,
+        at: { kind: 'branch', name: 'dev' },
+      },
+      expected: {
+        revision: headSha,
+        state: 'green',
+        units: [{ kind: 'check', id: '1', rerun: { id: '100', attempt: 1 } }],
+        settled: 'green',
+      },
+    },
+    {
+      name: 'the same commit as a revision',
+      request: {
+        operationId: 'conformance',
+        op: 'checks.commit',
+        repo,
+        at: { kind: 'revision', revision: headSha },
+      },
+      expected: {
+        revision: headSha,
+        state: 'red',
+        units: [
+          { kind: 'check', id: '2' },
+          { kind: 'check', id: '3' },
+        ],
+      },
+    },
+  ]);
+  expect(failures).toEqual([]);
+});
+
 test('passes the pr.head conformance kit for a same-repository and a fork pull request', async () => {
   const { runForgePrHeadConformance } = await import('@archon/forge/conformance');
   const repo = { host: 'github.com', path: 'archon/test' };
@@ -575,6 +674,7 @@ test.each([
                 head_sha: head,
                 check_suite_id: 10,
                 workflow_id: 1,
+                event: 'push',
                 run_attempt: 1,
                 status: conclusion === null ? 'waiting' : 'completed',
                 conclusion,
@@ -687,6 +787,7 @@ describe('checks a pull request’s base requires', () => {
             head_sha: 'head',
             check_suite_id: 10,
             workflow_id: 1,
+            event: 'push',
             run_attempt: 1,
           };
           return json({
@@ -880,6 +981,7 @@ test('check suites resolve opaque rerun groups, preserving distinct same-name ch
               head_sha: 'head',
               check_suite_id: 10,
               workflow_id: 1,
+              event: 'push',
               run_attempt: 3,
               status: 'completed',
               conclusion: 'failure',
@@ -930,6 +1032,7 @@ describe('a check is its newest run across suites of one workflow', () => {
               head_sha: 'head',
               check_suite_id: run.suite,
               workflow_id: run.workflow,
+              event: 'push',
               run_attempt: 1,
               status: 'completed',
               conclusion: 'success',
@@ -1064,6 +1167,7 @@ test('workflow-run approval enumeration includes later enterprise pages', async 
           head_sha: 'head',
           check_suite_id: 10,
           workflow_id: 1,
+          event: 'push',
           run_attempt: 1,
           status: 'completed',
           conclusion: 'success',

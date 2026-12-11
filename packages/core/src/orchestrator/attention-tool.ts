@@ -10,6 +10,7 @@ import {
   stalledLines,
 } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
   visibleAttentionItem,
   NOTHING_STARTED,
@@ -340,7 +341,7 @@ function takesNoAnswer(ref: string, item: TakesNoAnswerItem): string {
         ? `attention: run ${item.run.id} lost its owner and still holds what it took (its item, its resource slot). It takes no answer: ${item.observedStatus === 'pending' ? 'abandon' : 'resume or abandon'} the run.`
         : `attention: run ${item.run.id} was admitted but no process runs it, and it still holds what it took. It takes no answer: start it once with archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or abandon the run.`;
     case 'overdue_wait':
-      return `attention: item '${ref}' waits for ${item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${item.deadline}. It takes no answer: the event meets it, a new run of ${item.waitingIn.workflow} on the item replaces it, or \`archon workflow withdraw --ref ${ref}\` closes it.`;
+      return `attention: item '${ref}' waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}. It takes no answer: the event meets it, a new run of ${item.waitingIn.workflow} on the item replaces it, or \`archon workflow withdraw --ref ${ref}\` closes it.`;
     case 'stopped':
       return stoppedText(ref, item);
     case 'run_failed':

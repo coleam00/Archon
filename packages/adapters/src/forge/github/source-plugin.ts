@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { z } from '@hono/zod-openapi';
 import {
+  type CommitChecksObservation,
   type ForgeEvent,
   isObservedOnlyEvent,
   admittedLabellers,
@@ -11,6 +12,7 @@ import {
 } from '@archon/forge';
 import { normalizeGitHubWebhook } from './normalize-event';
 import {
+  branchCheckEvents,
   commitCheckEvents,
   type ObservedEvent,
   prCheckEvents,
@@ -18,6 +20,7 @@ import {
 } from './observed-events';
 export { githubSourceCapabilities as capabilities } from './normalize-event';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { sameWaitAbout } from '@archon/workflows/schemas/item-wait';
 import {
   mappedItemKey,
   resourceStartBindingIntentSchema,
@@ -51,8 +54,10 @@ type EvaluatedBinding = NonNullable<
 /**
  * The wake a binding hands the engine: the value of its `about` field and the issue or pull
  * request the event names, which the engine matches against the open waits, and the rest as
- * configured. The plugin reads the values and compares nothing; what `inputs` and `checkout`
- * read from the waiting run is the engine's to resolve.
+ * configured. A wake about `branch.name` is about that branch (`{ branch }`), so it meets only
+ * a wait about the branch; every other field, `pr.head.branch` and `pr.base.branch` included,
+ * stays the text it always compared as. The plugin reads the values; what `inputs` and
+ * `checkout` read from the waiting run is the engine's to resolve.
  */
 function wakeOf(
   wake: NonNullable<z.infer<typeof githubSourceBindingSchema>['wake']>,
@@ -67,7 +72,7 @@ function wakeOf(
       wake: {
         ...carried,
         workflowName: workflow,
-        about,
+        about: aboutField.field === 'branch.name' ? { branch: about } : about,
         ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
           ? { subject: { kind, number } }
           : {}),
@@ -140,9 +145,14 @@ type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
 type ObservedWait = ObserveInput['waits'][number];
 type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 
-/** What one forge read is for: the checks at a commit, or a pull request's reviews or checks. */
+/**
+ * What one forge read is for: the checks at a commit or at a branch's head, or a pull
+ * request's reviews or checks. A branch target names no revision, so every wait on one branch
+ * shares one read of whatever its head is.
+ */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
+  | { kind: 'branch-checks'; remote: string; branch: string }
   | { kind: 'pr-reviews'; remote: string; number: number }
   | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
@@ -161,35 +171,68 @@ function targetOf(
   wait: ObservedWait & { remote: string }
 ): ObserveTarget | { reason: string } {
   const field = binding.wake?.about.field;
+  if (binding.selector.kind === 'branch.checks.settled' && field === 'branch.name')
+    return typeof wait.about === 'string'
+      ? { reason: 'the wait is about a commit, not a branch' }
+      : { kind: 'branch-checks', remote: wait.remote, branch: wait.about.branch };
+  if (typeof wait.about !== 'string')
+    return {
+      reason: `${binding.selector.kind} wakes about ${String(field)} are not about a branch`,
+    };
   if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
-  // Reviews, and the checks a pull request's base requires, are read through the pull
-  // request the wait names: its subject, or the number its item key ends with. Settled
-  // checks are read at the wait's commit, not the head, so a push after the last check
-  // finished does not lose them; the pull request only names the base.
-  const kind =
-    binding.selector.kind === 'review.changed' && field === 'review.commit'
-      ? 'pr-reviews'
-      : binding.selector.kind === 'checks.settled' && field === 'checks.revision'
-        ? 'pr-checks'
-        : undefined;
-  if (kind !== undefined) {
-    const { subject } = wait;
-    const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
-    if (subject?.kind === 'issue' || number === undefined)
-      return {
-        reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
-      };
-    return kind === 'pr-checks'
-      ? { kind, remote: wait.remote, number, revision: wait.about }
-      : { kind, remote: wait.remote, number };
+  if (binding.selector.kind === 'review.changed' && field === 'review.commit')
+    return prTarget(binding, wait, number => ({ kind: 'pr-reviews', remote: wait.remote, number }));
+  // Settled checks are read at the wait's commit, not the head, so a push after the last
+  // check finished does not lose them; the pull request only names the base.
+  if (binding.selector.kind === 'checks.settled' && field === 'checks.revision') {
+    const revision = wait.about;
+    return prTarget(binding, wait, number => ({
+      kind: 'pr-checks',
+      remote: wait.remote,
+      number,
+      revision,
+    }));
   }
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
 
 /**
+ * A read through the pull request the wait names, as reviews and the checks a pull request's
+ * base requires are: its subject, or the number its item key ends with.
+ */
+function prTarget(
+  binding: GitHubSourceBinding,
+  wait: ObservedWait,
+  target: (number: number) => ObserveTarget
+): ObserveTarget | { reason: string } {
+  const { subject } = wait;
+  const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
+  if (subject?.kind === 'issue' || number === undefined)
+    return {
+      reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
+    };
+  return target(number);
+}
+
+/**
+ * Why a read's checks can never settle, or null: its required set is unknown, and
+ * `settledChecks` settles nothing without one. A plugin released before
+ * `requiredUnknownReason` answers null without a reason, so say why anyway, naming `whose`
+ * required checks they are.
+ */
+function cannotSettle(
+  observed: Pick<CommitChecksObservation, 'required' | 'requiredUnknownReason'>,
+  whose: string
+): string | null {
+  return observed.required == null
+    ? `the checks cannot settle: ${observed.requiredUnknownReason ?? `${whose} required checks are unknown`}`
+    : null;
+}
+
+/**
  * The events one target's read makes, each with the key that makes it one delivery; for a
- * pull request's checks, also why they cannot settle when the read knows.
+ * pull request's or a branch's checks, also why they cannot settle when the read knows.
  */
 async function targetEvents(
   target: ObserveTarget,
@@ -199,18 +242,21 @@ async function targetEvents(
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
     return { host: observed.repo.host, events: commitCheckEvents(observed), cannotSettle: null };
   }
+  if (target.kind === 'branch-checks') {
+    const observed = await forge.branchChecks({ remote: target.remote, branch: target.branch });
+    return {
+      host: observed.repo.host,
+      events: branchCheckEvents(observed),
+      cannotSettle: cannotSettle(observed, "the branch's"),
+    };
+  }
   if (target.kind === 'pr-checks') {
     const { remote, number, revision } = target;
     const observed = await forge.prChecks({ remote, number, revision });
     return {
       host: observed.ref.repo.host,
       events: prCheckEvents(observed),
-      // A plugin released before this field answers null without a reason; say why anyway,
-      // because `required: null` alone never settles a commit.
-      cannotSettle:
-        observed.required === null
-          ? `the checks cannot settle: ${observed.requiredUnknownReason ?? "the base branch's required checks are unknown"}`
-          : null,
+      cannotSettle: cannotSettle(observed, "the base branch's"),
     };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
@@ -240,12 +286,12 @@ function acceptancesForWait(
 
 /**
  * The events a webhook would have delivered for the state each open wait names, and the
- * settled state of a pull request's checks, as acceptances of the bindings that wake those
- * waits.
+ * settled state of a pull request's checks or a branch head's, as acceptances of the bindings
+ * that wake those waits.
  * Only a binding that wakes a wait is evaluated here: observing checks and reviews must not
  * start a binding nobody waits on, which would also start twice on an install that receives
- * webhooks too. No webhook carries `checks.settled`, so a source that receives webhooks
- * serves it only by observing. (Label bindings start without a wait;
+ * webhooks too. No webhook carries `checks.settled` or `branch.checks.settled`, so a source
+ * that receives webhooks serves them only by observing. (Label bindings start without a wait;
  * `observeLabels` handles them.) Each acceptance is for one binding and the wait's item, so
  * a wait that opens later on another item, or for another binding, is a new delivery and not
  * a replay of one made before it existed.
@@ -305,8 +351,8 @@ function planTargets(
       binding =>
         binding.wake?.workflow === wait.workflowName &&
         binding.wake.wait === wait.event &&
-        // Past its deadline a wait is still read for settled checks only: no webhook carries
-        // them. Checks and reviews keep their cutoff at the deadline.
+        // Past its deadline a wait is still read for settled checks only, of a pull request or
+        // a branch: no webhook carries them. Checks and reviews keep their cutoff at the deadline.
         (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
     );
     // Another source may serve a wait this one binds nothing to.
@@ -341,10 +387,13 @@ function waitAcceptances(
 ): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
   const acceptances: SourceReceiptAcceptance[] = [];
   const rejections = new Set<string>();
-  const field = binding.wake?.about.field;
+  const { wake } = binding;
   for (const { key, event } of events) {
-    // An event about another commit than the wait's (an older review) is not for it.
-    if (field === undefined || readForgeEventField(event, field) !== wait.about) continue;
+    // An event about another value than the wait's (an older review) is not for it. Compared
+    // as the engine compares them, through the wake the binding makes of the event.
+    const woken = wake === undefined ? undefined : wakeOf(wake, event);
+    if (woken === undefined || 'reason' in woken || !sameWaitAbout(woken.wake.about, wait.about))
+      continue;
     const evaluated = evaluateBinding(binding, event);
     if ('skipped' in evaluated) {
       // The binding matched the event but cannot start on it, such as a mapped field the

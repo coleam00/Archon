@@ -123,6 +123,7 @@ function refusingForge() {
   };
   return {
     commitChecks: refuse('commit checks'),
+    branchChecks: refuse('branch checks'),
     prReviews: refuse('review'),
     prChecks: refuse('pull request checks'),
     issuesWithLabel: refuse('label'),
@@ -1136,6 +1137,173 @@ describe('GitHub source plugin observing open waits', () => {
         receivedAt: '2026-09-22T10:00:00.000Z',
       })
     ).toEqual({ status: 'rejected', reason: 'unauthenticated' });
+  });
+});
+
+describe('GitHub source plugin observing a wait about a branch', () => {
+  const remote = 'https://github.com/owner/repo.git';
+  const head = 'a'.repeat(40);
+  const wait: ObservedItemWait = {
+    workflowName: 'land',
+    event: 'branch-green',
+    about: { branch: 'dev' },
+    subject: null,
+    itemKey: 'pr-7',
+    remote,
+  };
+  const branchWake = binding({
+    bindingId: 'dev-green',
+    selector: { kind: 'branch.checks.settled', actions: ['settled'] },
+    inputMapping: { head: { source: 'field', field: 'branch.revision' } },
+    wake: { workflow: 'land', wait: 'branch-green', about: { field: 'branch.name' } },
+  });
+  const check = (id: string, phase: 'completed' | 'running', outcome = 'success') => ({
+    unit: { kind: 'check' as const, id, name: `check-${id}` },
+    nativeState: phase === 'completed' ? 'completed' : 'in_progress',
+    phase,
+    nativeResult: phase === 'completed' ? outcome : null,
+    result: phase === 'completed' ? (outcome as 'success' | 'failure') : null,
+    state:
+      phase !== 'completed'
+        ? ('pending' as const)
+        : outcome === 'success'
+          ? ('green' as const)
+          : ('red' as const),
+  });
+  /** A forge whose `dev` head is `revision` with `units`; `required` null when unknown. */
+  function branchForge(
+    units: CheckObservation[],
+    options: { revision?: string; required?: CheckObservation[] | null; fail?: string } = {}
+  ) {
+    const reads: { remote: string; branch: string }[] = [];
+    const required = options.required === undefined ? [] : options.required;
+    return {
+      reads,
+      forge: {
+        ...refusingForge(),
+        async branchChecks(input: { remote: string; branch: string }) {
+          reads.push(input);
+          if (options.fail !== undefined) throw new Error(options.fail);
+          return {
+            repo: { host: 'github.com', path: 'owner/repo' },
+            branch: input.branch,
+            revision: options.revision ?? head,
+            units,
+            summary: summarizeChecks(units),
+            required:
+              required === null ? null : { units: required, summary: summarizeChecks(required) },
+            ...(required === null ? { requiredUnknownReason: 'HTTP 403' } : {}),
+            runsPending: false,
+          };
+        },
+      },
+    };
+  }
+  async function observer(bindings: unknown[]) {
+    const plugin = await source(bindings);
+    if (!plugin.observe) throw new Error('The GitHub source plugin observes waits');
+    return { plugin, observe: plugin.observe.bind(plugin) };
+  }
+
+  test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
+    const { observe } = await observer([branchWake]);
+    const other = { ...wait, itemKey: 'pr-9' };
+    const green = branchForge([check('1', 'completed')]);
+    const first = await observe({ labels: [], waits: [wait, other], forge: green.forge });
+    expect(green.reads).toEqual([{ remote, branch: 'dev' }]);
+    expect(first.unserved).toEqual([]);
+    expect(
+      first.acceptances.map(acceptance => {
+        const [start] = acceptance.bindings;
+        return { wake: start?.wake, inputs: start?.eventInputs };
+      })
+    ).toEqual(
+      ['pr-7', 'pr-9'].map(item => ({
+        wake: {
+          workflowName: 'land',
+          wait: 'branch-green',
+          about: { branch: 'dev' },
+          observedItemKey: item,
+        },
+        inputs: { head },
+      }))
+    );
+    const ids = first.acceptances.map(acceptance => acceptance.receipt.deliveryId);
+    expect(ids[0]).toStartWith(
+      `observe:branch-checks-settled:github.com/owner/repo@dev:${head}:green:`
+    );
+    expect(ids[0]).toEndWith(':dev-green:pr-7');
+
+    // The same state read again is the same delivery, which the engine admits as a replay.
+    const again = await observe({ labels: [], waits: [wait, other], forge: green.forge });
+    expect(again.acceptances.map(acceptance => acceptance.receipt.deliveryId)).toEqual(ids);
+
+    // A head that moved is read as it is now: a new state, so a new delivery.
+    const moved = branchForge([check('2', 'completed')], { revision: 'b'.repeat(40) });
+    const after = await observe({ labels: [], waits: [wait], forge: moved.forge });
+    expect(after.acceptances[0]?.receipt.deliveryId).toStartWith(
+      `observe:branch-checks-settled:github.com/owner/repo@dev:${'b'.repeat(40)}:green:`
+    );
+  });
+
+  test('a head that is red, still running, missing a required check or without checks wakes nothing', async () => {
+    const { observe } = await observer([branchWake]);
+    const notReported = { ...check('deploy', 'running'), nativeState: 'expected' };
+    for (const forge of [
+      branchForge([check('1', 'completed', 'failure')]).forge,
+      branchForge([check('1', 'completed'), check('2', 'running')]).forge,
+      branchForge([check('1', 'completed')], { required: [notReported] }).forge,
+      branchForge([]).forge,
+    ])
+      expect(await observe({ labels: [], waits: [wait], forge })).toMatchObject({
+        acceptances: [],
+        unserved: [],
+        failed: [],
+      });
+  });
+
+  test('a head whose required checks cannot be read, or a read that fails, is reported', async () => {
+    const { observe } = await observer([branchWake]);
+    const ref = {
+      workflowName: 'land',
+      event: 'branch-green',
+      about: { branch: 'dev' },
+      itemKey: 'pr-7',
+    };
+    const unknown = branchForge([check('1', 'completed')], { required: null });
+    expect((await observe({ labels: [], waits: [wait], forge: unknown.forge })).unserved).toEqual([
+      { wait: ref, reason: 'the checks cannot settle: HTTP 403' },
+    ]);
+    const gone = branchForge([], { fail: 'no branch dev' });
+    expect((await observe({ labels: [], waits: [wait], forge: gone.forge })).failed).toEqual([
+      { wait: ref, reason: 'no branch dev' },
+    ]);
+  });
+
+  test('a branch wait is read past its deadline, and a branch and a commit never stand in for each other', async () => {
+    const checksWake = binding({
+      bindingId: 'checks-done',
+      selector: { kind: 'check.changed', actions: ['changed'] },
+      wake: { workflow: 'land', wait: 'branch-green', about: { field: 'check.revision' } },
+    });
+    const { plugin, observe } = await observer([branchWake, checksWake]);
+    expect(plugin.pastDeadlineWakes).toEqual([{ workflow: 'land', wait: 'branch-green' }]);
+    const green = branchForge([check('1', 'completed')]);
+    const late = await observe({
+      labels: [],
+      waits: [{ ...wait, pastDeadline: true }],
+      forge: green.forge,
+    });
+    expect(late.acceptances.map(acceptance => acceptance.bindings[0]?.bindingId)).toEqual([
+      'dev-green',
+    ]);
+
+    const text = { ...wait, about: 'dev' };
+    const crossed = await observe({ labels: [], waits: [wait, text], forge: refusingForge() });
+    expect(crossed.unserved.map(entry => entry.reason)).toEqual([
+      'check.changed wakes about check.revision are not about a branch',
+      'the wait is about a commit, not a branch',
+    ]);
   });
 });
 

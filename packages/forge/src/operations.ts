@@ -273,7 +273,13 @@ export const checksCommitRequestSchema = z.object({
   at: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('revision'), revision: gitObjectIdSchema }),
     z.object({ kind: z.literal('default_branch') }),
-    /** The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. */
+    /**
+     * The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. Its
+     * checks are the ones the branch's pushes ran: a check of a CI run another trigger
+     * started on the same commit, such as a hand dispatch or a schedule, is not the
+     * branch's state and is left out, as is that run's pending state. A check nothing says
+     * the trigger of (another app's check, a commit status) counts.
+     */
     z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
   ]),
 });

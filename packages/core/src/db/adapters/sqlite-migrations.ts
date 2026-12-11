@@ -199,6 +199,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_about_kind_column_failed',
+    apply: addItemWaitAboutKindColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -734,6 +740,14 @@ function addItemWaitSubjectColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_kind TEXT');
   if (!columns.has('subject_number'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_number INTEGER');
+}
+
+// The form of a wait's `about` (a commit or a branch); see migrations/000_combined.sql.
+function addItemWaitAboutKindColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('about_kind'))
+    db.run(
+      "ALTER TABLE remote_agent_item_waits ADD COLUMN about_kind TEXT NOT NULL DEFAULT 'commit'"
+    );
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran
