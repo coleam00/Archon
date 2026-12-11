@@ -20,6 +20,7 @@ import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schem
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
+import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
@@ -31,6 +32,7 @@ import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
 
 const roots = trackTempRoots();
+skipFsyncInThisFile();
 const restores: (() => void)[] = [];
 afterEach(() => {
   for (const restore of restores.splice(0).reverse()) restore();
@@ -54,6 +56,12 @@ async function fixture(body: (f: Awaited<ReturnType<typeof prepare>>) => Promise
 async function prepare(root: string) {
   const cwd = join(root, 'folder');
   await mkdir(join(cwd, '.archon/workflows'), { recursive: true });
+  // Without the bundled workflows, each command's discovery reads only resume.yaml;
+  // container resume does not depend on them, and expanding them cost ~300 ms per call.
+  await writeFile(
+    join(cwd, '.archon/config.yaml'),
+    'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
+  );
   await writeFile(
     join(cwd, '.archon/workflows/resume.yaml'),
     'name: resume\ndescription: resume proof\nnodes:\n  - id: first\n    bash: echo first\n  - id: second\n    depends_on: [first]\n    bash: echo second\n'
