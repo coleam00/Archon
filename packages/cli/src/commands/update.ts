@@ -1,7 +1,7 @@
 /**
  * `archon update`: update a source, quick-installer or Homebrew install without breaking
  * running work.
- * It holds new starts, waits for live runs to finish on their own, backs up the database,
+ * It holds new starts, waits for live runs to finish on their own, backs up the install,
  * moves the install to its new code, checks the install on that code, waits for the wake job
  * to pass again on it, and lifts only the hold it set, only when every step passed. How the
  * code moves is the install kind's `Move`: a source checkout fast-forwards and installs its
@@ -16,11 +16,11 @@
  * wake job are read in-process through the engine's own functions. The checks run the new
  * CLI as subprocesses: their exit code decides the step, their output is evidence only. The
  * update cancels nothing and deletes nothing an operator owns; it writes the hold, the backup
- * file and the move's own change. Its report is printed, never stored; the command line reaches
- * it through `update-entry.ts`.
+ * directory and the move's own change. Its report is printed, never stored; the command line
+ * reaches it through `update-entry.ts`.
  */
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { BackupHomeResult, HomeBackupRefusal } from '@archon/core/operations/home-backup';
+import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
@@ -130,8 +130,11 @@ export interface UpdateDeps {
   /** The pack sources the install's trigger files name. */
   discoverSources(): Promise<WorkflowSource[]>;
   openForWrites(): Promise<InstallWrites>;
-  /** Copy the SQLite database to `dest` and return its `quick_check` verdict. */
-  backupSqlite(path: string, dest: string): Promise<string>;
+  /**
+   * Back up the install into a new directory under `dir`, through the backup operation: the
+   * checked database copy and the operator-owned files of the home.
+   */
+  backupHome(dir: string): Promise<OperationOutcome<BackupHomeResult, HomeBackupRefusal>>;
   /** Quick-installer: the tag of the latest Archon release. */
   latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */
@@ -420,7 +423,7 @@ class Update {
       'backup',
       'planned',
       deps.store.kind === 'sqlite'
-        ? `copy ${deps.store.path} into ${flags.backupDir} and run quick_check on the copy`
+        ? `back up the database and the operator files into ${flags.backupDir} and run quick_check on the database copy`
         : 'PostgreSQL: needs --database-backed-up after you take a backup'
     );
     for (const { name, summary } of moves.apply) steps.record(name, 'planned', summary);
@@ -489,22 +492,22 @@ class Update {
   }
 
   private async backup(): Promise<void> {
-    const { flags, deps, report } = this;
+    const { flags, deps } = this;
     if (deps.store.kind !== 'sqlite') {
       this.steps.record('backup', 'skipped', 'PostgreSQL: the operator confirmed a backup');
       return;
     }
-    const stamp = deps.now().toISOString().replace(/[:.]/g, '-');
-    const dest = join(flags.backupDir, `archon-${stamp}-${report.from.slice(0, 12)}.db`);
-    let verdict: string;
+    let outcome: Awaited<ReturnType<UpdateDeps['backupHome']>>;
     try {
-      await mkdir(flags.backupDir, { recursive: true });
-      verdict = await deps.backupSqlite(deps.store.path, dest);
+      outcome = await deps.backupHome(flags.backupDir);
     } catch (error) {
-      return this.steps.fail('backup', `backup to ${dest} failed: ${errorText(error)}`);
+      return this.steps.fail(
+        'backup',
+        `backup into ${flags.backupDir} failed: ${errorText(error)}`
+      );
     }
-    if (verdict !== 'ok') this.steps.fail('backup', `quick_check on ${dest} reported: ${verdict}`);
-    this.steps.record('backup', 'done', `${dest} (quick_check ok)`);
+    if (!outcome.ok) return this.steps.fail('backup', outcome.refusal.message);
+    this.steps.record('backup', 'done', `${outcome.result.path} (quick_check ok)`);
   }
 
   /** The checks, each with the step name and summary it records: the command it runs, and where. */

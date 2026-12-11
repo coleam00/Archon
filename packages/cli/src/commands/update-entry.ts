@@ -4,7 +4,7 @@
  * (`updateInstall`) and its printed report.
  */
 import { existsSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   homebrewPrefix,
   resolveInstallKind,
@@ -21,6 +21,15 @@ export function runningCheckout(): string {
   return realpathSync(resolve(import.meta.dir, '..', '..', '..', '..'));
 }
 
+/**
+ * Where the pre-upgrade backup goes by default: beside the home (`~/.archon-backups` for
+ * `~/.archon`), so deleting the home does not delete its backup.
+ */
+function defaultBackupDir(archonHome: string): string {
+  const home = resolve(archonHome);
+  return join(dirname(home), `${basename(home)}-backups`);
+}
+
 export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
   const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
   const waitMinutes = Number(text('wait-minutes') ?? '60');
@@ -30,7 +39,7 @@ export function parseUpdateFlags(values: Record<string, unknown>, archonHome: st
   return {
     dryRun: values['dry-run'] === true,
     ref: text('ref'),
-    backupDir: resolve(text('backup-dir') ?? join(archonHome, 'backups')),
+    backupDir: resolve(text('backup-dir') ?? defaultBackupDir(archonHome)),
     waitMinutes,
     pollSeconds: 30,
     restartSeconds: 120,

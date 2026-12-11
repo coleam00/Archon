@@ -99,6 +99,51 @@ command changes no data. It also writes nothing of the CLI's own: unlike other c
 [usage telemetry](/reference/configuration/#telemetry), so it writes no telemetry marker,
 and a compiled binary does not refresh its install manifest.
 
+### `home backup`
+
+Back up the install into a new directory under `--to`, while it runs: a consistent copy of
+the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
+and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
+what a backup holds and leaves out.
+
+```bash
+archon home backup --to ~/archon-backups
+archon home backup --to ~/.archon/backups --inside-home
+echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
+```
+
+`--to` takes an absolute directory, created when missing. The backup goes into
+`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
+once the database copy checked and every file was written. `--json` prints
+`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified }`;
+`unclassified` names the entries of the home the backup does not know and did not copy.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
+| `store_absent` | The SQLite database does not exist yet |
+| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed |
+| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
+| `input_invalid` | `--to` is missing, empty or relative |
+
+### `home backups`
+
+List the backups in a directory, read from their manifests.
+
+```bash
+archon home backups --from ~/archon-backups
+archon home backups --from ~/archon-backups --json
+```
+
+`--json` prints `{ ok: true, backups, unusable }`. Each backup has its `name`, `path`,
+`takenAt`, `install.home`, `engineVersion`, `database`, `files` and `unclassified`, oldest
+first; no file contents. `unusable` names each directory that looks like a backup but is not
+a complete one, with the reason: an unfinished `.partial` directory, or an `archon-backup-*`
+directory without a readable manifest or database copy. Other directories are ignored. A
+directory that does not exist is refused as `destination_missing`.
+
 ```text
 Archon home /home/me/.archon: 18.0 GB; retention frees the files of runs that ended more than 14 days ago.
 SQLite database: 4.4 GB shared by every project, 1,204,331 event rows. The next pass removes 912,440 of them (streamed provider text and heartbeats of runs past the window); every run's row stays.
@@ -347,7 +392,7 @@ Run it on a source install from its checkout: Archon reads its settings from the
 2. **download** (quick installer) downloads the release's archon asset for this machine, checks it against the release's `checksums.txt`, writes it beside the executable as `.archon-update-<pid>` and runs its `version` with a scratch `ARCHON_HOME`, so the live home's `install.json` never names a binary that was not swapped in. A missing asset, a checksum that does not match, or a binary that does not run here stops the update with nothing changed: no hold, no backup, the executable as it was. Nothing skips the check.
 3. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
 4. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
-5. **backup** copies the SQLite database to `archon-<time>-<from>.db` in `--backup-dir`, where `<from>` is the checkout's commit or the binary's version, and requires `PRAGMA quick_check` on the copy to print `ok`. Then the update checks once more that no run is live.
+5. **backup** backs up the install into `--backup-dir` as [`archon home backup`](#home-backup) does: a new `archon-backup-<time>/` directory with the database copy, the operator-owned files and a manifest, which records the version the update started from. A copy whose `PRAGMA quick_check` does not print `ok`, or a backup the operation refuses (a `--backup-dir` inside the home among them), stops the update. Then the update checks once more that no run is live.
 6. The code moves.
    - Source: **fast-forward** updates the upstream's remote-tracking ref, then moves the checkout with `git merge --ff-only`; **install** runs `bun install --frozen-lockfile`.
    - Quick installer: **swap** replaces the executable with the verified file and keeps the old one beside it as `archon.previous` (`archon.previous.exe` on Windows), replacing the one an earlier update kept. The old binary gets its second name as a hard link, then one rename puts the new one in its place, so the path holds the old or the new binary at every moment, on Windows too, where a running executable cannot be overwritten but a name of it can be replaced. **plugins** runs `archon provider add <ids>` and `archon plugin update <id>@<tag>` on the new binary.
@@ -373,7 +418,7 @@ archon update --ref v0.20.0                               # quick installer: a n
 |---|---|
 | `--dry-run` | Print the plan; no download and no write. Source: no fetch either; it reads its target from local refs. Homebrew: it runs `brew update` as a run does, which refreshes Homebrew's formula data and changes nothing installed |
 | `--ref <ref>` | Source: a commit the checkout knows to move to; default: the upstream of the checkout's branch, read from its remote. Quick installer: a release tag; default: the latest release. Homebrew: refused |
-| `--backup-dir <dir>` | Where the SQLite backup goes. Default: `$ARCHON_HOME/backups` |
+| `--backup-dir <dir>` | Where the backup goes. Default: `<home>-backups`, beside the home (`~/.archon-backups` for `~/.archon`), so deleting the home does not delete it. A directory inside the home is refused |
 | `--database-backed-up` | PostgreSQL: you took a backup with `pg_dump` or your provider; the update cannot take one |
 | `--wait-minutes <n>` | How long to wait for live runs to end. Default: 60 |
 | `--workflow-source <path>` | Also validate the workflows of this pack source |

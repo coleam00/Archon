@@ -1,5 +1,4 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -43,7 +42,7 @@ import {
 } from '../triggers/native-schedule';
 import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
 import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
-import { updateFromCommandLine, type RunningArchon } from './update-entry';
+import { parseUpdateFlags, updateFromCommandLine, type RunningArchon } from './update-entry';
 import { showOperation } from './update-move';
 import {
   refusal,
@@ -52,7 +51,7 @@ import {
   type UpdateReport,
   type UpdateResult,
 } from './update-report';
-import { backupSqlite, readServices } from './update-deps';
+import { readServices } from './update-deps';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
 import {
   installWakeJob,
@@ -262,9 +261,27 @@ function fakeInstall(overrides: Partial<Install> = {}) {
         },
       };
     },
-    backupSqlite: async () => {
-      calls.push('backupSqlite');
-      return install.backupVerdict;
+    backupHome: async dir => {
+      calls.push('backupHome');
+      return install.backupVerdict === 'ok'
+        ? {
+            ok: true,
+            result: {
+              path: join(dir, 'archon-backup-fake'),
+              takenAt: new Date(clock).toISOString(),
+              database: { quickCheck: 'ok', bytes: 1 },
+              files: [],
+              unclassified: [],
+            },
+          }
+        : {
+            ok: false,
+            refusal: {
+              code: 'copy_failed',
+              verdict: install.backupVerdict,
+              message: `quick_check on the database copy reported: ${install.backupVerdict}`,
+            },
+          };
     },
     latestRelease: async () => {
       throw new Error('a source install reads no release');
@@ -577,7 +594,11 @@ describe('archon update on a source install', () => {
     const { install, ran, deps } = fakeInstall({ backupVerdict: '*** in database main ***' });
     const report = await update(deps);
     expect(report.ok).toBe(false);
-    expect(report.steps.at(-1)).toMatchObject({ name: 'backup', status: 'failed' });
+    expect(report.steps.at(-1)).toMatchObject({
+      name: 'backup',
+      status: 'failed',
+      summary: 'quick_check on the database copy reported: *** in database main ***',
+    });
     expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
     // The checkout did not move: lift, then run the update again.
     expect(report.message).toContain(`run the update again:\n\n${liftAndRerun}`);
@@ -751,7 +772,7 @@ describe('archon update on a source install', () => {
     expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
     expect(writes(ran)).toEqual([]);
     expect(calls).not.toContain('openForWrites');
-    expect(calls).not.toContain('backupSqlite');
+    expect(calls).not.toContain('backupHome');
   });
 });
 
@@ -982,7 +1003,7 @@ describe('archon update on a quick-installer install', () => {
     });
     expect(probed).toEqual([]);
     expect(calls).not.toContain('setHold');
-    expect(calls).not.toContain('backupSqlite');
+    expect(calls).not.toContain('backupHome');
     untouched(dir, executable);
   });
 
@@ -2332,19 +2353,12 @@ describe('the processes the update names', () => {
   });
 });
 
-describe('the SQLite backup', () => {
-  it('copies a live WAL database and the copy passes quick_check', async () => {
-    const dir = tempDir();
-    const path = join(dir, 'archon.db');
-    const live = new Database(path);
-    live.run('PRAGMA journal_mode = WAL');
-    live.run('CREATE TABLE runs (id TEXT)');
-    live.run("INSERT INTO runs VALUES ('r1')");
-    const dest = join(dir, 'backup.db');
-    expect(await backupSqlite(path, dest)).toBe('ok');
-    live.close();
-    const copy = new Database(dest, { readonly: true });
-    expect(copy.query('SELECT id FROM runs').values()).toEqual([['r1']]);
-    copy.close();
+describe('the update flags', () => {
+  it('put the backup beside the home by default, so deleting the home keeps it', () => {
+    const home = join(tmpdir(), 'install', '.archon');
+    expect(parseUpdateFlags({}, home).backupDir).toBe(join(tmpdir(), 'install', '.archon-backups'));
+    expect(parseUpdateFlags({}, `${home}/`).backupDir).toBe(
+      join(tmpdir(), 'install', '.archon-backups')
+    );
   });
 });
