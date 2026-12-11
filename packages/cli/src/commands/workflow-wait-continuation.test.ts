@@ -4,7 +4,7 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowRunCommand } from './workflow-run-owned';
 import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
-import { WorkflowNotResumableError } from '@archon/workflows/store';
+import { WorkflowNotResumableError, WorkflowResourceBusyError } from '@archon/workflows/store';
 import { supersedingRefusal, pendingDurableWait } from './workflow-wait-continuation';
 
 describe('supersedingRefusal', () => {
@@ -28,6 +28,120 @@ describe('supersedingRefusal', () => {
       ).toBe(status === 'running');
     }
   );
+
+  it.each(['cancelled', 'failed', 'completed'] as const)(
+    "treats a lost claim on the loop's own wait as superseded at any status (%s)",
+    status => {
+      const lost = new Error('Cannot resume workflow', {
+        cause: new WorkflowNotResumableError('run-wait', status),
+      });
+      expect(supersedingRefusal(lost, 'run-wait')?.kind).toBe('not_resumable');
+      expect(supersedingRefusal(lost, 'run-other')).toBeUndefined();
+    }
+  );
+});
+
+describe("workflowRunCommand — a lost claim on the loop's own wait", () => {
+  // A `workflow signal` admits and completes the run between this loop's poll seeing the
+  // signal and its own claim: the claim's compare-and-swap loses to `completed`. That is
+  // the same moved row the poll stops on, so the owner must stop cleanly too (#6051).
+  it.each([
+    [
+      'stops cleanly when the run was completed',
+      new WorkflowNotResumableError('run-wait', 'completed'),
+      true,
+    ],
+    [
+      'still fails on a refusal that left the wait in place',
+      new WorkflowResourceBusyError('run-wait', { kind: 'run', id: 'holder' }),
+      false,
+    ],
+  ] as const)('%s', async (_name, refusal, stops) => {
+    const discovery = await import('@archon/workflows/workflow-discovery');
+    const discover = spyOn(discovery, 'discoverWorkflowsWithConfig').mockResolvedValue({
+      workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
+      errors: [],
+    });
+    const host = createTestWorkflowHost();
+    host.deps.releaseRunResources = undefined;
+    const codebases = await import('@archon/core/db/codebases');
+    const findCodebase = spyOn(codebases, 'findCodebaseByDefaultCwd').mockResolvedValue({
+      id: 'cb-wait',
+      ai_assistant_type: null,
+      commands: {},
+      name: 'wait',
+      repository_url: '',
+      default_cwd: testHome,
+      kind: 'folder',
+      default_branch: 'main',
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+    const wait = {
+      owner: 'node' as const,
+      kind: 'event' as const,
+      nodeId: 'checks',
+      event: 'checks.complete',
+      pauseId: 'occurrence-a',
+      waitingSince: new Date().toISOString(),
+      resumeAt: new Date(Date.now() + 60_000).toISOString(),
+      signaledAt: new Date().toISOString(),
+    };
+    const run: WorkflowRun = {
+      id: 'run-wait',
+      workflow_name: 'plan',
+      status: 'paused',
+      working_path: testHome,
+      metadata: { wait },
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      codebase_id: null,
+      outcome: null,
+      completed_outcome: null,
+      user_message: 'go',
+      active_phase_started_at: null,
+      started_at: new Date(),
+      completed_at: null,
+      last_activity_at: null,
+      user_id: null,
+      parent_run_id: null,
+      adopted_from_run_id: null,
+      output_root: null,
+      checkout_baseline: null,
+      files_retired_at: null,
+      item_id: null,
+    };
+    host.deps.store.getWorkflowRun = mock(async () => run);
+    const submit = spyOn(host.engine, 'submit').mockResolvedValue({
+      success: true,
+      workflowRunId: run.id,
+      paused: true,
+      waitCursor: {
+        kind: 'wait',
+        nodeId: wait.nodeId,
+        resumeAt: wait.resumeAt,
+        pauseId: wait.pauseId,
+      },
+    });
+    const resume = spyOn(host.engine, 'resume').mockRejectedValue(refusal);
+    const output = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const owned = workflowRunCommand(host, testHome, 'plan', 'go', {
+        noWorktree: true,
+        quiet: true,
+      });
+      if (stops) await owned;
+      else await expect(owned).rejects.toThrow();
+      expect(resume).toHaveBeenCalledTimes(1);
+    } finally {
+      submit.mockRestore();
+      resume.mockRestore();
+      output.mockRestore();
+      discover.mockRestore();
+      findCodebase.mockRestore();
+    }
+  });
 });
 
 describe('workflowRunCommand — durable wait occurrence ownership', () => {
