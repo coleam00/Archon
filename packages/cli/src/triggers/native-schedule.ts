@@ -23,23 +23,6 @@ const LABEL_PREFIX = 'com.archon.trigger.';
  */
 export const SCHEDULE_KEY_ENV = 'ARCHON_SCHEDULE_KEY';
 
-// Read once: a job's process may ask for it more than once, as the wake job's route, its start
-// failure and its watch each do.
-let launch: { key: string | undefined } | undefined;
-
-/**
- * The launch key this process was started with, taken out of its environment on the first
- * read so nothing it starts, such as a workflow run, inherits it. Set again (even to '')
- * before a later read, it is read again.
- */
-export function scheduleLaunchKey(): string | undefined {
-  if (launch === undefined || SCHEDULE_KEY_ENV in process.env) {
-    launch = { key: process.env[SCHEDULE_KEY_ENV] || undefined };
-    delete process.env[SCHEDULE_KEY_ENV];
-  }
-  return launch.key;
-}
-
 export interface NativeScheduleConfig {
   id: string;
   programArguments: readonly [string, ...string[]];
@@ -562,30 +545,6 @@ async function recordedJob(
 ): Promise<InstalledJob | undefined> {
   const recorded = await readExisting(backend.recorded.path(label));
   return recorded && backend.recorded.read(recorded.toString('utf8'));
-}
-
-/**
- * What `target`'s definition at `definition` records, read from that file: a job that carries
- * the path of its own definition finds it there, whatever the environment the scheduler starts
- * it with says about where the scheduler's files are. Undefined when the file is missing, is
- * not one Archon wrote, or is not where this host's scheduler keeps `target`'s definition.
- */
-export async function installedJobAt(
-  target: NativeScheduleTarget,
-  definition: string,
-  options: NativeScheduleOptions = {}
-): Promise<InstalledJob | undefined> {
-  const platform = options.platform ?? process.platform;
-  const directory = (platform === 'win32' ? win32 : posix).dirname(definition);
-  // Each backend reads only its own directory option; Task Scheduler's files are in the home.
-  const backend = requireBackend(target, {
-    ...options,
-    launchAgentsDirectory: directory,
-    systemdUserDirectory: directory,
-  });
-  const label = scheduleLabel(target.id);
-  if (backend.filePaths(label)[0] !== definition) return undefined;
-  return recordedJob(backend, label);
 }
 
 /** The launch key the installed definition of `target` carries; undefined when it has none. */

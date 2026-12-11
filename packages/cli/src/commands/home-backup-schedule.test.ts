@@ -9,8 +9,7 @@ import {
 } from '@archon/core/operations/home-backup-schedule-record';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
-  installedScheduleKey,
-  SCHEDULE_KEY_ENV,
+  inspectInstalledSchedule,
   scheduledJob,
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
@@ -25,7 +24,7 @@ import {
 } from './home-backup-schedule';
 
 const track = trackTempRoots();
-const SAVED = ['ARCHON_HOME', 'DATABASE_URL', SCHEDULE_KEY_ENV] as const;
+const SAVED = ['ARCHON_HOME', 'DATABASE_URL'] as const;
 const saved = Object.fromEntries(SAVED.map(key => [key, process.env[key]]));
 
 let home: string;
@@ -86,15 +85,11 @@ describe('install', () => {
     ).rejects.toThrow('absolute path');
   });
 
-  test('installs a keyed job that runs the schedule with its destination and count', async () => {
+  test("installs an unkeyed job whose argv holds every setting, this install's schedule id among them", async () => {
     const outcome = await installHomeBackupSchedule({ ...settings(), interval: '3600' }, scheduler);
     expect(outcome).toMatchObject({ ok: true });
-    const config = homeBackupScheduleConfig(
-      { to, keep: 3, insideHome: false },
-      3600,
-      process.env,
-      scheduler
-    );
+    const scheduleId = homeBackupScheduleTarget().id;
+    const config = homeBackupScheduleConfig({ to, keep: 3, insideHome: false, scheduleId }, 3600);
     expect(config.programArguments.slice(scheduledCliProgramArguments().length)).toEqual([
       'home',
       'backup-schedule',
@@ -103,32 +98,19 @@ describe('install', () => {
       to,
       '--keep',
       '3',
-      '--definition',
-      outcome.ok ? String(outcome.result.path) : '',
+      '--schedule-id',
+      scheduleId,
     ]);
-    const key = scheduledJob(config, 'darwin').key;
-    expect(key).toBeDefined();
-    expect(await installedScheduleKey(homeBackupScheduleTarget(), scheduler)).toBe(key);
+    expect(scheduledJob(config, 'darwin').key).toBeUndefined();
+    const installed = await inspectInstalledSchedule(homeBackupScheduleTarget(), scheduler);
+    expect(installed?.job?.programArguments).toEqual([...config.programArguments]);
+    expect(installed?.job?.key).toBeUndefined();
   });
 });
 
 describe('run', () => {
-  test('a process the installed definition did not start backs up nothing and records nothing', async () => {
-    const installed = await installHomeBackupSchedule(settings(), scheduler);
-    const definition = installed.ok ? String(installed.result.path) : '';
-    const label = `com.archon.trigger.${homeBackupScheduleTarget().id}`;
-    // No key, another job's key, this job's label with a key no definition carries, and the
-    // right key with no definition named.
-    for (const [launched, named] of [
-      ['', definition],
-      ['com.archon.trigger.other:0', definition],
-      [`${label}:invalid`, definition],
-      [(await installedScheduleKey(homeBackupScheduleTarget(), scheduler)) ?? '', undefined],
-    ] as const) {
-      process.env[SCHEDULE_KEY_ENV] = launched;
-      const values = { to, keep: '1', ...(named ? { definition: named } : {}) };
-      expect(await runHomeBackupSchedule(values, scheduler)).toBe(1);
-    }
+  test('without a schedule id it refuses with the usage and records nothing', async () => {
+    await expect(runHomeBackupSchedule({ to, keep: '1' })).rejects.toThrow('--schedule-id');
     expect(existsSync(to)).toBe(false);
     expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
   });
@@ -148,7 +130,9 @@ describe('status', () => {
     expect(await text()).toContain(`backing up every 86400s to ${to} and keeping its newest 3`);
     expect(await text()).toContain('It has not run yet.');
     expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
-      result: { settings: { to, keep: 3, insideHome: false } },
+      result: {
+        settings: { to, keep: 3, insideHome: false, scheduleId: homeBackupScheduleTarget().id },
+      },
     });
 
     await writeHomeBackupScheduleRecord(record(target), {
