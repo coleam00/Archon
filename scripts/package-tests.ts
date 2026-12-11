@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   parseTestPart,
@@ -14,8 +12,13 @@ import {
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import { parseTestArguments, resolveRequestedTestGroups } from './package-test-requests';
-import { runReportedGroup, writeCombinedReport, type TestReport } from './package-test-reports';
-import { describeTestProcessEnd, TEST_EXIT_RECORD_ENV } from './test-exit-record';
+import {
+  describeGroupOutcome,
+  runReportedGroup,
+  writeCombinedReport,
+  type GroupOutcome,
+  type TestReport,
+} from './package-test-reports';
 
 /**
  * Runs one package's tests, from that package's directory.
@@ -41,9 +44,13 @@ import { describeTestProcessEnd, TEST_EXIT_RECORD_ENV } from './test-exit-record
  * `update-test-weights.ts` reads the wall time back from a CI run to refresh the weights. Wall
  * time moves with machine load; the group process's CPU time (user plus system, its own
  * children included) and peak resident memory do not, so those are what runs compare.
- * When a group fails without reaching the end of its run, so Bun printed no result, a
- * `✖ <package> <first selector>: <how it ended>` line follows: the process was ended from
- * outside, or code called `process.exit` (with the caller's stack). See `test-exit-record.ts`.
+ *
+ * Every group writes Bun's JUnit report to a private file (`runReportedGroup`), unless the
+ * request names a console reporter, which Bun's last-wins `--reporter` would lose. When a group
+ * fails, a `✖ <package> <file> > <test>: <message>` line per failing test follows its `◀`
+ * line, or one `✖` line saying the report names no failing test or was never written. On
+ * Windows the end of `bun test`'s console output, its `(fail)` lines and summary included,
+ * can be missing from the CI log while the runner's own lines arrive (#7539).
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
@@ -57,46 +64,20 @@ const manifestPath = join(packageDir, 'package.json');
 const manifest: unknown = await Bun.file(manifestPath).json();
 
 type ResourceUsage = NonNullable<ReturnType<Bun.Subprocess['resourceUsage']>>;
-/** What the runner learns from a group's process once it has exited. */
-interface GroupEnd {
-  usage: ResourceUsage | undefined;
-  /** How a failed process ended, when Bun printed no result for it (`describeTestProcessEnd`). */
-  unreported: string | undefined;
-}
-/** Runs one group's process; `exited` receives what it left once it has exited. */
-type GroupRunner = (args: string[], exited: (end: GroupEnd) => void) => Promise<number>;
-
-/** A group process's env with a fresh exit record, and the reader for once it has exited. */
-function groupExitRecord(): {
-  env: NodeJS.ProcessEnv;
-  read: (child: Bun.Subprocess, code: number) => GroupEnd;
-} {
-  const dir = mkdtempSync(join(tmpdir(), 'archon-test-exit-'));
-  const path = join(dir, 'record.jsonl');
-  return {
-    env: bunTestEnv({ ...process.env, [TEST_EXIT_RECORD_ENV]: path }),
-    read: (child, code) => {
-      try {
-        return {
-          usage: child.resourceUsage(),
-          unreported: code === 0 ? undefined : describeTestProcessEnd(path, code, child.signalCode),
-        };
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  };
-}
+/** Runs one group's process; `exited` receives its resource use once it has exited. */
+type GroupRunner = (
+  args: string[],
+  exited: (usage: ResourceUsage | undefined) => void
+) => Promise<number>;
 
 const run: GroupRunner = async (args, exited) => {
-  const record = groupExitRecord();
   const child = Bun.spawn(bunTestCommand(args), {
     cwd: packageDir,
-    env: record.env,
+    env: bunTestEnv(),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   const code = await child.exited;
-  exited(record.read(child, code));
+  exited(child.resourceUsage());
   return code;
 };
 
@@ -177,38 +158,40 @@ function formatResourceUsage(usage: ResourceUsage | undefined): string {
 }
 
 /**
- * Runs one group and reports how long it took, for `update-test-weights.ts`, the CPU
- * time and peak memory its process used, and how it ended when Bun could not say.
+ * Runs one group and reports how long it took, for `update-test-weights.ts`, the CPU time and
+ * peak memory its process used, and, when it failed, its failing tests from Bun's report.
  */
 const timed = async (group: string[], runGroup: GroupRunner) => {
   const startedAt = performance.now();
-  let end: GroupEnd | undefined;
+  let usage: ResourceUsage | undefined;
   const runOnce = (args: string[]) =>
-    runGroup(args, exitedEnd => {
-      end = exitedEnd;
+    runGroup(args, exitedUsage => {
+      usage = exitedUsage;
     });
-  let result: number;
-  if (request?.reporterOutfile !== undefined) {
-    const reported = await runReportedGroup(group, runOnce);
-    reports.push(reported.report);
-    result = reported.code;
+  let exitCode: number;
+  let outcome: GroupOutcome | undefined;
+  if (request?.consoleReporter) {
+    exitCode = await runOnce(group);
   } else {
-    result = await runOnce(group);
+    const reported = await runReportedGroup(group, runOnce);
+    if (request?.reporterOutfile !== undefined) reports.push(reported.report);
+    ({ code: exitCode, outcome } = reported);
   }
-  const groupName = `${packageName} ${selectedFiles(group)[0] ?? 'Test process'}`;
+  const groupName = selectedFiles(group)[0] ?? 'Test process';
   console.log(
-    `◀ ${groupName} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(end?.usage)}`
+    `◀ ${packageName} ${groupName} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(usage)}`
   );
-  if (end?.unreported !== undefined) console.log(`✖ ${groupName}: ${end.unreported}`);
-  return result;
+  if (outcome !== undefined) {
+    for (const line of describeGroupOutcome(outcome, packageName, groupName)) console.log(line);
+  }
+  return exitCode;
 };
 
 const runBuffered: GroupRunner = async (group, exited) => {
   console.log(`▶ ${selectedFiles(group)[0] ?? 'Test process'}`);
-  const record = groupExitRecord();
   const child = Bun.spawn(bunTestCommand(group), {
     cwd: packageDir,
-    env: record.env,
+    env: bunTestEnv(),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -220,7 +203,7 @@ const runBuffered: GroupRunner = async (group, exited) => {
   ]);
   process.stdout.write(stdout);
   process.stderr.write(stderr);
-  exited(record.read(child, code));
+  exited(child.resourceUsage());
   return code;
 };
 

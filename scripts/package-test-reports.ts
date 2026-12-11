@@ -12,11 +12,53 @@ export interface TestReport {
   suites: string;
 }
 
-function parseReport(xml: string): TestReport {
+/** A test Bun's report lists as failed. */
+export interface ReportedFailure {
+  /** The test file, as Bun names it. */
+  file: string;
+  /** The describe blocks and the test name, outermost first, joined with ` > `. */
+  name: string;
+  /** The first line of Bun's failure message. */
+  message: string;
+}
+
+/**
+ * How one reported group run ended, read from Bun's JUnit report rather than its console: on
+ * Windows the end of `bun test`'s console output, the `(fail)` lines and summary included,
+ * can be missing from the CI log even when the run passes (#7539).
+ */
+export type GroupOutcome =
+  | { kind: 'passed' }
+  | { kind: 'named'; failures: readonly ReportedFailure[] }
+  /** Bun exited non-zero, but its report names no failing test. */
+  | { kind: 'unnamed'; exitCode: number }
+  /** Bun did not write a report, or wrote one the runner cannot read. */
+  | { kind: 'no-report'; exitCode: number; unreadable?: string };
+
+function parseReport(xml: string): TestReport & { failures: ReportedFailure[] } {
   let attrs: Record<string, string> | undefined;
+  const failures: ReportedFailure[] = [];
+  // Bun nests a describe block as a <testsuite> inside its file's <testsuite>. Its `classname`
+  // lists those blocks innermost first, so the name is built from the nesting instead.
+  const suites: string[] = [];
+  let testcase: Omit<ReportedFailure, 'message'> | undefined;
   const parser = new SaxesParser();
   parser.on('opentag', tag => {
     attrs ??= tag.attributes;
+    if (tag.name === 'testsuite') suites.push(String(tag.attributes.name ?? ''));
+    if (tag.name === 'testcase') {
+      testcase = {
+        file: String(tag.attributes.file ?? ''),
+        name: [...suites.slice(1), String(tag.attributes.name ?? '')].join(' > '),
+      };
+    }
+    if (tag.name === 'failure' && testcase !== undefined) {
+      failures.push({ ...testcase, message: String(tag.attributes.message ?? '').split('\n')[0] });
+    }
+  });
+  parser.on('closetag', tag => {
+    if (tag.name === 'testsuite') suites.pop();
+    if (tag.name === 'testcase') testcase = undefined;
   });
   parser.write(xml).close();
   // Bun owns this XML envelope. Keep suite bodies intact, including escaped failure text.
@@ -37,6 +79,7 @@ function parseReport(xml: string): TestReport {
   return {
     counts,
     suites: envelope[2],
+    failures,
   };
 }
 
@@ -66,10 +109,14 @@ export function writeCombinedReport(destination: string, reports: TestReport[]):
   );
 }
 
+/**
+ * Runs one group with Bun's JUnit reporter writing to a private file, and reads back its
+ * counts, its suites for a combined report, and how it ended.
+ */
 export async function runReportedGroup(
   args: string[],
   run: (args: string[]) => Promise<number>
-): Promise<{ code: number; report: TestReport }> {
+): Promise<{ code: number; report: TestReport; outcome: GroupOutcome }> {
   const groupName =
     parseTestArguments(args)
       .positionals.map(token => token.value)
@@ -81,11 +128,12 @@ export async function runReportedGroup(
   const insertion = terminator < 0 ? args.length : terminator;
   try {
     const code = await run([...args.slice(0, insertion), ...options, ...args.slice(insertion)]);
-    let report: TestReport;
+    let parsed: ReturnType<typeof parseReport>;
     try {
-      report = parseReport(readFileSync(reportPath, 'utf8'));
+      parsed = parseReport(readFileSync(reportPath, 'utf8'));
     } catch (error) {
-      if (code === 0 && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+      if (code === 0 && missing) {
         // Bun emits no report for successful zero-file runs; it exposes no separate result flag.
         console.error(
           'Bun exited 0 without a JUnit report; retaining its exit code and reporting no results.'
@@ -96,23 +144,67 @@ export async function runReportedGroup(
             counts: { tests: 0, assertions: 0, failures: 0, skipped: 0, errors: 0, time: 0 },
             suites: '',
           },
+          outcome: { kind: 'passed' },
         };
       }
-      const message = `Unable to read Bun JUnit report: ${error instanceof Error ? error.message : String(error)}. Bun exited ${code} (see child output for diagnostics)`;
-      console.error(message);
-      return { code: code || 1, report: runnerErrorReport(message, groupName) };
+      const unreadable = missing
+        ? undefined
+        : error instanceof Error
+          ? error.message
+          : String(error);
+      const message = `Unable to read Bun JUnit report: ${unreadable ?? 'Bun wrote none'}. Bun exited ${code} (see child output for diagnostics)`;
+      return {
+        code: code || 1,
+        report: runnerErrorReport(message, groupName),
+        outcome: { kind: 'no-report', exitCode: code, unreadable },
+      };
     }
-    if (code !== 0) {
-      // Bun can omit load failures even when another test fails. Retain the process outcome.
-      const failure = runnerErrorReport(
-        `Bun exited ${code} (see child output for diagnostics)`,
-        groupName
-      );
-      for (const field of countFields) report.counts[field] += failure.counts[field];
-      report.suites += `\n${failure.suites}\n`;
-    }
-    return { code, report };
+    const { failures, ...report } = parsed;
+    if (code === 0) return { code, report, outcome: { kind: 'passed' } };
+    // Bun can omit load failures even when another test fails. Retain the process outcome.
+    const failure = runnerErrorReport(
+      `Bun exited ${code} (see child output for diagnostics)`,
+      groupName
+    );
+    for (const field of countFields) report.counts[field] += failure.counts[field];
+    report.suites += `\n${failure.suites}\n`;
+    return {
+      code,
+      report,
+      outcome:
+        failures.length > 0 ? { kind: 'named', failures } : { kind: 'unnamed', exitCode: code },
+    };
   } finally {
     await removeTempTree(root);
+  }
+}
+
+/**
+ * The lines that say how a reported group ended, for the runner's own stdout: the channel
+ * that reaches the CI log when the end of Bun's console output does not. `owner` names the
+ * package or test directory, `group` the group's first selector. A passed group has none.
+ */
+export function describeGroupOutcome(
+  outcome: GroupOutcome,
+  owner: string,
+  group: string
+): string[] {
+  switch (outcome.kind) {
+    case 'passed':
+      return [];
+    case 'named':
+      return outcome.failures.map(
+        failure => `✖ ${owner} ${failure.file} > ${failure.name}: ${failure.message}`
+      );
+    case 'unnamed':
+      return [
+        `✖ ${owner} ${group}: Bun exited ${outcome.exitCode} and its JUnit report names no failing test. The error was outside any test (a file that failed to load, an unhandled error between tests); only Bun's console output above reports it, and on Windows its end can be missing.`,
+      ];
+    case 'no-report':
+      return [
+        outcome.unreadable === undefined
+          ? `✖ ${owner} ${group}: Bun exited ${outcome.exitCode} without writing its JUnit report, so the run did not reach its end: code called process.exit, a file failed to load, or another process ended it.`
+          : `✖ ${owner} ${group}: Bun exited ${outcome.exitCode} and its JUnit report is unreadable: ${outcome.unreadable}`,
+      ];
   }
 }
