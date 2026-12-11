@@ -39,7 +39,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
-import { observesItemRecorded } from './schemas/item-role';
+import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -49,7 +49,7 @@ import { itemDependencySchema, readDependsOn, type ItemDependency } from './item
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { parseRunUsage } from './schemas/run-usage';
-import { itemWaitSubjectSchema } from './schemas/item-wait';
+import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
@@ -158,14 +158,15 @@ export const windowItemRunSchema = runFieldsSchema.extend({
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
 /**
- * A start on the item still waiting for admission, which has no run yet. `heldBehind`
- * names the run of its workflow that holds the item now, when one does; null when it
- * waits for capacity or its checkout only, or its workflow does not read. `waitsForRunLimit`:
- * only the run limit holds it now (`RunLimitState.waiting`).
+ * A start on the item still waiting for admission, which has no run yet. `heldBehind` names the run
+ * of its workflow that holds the item now, when one does; null when it waits for capacity or its
+ * checkout only, or its workflow does not read. `waitsForRunLimit`: only the run limit holds it now
+ * (`RunLimitState.waiting`). `movesItem`: it moves the item, as `startMovesItem` (not an observer).
  */
 export const itemQueuedStartSchema = queuedItemStartSchema.extend({
   heldBehind: itemHeldBehindSchema.nullable(),
   waitsForRunLimit: z.boolean(),
+  movesItem: z.boolean(),
 });
 export type ItemQueuedStart = z.infer<typeof itemQueuedStartSchema>;
 
@@ -191,7 +192,7 @@ export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
 /** An open wait on the item, as the item read lists it. */
 export const itemOpenWaitSchema = z.object({
   event: z.string(),
-  about: z.string(),
+  about: itemWaitAboutSchema,
   subject: itemWaitSubjectSchema.nullable(),
   workflow: z.string(),
   runId: z.string(),
@@ -211,40 +212,38 @@ export const itemReadLinkSchema = z.object({
 export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
 
 /**
- * An item and what is recorded about it. `runs` are the item's own readable runs; a
- * `workflow:` child is left to `workflow get` on its parent. `questions` and `answers` come from the
- * whole run tree, because a question is often asked inside a child; each names the run
- * that holds it. `queued` are the item's starts still waiting, which have no run yet;
- * `archon trigger withdraw <requestId>` withdraws one. `skipped` are its refused starts.
- * `holds` are the holds that keep a new start on the item now (`keepingHolds`): on the install,
- * its project, the item or an item it is `part_of`, that no allow excepts; empty when none
- * does. `held` are the item's trigger starts not yet prepared into `queued` or a run: kept by
- * those holds, else waiting for their host's next drain. `preparing` are its trigger starts a process is
- * preparing now (`itemPreparingStartSchema`). `runLimit`: see `RunLimit`.
- * `degraded` names each part that could not be read: one of the item's own runs, a paused
- * run the queue could not read (`run_unreadable`, by `runId`), a ruling
- * (`ruling_unreadable`, by `rulingId`), a link (`link_unreadable`, by `linkId`), or the
- * merge (`merge_unreadable`), or where the item lands (`landing_unresolved`), or a held
- * start naming its key that could not be placed in a project (`held_start_unplaced`). The rest
- * still reads. `merged` is the merge the forge reported for the item's change, recorded
- * once; null while none is recorded or when its row could not be read. `landing` is the
- * branch a fresh run on the item is cut from and proposes against, and where it came from:
- * the item's own record, or the nearest item it is `part_of`. Null when neither records
- * one, or when it cannot be resolved. The read does not check that the branch is on the
- * remote; a run does when it starts. `priority` says the item's queued starts go ahead of
- * ordinary ones (`schemas/item-priority.ts`): its own, or from the items it is `part_of`;
- * null when it has none. `ended` is the operator's end of the item while it
- * holds (`schemas/item-end.ts`): the item is at rest until a run on it starts or resumes
- * after the end, or a start waits on it in `queued` or `held`. Null when the item was
+ * An item and what is recorded about it. `runs` are the item's own readable runs; a `workflow:`
+ * child is left to `workflow get` on its parent. `questions` and `answers` come from the whole run
+ * tree, because a question is often asked inside a child; each names the run that holds it.
+ * `queued` are the item's starts still waiting, which have no run yet; `archon trigger withdraw
+ * <requestId>` withdraws one. `skipped` are its refused starts. `holds` are the holds that keep a
+ * new start on the item now (`keepingHolds`): on the install, its project, the item or an item it
+ * is `part_of`, that no allow excepts; empty when none does. `held` are the item's trigger starts
+ * not yet prepared into `queued` or a run: kept by those holds, else waiting for their host's next
+ * drain. `preparing` are its trigger starts a process is preparing now
+ * (`itemPreparingStartSchema`). `runLimit`: see `RunLimit`. `degraded` names each part that could
+ * not be read: one of the item's own runs, a paused run the queue could not read (`run_unreadable`,
+ * by `runId`), a ruling (`ruling_unreadable`, by `rulingId`), a link (`link_unreadable`, by
+ * `linkId`), or the merge (`merge_unreadable`), or where the item lands (`landing_unresolved`), or
+ * a held start naming its key that could not be placed in a project (`held_start_unplaced`). The
+ * rest still reads. `merged` is the merge the forge reported for the item's change, recorded once;
+ * null while none is recorded or when its row could not be read. `landing` is the branch a fresh
+ * run on the item is cut from and proposes against, and where it came from: the item's own record,
+ * or the nearest item it is `part_of`. Null when neither records one, or when it cannot be
+ * resolved. The read does not check that the branch is on the remote; a run does when it starts.
+ * `priority` says the item's queued starts go ahead of ordinary ones (`schemas/item-priority.ts`):
+ * its own, or from the items it is `part_of`; null when it has none. `ended` is the operator's end
+ * of the item while it holds (`schemas/item-end.ts`): the item is at rest until a run on it starts
+ * or resumes after the end, or a start waits on it in `queued` or `held`. Null when the item was
  * never ended, the end no longer holds, or its row could not be read (`end_unreadable`, by
- * `endId`). `workOrder`: see `WorkOrder`; null when nothing is `part_of` the item, and a
- * member part that could not be read is `member_unreadable`. `dependsOn`: see `ItemDependency`. `waits` are what the item waits for outside Archon:
- * the open waits completed runs left on it (`returns.waits`), each with when it opened and
- * fell due, and `overdue` once that time has passed. An overdue set is also among
- * `questions`. `startLimits` are the start limits bindings counted on the item, each with
- * its count (`startLimitStanding`) and the trigger files under it; at `left: 0` the next
- * start is refused, and the refusal is on its receipt (`trigger inspect`). `standing` is
- * where the item stands: see `itemStandingSchema`.
+ * `endId`). `workOrder`: see `WorkOrder`; null when nothing is `part_of` the item, and a member
+ * part that could not be read is `member_unreadable`. `dependsOn`: see `ItemDependency`. `waits`
+ * are what the item waits for outside Archon: the open waits completed runs left on it
+ * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
+ * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
+ * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
+ * at `left: 0` the next start is refused, and the refusal is on its receipt (`trigger inspect`).
+ * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
   item: workflowItemSchema,
@@ -720,6 +719,7 @@ export async function placeItem(
         ...start,
         heldBehind: (await holds.queuedHeldBehind(start)) ?? null,
         waitsForRunLimit: runLimit?.waiting.includes(start.requestId) ?? false,
+        movesItem: startMovesItem(start),
       });
     const skipped: ItemSkippedStart[] = [];
     for (const start of await source.store.listSkippedItemStarts(found.item.id))

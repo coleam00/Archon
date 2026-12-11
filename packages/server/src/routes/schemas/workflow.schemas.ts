@@ -30,7 +30,6 @@ import {
 } from '@archon/workflows/attention-needs';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import {
-  workflowDefinitionSchema as engineWorkflowDefinitionSchema,
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
 } from '@archon/workflows/schemas/workflow';
@@ -39,7 +38,6 @@ import {
   declaredAnswererNameSchema,
   itemKeySchema,
   approvalContextSchema,
-  expectedApprovalGateSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -59,11 +57,6 @@ import {
   runOwnerObservationSchema,
 } from '@archon/core/schemas/workflow-run';
 
-/** Workflow definition schema — derived from engine schema via direct subpath import. */
-export const workflowDefinitionSchema = engineWorkflowDefinitionSchema.meta({
-  id: 'WorkflowDefinition',
-});
-
 /** A workflow load error entry returned in GET /api/workflows `errors` field. */
 export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
   id: 'WorkflowLoadError',
@@ -74,63 +67,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  * Precedence for same-named entries: `bundled` < `global` < `project`.
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
-
-/** GET /api/workflows/:name response. */
-export const getWorkflowResponseSchema = z
-  .object({
-    workflow: workflowDefinitionSchema,
-    /**
-     * The file's YAML mapping before normalization — the shape an editor must
-     * send back to PUT/validate. Absent when the top level is not a mapping.
-     */
-    authored: z.record(z.string(), z.unknown()).optional(),
-    filename: z.string(),
-    source: workflowSourceSchema,
-  })
-  .openapi('GetWorkflowResponse');
-
-/** Request body for workflow definition endpoints (PUT and POST /validate). */
-const definitionBodySchema = z.object({ definition: z.record(z.string(), z.unknown()) });
-
-/** PUT /api/workflows/:name request body. */
-export const saveWorkflowBodySchema = definitionBodySchema.openapi('SaveWorkflowBody');
-
-/** POST /api/workflows/validate request body. */
-export const validateWorkflowBodySchema = definitionBodySchema.openapi('ValidateWorkflowBody');
-
-/** One finding of POST /api/workflows/validate. */
-export const workflowValidationIssueSchema = z
-  .object({
-    level: z.enum(['error', 'warning']),
-    /** The node the finding belongs to; absent for a workflow-level finding. */
-    nodeId: z.string().optional(),
-    /** What was checked, such as `validation_error`, `command` or `parse_warning`. */
-    field: z.string(),
-    message: z.string(),
-    hint: z.string().optional(),
-  })
-  .openapi('WorkflowValidationIssue');
-
-/** POST /api/workflows/validate response. */
-export const validateWorkflowResponseSchema = z
-  .object({
-    /** False when any issue is an error. */
-    valid: z.boolean(),
-    /** The load error, when the definition does not load. Superseded by `issues`. */
-    errors: z.array(z.string()).optional(),
-    /**
-     * Every finding, as `archon validate workflows` reports it: the load error (one per
-     * failing node where the engine knows the node), or, when the request names a project
-     * with `cwd`, the resource checks against that project, then parse warnings.
-     */
-    issues: z.array(workflowValidationIssueSchema).optional(),
-  })
-  .openapi('ValidateWorkflowResponse');
-
-/** DELETE /api/workflows/:name response. */
-export const deleteWorkflowResponseSchema = z
-  .object({ deleted: z.boolean(), name: z.string() })
-  .openapi('DeleteWorkflowResponse');
 
 // =========================================================================
 // Workflow run schemas
@@ -380,49 +316,6 @@ export const cancelWorkflowRunResponseSchema = z
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');
-
-/** POST /api/workflows/runs/:runId/approve request body. */
-export const approveWorkflowRunBodySchema = z
-  .object({ comment: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('ApproveWorkflowRunBody');
-
-/** POST /api/workflows/runs/:runId/reject request body. */
-export const rejectWorkflowRunBodySchema = z
-  .object({ reason: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('RejectWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/respond request body (#2707 step 2). `decision` must be
- * one of the paused gate's declared decisions; `approve`/`reject` are sugar for the same
- * outcome the dedicated routes above produce.
- */
-export const respondWorkflowRunBodySchema = z
-  .object({
-    decision: z.string().min(1),
-    text: z.string().optional(),
-    expectedGate: expectedApprovalGateSchema.optional(),
-  })
-  .openapi('RespondWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/answer request body: an answer to a paused attention
- * wait. `occurrence` is the one run-attention reports; an answer for any other occurrence
- * is refused. `choose` holds declared option ids (none for a message form);
- * `recommended: true` chooses the option the wait recommends instead. `as` is the name
- * the answerer declares for itself: recorded with the answer as a claim, never checked.
- */
-export const answerWorkflowRunBodySchema = z
-  .object({
-    occurrence: z.string(),
-    choose: z.array(z.string().min(1)).optional(),
-    recommended: z.literal(true).optional(),
-    text: z.string().optional(),
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .refine(body => body.recommended !== true || (body.choose ?? []).length === 0, {
-    message: 'Use choose or recommended, not both',
-  })
-  .openapi('AnswerWorkflowRunBody');
 
 /** DELETE /api/workflows/:name/node-sessions path params. */
 export const resetWorkflowNodeSessionsParamsSchema = z

@@ -833,19 +833,20 @@ describe('paused approval gate routing', () => {
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();
   });
 
-  test('a paused run with a malformed legacy approval context sends the user to inspect or reject it', async () => {
+  test('a paused run with a malformed legacy approval context sends the user to inspect or abandon it', async () => {
     arrangeGatedChat({ metadata: {} });
 
     await handleMessage(makePlatform(), 'conv-1', 'looks good', { actor: operator });
 
-    // approve refuses an unreadable gate, so naming it would hand the user a command that
-    // fails; reject still accepts a legacy gate whose metadata is unreadable.
+    // An unreadable gate takes no answer by ref, so the prompt offers inspection and abandon,
+    // never a decision.
     const prompt = lastPrompt();
     expect(prompt).toContain('## Paused Approval Gate');
     expect(prompt).toContain('missing or malformed');
     expect(prompt).toContain('archon workflow get run-1');
     expect(prompt).not.toContain('archon workflow approve run-1');
-    expect(prompt).toContain('archon workflow reject run-1 <reason>');
+    expect(prompt).toContain('archon workflow abandon run-1');
+    expect(prompt).not.toContain('archon workflow reject');
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();
   });
 

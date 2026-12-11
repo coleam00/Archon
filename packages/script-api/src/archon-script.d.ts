@@ -2688,6 +2688,7 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
       readonly waitsForRunLimit: boolean;
+      readonly movesItem: boolean;
     }>;
     readonly skipped: ReadonlyArray<{
       readonly requestId: string;
@@ -2758,7 +2759,9 @@ declare module 'archon:script' {
     }>;
     readonly waits: ReadonlyArray<{
       readonly event: string;
-      readonly about: string;
+      readonly about: string | {
+        readonly branch: string;
+      };
       readonly subject: {
         readonly kind: 'pr' | 'issue';
         readonly number: number;
@@ -3052,7 +3055,9 @@ declare module 'archon:script' {
       };
       readonly waits: ReadonlyArray<{
         readonly event: string;
-        readonly about: string;
+        readonly about: string | {
+          readonly branch: string;
+        };
       }>;
       readonly deadline: string;
     } | {
@@ -3770,6 +3775,7 @@ declare module 'archon:script' {
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         readonly waitsForRunLimit: boolean;
+        readonly movesItem: boolean;
       }>;
       readonly skipped: ReadonlyArray<{
         readonly requestId: string;
@@ -3840,7 +3846,9 @@ declare module 'archon:script' {
       }>;
       readonly waits: ReadonlyArray<{
         readonly event: string;
-        readonly about: string;
+        readonly about: string | {
+          readonly branch: string;
+        };
         readonly subject: {
           readonly kind: 'pr' | 'issue';
           readonly number: number;
@@ -4134,7 +4142,9 @@ declare module 'archon:script' {
         };
         readonly waits: ReadonlyArray<{
           readonly event: string;
-          readonly about: string;
+          readonly about: string | {
+            readonly branch: string;
+          };
         }>;
         readonly deadline: string;
       } | {

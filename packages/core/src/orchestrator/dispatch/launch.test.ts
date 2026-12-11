@@ -11,6 +11,7 @@ import {
   withObservableCapturedSource,
 } from '@archon/workflows/test-utils';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
+import type * as ConversationDb from '../../db/conversations';
 import type * as RunLiveOwnerModule from '../../services/run-live-owner';
 import { makeCodebase, makeConversation, makeRun } from '../../test/orchestrator-agent-fixtures';
 import { MockPlatformAdapter } from '../../test/mocks/platform';
@@ -38,19 +39,24 @@ mock.module('../../services/run-live-owner', () => ({
 }));
 
 const mockUpdateConversation = mock(async () => {});
+const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
+  async () => true
+);
 const mockGetOrCreateConversation = mock(async (_platformType: string, _platformId: string) =>
   makeConversation({ id: 'worker-db', platform_conversation_id: 'mock-worker-1' })
 );
-// The thread as it is when the run's checkout is resolved: an earlier start bound a checkout.
-const mockGetConversationById = mock(async (id: string) =>
+// The thread's binding for the run's project when its checkout is resolved: an earlier start
+// bound a checkout.
+const mockGetConversationCheckoutFor = mock(async (id: string) =>
   makeConversation({ id, codebase_id: 'codebase-1', isolation_env_id: 'bound-later' })
 );
 const realConversations = { ...(await import('../../db/conversations')) };
 mock.module('../../db/conversations', () => ({
   ...realConversations,
-  getConversationById: mockGetConversationById,
+  getConversationCheckoutFor: mockGetConversationCheckoutFor,
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
 }));
 
 const mockCreateWorkflowRun = mock<IWorkflowStore['createWorkflowRun']>(async input => {
@@ -248,6 +254,8 @@ describe('launchRun', () => {
     for (const m of [
       mockCloseRunLiveOwner,
       mockUpdateConversation,
+      mockBindConversationCheckout,
+      mockGetConversationCheckoutFor,
       mockGetOrCreateConversation,
       mockCreateWorkflowRun,
       mockFailWorkflowRun,
@@ -270,7 +278,9 @@ describe('launchRun', () => {
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
     const [conversation, , , messagesTo, passedHints] = mockResolveIsolation.mock.calls[0] ?? [];
     expect(conversation?.id).toBe('thread-db');
-    // Resolved detached, so it reads the thread's binding then, not the message's snapshot.
+    // Resolved detached, so it reads the thread's binding for its project then, not the
+    // message's snapshot.
+    expect(mockGetConversationCheckoutFor).toHaveBeenCalledWith('thread-db', 'codebase-1');
     expect(conversation?.isolation_env_id).toBe('bound-later');
     expect(messagesTo).toBe('thread-1');
     expect(passedHints).toEqual(hints);
@@ -298,21 +308,6 @@ describe('launchRun', () => {
         workflowResult: { workflowName: 'wf', runId: 'prepared-run-id' },
       },
     });
-  });
-
-  test("a thread switched to another project while the run waited does not lend it that project's checkout", async () => {
-    mockGetConversationById.mockImplementationOnce(async (id: string) =>
-      makeConversation({ id, codebase_id: 'codebase-2', isolation_env_id: 'other-project-env' })
-    );
-    const hints = { workflowType: 'issue', workflowId: '42' } as const;
-    const { settled } = await launch(new MockPlatformAdapter(), { isolationHints: hints });
-    await settled();
-
-    // The run resolves its own project's checkout from the thread's hints, not the binding.
-    const [conversation, codebase, , , passedHints] = mockResolveIsolation.mock.calls[0] ?? [];
-    expect(conversation).toMatchObject({ codebase_id: 'codebase-1', isolation_env_id: null });
-    expect(codebase?.id).toBe('codebase-1');
-    expect(passedHints).toEqual(hints);
   });
 
   test('with ARCHON_PUBLIC_URL set, the notice and the result link the run in the console', async () => {
@@ -348,11 +343,12 @@ describe('launchRun', () => {
     });
     await settled();
 
-    expect(mockUpdateConversation).toHaveBeenCalledWith('worker-db', {
-      cwd: '/repos/test-repo',
-      codebase_id: 'codebase-1',
-      hidden: true,
-    });
+    expect(mockUpdateConversation).toHaveBeenCalledWith('worker-db', { hidden: true });
+    // Its checkout is the project until the run's own is bound, both under its project.
+    expect(mockBindConversationCheckout.mock.calls).toEqual([
+      ['worker-db', 'codebase-1', { cwd: '/repos/test-repo' }],
+      ['worker-db', 'codebase-1', { cwd: '/wt/task' }],
+    ]);
     const workerId = mockGetOrCreateConversation.mock.calls[0]?.[1] ?? '';
     expect(workerId).toStartWith('mock-worker-');
     const [conversation, , , , hints] = mockResolveIsolation.mock.calls[0] ?? [];
@@ -444,7 +440,7 @@ describe('launchRun', () => {
     await settled();
 
     expect(mockResolveIsolation).not.toHaveBeenCalled();
-    expect(mockUpdateConversation).toHaveBeenCalledWith('thread-db', {
+    expect(mockBindConversationCheckout).toHaveBeenCalledWith('thread-db', 'codebase-1', {
       cwd: '/wt/adopted',
       isolation_env_id: 'adopted-env',
     });

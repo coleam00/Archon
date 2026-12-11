@@ -384,6 +384,7 @@ test('live approval frames retain the exact declared vocabulary', () => {
         respondTo: { runId: 'r1', nodeId: 'review' },
         message: 'Choose',
         occurrence: 'pause-one',
+        ref: 'r1:pause-one',
         decisions,
       },
     }) ?? '{}'

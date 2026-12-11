@@ -25,6 +25,7 @@ function read(parts: Partial<Record<keyof ItemRead, unknown>>): ItemRead {
 const pending = (extra: Record<string, unknown> = {}) => ({
   id: 'r1',
   status: 'pending',
+  observes: false,
   heldBehind: null,
   awaitingExecution: null,
   ...extra,
@@ -75,6 +76,7 @@ test('a queued start says what keeps it, most specific first', () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    movesItem: true,
     ...extra,
   });
   const runLimit = { limit: 2, live: 2 };
@@ -89,6 +91,38 @@ test('a queued start says what keeps it, most specific first', () => {
   );
   expect(itemStartWait(read({ queued: [queued({ blockedBy: 'q0' })] }))?.text).toContain(
     'archon trigger withdraw q0'
+  );
+});
+
+test("an observer's queued start is not what the item waits for", () => {
+  const start = (extra: Record<string, unknown>) => ({
+    requestId: 'q1',
+    resource: 'build',
+    ahead: 0,
+    blockedBy: null,
+    heldBehind: null,
+    waitsForRunLimit: false,
+    ...extra,
+  });
+  const observer = start({ requestId: 'obs', movesItem: false, blockedBy: 'q0' });
+  expect(
+    itemStartWait(read({ queued: [observer, start({ movesItem: true, ahead: 2 })] }))?.text
+  ).toBe("2 starts ahead on resource 'build'");
+  expect(
+    itemStartWait(read({ queued: [observer], preparing: [{ receiptId: 'receipt' }] }))?.text
+  ).toBe('Being prepared');
+});
+
+test("an observer's pending run is not what the item waits for", () => {
+  const heldBehind = { runId: HOLDER, workflow: 'build', status: 'running', owner: null };
+  const observer = pending({ id: 'o1', observes: true, heldBehind });
+  const alone = read({ runs: [observer] });
+  expect(itemStartWait(alone)).toBeNull();
+  // The observer's own wait still reads where that run is named.
+  expect(runStartWait(alone, 'o1')?.holderRunId).toBe(HOLDER);
+  const step = pending({ id: 's1', awaitingExecution: { hostId: 'mini' } });
+  expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
+    'Admitted; waits for a process on host mini to start it'
   );
 });
 

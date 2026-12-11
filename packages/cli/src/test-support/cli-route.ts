@@ -7,8 +7,6 @@ import { runAi, runPack, runTrigger } from '../routes/commands';
 import type { CliRouteContext } from '../routes/context';
 import {
   prepareWorkflowRoute,
-  runWorkflowAnswer,
-  runWorkflowApprove,
   runWorkflowAttention,
   runWorkflowGet,
   runWorkflowLanding,
@@ -57,12 +55,12 @@ export const route = {
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
-  approve: workflowRoute(runWorkflowApprove),
   result: workflowRoute(runWorkflowResult),
   resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
-  answer: workflowRoute(runWorkflowAnswer),
-  // Dispatch selects the withdraw operation from the table before the subcommand runs.
+  // Dispatch selects the answer and withdraw operations from the table before the
+  // subcommand runs.
+  answer: workflowRoute(runUnknownWorkflowSubcommand),
   withdraw: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),

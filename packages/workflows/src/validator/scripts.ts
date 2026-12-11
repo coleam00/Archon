@@ -80,12 +80,12 @@ export async function discoverAvailableScripts(
 
 /**
  * Validate a single named script, read from `cwd`: the file exists and its runtime is found
- * for a host run (`host`, by default a run in `cwd` with no project `env:`).
+ * for a run on `host` (its working directory and the project's `env:`).
  */
 export async function validateScript(
   scriptName: string,
   cwd: string,
-  host: ScriptRuntimeHost = { cwd }
+  host: ScriptRuntimeHost
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 

@@ -67,7 +67,6 @@ export const operatorDeclarations = {
           description: 'Free text recorded with the answer',
         },
       },
-      selectedBy: 'ref',
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',

@@ -100,37 +100,9 @@ export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise
   return res.message;
 }
 
-type RespondWorkflowRunBody = components['schemas']['RespondWorkflowRunBody'];
-
-export async function respondRun(
-  id: string,
-  decision: string,
-  text?: string,
-  expectedGate?: RespondWorkflowRunBody['expectedGate']
-): Promise<void> {
-  const body: RespondWorkflowRunBody = { decision, text, expectedGate };
-  await requestJson('/api/workflows/runs/{runId}/respond', 'post', { params: { runId: id }, body });
-}
-
-type AnswerWorkflowRunBody = components['schemas']['AnswerWorkflowRunBody'];
-
-/**
- * Answer a paused attention wait in its declared form. `occurrence` is the one the run's
- * attention reports; the server refuses an answer meant for any other pause.
- */
-export async function answerRun(
-  id: string,
-  occurrence: string,
-  choose: string[],
-  text?: string
-): Promise<void> {
-  const body: AnswerWorkflowRunBody = { occurrence, choose, text };
-  await requestJson('/api/workflows/runs/{runId}/answer', 'post', { params: { runId: id }, body });
-}
-
 /**
  * Answer an attention item by its ref, through the answer operation the CLI's
- * `workflow answer --ref` uses. An ask a completed run left is answered only this way.
+ * `workflow answer --ref` uses: a gate, an attention wait, or an ask a completed run left.
  */
 export async function answerAttentionItem(
   ref: string,

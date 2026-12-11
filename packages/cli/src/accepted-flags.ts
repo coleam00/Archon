@@ -55,9 +55,6 @@ const WORKFLOW_RUN_FLAGS = [
 /** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
 const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
 
-/** A gate answer's flags. Run flags are refused first, with what the run keeps instead. */
-const GATE_ANSWER = [CHAT, 'detach', 'occurrence', 'as'] as const satisfies Flags;
-
 /**
  * The non-global flags each command mode reads, by path: the words after `archon`. An operator
  * operation's flags are its declaration's (`operationFlags`), not listed here.
@@ -143,9 +140,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   version: [],
   workflow: [],
   'workflow abandon': [CHAT, 'item', 'all-runs'],
-  // The gate mode of `answer`; its ref mode is the operator operation's.
-  'workflow answer': [CHAT, 'occurrence', 'choose', 'recommended', 'text', 'as'],
-  'workflow approve': [...GATE_ANSWER, 'comment'],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,
@@ -177,9 +171,7 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow notice': ['label'],
   'workflow pause': [CHAT, 'as'],
   'workflow priority': [...ITEM_TARGET, 'clear'],
-  'workflow reject': [...GATE_ANSWER, 'reason'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
-  'workflow respond': [...GATE_ANSWER, 'recommended', 'text'],
   'workflow result': [CHAT, 'project-of'],
   'workflow resume': [CHAT, 'detach'],
   'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
@@ -213,6 +205,19 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
 /** The flags one operation reads besides the global flags: its input flags and the operation flags. */
 export function operationFlags(cli: CliAddress): readonly string[] {
   return [...Object.keys(cli.input), ...OPERATION_FLAGS];
+}
+
+/** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
+export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {
+  const paths = [
+    ...Object.keys(COMMAND_FLAGS),
+    ...Object.values(declarations).map(({ cli }) => cli.command.join(' ')),
+  ];
+  const names = paths.flatMap(path => {
+    const [command, subcommand] = path.split(' ');
+    return command === 'workflow' && subcommand !== undefined ? [subcommand] : [];
+  });
+  return [...new Set(names)].sort();
 }
 
 /**

@@ -238,33 +238,9 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
-      subcommand: 'respond',
-      spec: 'workflow respond <run-id> <decision> [text]',
-      description:
-        "Resolve a paused gate with any of its declared decisions\n('approve'/'reject' are sugar for the dedicated commands)",
-      scopedFlags: [
-        {
-          spec: '--recommended',
-          description:
-            'In place of <decision> [text]: answer an attention wait with the option it\n' +
-            'recommends; needs --occurrence, takes --text, refused when it recommends none',
-        },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'answer',
-      spec: 'workflow answer --ref <ref> | <run-id>',
-      description:
-        'Answer a paused gate or attention wait, or an ask, by its ref;\nor an attention wait by its run (with --occurrence)',
-      // The ref mode's flags are the operation's, from its declaration.
-      scopedFlags: [
-        {
-          spec: '<run-id> --occurrence <id>',
-          description:
-            'In place of --ref, for an attention wait only: its run and the occurrence workflow wait --json reports',
-        },
-      ],
+      spec: 'workflow answer --ref <ref>',
+      description: 'Answer a paused gate or attention wait, or an ask, by its ref',
     },
     {
       command: 'workflow',
@@ -526,32 +502,6 @@ export const workflowHelp: HelpGroup = {
     },
   ],
   scopedOnly: [
-    {
-      command: 'workflow',
-      subcommand: 'approve',
-      spec: 'workflow approve <run-id>',
-      description: 'Approve a paused gate (sugar for workflow respond <run-id> approve)',
-      scopedFlags: [
-        {
-          spec: '--comment <text>',
-          description:
-            'Comment to attach to the approval (also accepted as positional args after <run-id>)',
-        },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'reject',
-      spec: 'workflow reject <run-id>',
-      description: 'Reject a paused gate (sugar for workflow respond <run-id> reject)',
-      scopedFlags: [
-        {
-          spec: '--reason <text>',
-          description:
-            'Reason to record with the rejection (also accepted as positional args after <run-id>)',
-        },
-      ],
-    },
     {
       command: 'workflow',
       subcommand: 'cleanup',

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../../skills/items';
-import { decisionReason, stageAt, stateChip } from './standing';
+import { itemStartWait } from '../../lib/start-wait';
+import { decisionReason, stageAt, startHolder, stateChip } from './standing';
 
 const STAGES = ['plan', 'build'].map(workflow => ({ name: `acme/flow:${workflow}`, workflow }));
 
@@ -165,16 +166,42 @@ test('a queued item reads as preparing only while nothing else of it waits to st
   const read = (facts: object) =>
     ({
       standing: { runId: 'r1', state: 'queued', pack: null },
-      runs: [{ id: 'r1', status: 'completed' }],
+      runs: [{ id: 'r1', status: 'completed', observes: false }],
       queued: [],
       held: [],
       preparing: [{ receiptId: 'receipt' }],
+      questions: [],
+      holds: [],
       ...facts,
     }) as unknown as ItemRead;
   expect(stateChip(read({}))).toBe('preparing');
   expect(stateChip(read({ preparing: [] }))).toBe('queued');
-  expect(stateChip(read({ queued: [{ requestId: 'q' }] }))).toBe('queued');
-  expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending' }] }))).toBe('queued');
+  expect(stateChip(read({ queued: [{ requestId: 'q', movesItem: true }] }))).toBe('queued');
+  // An observer's queued start moves the item nowhere, so its step being prepared still shows,
+  // and the card shows what that step waits for.
+  const beside = read({ queued: [{ requestId: 'obs', movesItem: false }] });
+  expect(stateChip(beside)).toBe('preparing');
+  expect(startHolder(beside)).not.toBeNull();
+  expect(startHolder(beside)).toEqual(itemStartWait(beside));
+  expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending', observes: false }] }))).toBe(
+    'queued'
+  );
+  // A pending run that observes the item moves it nowhere either: the step still reads as
+  // being prepared, not as the observer's own wait.
+  const watched = read({
+    runs: [
+      { id: 'r1', status: 'completed', observes: false },
+      {
+        id: 'o1',
+        status: 'pending',
+        observes: true,
+        heldBehind: null,
+        awaitingExecution: { hostId: 'mini' },
+      },
+    ],
+  });
+  expect(stateChip(watched)).toBe('preparing');
+  expect(startHolder(watched)?.text).toBe('Being prepared');
   // Its preparer is gone: the engine stands it stopped, and the card says why.
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
     'stopped'

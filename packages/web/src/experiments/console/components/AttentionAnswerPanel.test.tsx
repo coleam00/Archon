@@ -50,6 +50,7 @@ const attention = {
   nodeId: 'ask',
   message: 'Which base?',
   occurrence: 'pause-1',
+  ref: 'ask-run:pause-1',
   form: 'select',
   options: [{ id: 'use-main', label: 'Use main' }, { id: 'use-dev' }],
 } as const satisfies NonNullable<Run['attention']>;
@@ -62,7 +63,7 @@ const run = toRun({
   attention,
 });
 
-test('a select wait is answered with the chosen option at its occurrence, never resumed', async () => {
+test('a select wait is answered with the chosen option by its ref, never resumed', async () => {
   let click: (() => void) | undefined;
   let resume: (() => void) | undefined;
   function Probe(): ReactElement | null {
@@ -96,8 +97,8 @@ test('a select wait is answered with the chosen option at its occurrence, never 
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(requests).toEqual([
       {
-        path: '/api/workflows/runs/ask-run/answer',
-        body: { occurrence: 'pause-1', choose: ['use-main'] },
+        path: '/api/attention/answer',
+        body: { ref: 'ask-run:pause-1', choose: ['use-main'] },
       },
     ]);
   } finally {

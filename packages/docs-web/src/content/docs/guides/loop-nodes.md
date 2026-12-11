@@ -262,10 +262,11 @@ Controls session continuity between iterations:
 | `true` | Each iteration starts a fresh AI session. No memory of prior iterations. | Work state lives on disk (files, git). Prevents context window exhaustion on long loops. |
 | `false` (default) | Sessions thread — each iteration resumes the prior conversation. | Iterative refinement where the agent needs to remember what it tried before. |
 
-The first iteration is always fresh regardless of this setting. Each later iteration resumes
-a fork of the previous iteration's session, so a failed attempt never changes the session the
-iteration started from. A provider that cannot fork (`capabilities.sessionFork` is not set)
-may resume that session in place instead.
+The first iteration is always fresh regardless of this setting. With `fresh_context: true`
+every iteration starts a new session and nothing is resumed. With `fresh_context: false`,
+each later iteration resumes a fork of the previous iteration's session, so a failed attempt
+never changes the session the iteration started from. A provider that cannot fork
+(`capabilities.sessionFork` is not set) may resume that session in place instead.
 
 A structured-output re-ask (see [`until_field`](#until_field)) does **not** disturb
 threading. On Pi it runs in its own throwaway session so an invalid turn is
@@ -274,8 +275,9 @@ resumes the conversation the loop was already threading. The repaired answer sti
 reaches it through `$LOOP_PREV_OUTPUT`. On Codex the correction continues the
 iteration's own thread with only the schema errors, so that thread stays the one the
 next iteration resumes. A retry after a failed attempt starts the iteration again from its
-prompt and the previous iteration's session, never inside an earlier attempt's work or
-correction. On a provider that resumes in place, the retry continues after the failed attempt.
+prompt, never inside an earlier attempt's work or correction: in a new session with
+`fresh_context: true`, and in the previous iteration's session with `fresh_context: false`.
+On a provider that resumes in place, that retry continues after the failed attempt.
 
 ### `until_bash`
 
@@ -1145,12 +1147,12 @@ iteration`, followed by an excerpt of the output and the `gate_message`.
   with the paused iteration's text output. A structured payload from that iteration is
   not kept on this path, so `$loop.output.<field>` is empty.
 
-The rule is the same on every surface: `archon workflow approve <id> [comment]`, the
-HTTP endpoint (omit `comment` to finalize), and the console. A chat message that asks
-the agent to approve passes your words as the comment, so it iterates;
-see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
+The rule is the same on every surface: `archon workflow answer --ref <ref> --choose approve
+[--text <comment>]`, `POST /api/attention/answer` (omit `text` to finalize), and the
+console. A chat message that asks the agent to approve passes your words as the text, so it
+iterates; see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
 `.metadata.approval.completionSignaled` from `archon workflow get <id> --json` before it
-decides. `--json` records the decision without resuming; `archon serve`,
+decides. The answer records the decision without resuming; `archon serve`,
 `archon workflow wake`, or `archon workflow resume` then continues the run.
 
 A paused interactive loop resumes from the prompt template captured at the gate, so
