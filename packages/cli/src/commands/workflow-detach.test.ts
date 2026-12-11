@@ -2184,7 +2184,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
     );
     expect(dockerHandoff).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
-      ARCHON_HOME: '/.archon',
+      ARCHON_HOME: resolve('/.archon'),
       ARCHON_DOCKER: 'true',
       WORKSPACE_PATH: '',
       HOME: '',
