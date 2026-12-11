@@ -157,10 +157,21 @@ bindings:
       runEnded: { workflowName: string; problems: string[] }[];
     };
     expect(listed.runEnded).toMatchObject([{ workflowName: 'chain-build', problems: [] }]);
-    // The registered binding's resource is listed with the stage it starts; nothing runs yet.
-    expect((await graph()).capacity.map(slot => [slot.stages, slot.held, slot.limit])).toEqual([
-      [['chain-build'], 0, null],
-    ]);
+    // The registered binding's resource is listed with the stage it starts; nothing has
+    // started on it, so `capacity list` knows no slot for it yet.
+    const capacity = async () =>
+      JSON.parse(await fixture.cli(route.capacity, ['capacity', 'list', '--json'])) as {
+        resources: {
+          resource: string;
+          limit: number;
+          source: string;
+          holders: unknown[];
+          queued: unknown[];
+        }[];
+      };
+    const [resource] = (await graph()).capacity;
+    expect(resource?.stages).toEqual(['chain-build']);
+    expect((await capacity()).resources).toEqual([]);
     const [arrow] = (await graph()).arrows;
     expect(arrow).toMatchObject({ active: true, declared: { binding: 'build', problems: [] } });
     if (!arrow?.active) throw new Error('the copied file did not activate the arrow');
@@ -183,7 +194,15 @@ bindings:
       sourceInstanceId: arrowId,
     });
     // The build's start recorded its slot's capacity, and the ended run holds it no longer.
-    expect((await graph()).capacity.map(slot => [slot.held, slot.limit])).toEqual([[0, 1]]);
+    expect((await capacity()).resources).toEqual([
+      {
+        resource: resource?.resource,
+        limit: 1,
+        source: 'start',
+        holders: [],
+        queued: [],
+      },
+    ]);
   });
 
   test('a hand run starts the stage its end caused even behind a page of older pending work on the host', async () => {

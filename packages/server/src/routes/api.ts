@@ -13,7 +13,6 @@ import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
 import { homeBackupInstall } from '@archon/core/operations/home-backup';
-import { listSlotOccupancy } from '@archon/core/db/resource-slots';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -60,6 +59,7 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
@@ -105,9 +105,17 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  host: { observing?: readonly ObservingSource[] } = {}
+  host: {
+    observing?: readonly ObservingSource[];
+    /**
+     * Drain this server's resource-start host, for an operation that opens room for queued
+     * starts (`capacity set`). Without one (a server
+     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     */
+    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
+  } = {}
 ): ApiRoutes {
-  const { observing = [] } = host;
+  const { observing = [], drainQueuedStarts = async () => ({ hostIds: [], failures: [] }) } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -174,6 +182,11 @@ export function registerApiRoutes(
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    drainQueuedStarts,
+    capacity: {
+      store: createWorkflowStore(),
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
     install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
@@ -218,7 +231,6 @@ export function registerApiRoutes(
     loadConfig,
     providers: providerRegistry,
     triggersDirectory: getTriggersPath,
-    slotOccupancy: listSlotOccupancy,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).
