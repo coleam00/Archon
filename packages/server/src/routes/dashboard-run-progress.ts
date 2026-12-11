@@ -26,9 +26,9 @@ async function readRunBranch(run: DashboardWorkflowRun): Promise<string | null> 
 /**
  * A run's steps, or null when its node records cannot be read. Each run reads its own
  * records strictly, so a row whose data is not JSON fails that run's read instead of
- * reaching the fold as an empty record, and the engine's reader rejects a record of the
- * wrong shape. Either way one damaged run must not blank the list: it is served without
- * progress, and its card renders without a strip.
+ * reaching the fold as an empty record. One damaged run must not blank the list: it is
+ * served without progress, and its card renders without a strip. (A record of the wrong
+ * shape does not fail the read: the fold shows its node's state by the row's type.)
  */
 async function readRunSteps(
   run: DashboardWorkflowRun

@@ -380,6 +380,25 @@ function fold(
   return buildTerminalRecord({ ...input, artifacts: unrooted });
 }
 
+describe('an unreadable node row in the terminal fold', () => {
+  // Not JSON, and a record that fails its check: both fold by the row's type, never throw.
+  it.each([
+    ['not JSON', '{"error":'],
+    ['an invalid record', { node: { id: 'publish' }, error: 'boom' }],
+  ])('a row that is %s sets its state and no detail', (_, data) => {
+    const run = { id: 'run-1', metadata: {} };
+    const events: TerminalRecordEvent[] = [
+      {
+        event_type: 'node_failed',
+        step_name: 'publish',
+        data: { error: 'old', failure_kind: 'outcome_unknown' },
+      },
+      { event_type: 'node_failed', step_name: 'publish', data },
+    ];
+    expect(buildRunNodeStates(run, events)).toEqual([{ node_id: 'publish', state: 'failed' }]);
+  });
+});
+
 describe('durable terminal projection', () => {
   it('preserves structured return values, failure cascades, and unstarted nodes without a report node', async () => {
     const record = fold({

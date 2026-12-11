@@ -14,29 +14,38 @@
  * completed after the failure absorbed it, an `all_done` join as today; a recomputed join
  * replays it rather than running the instance again. A loop group that completes over a
  * body failure keeps it live (issue 6327).
+ *
+ * A step whose latest record cannot be read (`readNodeRow`) is one more unknown outcome: the
+ * row says only its type, not what the node did. Such a record names no invocation, so no join
+ * absorbs it, and a walk's failing node owns it (`ownedBy` errs toward stopping).
  */
 import { composeFanOutScopeParts, composeFanOutScopeSegment } from './fan-out-identity';
 import type { NodeInvocation } from './schemas/node-execution';
 import { readRunStopReason } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
+import {
+  describeUnknownOutcomes,
+  NODE_STATE_EVENT_TYPES,
+  type IWorkflowStore,
+  type LiveUnknownOutcome,
+} from './store';
 import type { ResumeClaimCursor } from './store/continuation-cursors';
-import { readNodeRecordEvent } from './node-record-reader';
+import { readNodeRow } from './node-record-reader';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
-import { buildRunNodeStates, type TerminalRecordEvent } from './terminal-record';
+import { foldRunNodeStates, type TerminalRecordEvent } from './terminal-record';
 
 const NODE_STATE_TYPES: ReadonlySet<string> = new Set(NODE_STATE_EVENT_TYPES);
 
 /** The stored events the rule reads: node records, each naming the invocation that wrote it. */
 export const UNKNOWN_OUTCOME_EVENT_TYPES = NODE_STATE_EVENT_TYPES;
 
-/** One step whose latest record is a failure of kind `outcome_unknown`. */
-export interface UnknownOutcome {
-  path: string;
+/** One step whose latest record is a failure of kind `outcome_unknown`, or unreadable. */
+export interface UnknownOutcome extends LiveUnknownOutcome {
   /**
    * Where the invocation that recorded it ran: its loop frames (`loopPath`) and the composed
    * fan-out instances around it (`fanOutPath`). `undefined` for a record without node
-   * metadata; `fanOutPath` is absent on a record written before that field existed.
+   * metadata or one that cannot be read; `fanOutPath` is absent on a record written before
+   * that field existed.
    */
   invocation: Pick<NodeInvocation, 'loopPath' | 'fanOutPath'> | undefined;
   /**
@@ -48,13 +57,16 @@ export interface UnknownOutcome {
   absorbedBy: string | undefined;
 }
 
-/** Every step whose latest record is a failure of kind `outcome_unknown`. */
+/** Every step whose latest record is a failure of kind `outcome_unknown`, or unreadable. */
 export function unknownOutcomes(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
   events: readonly TerminalRecordEvent[]
 ): UnknownOutcome[] {
-  const invocationOf = (event: TerminalRecordEvent | undefined) =>
-    event && readNodeRecordEvent({ ...event, workflow_run_id: run.id })?.metadata?.invocation;
+  const reads = events.map(event => readNodeRow(run.id, event));
+  const invocationOf = (index: number) => {
+    const read = reads[index];
+    return read?.readable ? read.record?.metadata?.invocation : undefined;
+  };
   const lastRecord = new Map<string, number>();
   const completions = new Map<string, number[]>();
   for (const [index, event] of events.entries()) {
@@ -71,17 +83,22 @@ export function unknownOutcomes(
     return (completions.get(prefix + nodeId) ?? []).some(
       index =>
         index > at &&
-        prefix + composeFanOutScopeSegment(nodeId, invocationOf(events[index])?.loopPath ?? []) ===
-          scope
+        prefix + composeFanOutScopeSegment(nodeId, invocationOf(index)?.loopPath ?? []) === scope
     );
   };
-  return buildRunNodeStates(run, events)
-    .filter(node => node.state === 'failed' && node.failure_kind === 'outcome_unknown')
+  const { nodes, unreadable } = foldRunNodeStates(run, reads);
+  return nodes
+    .filter(
+      node =>
+        unreadable.has(node.node_id) ||
+        (node.state === 'failed' && node.failure_kind === 'outcome_unknown')
+    )
     .map(node => {
       const at = lastRecord.get(node.node_id) ?? Number.POSITIVE_INFINITY;
-      const invocation = invocationOf(events[at]);
+      const invocation = invocationOf(at);
       return {
         path: node.node_id,
+        recordUnreadable: unreadable.has(node.node_id),
         invocation,
         absorbedBy: (invocation?.fanOutPath ?? [])
           .map(frame => frame.scope)
@@ -91,32 +108,33 @@ export function unknownOutcomes(
     });
 }
 
-/** The step paths of `unknownOutcomes` that no join absorbed. Empty when nothing holds the run. */
+/** The `unknownOutcomes` that no join absorbed. Empty when nothing holds the run. */
 export function liveUnknownOutcomes(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
   events: readonly TerminalRecordEvent[]
-): string[] {
-  return livePaths(unknownOutcomes(run, events));
+): LiveUnknownOutcome[] {
+  return live(unknownOutcomes(run, events));
 }
 
-const livePaths = (outcomes: readonly UnknownOutcome[]): string[] =>
-  outcomes.filter(outcome => outcome.absorbedBy === undefined).map(outcome => outcome.path);
+const live = (outcomes: readonly UnknownOutcome[]): LiveUnknownOutcome[] =>
+  outcomes
+    .filter(outcome => outcome.absorbedBy === undefined)
+    .map(({ path, recordUnreadable }) => ({ path, recordUnreadable }));
 
 /**
- * Why a run holding the unknown outcomes `nodes` stopped, with the commands that move it on,
- * spelled for `surface`: the text a run failed with stop reason `outcome_unknown` carries.
+ * Why a run holding the live unknown outcomes `outcomes` stopped, with the commands that move it
+ * on, spelled for `surface`: the text a run failed with stop reason `outcome_unknown` carries.
  */
 export function unknownOutcomeStopMessage(
   surface: WorkflowCommandSurface,
   workflowName: string,
   runId: string,
-  nodes: readonly string[]
+  outcomes: readonly LiveUnknownOutcome[]
 ): string {
-  const named = nodes.map(node => `'${node}'`).join(', ');
-  const many = nodes.length > 1;
+  const { cause, them, rerun } = describeUnknownOutcomes(outcomes);
   return (
-    `Workflow '${workflowName}' stopped: the outcome of node${many ? 's' : ''} ${named} is unknown, ` +
-    `so nothing continues the run by itself. Check what ${many ? 'they' : 'it'} did, then resume it ` +
+    `Workflow '${workflowName}' stopped: ${cause}, so nothing continues the run by itself.${rerun} ` +
+    `Check what ${them} did, then resume it ` +
     `(${spellWorkflowCommand(surface, `resume ${runId}`)}) or abandon it ` +
     `(${spellWorkflowCommand(surface, `abandon ${runId}`)}).`
   );
@@ -129,21 +147,26 @@ export function isOutcomeUnknownRun(
   return run.status === 'failed' && readRunStopReason(run.metadata)?.reason === 'outcome_unknown';
 }
 
-/** `unknownOutcomes` over the run's stored events. */
+/**
+ * `unknownOutcomes` over the run's stored events, read as stored (`listUsageHistories`): a read
+ * that replaced data it could not parse would hide an unreadable row from the rule.
+ */
 export async function readUnknownOutcomes(
-  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  store: Pick<IWorkflowStore, 'listUsageHistories'>,
   run: Pick<WorkflowRun, 'id' | 'metadata'>
 ): Promise<UnknownOutcome[]> {
-  const events = (await store.listEventsForRuns([run.id], UNKNOWN_OUTCOME_EVENT_TYPES)).get(run.id);
+  const events = (await store.listUsageHistories([run.id], UNKNOWN_OUTCOME_EVENT_TYPES)).get(
+    run.id
+  );
   return unknownOutcomes(run, events ?? []);
 }
 
 /** `liveUnknownOutcomes` over the run's stored events. */
 export async function readLiveUnknownOutcomes(
-  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  store: Pick<IWorkflowStore, 'listUsageHistories'>,
   run: Pick<WorkflowRun, 'id' | 'metadata'>
-): Promise<string[]> {
-  return livePaths(await readUnknownOutcomes(store, run));
+): Promise<LiveUnknownOutcome[]> {
+  return live(await readUnknownOutcomes(store, run));
 }
 
 /**

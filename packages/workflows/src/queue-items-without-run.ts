@@ -73,7 +73,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import type { IWorkflowStore, WorkflowStoreKind } from './store';
+import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
 /** The store reads an ask's queue item needs. */
@@ -253,6 +253,7 @@ export type StoppedItemStore = Pick<
   IWorkflowStore,
   | 'listStoppedItemRuns'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'getItem'
   | 'getItemPriority'
   | 'getCodebase'
@@ -382,10 +383,11 @@ export async function stoppedItems(
   const unknownRuns = runs.filter(
     (run): run is WorkflowRun => !isAttentionDegraded(run) && isOutcomeUnknownRun(run)
   );
+  // Rows as stored, so the rule reads each one itself (`readNodeRow`).
   const unknownEvents =
     unknownRuns.length === 0
-      ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(
+      ? new Map<string, DagUsageEventRow[]>()
+      : await store.listUsageHistories(
           unknownRuns.map(run => run.id),
           UNKNOWN_OUTCOME_EVENT_TYPES
         );
@@ -397,7 +399,7 @@ export async function stoppedItems(
     if (await isStopHidden(store, run)) continue;
     if (await goesOnElsewhere(store, run)) continue;
     const unknownNodes = isOutcomeUnknownRun(run)
-      ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
+      ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? []).map(({ path }) => path)
       : [];
     const item = await stoppedQueueItem(
       store,

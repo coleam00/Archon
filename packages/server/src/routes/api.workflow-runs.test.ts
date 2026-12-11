@@ -1281,24 +1281,17 @@ describe('GET /api/dashboard/runs', () => {
           runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
         })
       );
-      for (const _run of [damaged, MOCK_RUNNING_RUN])
-        mockListEventsForRuns.mockImplementationOnce(
-          async runIds =>
-            new Map(
-              runIds.map(id => [
-                id,
-                [
-                  nodeEvent(
-                    id,
-                    'node_started',
-                    'build',
-                    // Execution metadata with its required keys missing.
-                    id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
-                  ),
-                ],
-              ])
-            )
-        );
+      // The strict read of the damaged run meets a row whose data is not JSON.
+      const unreadableData = Object.assign(new Error('event data is not JSON'), {
+        name: 'UnreadableEventDataError',
+      });
+      mockListEventsForRuns.mockImplementationOnce(async () => {
+        throw unreadableData;
+      });
+      mockListEventsForRuns.mockImplementationOnce(
+        async runIds =>
+          new Map(runIds.map(id => [id, [nodeEvent(id, 'node_started', 'build', {})]]))
+      );
 
       const [unreadable, readable] = await listProgress();
 

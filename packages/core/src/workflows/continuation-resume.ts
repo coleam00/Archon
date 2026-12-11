@@ -39,7 +39,11 @@ import {
   type WorkflowDeps,
 } from '@archon/workflows/deps';
 import { unknownOutcomeStopMessage } from '@archon/workflows/unknown-outcome';
-import type { ResumeRequestCursor, WorkflowResumeCursor } from '@archon/workflows/store';
+import type {
+  LiveUnknownOutcome,
+  ResumeRequestCursor,
+  WorkflowResumeCursor,
+} from '@archon/workflows/store';
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
@@ -402,7 +406,7 @@ async function endsWithoutRetry(
     return true;
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
-    return stopOnUnknownOutcome(store, run, admission.refusal.nodes);
+    return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
   return false;
 }
 
@@ -430,9 +434,9 @@ function checkoutGone(admission: ContinuationAdmission): boolean {
 async function stopOnUnknownOutcome(
   store: Pick<ContinuationStore, 'failWorkflowRun' | 'updateWorkflowRun'>,
   run: WorkflowRun,
-  nodes: readonly string[]
+  outcomes: readonly LiveUnknownOutcome[]
 ): Promise<boolean> {
-  log.warn({ runId: run.id, nodes }, 'workflow_continuation_outcome_unknown');
+  log.warn({ runId: run.id, outcomes }, 'workflow_continuation_outcome_unknown');
   try {
     if (run.status === 'failed') {
       await store.updateWorkflowRun(run.id, { metadata: { scheduled_resume: null } });
@@ -440,7 +444,7 @@ async function stopOnUnknownOutcome(
     }
     await store.failWorkflowRun(
       run.id,
-      unknownOutcomeStopMessage(CLI_WORKFLOW_SURFACE, run.workflow_name, run.id, nodes),
+      unknownOutcomeStopMessage(CLI_WORKFLOW_SURFACE, run.workflow_name, run.id, outcomes),
       {
         exitReason: 'outcome_unknown',
         expectedExecutionClaim: executionClaim(run.metadata),

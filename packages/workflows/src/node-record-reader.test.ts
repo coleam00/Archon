@@ -1,11 +1,13 @@
 // @archon-test-isolated
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
+import * as paths from '@archon/paths';
 import {
   limitFailureProvider,
   nodeInvocationKey,
   parseNodeInvocationKey,
   readNodeRecordEvent,
   readDeferredNodeUsageEvent,
+  readNodeRow,
 } from './node-record-reader';
 import { NODE_STATE_EVENT_TYPES } from './store';
 import { nodeExecutionMetadataPayloadSchema } from './schemas/node-execution';
@@ -24,6 +26,72 @@ const metadata = {
   },
   accounting: 'node' as const,
 };
+
+/**
+ * Every warning the reader logs. The reader caches its logger on first use, so this file runs
+ * in its own process (`@archon-test-isolated`) and installs the spy before anything reads.
+ */
+const warnings: unknown[][] = [];
+{
+  const logger = paths.createLogger('test');
+  spyOn(paths, 'createLogger').mockReturnValue(logger);
+  spyOn(logger, 'warn').mockImplementation((...args: unknown[]) => {
+    warnings.push(args);
+  });
+}
+
+describe('readNodeRow', () => {
+  const secret = 'PRIVATE_SECRET';
+  const row = (data: unknown, step_name: string | null = 'build') => ({
+    event_type: 'node_failed',
+    step_name,
+    data,
+  });
+  const incomplete = JSON.stringify({ node: metadata.node, error: secret });
+  // A ZodError for this field quotes the value it received.
+  const badEnum = JSON.stringify({ ...metadata, error: 'x', accounting: secret });
+  it.each([
+    ['not JSON', `{"error":"${secret}`, 'not_json', 'SyntaxError'],
+    ['not a record', JSON.stringify(secret), 'not_record', 'TypeError'],
+    ['incomplete metadata', incomplete, 'invalid', 'Error'],
+    ['a value outside its enum', badEnum, 'invalid', 'ZodError'],
+  ] as const)(
+    'a row whose data is %s is unreadable, with one text-free warning',
+    (_, data, failure, errorName) => {
+      const before = warnings.length;
+      expect(readNodeRow('run-1', row(data))).toEqual({
+        readable: false,
+        path: 'build',
+        eventType: 'node_failed',
+        failure,
+      });
+      expect(warnings.slice(before)).toEqual([
+        [
+          { errorName, runId: 'run-1', stepName: 'build', dataLength: data.length },
+          'workflow.event_data_unreadable',
+        ],
+      ]);
+      expect(JSON.stringify(warnings)).not.toContain(secret);
+    }
+  );
+
+  it('reads a readable row, and ignores a row that is not a node record, without a warning', () => {
+    const before = warnings.length;
+    const read = readNodeRow('run-1', row(JSON.stringify({ ...metadata, error: 'boom' })));
+    expect(read.readable && read.record?.metadata?.lifecycle).toEqual({
+      status: 'failed',
+      error: 'boom',
+    });
+    expect(readNodeRow('run-1', row('{not json', null))).toEqual({
+      readable: true,
+      record: undefined,
+    });
+    expect(
+      readNodeRow('run-1', { event_type: 'node_session_resumed', step_name: 'b', data: '{' })
+    ).toEqual({ readable: true, record: undefined });
+    expect(warnings.slice(before)).toEqual([]);
+  });
+});
 
 describe('readNodeRecordEvent', () => {
   it('rejects each missing required payload field and each malformed present field', () => {
@@ -206,14 +274,14 @@ it('reads deferred accounting separately and retains malformed usage for diagnos
     workflow_run_id: 'run-1',
     step_name: 'group.loop',
     event_type: 'node_deferred_usage',
-    data: JSON.stringify({
+    data: {
       invocation: metadata.invocation,
       attempt: metadata.attempt,
       accounting: 'node',
       cost_usd: 'bad',
       tokens: { input: 1, output: 2, cacheRead: 3 },
       node_output: 'ignored',
-    }),
+    },
   };
   const usage = readDeferredNodeUsageEvent(envelope);
   expect(usage?.path).toBe('group.loop');

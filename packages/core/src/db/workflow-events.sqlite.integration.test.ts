@@ -7,13 +7,14 @@
  */
 import { describe, test, expect, mock } from 'bun:test';
 import type { WorkflowEventRow } from './workflow-events';
-import type { WorkflowEventType } from '@archon/workflows/store';
+import { ResumeOutcomeUnknownError, type WorkflowEventType } from '@archon/workflows/store';
 import { buildTerminalRecord, getTerminalRecord } from '@archon/workflows/terminal-record';
 import {
   DAG_RESUME_EVENT_TYPES,
   foldDagResumeSnapshot,
 } from '@archon/workflows/dag-resume-snapshot';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { readLiveUnknownOutcomes } from '@archon/workflows/unknown-outcome';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import {
   finishNodeExecution,
@@ -22,19 +23,40 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 
+/** Every logger call and terminal report, for tests that prove row text reaches neither. */
+const logCalls: unknown[][] = [];
+const terminalReports: unknown[] = [];
+let telemetryEnabled = false;
+const record =
+  (level: string) =>
+  (...args: unknown[]) => {
+    logCalls.push([level, ...args]);
+  };
 mock.module('@archon/paths', () => ({
   createLogger: () => ({
-    info() {},
-    warn() {},
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
+    info: record('info'),
+    warn: record('warn'),
+    error: record('error'),
+    debug: record('debug'),
+    trace: record('trace'),
+    fatal: record('fatal'),
   }),
-  // Terminal writers report telemetry; covered by workflow-terminal-telemetry tests.
-  isTelemetryDisabled: () => true,
-  captureWorkflowTerminal: () => undefined,
+  // Terminal writers report telemetry; covered by workflow-terminal-telemetry tests, and
+  // enabled here only where a test reads what a report carries.
+  isTelemetryDisabled: () => !telemetryEnabled,
+  captureWorkflowTerminal: (properties: unknown) => {
+    terminalReports.push(properties);
+  },
 }));
+
+/** `value` as text, an Error's message, stack and cause included. */
+function everything(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item instanceof Error
+      ? { name: item.name, message: item.message, stack: item.stack, cause: item.cause }
+      : item
+  );
+}
 
 const { SqliteAdapter, sqliteDialect } = await import('./adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
@@ -476,13 +498,17 @@ test.each(['node_failed', 'node_suspended'] as const)(
 // An unreadable usage row through the reads each usage reader makes against the store: resume
 // (getDagResumeSnapshot), compose fan-out recovery (listUsageHistories with the resume types,
 // folded by the snapshot) and the usage report (`archon workflow runs`), then the automatic
-// redrive claim and the terminal completion. The node row is a
-// `node_failed`: SQLite cannot hold a `node_completed` row that is not JSON, because the metrics
-// index evaluates json_extract on its data at insert.
-test.each(['node_failed', 'node_deferred_usage'])(
-  'every usage reader gives the same partial total past a %s row that is not JSON',
-  async eventType => {
-    const runId = `unreadable-${eventType}`;
+// redrive claim and the terminal completion with its telemetry. A node row is a `node_failed`:
+// SQLite cannot hold a `node_completed` row that is not JSON, because the metrics index
+// evaluates json_extract on its data at insert. Row text reaches no log, error or report.
+test.each([
+  ['node_failed', 'not JSON', '{"output":"PRIVATE_OUTPUT'],
+  ['node_failed', 'an invalid record', 'invalid'],
+  ['node_deferred_usage', 'not JSON', '{"output":"PRIVATE_OUTPUT'],
+])(
+  'every usage reader gives the same partial total past a %s row that is %s',
+  async (eventType, kind, text) => {
+    const runId = `unreadable-${eventType}-${kind.replaceAll(' ', '-')}`;
     const build = serializeNodeStateRecord(
       finishNodeExecution(
         startNodeExecution({
@@ -496,23 +522,30 @@ test.each(['node_failed', 'node_deferred_usage'])(
         { costUsd: 0.25, tokens: { input: 4, output: 2 } }
       )
     );
+    // A value outside its enum: the validation error quotes it.
+    const data =
+      text === 'invalid'
+        ? JSON.stringify({ ...build.data, error: 'x', accounting: 'PRIVATE_OUTPUT' })
+        : text;
     await db.query(
       `INSERT INTO remote_agent_workflow_runs
          (id, workflow_name, conversation_id, user_message, status)
        VALUES ($1, 'wf', 'conv-1', 'msg', 'failed')`,
       [runId]
     );
-    for (const [id, type, step, data] of [
+    for (const [id, type, step, rowData] of [
       ['build', 'node_completed', 'build', JSON.stringify(build.data)],
-      ['review', eventType, 'review', '{"output":"PRIVATE_OUTPUT'],
+      ['review', eventType, 'review', data],
     ]) {
       await db.query(
         `INSERT INTO remote_agent_workflow_events
            (id, workflow_run_id, event_type, step_name, data, created_at)
          VALUES ($1, $2, $3, $4, $5, datetime('now'))`,
-        [`${runId}-${id}`, runId, type, step, data]
+        [`${runId}-${id}`, runId, type, step, rowData]
       );
     }
+    logCalls.length = 0;
+    terminalReports.length = 0;
 
     const resume = await getDagResumeSnapshot(runId);
     expect(resume).toMatchObject({ costUsd: 0.25, costPartial: true });
@@ -538,11 +571,36 @@ test.each(['node_failed', 'node_deferred_usage'])(
     });
     expect(JSON.stringify(report)).not.toContain('PRIVATE_OUTPUT');
 
-    // The run can then be claimed by itself and finish: the unknown-outcome rule of the
-    // automatic claim and the terminal record both skip the row, as resume does.
-    expect((await resumeWorkflowRun(runId, { kind: 'redrive' })).status).toBe('running');
-    await completeWorkflowRun(runId, { duration_ms: 1 });
+    // A deferred-usage row is accounting only, so the run is claimed by itself. A node row that
+    // cannot be read leaves the node's outcome unknown: the automatic claim is refused, and an
+    // operator's resume by hand takes it.
+    const thrown: unknown[] = [];
+    if (eventType === 'node_deferred_usage') {
+      expect((await resumeWorkflowRun(runId, { kind: 'redrive' })).status).toBe('running');
+    } else {
+      const refused = await resumeWorkflowRun(runId, { kind: 'redrive' }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      thrown.push(refused);
+      expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
+      expect((refused as Error).message).toContain(
+        "the outcome of node 'review' is unknown because its stored record could not be read"
+      );
+      // The pass, the source release and attention read the rule through the store as well.
+      expect(await readLiveUnknownOutcomes({ listUsageHistories }, run)).toEqual([
+        { path: 'review', recordUnreadable: true },
+      ]);
+      expect((await resumeWorkflowRun(runId)).status).toBe('running');
+    }
+    telemetryEnabled = true;
+    try {
+      await completeWorkflowRun(runId, { duration_ms: 1 });
+    } finally {
+      telemetryEnabled = false;
+    }
     expect((await getWorkflowRun(runId))?.status).toBe('completed');
+    expect(terminalReports).toHaveLength(1);
     const terminal = await db.query<WorkflowEventRow>(
       "SELECT * FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'workflow_completed'",
       [runId]
@@ -551,5 +609,17 @@ test.each(['node_failed', 'node_deferred_usage'])(
       node_id: 'build',
       state: 'completed',
     });
+
+    expect(logCalls).toContainEqual([
+      'warn',
+      {
+        errorName: expect.any(String),
+        runId,
+        stepName: 'review',
+        dataLength: data.length,
+      },
+      'workflow.event_data_unreadable',
+    ]);
+    expect(everything([logCalls, terminalReports, thrown])).not.toContain('PRIVATE_OUTPUT');
   }
 );

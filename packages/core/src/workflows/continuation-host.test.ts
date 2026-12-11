@@ -296,7 +296,7 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
   const now = new Date('2026-08-24T11:00:00.000Z');
   const unknown = {
     kind: 'outcome_unknown',
-    nodes: ['deploy'],
+    outcomes: [{ path: 'deploy', recordUnreadable: true }],
     message: 'not continued by itself',
   } as const;
   beforeEach(() => {
@@ -317,7 +317,9 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     }));
     expect(mockFailWorkflowRun).toHaveBeenCalledWith(
       'crashed',
-      expect.stringContaining("'deploy'"),
+      expect.stringContaining(
+        "stopped: the outcome of node 'deploy' is unknown because its stored record could not be read, so nothing continues the run by itself. Resuming runs node 'deploy' again."
+      ),
       {
         exitReason: 'outcome_unknown',
         expectedExecutionClaim: 'claim-of-the-pass',

@@ -27,11 +27,11 @@ import {
   nodeInvocationKey,
   parseNodeInvocationKey,
   readNodeRecordData,
-  readNodeRecordEvent,
-  readNodeRowData,
+  readNodeRow,
+  type NodeRowRead,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
-import { NODE_STATE_EVENT_TYPES, nodeStateOfEvent, type NodeStateEventType } from './store';
+import { nodeStateOfEvent, type NodeStateEventType } from './store';
 import {
   nodeOutcomesListingSchema,
   type NodeOutcome,
@@ -80,6 +80,8 @@ interface NodeEventFold {
   timings: Map<string, InvocationTiming>;
   /** What each key's latest execution record says ran it. */
   executions: Map<string, { kind: NodeDescriptor['kind']; binding: RunStepBinding }>;
+  /** The keys whose latest row could not be read (`readNodeRow`). */
+  unreadable: Set<string>;
 }
 
 /**
@@ -103,37 +105,42 @@ interface InvocationTiming {
 function foldNodeEvents(
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
   events: readonly TerminalRecordEvent[],
+  keyOf?: (path: string, loopPath: NodeInvocation['loopPath']) => string
+): NodeEventFold {
+  return foldNodeRows(
+    run,
+    events.map(event => readNodeRow(run.id, event)),
+    keyOf
+  );
+}
+
+/** {@link foldNodeEvents} over rows already read, one read per row in row order. */
+function foldNodeRows(
+  run: Pick<WorkflowRun, 'id' | 'metadata'>,
+  reads: readonly NodeRowRead[],
   keyOf: (path: string, loopPath: NodeInvocation['loopPath']) => string = path => path
 ): NodeEventFold {
   const parsed = runGraphSchema.safeParse(run.metadata?.[RUN_GRAPH_METADATA_KEY]);
   const graph = parsed.success ? parsed.data : undefined;
-  const nodes = new Map<string, RunNodeState>();
-  const outputs = new Map<string, Record<string, unknown>>();
-  const failureOrder = new Map<string, number>();
-  const failedOutputs: NodeEventFold['failedOutputs'] = new Map();
-  const timings = new Map<string, InvocationTiming>();
-  const executions: NodeEventFold['executions'] = new Map();
-  const folded = { graph, nodes, outputs, failedOutputs, failureOrder, timings, executions };
+  const folded: NodeEventFold = {
+    graph,
+    nodes: new Map(),
+    outputs: new Map(),
+    failedOutputs: new Map(),
+    failureOrder: new Map(),
+    timings: new Map(),
+    executions: new Map(),
+    unreadable: new Set(),
+  };
   if (graph)
     for (const nodeId of graph.node_ids)
-      nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
+      folded.nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
   const lastExecutionKey = new Map<string, string>();
-  for (const [index, event] of events.entries()) {
-    const nodeId = event.step_name;
-    const eventType = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
-    if (!nodeId || !eventType) continue;
-    const data = readNodeRowData(run.id, event);
-    if (data === undefined) {
-      foldUnreadableRecord(folded, nodeId, keyOf(nodeId, []), eventType);
-      continue;
-    }
-    const record = readNodeRecordEvent({
-      workflow_run_id: run.id,
-      step_name: nodeId,
-      event_type: eventType,
-      data,
-    });
-    if (record) foldNodeRecord(folded, record, recordKey(record, keyOf, lastExecutionKey), index);
+  for (const [index, read] of reads.entries()) {
+    if (!read.readable)
+      foldUnreadableRecord(folded, read.path, keyOf(read.path, []), read.eventType);
+    else if (read.record)
+      foldNodeRecord(folded, read.record, recordKey(read.record, keyOf, lastExecutionKey), index);
   }
   return folded;
 }
@@ -160,13 +167,17 @@ function recordKey(
   return keyOf(record.path, []);
 }
 
-/** A node row whose data is not JSON says only its type: it sets the state and no detail. */
+/**
+ * A node row whose data cannot be read says only its type: it sets the state and no detail,
+ * and marks the key unreadable until a readable row supersedes it.
+ */
 function foldUnreadableRecord(
-  { nodes, outputs, failedOutputs, failureOrder }: Omit<NodeEventFold, 'graph'>,
+  { nodes, outputs, failedOutputs, failureOrder, unreadable }: Omit<NodeEventFold, 'graph'>,
   nodeId: string,
   key: string,
   eventType: NodeStateEventType
 ): void {
+  unreadable.add(key);
   nodes.set(key, { node_id: nodeId, state: nodeStateOfEvent(eventType) });
   outputs.delete(key);
   failedOutputs.delete(key);
@@ -220,12 +231,14 @@ function foldNodeRecord(
     failureOrder,
     timings,
     executions,
+    unreadable,
   }: Omit<NodeEventFold, 'graph'>,
   record: ReadNodeRecordEvent,
   key: string,
   index: number
 ): void {
   const nodeId = record.path;
+  unreadable.delete(key);
   // Cache and retry records carry no invocation or timing; `recordKey` says where they fold.
   if (record.metadata) {
     foldTiming(timings, key, record.metadata);
@@ -306,6 +319,18 @@ export function buildRunNodeStates(
   events: readonly TerminalRecordEvent[]
 ): RunNodeState[] {
   return [...foldNodeEvents(run, events).nodes.values()];
+}
+
+/**
+ * {@link buildRunNodeStates} over rows already read (`readNodeRow`), for a reader that reads
+ * each row once for its own fold too, with the step paths whose latest row is unreadable.
+ */
+export function foldRunNodeStates(
+  run: Pick<WorkflowRun, 'id' | 'metadata'>,
+  reads: readonly NodeRowRead[]
+): { nodes: RunNodeState[]; unreadable: ReadonlySet<string> } {
+  const { nodes, unreadable } = foldNodeRows(run, reads);
+  return { nodes: [...nodes.values()], unreadable };
 }
 
 /**
