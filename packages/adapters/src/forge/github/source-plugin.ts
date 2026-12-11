@@ -144,6 +144,8 @@ type GitHubSourceConfig = z.infer<typeof githubWebhookSourceConfigSchema>;
 type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
 type ObservedWait = ObserveInput['waits'][number];
 type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
+/** A wait one read serves, through one of its bindings, with the run that left it. */
+type Served = { wait: ObservedWaitRef; binding: GitHubSourceBinding; runId: string };
 
 /**
  * What one forge read is for: the checks at a commit or at a branch's head, or a pull
@@ -237,10 +239,26 @@ function cannotSettle(
 async function targetEvents(
   target: ObserveTarget,
   forge: ObserveInput['forge']
-): Promise<{ host: string; events: ObservedEvent[]; cannotSettle: string | null }> {
+): Promise<{
+  host: string;
+  events: ObservedEvent[];
+  cannotSettle: string | null;
+  /**
+   * Whether each waiting run gets its own delivery of a state. A branch wait waits for a
+   * state, not for an event a webhook would send once: a run that waits again while the head
+   * is still green, on the same item, must be woken by it too. Every other read delivers a
+   * state once per item, as its webhook would.
+   */
+  perRun: boolean;
+}> {
   if (target.kind === 'commit') {
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
-    return { host: observed.repo.host, events: commitCheckEvents(observed), cannotSettle: null };
+    return {
+      host: observed.repo.host,
+      events: commitCheckEvents(observed),
+      cannotSettle: null,
+      perRun: false,
+    };
   }
   if (target.kind === 'branch-checks') {
     const observed = await forge.branchChecks({ remote: target.remote, branch: target.branch });
@@ -248,6 +266,7 @@ async function targetEvents(
       host: observed.repo.host,
       events: branchCheckEvents(observed),
       cannotSettle: cannotSettle(observed, "the branch's"),
+      perRun: true,
     };
   }
   if (target.kind === 'pr-checks') {
@@ -257,10 +276,16 @@ async function targetEvents(
       host: observed.ref.repo.host,
       events: prCheckEvents(observed),
       cannotSettle: cannotSettle(observed, "the base branch's"),
+      perRun: false,
     };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
-  return { host: observed.ref.repo.host, events: reviewEvents(observed), cannotSettle: null };
+  return {
+    host: observed.ref.repo.host,
+    events: reviewEvents(observed),
+    cannotSettle: null,
+    perRun: false,
+  };
 }
 
 /** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
@@ -268,8 +293,7 @@ function acceptancesForWait(
   sourceInstanceId: string,
   receivedAt: string,
   config: GitHubSourceConfig,
-  wait: ObservedWaitRef,
-  binding: GitHubSourceBinding,
+  { wait, binding, runId }: Served,
   read: Awaited<ReturnType<typeof targetEvents>>
 ): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
   if (read.host !== config.host)
@@ -277,7 +301,13 @@ function acceptancesForWait(
       acceptances: [],
       unserved: [{ wait, reason: `the wait's repository is not on ${config.host}` }],
     };
-  const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+  const recipient = read.perRun ? `${wait.itemKey}:${runId}` : wait.itemKey;
+  const result = waitAcceptances(
+    sourceInstanceId,
+    receivedAt,
+    { wait, binding, recipient },
+    read.events
+  );
   // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
   if (result.acceptances.length === 0 && result.unserved.length === 0 && read.cannotSettle !== null)
     result.unserved.push({ wait, reason: read.cannotSettle });
@@ -315,8 +345,8 @@ async function observeWaits(
       for (const { wait } of served) failed.push({ wait, reason });
       continue;
     }
-    for (const { wait, binding } of served) {
-      const result = acceptancesForWait(sourceInstanceId, receivedAt, config, wait, binding, read);
+    for (const entry of served) {
+      const result = acceptancesForWait(sourceInstanceId, receivedAt, config, entry, read);
       acceptances.push(...result.acceptances);
       unserved.push(...result.unserved);
     }
@@ -329,17 +359,11 @@ function planTargets(
   config: GitHubSourceConfig,
   waits: ObserveInput['waits']
 ): {
-  targets: {
-    target: ObserveTarget;
-    served: { wait: ObservedWaitRef; binding: GitHubSourceBinding }[];
-  }[];
+  targets: { target: ObserveTarget; served: Served[] }[];
   unserved: SourceObservation['unserved'];
 } {
   const unserved: SourceObservation['unserved'] = [];
-  const targets = new Map<
-    string,
-    { target: ObserveTarget; served: { wait: ObservedWaitRef; binding: GitHubSourceBinding }[] }
-  >();
+  const targets = new Map<string, { target: ObserveTarget; served: Served[] }>();
   for (const wait of waits) {
     const ref = {
       workflowName: wait.workflowName,
@@ -370,7 +394,7 @@ function planTargets(
       }
       const key = JSON.stringify(target);
       const entry = targets.get(key) ?? { target, served: [] };
-      entry.served.push({ wait: ref, binding });
+      entry.served.push({ wait: ref, binding, runId: wait.runId });
       targets.set(key, entry);
     }
   }
@@ -381,8 +405,11 @@ function planTargets(
 function waitAcceptances(
   sourceInstanceId: string,
   receivedAt: string,
-  wait: ObservedWaitRef,
-  binding: GitHubSourceBinding,
+  {
+    wait,
+    binding,
+    recipient,
+  }: { wait: ObservedWaitRef; binding: GitHubSourceBinding; recipient: string },
   events: readonly ObservedEvent[]
 ): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
   const acceptances: SourceReceiptAcceptance[] = [];
@@ -409,11 +436,12 @@ function waitAcceptances(
       receipt: {
         id: randomUUID(),
         sourceInstanceId,
-        // A persisted contract: one delivery per observed state, binding and item. A later
-        // pass that sees the same state is a replay, which never meets a wait, so each state
-        // wakes an item's wait at most once per binding, as its webhook would, even when the
-        // woken stage ends waiting at the same commit again.
-        deliveryId: `observe:${key}:${binding.bindingId}:${wait.itemKey}`,
+        // A persisted contract: one delivery per observed state, binding and item (and, for a
+        // branch wait, waiting run; see `perRun`). A later pass that sees the same state is a
+        // replay, which never meets a wait, so each state wakes an item's wait at most once per
+        // binding, as its webhook would, even when the woken stage ends waiting at the same
+        // commit again.
+        deliveryId: `observe:${key}:${binding.bindingId}:${recipient}`,
         contentDigest: createHash('sha256').update(JSON.stringify(event)).digest('hex'),
         receivedAt,
         occurredAt: null,

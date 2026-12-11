@@ -52,6 +52,8 @@ export interface ObservedItemWait {
   subject: ItemWaitSubject | null;
   /** The key of the item the wait is on. */
   itemKey: string;
+  /** The run that left the wait. */
+  runId: string;
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
   /**

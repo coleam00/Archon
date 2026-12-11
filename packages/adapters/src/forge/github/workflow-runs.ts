@@ -15,6 +15,8 @@ const listedWorkflowRunSchema = workflowRunSchema.extend({
   workflow_id: z.number().int(),
   /** What started the run: `push`, `workflow_dispatch`, `schedule`, `pull_request` and so on. */
   event: z.string().min(1),
+  /** The branch (or tag) the run was started for; null when GitHub names none. */
+  head_branch: z.string().nullable(),
 });
 
 export type ListedWorkflowRun = z.infer<typeof listedWorkflowRunSchema>;

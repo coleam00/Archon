@@ -143,18 +143,19 @@ function latestCheckRuns(
 
 /**
  * The newest run of every check and the latest status per context on `revision`, with each
- * run's rerun group. With `pushOnly`, the Actions runs a push did not start (a dispatch, a
- * schedule) and their checks are left out first, so a newer dispatched run of a workflow
- * never hides the push's check, and its pending state does not hold the read open. A check
- * of another app, a commit status, and an Actions check whose run is not listed say nothing
- * typed about their trigger, so they stay.
+ * run's rerun group. With `pushedTo`, only the Actions runs a push to that branch started
+ * count: a dispatch, a schedule, or a push to another branch at the same commit (a release
+ * branch cut at the head) and their checks are left out first, so such a run never hides the
+ * branch's check, and its pending state does not hold the read open. A check of another app,
+ * a commit status, and an Actions check whose run is not listed say nothing typed about their
+ * trigger, so they stay. Null counts every run.
  */
 async function readCommitChecks(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   revision: string,
-  pushOnly: boolean
+  pushedTo: string | null
 ): Promise<{
   units: CheckObservation[];
   summary: ReturnType<typeof summarizeChecks>;
@@ -167,7 +168,8 @@ async function readCommitChecks(
   // of it in the check read. Read together, a run could complete between the two reads, and
   // its last job's check would be missing while `runsPending` already says finished.
   const listed = await readWorkflowRuns(fetchImpl, token, repo, revision);
-  const otherTrigger = (run: ListedWorkflowRun): boolean => pushOnly && run.event !== 'push';
+  const otherTrigger = (run: ListedWorkflowRun): boolean =>
+    pushedTo !== null && (run.event !== 'push' || run.head_branch !== pushedTo);
   const workflows = listed.filter(run => !otherTrigger(run));
   // A run's checks are the check runs of its check suite.
   const otherSuites = new Set(
@@ -264,7 +266,7 @@ export async function handleGithubChecksState(
           request.ref.repo,
           revision,
           pull.base.ref,
-          false
+          null
         )),
       },
     },
@@ -274,7 +276,7 @@ export async function handleGithubChecksState(
 /**
  * The checks on `revision` and the set `branch` requires of them. The policy read runs
  * beside the checks read and is bounded, so a slow policy costs `required`, never the checks.
- * `pushOnly` as for `readCommitChecks`.
+ * `pushedTo` as for `readCommitChecks`.
  */
 async function readChecksRequiredBy(
   fetchImpl: Fetch,
@@ -282,10 +284,10 @@ async function readChecksRequiredBy(
   repo: RepoRef,
   revision: string,
   branch: string,
-  pushOnly: boolean
+  pushedTo: string | null
 ) {
   const [checks, policy] = await Promise.all([
-    readCommitChecks(fetchImpl, token, repo, revision, pushOnly),
+    readCommitChecks(fetchImpl, token, repo, revision, pushedTo),
     readRequiredContexts(fetchImpl, token, repo, branch),
   ]);
   return {
@@ -352,8 +354,8 @@ export async function handleGithubChecksCommit(
   // (see `checksCommitRequestSchema`): the other forms answer as they always have.
   const value =
     at.kind === 'branch'
-      ? await readChecksRequiredBy(fetchImpl, token, repo, head.revision, at.name, true)
-      : await readCommitChecks(fetchImpl, token, repo, head.revision, false);
+      ? await readChecksRequiredBy(fetchImpl, token, repo, head.revision, at.name, at.name)
+      : await readCommitChecks(fetchImpl, token, repo, head.revision, null);
   return {
     operationId: request.operationId,
     ok: true,

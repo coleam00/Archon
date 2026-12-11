@@ -1080,9 +1080,10 @@ ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
 -- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
 -- name keeps though a wake may compare another field), or 'branch', when `about` is a
--- branch name met the first time its head settles green. Rows written before the column
--- read as 'commit', as they always meant. An older binary ignores the column; it cannot load
--- the branch event that meets a branch wait, so such a wait stays open there.
+-- branch's full ref name (refs/heads/<name>), met the first time its head settles green.
+-- Rows written before the column read as 'commit', as they always meant. An older binary
+-- ignores the column and compares `about` as text; no event field it wakes on is a full ref
+-- name, so it never meets a branch wait, which stays open there.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:

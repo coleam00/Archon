@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
 import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
@@ -597,11 +598,21 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     try {
       const onBranch = await completeWithWaits(harness, [checks({ branch: 'dev' })]);
       const onText = await completeWithWaits(harness, [checks('dev')], { item: 'issue-3' });
-      expect((await harness.store.listOpenItemWaits()).map(wait => wait.about)).toEqual([
-        { branch: 'dev' },
-        'dev',
-      ]);
+      const abouts = (await harness.store.listOpenItemWaits()).map(wait => wait.about);
+      // Waits opened in the same instant list in run-id order, so compare without order.
+      expect(abouts).toHaveLength(2);
+      expect(abouts).toEqual(expect.arrayContaining([{ branch: 'dev' }, 'dev']));
       const project = await projectKey(harness);
+      // A shipped binary that predates `about_kind` matches `about` alone, so a text wake
+      // about `dev` there must not find the branch wait. This is its match, as it shipped.
+      const shipped = await harness.db.query(
+        `SELECT w.run_id FROM remote_agent_item_waits w
+         JOIN remote_agent_items i ON i.id = w.item_id
+         WHERE i.project_key = $1 AND w.workflow_name = $2 AND w.event = $3 AND w.about = $4
+           AND w.closed_as IS NULL AND i.key = $5`,
+        [project, 'host', 'checks', 'dev', 'pr-7']
+      );
+      expect(shipped.rows).toEqual([]);
       // Each wake finds one wait, not both: the form is part of what is compared.
       const text = await accept(wakeReceipt('dev', { deliveryId: 'text-dev' }), project);
       expect(await readReceipt(harness, text)).toMatchObject({
@@ -940,6 +951,36 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.subject)).toEqual([pr35]);
     } finally {
       await removeTempTree(root);
+      await harness.close();
+    }
+  });
+
+  test('a wait about a branch is read as one on its item, and in attention once overdue', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const dev = { branch: 'dev' };
+      await completeWithWaits(harness, [checks(dev, 60)]);
+      const project = await projectKey(harness);
+      const itemWaits = async () => (await readItem(deps.queue, project, 'pr-7'))?.waits;
+      const overdue = async () =>
+        (await listAttentionQueue(deps.queue)).filter(
+          item => 'kind' in item && item.kind === 'overdue_wait'
+        );
+      expect(await itemWaits()).toEqual([
+        expect.objectContaining({ event: 'checks', about: dev, overdue: false }),
+      ]);
+      expect(await overdue()).toEqual([]);
+      await harness.db.query('UPDATE remote_agent_item_waits SET deadline_at = $1', [
+        new Date(Date.now() - 60_000).toISOString(),
+      ]);
+      expect(await itemWaits()).toEqual([
+        expect.objectContaining({ event: 'checks', about: dev, overdue: true }),
+      ]);
+      expect(await overdue()).toMatchObject([
+        { kind: 'overdue_wait', item: { key: 'pr-7' }, waits: [{ event: 'checks', about: dev }] },
+      ]);
+    } finally {
       await harness.close();
     }
   });

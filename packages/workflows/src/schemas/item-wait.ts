@@ -57,6 +57,14 @@ export type ItemWaitAbout = z.infer<typeof itemWaitAboutSchema>;
 /** How the store names the form of `about`. A plain string is the `commit` form. */
 type WaitAboutKind = 'commit' | 'branch';
 
+/**
+ * A branch is stored by its full ref name. An older binary ignores `about_kind` and matches a
+ * wake's text against `about` alone; no event field it can wake on (a commit id, a short
+ * branch name such as `pr.base.branch`) is ever `refs/heads/<name>`, so it never meets a
+ * branch wait.
+ */
+const BRANCH_REF_PREFIX = 'refs/heads/';
+
 /** `about` as the store's `about` and `about_kind` columns. */
 export function waitAboutColumns(about: ItemWaitAbout): {
   about: string;
@@ -64,7 +72,7 @@ export function waitAboutColumns(about: ItemWaitAbout): {
 } {
   return typeof about === 'string'
     ? { about, aboutKind: 'commit' }
-    : { about: about.branch, aboutKind: 'branch' };
+    : { about: `${BRANCH_REF_PREFIX}${about.branch}`, aboutKind: 'branch' };
 }
 
 /**
@@ -72,7 +80,7 @@ export function waitAboutColumns(about: ItemWaitAbout): {
  * row written before the column existed, which takes its default, reads as it always did.
  */
 export function waitAboutOf(kind: string, value: string): ItemWaitAbout {
-  return kind === 'branch' ? { branch: value } : value;
+  return kind === 'branch' ? { branch: value.slice(BRANCH_REF_PREFIX.length) } : value;
 }
 
 /** Whether two `about` values are the same, form included: branch `dev` is not text `dev`. */

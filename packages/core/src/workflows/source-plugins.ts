@@ -23,7 +23,11 @@ import {
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { waitAboutColumns, waitAboutText } from '@archon/workflows/schemas/item-wait';
+import {
+  type ItemWaitAbout,
+  waitAboutColumns,
+  waitAboutText,
+} from '@archon/workflows/schemas/item-wait';
 import {
   type ObservedItemWait,
   type ObservedLabelRead,
@@ -520,6 +524,7 @@ export function createItemWaitObserver(input: {
         about: wait.about,
         subject: wait.subject,
         itemKey: item.key,
+        runId: wait.runId,
         remote: await remoteOf(wait.runId),
       };
       // Partition by deadline: deadlineAt <= now means overdue
@@ -553,15 +558,11 @@ export function createItemWaitObserver(input: {
     // binding's own mapping, which only the plugin knows; any prefix-and-number mapping
     // leaves the number at the end, so this holds for each. A commit is named by a wait about
     // that value, and a branch's head only by a wait about that branch.
-    const named = (kind: 'commit' | 'branch') =>
-      new Set(
-        waits.flatMap(wait => {
-          const about = waitAboutColumns(wait.about);
-          return about.aboutKind === kind ? [JSON.stringify([wait.remote, about.about])] : [];
-        })
-      );
-    const commits = named('commit');
-    const branches = named('branch');
+    const abouts = new Set(
+      waits.map(wait => JSON.stringify([wait.remote, waitAboutColumns(wait.about)]))
+    );
+    const namesAbout = (remote: string, about: ItemWaitAbout): boolean =>
+      abouts.has(JSON.stringify([remote, waitAboutColumns(about)]));
     const namesPullRequest = (remote: string, number: number): boolean =>
       waits.some(
         wait =>
@@ -602,13 +603,12 @@ export function createItemWaitObserver(input: {
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
         const key = JSON.stringify(['commit', request.remote, request.revision]);
-        if (!commits.has(JSON.stringify([request.remote, request.revision])))
+        if (!namesAbout(request.remote, request.revision))
           throw unnamed(`names commit '${request.revision}'`, request.remote);
         return call(key, () => forge.commitChecks(request));
       },
       branchChecks: async request => {
-        const key = JSON.stringify([request.remote, request.branch]);
-        if (!branches.has(key))
+        if (!namesAbout(request.remote, { branch: request.branch }))
           throw unnamed(`is about branch '${request.branch}'`, request.remote);
         return call(JSON.stringify(['branch', request.remote, request.branch]), () =>
           forge.branchChecks(request)
@@ -625,8 +625,7 @@ export function createItemWaitObserver(input: {
         const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
         if (!namesPullRequest(remote, number))
           throw unnamed(`is on pull request ${String(number)}`, remote);
-        if (!commits.has(JSON.stringify([remote, revision])))
-          throw unnamed(`names commit '${revision}'`, remote);
+        if (!namesAbout(remote, revision)) throw unnamed(`names commit '${revision}'`, remote);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {

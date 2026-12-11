@@ -600,6 +600,7 @@ describe('GitHub source plugin observing open waits', () => {
     about: revision,
     subject: null,
     itemKey: 'pr-7',
+    runId: 'run-1',
     remote,
   };
   const reviewWait = { ...wait, event: 'review' };
@@ -1149,6 +1150,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     about: { branch: 'dev' },
     subject: null,
     itemKey: 'pr-7',
+    runId: 'run-1',
     remote,
   };
   const branchWake = binding({
@@ -1173,7 +1175,12 @@ describe('GitHub source plugin observing a wait about a branch', () => {
   /** A forge whose `dev` head is `revision` with `units`; `required` null when unknown. */
   function branchForge(
     units: CheckObservation[],
-    options: { revision?: string; required?: CheckObservation[] | null; fail?: string } = {}
+    options: {
+      revision?: string;
+      required?: CheckObservation[] | null;
+      fail?: string;
+      runsPending?: boolean;
+    } = {}
   ) {
     const reads: { remote: string; branch: string }[] = [];
     const required = options.required === undefined ? [] : options.required;
@@ -1193,7 +1200,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
             required:
               required === null ? null : { units: required, summary: summarizeChecks(required) },
             ...(required === null ? { requiredUnknownReason: 'HTTP 403' } : {}),
-            runsPending: false,
+            runsPending: options.runsPending ?? false,
           };
         },
       },
@@ -1207,7 +1214,7 @@ describe('GitHub source plugin observing a wait about a branch', () => {
 
   test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
     const { observe } = await observer([branchWake]);
-    const other = { ...wait, itemKey: 'pr-9' };
+    const other = { ...wait, itemKey: 'pr-9', runId: 'run-9' };
     const green = branchForge([check('1', 'completed')]);
     const first = await observe({ labels: [], waits: [wait, other], forge: green.forge });
     expect(green.reads).toEqual([{ remote, branch: 'dev' }]);
@@ -1232,11 +1239,21 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     expect(ids[0]).toStartWith(
       `observe:branch-checks-settled:github.com/owner/repo@dev:${head}:green:`
     );
-    expect(ids[0]).toEndWith(':dev-green:pr-7');
+    expect(ids[0]).toEndWith(':dev-green:pr-7:run-1');
 
-    // The same state read again is the same delivery, which the engine admits as a replay.
+    // The same state read again for the same runs is the same delivery, which the engine
+    // admits as a replay. A later run that waits again on the same item while the head is
+    // still green is a new delivery, so it is woken too.
     const again = await observe({ labels: [], waits: [wait, other], forge: green.forge });
     expect(again.acceptances.map(acceptance => acceptance.receipt.deliveryId)).toEqual(ids);
+    const rerun = await observe({
+      labels: [],
+      waits: [{ ...wait, runId: 'run-2' }],
+      forge: green.forge,
+    });
+    const rerunId = rerun.acceptances[0]?.receipt.deliveryId;
+    expect(rerunId).toEndWith(':dev-green:pr-7:run-2');
+    expect(rerunId?.slice(0, -':run-2'.length)).toBe(ids[0]?.slice(0, -':run-1'.length));
 
     // A head that moved is read as it is now: a new state, so a new delivery.
     const moved = branchForge([check('2', 'completed')], { revision: 'b'.repeat(40) });
@@ -1246,12 +1263,14 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     );
   });
 
-  test('a head that is red, still running, missing a required check or without checks wakes nothing', async () => {
+  test('a head that is red, still running, with a run pending, missing a required check or without checks wakes nothing', async () => {
     const { observe } = await observer([branchWake]);
     const notReported = { ...check('deploy', 'running'), nativeState: 'expected' };
     for (const forge of [
       branchForge([check('1', 'completed', 'failure')]).forge,
       branchForge([check('1', 'completed'), check('2', 'running')]).forge,
+      // Every reported job green, but a workflow run on the head has not finished.
+      branchForge([check('1', 'completed')], { runsPending: true }).forge,
       branchForge([check('1', 'completed')], { required: [notReported] }).forge,
       branchForge([]).forge,
     ])
