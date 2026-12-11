@@ -379,11 +379,15 @@ mock.module('@archon/core/workflows/sql-host', () => ({
   },
 }));
 
+const mockStartContinuationScheduler = mock(
+  (_options: import('./services/workflow-resume-service').WorkflowContinuationSchedulerOptions) =>
+    undefined
+);
 mock.module('./services/workflow-resume-service', () => ({
   resumeWorkflowRunFromServer: async (): Promise<never> => {
     throw new Error('No resume expected during boot');
   },
-  startWorkflowContinuationScheduler: (): void => undefined,
+  startWorkflowContinuationScheduler: mockStartContinuationScheduler,
   stopWorkflowContinuationScheduler: (): void => undefined,
   workflowResumeTargetForRun: async (): Promise<never> => {
     throw new Error('No resume expected during boot');
@@ -899,6 +903,29 @@ describe('server platform composition', () => {
       serveSpy.mockRestore();
     }
   });
+
+  test.each([
+    { noWake: true, wakes: false },
+    { noWake: undefined, wakes: true },
+  ])(
+    'noWake $noWake: the server serves HTTP and wakes continuations: $wakes',
+    async ({ noWake, wakes }) => {
+      const serveSpy = stubServe(12345);
+      mockStartContinuationScheduler.mockClear();
+      mockRegisterApiRoutes.mockClear();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345, skipPlatformAdapters: true, noWake });
+        expect(serveSpy).toHaveBeenCalledTimes(1);
+        const [options] = mockStartContinuationScheduler.mock.calls[0] ?? [];
+        expect(options?.onTick).toBeDefined();
+        expect(options?.wake?.host).toBe(wakes ? workflowHost : undefined);
+        expect(mockRegisterApiRoutes.mock.calls[0]?.[7]?.wakes).toBe(wakes);
+      } finally {
+        serveSpy.mockRestore();
+      }
+    }
+  );
 
   test('a rejected web-auth configuration stops App startup before the credential source starts', async () => {
     process.env.GITHUB_APP_ID = '123';

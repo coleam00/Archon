@@ -107,7 +107,7 @@ describe('per-run gate deferral — real SQLite', () => {
           id,
           loop: {
             prompt: 'Review',
-            until: 'COMPLETE',
+            until_bash: 'true',
             interactive: true,
             gate_message: 'Feedback?',
             max_iterations: 2,
@@ -235,7 +235,7 @@ describe('per-run gate deferral — real SQLite', () => {
           }),
         };
         const gate = {
-          until: 'COMPLETE',
+          until_bash: 'true',
           interactive: true,
           gate_message: 'Feedback?',
           max_iterations: 2,
@@ -334,7 +334,7 @@ describe('per-run gate deferral — real SQLite', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'COMPLETE',
+              until_bash: 'true',
               max_iterations: 2,
               nodes: [
                 { id: 'start', approval: { message: 'Start?' } },

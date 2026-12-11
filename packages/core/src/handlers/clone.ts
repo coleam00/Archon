@@ -35,16 +35,19 @@ import {
   findRemoteOwner,
   effectiveRegistrationUrl,
   registrationRemotes,
+  remoteOwnedError,
 } from '../services/registration-remote';
 export { ProjectRegistrationError } from '../services/registration-remote';
 
-import { findCodebaseForCheckoutPath } from '../services/codebase-checkout-resolver';
+import {
+  findCodebaseForCheckoutPath,
+  repositoryRegistrationPath,
+} from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
 } from '../services/project-registration-identity';
-import { quoteCommandArg } from '../utils/command-args';
 import {
   expandTilde,
   getCommandFolderSearchPaths,
@@ -220,9 +223,10 @@ export async function inspectProjectBaseBranch(
       credentials: await repositoryCredentials(validated.url, options),
     });
   } else {
-    const path = await canonicalPath(source.path);
-    const repoRoot = await findRepoRoot(path);
-    if (!repoRoot) return { kind: 'folder' };
+    const requested = await canonicalPath(source.path);
+    if (!(await findRepoRoot(requested))) return { kind: 'folder' };
+    // Preview what registration does: read the settings of the checkout it registers.
+    const path = await repositoryRegistrationPath(requested);
     const { selected: remote, names } = await registrationRemotes(path);
     if (!remote) {
       return {
@@ -559,13 +563,7 @@ export async function registerRepository(
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
   localPath = await canonicalPath(localPath);
-  await trustRegisteredPath(localPath);
-  // Validate path exists and is a git repo
-  try {
-    await execFileAsync('git', ['-C', localPath, 'rev-parse', '--git-dir']);
-  } catch (error) {
-    throw new Error(`Path is not a git repository: ${localPath} (${(error as Error).message})`);
-  }
+  await assertRegistrableCheckout(localPath);
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
@@ -575,23 +573,50 @@ export async function registerRepository(
   });
   if (existing) return existingRepository(existing, options);
 
-  const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath);
-  await validateRegistrationChoice(localPath, options);
+  const registeredPath = await repositoryRegistrationPath(localPath);
+  if (registeredPath !== localPath) {
+    await assertRegistrableCheckout(registeredPath);
+    // The lookup above found no repository there, so any row is a folder project, whose
+    // identity a worktree does not inherit; a second row at one path would split the project.
+    const folder = await codebases.findCodebaseByDefaultCwd(registeredPath);
+    if (folder) {
+      throw new ProjectRegistrationError(
+        `Project "${folder.name}" is registered as a folder project at ${folder.default_cwd}, ` +
+          `the primary checkout of ${localPath}. Use that project, or register this worktree ` +
+          'as a folder project.'
+      );
+    }
+  }
+
+  // The registered checkout's settings choose the remote, as they govern the project's runs
+  // and every later ownership check of the stored row.
+  const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
+  await validateRegistrationChoice(registeredPath, options);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
-    name: options.name?.trim() || registrationName(localPath, remoteUrl),
-    default_cwd: localPath,
+    name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
+    default_cwd: registeredPath,
   });
-  await createRegisteredProjectStorage(name, localPath);
+  await createRegisteredProjectStorage(name, registeredPath);
 
   // default_cwd is the real local path (not the symlink)
   const codebase = await codebases.createCodebase({
     name,
     repository_url: remoteUrl ?? undefined,
-    default_cwd: localPath,
+    default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
+  return loadRepositoryCommands(codebases, codebase, registeredPath, remoteUrl, false);
+}
+
+/** Trust `path` for Git and refuse it unless Git reads it as a repository. */
+async function assertRegistrableCheckout(path: string): Promise<void> {
+  await trustRegisteredPath(path);
+  try {
+    await execFileAsync('git', ['-C', path, 'rev-parse', '--git-dir']);
+  } catch (error) {
+    throw new Error(`Path is not a git repository: ${path} (${(error as Error).message})`);
+  }
 }
 
 /** The answer for a checkout a project already holds: unchanged, its remote still the saved one. */
@@ -618,41 +643,27 @@ export function existingRegistration(existing: Codebase): RegisterResult {
 }
 
 /**
- * The checkout's selected remote URL, or null when none is selected. Refuses a
- * remote another project already owns.
+ * The remote URL the checkout at `registeredPath` selects, or null when none is selected.
+ * Refuses a remote another project already owns.
  */
 async function unclaimedRegistrationRemote(
   codebases: IWorkflowHostStore['codebases'],
-  localPath: string
+  registeredPath: string
 ): Promise<string | null> {
-  const { selected, names } = await registrationRemotes(localPath);
+  const { selected, names } = await registrationRemotes(registeredPath);
   // With several remotes and none selected, the checkout registers without a
   // URL, as before remote selection existed. It is refused when another project
   // already owns one of its remotes, but it owns none of them itself, so a
   // later clone of one still registers separately.
   for (const remote of selected ? [] : names) {
-    const url = await effectiveRegistrationUrl(localPath, remote);
+    const url = await effectiveRegistrationUrl(registeredPath, remote);
     const owner = url && (await findRegisteredRemote(codebases, url));
-    if (owner) {
-      throw new ProjectRegistrationError(
-        `Project "${owner.name}" is already registered at ${owner.default_cwd}. ` +
-          'Two clones of one remote cannot be separate projects; use worktrees for parallel checkouts.'
-      );
-    }
+    if (owner) throw remoteOwnedError(owner, registeredPath);
   }
   if (!selected) return null;
-  const remoteUrl = await effectiveRegistrationUrl(localPath, selected);
+  const remoteUrl = await effectiveRegistrationUrl(registeredPath, selected);
   const registeredRemote = remoteUrl ? await findRegisteredRemote(codebases, remoteUrl) : null;
-  if (registeredRemote) {
-    throw new ProjectRegistrationError(
-      `Project "${registeredRemote.name}" is already registered at ${registeredRemote.default_cwd}, ` +
-        `a different clone of the same remote than ${localPath}. Two clones of one remote ` +
-        'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
-        `from ${registeredRemote.default_cwd}, or run workflows with --branch). If this checkout ` +
-        `replaces the registered one, run /update-project ${quoteCommandArg(registeredRemote.name)} ` +
-        quoteCommandArg(localPath)
-    );
-  }
+  if (registeredRemote) throw remoteOwnedError(registeredRemote, registeredPath);
   return remoteUrl;
 }
 

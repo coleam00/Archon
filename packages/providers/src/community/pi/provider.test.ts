@@ -196,7 +196,7 @@ describe('PiProvider contract', () => {
         resetScript(scriptedAgentEnd());
         let toolResult: unknown;
         mockCreateAgentSession.mockImplementationOnce(async options => {
-          const native = options?.customTools?.find(tool => tool.name === 'manage_run');
+          const native = options?.customTools?.find(tool => tool.name === 'sample_tool');
           expect(native).toBeDefined();
           const defined = mockDefineTool.mock.calls.at(-1)![0];
           expect(defined.name).toBe(native!.name);
@@ -209,7 +209,7 @@ describe('PiProvider contract', () => {
               model: 'google/gemini-2.5-pro',
               nativeTools: [
                 {
-                  name: 'manage_run',
+                  name: 'sample_tool',
                   description: 'Inspect a run',
                   inputSchema: { properties: { action: { kind: 'string' } }, required: ['action'] },
                   handler,

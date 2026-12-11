@@ -570,15 +570,14 @@ describe('CommandHandler', () => {
         stubWorkflowCodebase();
       });
 
-      test('should show run, status and resume in workflow usage help', async () => {
+      test('should show run and list in workflow usage help', async () => {
         const result = await handleCommand(conversationWithCodebase, '/workflow invalid', operator);
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('/workflow run');
-        expect(result.message).toContain('/workflow status');
         expect(result.message).toContain(
-          '/workflow resume <id> - Resume a failed, paused or killed run'
+          '/workflow run <name> [message] - Run a workflow directly'
         );
+        expect(result.message).toContain('/workflow list');
       });
 
       test('in CLI chat, the usage reply lists chat commands, not native routes', async () => {
@@ -589,19 +588,17 @@ describe('CommandHandler', () => {
           CLI_WORKFLOW_SURFACE
         );
 
-        expect(usage.message).toContain('/workflow cancel [id] - ');
         expect(usage.message).toContain('/workflow reload - ');
         expect(usage.message).not.toContain('archon workflow');
       });
 
-      test('advertises exactly the verbs dispatch accepts, respond included', async () => {
+      test('advertises exactly the verbs dispatch accepts', async () => {
         const usage = await handleCommand(conversationWithCodebase, '/workflow', operator);
         expect(usage.success).toBe(false);
 
         const advertised = [...usage.message.matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
         const dispatched = WORKFLOW_SUBCOMMANDS.flatMap(s => [s.name, ...(s.aliases ?? [])]);
         expect(advertised.sort()).toEqual([...dispatched].sort());
-        expect(advertised).toContain('respond');
 
         // Each advertised verb reaches a handler rather than the usage reply.
         for (const verb of advertised) {

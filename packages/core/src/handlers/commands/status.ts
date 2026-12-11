@@ -7,7 +7,7 @@ import * as codebaseDb from '../../db/codebases';
 import { sqlState } from '../../db/sql-state';
 import * as sessionDb from '../../db/sessions';
 import * as isolationEnvDb from '../../db/isolation-environments';
-import { getActiveChatWorkflowRun } from './workflow-runs';
+import * as workflowDb from '../../db/workflows';
 import { getWorktreeStatusBreakdown } from '../../services/cleanup-service';
 import { statusDiagnostic } from '../../services/cleanup/status-diagnostic';
 import { getLog } from './log';
@@ -163,8 +163,8 @@ async function conversationContextSection(
   if (!codebase?.name)
     return '\n\n## Conversation Context\n- Project: None — orchestrator will route as needed';
   const repoContext = await formatRepoContext(codebase, conversation.isolation_env_id);
-  // conversation.cwd is an explicit runtime override (set by worktree
-  // create/remove); when unset, the registered project root is the
+  // conversation.cwd is an explicit runtime override (set when a workflow run
+  // binds this conversation to its worktree); when unset, the registered project root is the
   // effective working directory. Same fallback as the /workflow commands.
   const effectiveCwd = conversation.cwd ?? codebase.default_cwd;
   let msg = `\n\n## Conversation Context\n- Project: ${repoContext}`;
@@ -183,10 +183,12 @@ async function activeWorkflowSection(
   conversation: Conversation,
   surface: WorkflowCommandSurface
 ): Promise<string> {
-  const cancel = spellWorkflowCommand(surface, 'cancel');
   let msg = '';
   try {
-    const activeWorkflow = await getActiveChatWorkflowRun(conversation);
+    const activeWorkflow = await workflowDb.getActiveWorkflowRun(
+      conversation.id,
+      conversation.codebase_id ?? undefined
+    );
     if (activeWorkflow) {
       const timing = calculateWorkflowTiming(activeWorkflow);
 
@@ -194,7 +196,7 @@ async function activeWorkflowSection(
       msg += `\n  ID: ${activeWorkflow.id.slice(0, 8)}`;
       msg += `\n  Duration: ${timing.durationMin}m ${timing.durationSec}s`;
       msg += `\n  Last activity: ${timing.lastActivitySec}s ago`;
-      msg += `\n  Cancel: \`${cancel}\``;
+      msg += `\n  Cancel: \`${spellWorkflowCommand(surface, `cancel ${activeWorkflow.id}`)}\``;
     }
   } catch (error) {
     // Don't fail status if workflow query fails

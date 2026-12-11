@@ -51,11 +51,7 @@ import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
 import { validateDagStructure } from './loader/dag-structure';
-import {
-  validateLoopGroupProseCompletion,
-  validateRunBudgetShape,
-  validateWorkflowResultContract,
-} from './loader/contracts';
+import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
 import { resolveWorkflow } from './graph-plan';
 import {
   attachComposedFanOutBody,
@@ -232,7 +228,6 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
       includeAliases: expanded.includeAliases,
       commandContents: expansion.commandContents,
     }) ||
-    validateLoopGroupProseCompletion(expanded.nodes) ||
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
   if (structureError) {

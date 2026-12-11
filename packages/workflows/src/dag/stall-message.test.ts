@@ -21,7 +21,7 @@ import { executeDagWorkflow } from '../dag-executor';
 
 type Work = 'stalls' | 'progresses' | 'refuses';
 
-/** An agent node or a one-iteration loop node, both done on `DONE`. */
+/** An agent node or a one-iteration loop node that completes after its iteration. */
 function nodeOf(kind: 'agent' | 'loop') {
   return kind === 'agent'
     ? {
@@ -34,7 +34,7 @@ function nodeOf(kind: 'agent' | 'loop') {
         id: 'ci',
         kind: 'loop' as const,
         idle_timeout: 5_000,
-        loop: { prompt: 'Check CI', max_iterations: 1, until: 'DONE', fresh_context: false },
+        loop: { prompt: 'Check CI', max_iterations: 1, until_bash: 'true', fresh_context: false },
       };
 }
 

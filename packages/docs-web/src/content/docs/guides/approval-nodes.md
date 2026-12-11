@@ -113,10 +113,11 @@ surface and the run stays paused.
   archon workflow respond <run-id> use-dev
   ```
 
-- **Chat**: `/workflow approve`, `/workflow reject` and `/workflow respond` with
-  the same arguments (`/archon-workflow` in Slack). You can also say what you
-  want in the conversation. The chat agent reads the open question and your full
-  message, and answers only when your message clearly is one. A question or an
+- **Chat**: say what you want in the conversation. The chat agent reads the
+  open question and your full message, and answers through its `attention` tool
+  only when your message clearly is one. A continuation host (the server, or
+  `archon workflow wake`) then continues the run. Chat has no approve, reject
+  or respond command; Slack's decision buttons answer too. A question or an
   ambiguous message leaves the run paused.
 - **Web console**: open the paused run; it shows the question and the form's
   choices.
@@ -282,7 +283,7 @@ This describes the deprecated shapes for runs and workflows that still use them.
   `approve` and `reject` work only when declared. Every decision completes the
   gate with `{ decision, text }` and never cancels by itself.
 - **Interactive loop gates** pause after each iteration. Approving with text runs
-  another iteration with the text as `$LOOP_USER_INPUT`. When a completion signal
+  another iteration with the text as `$LOOP_USER_INPUT`. When a completion channel
   already fired on that iteration, approving without text finalizes the loop.
 - An `approval:` gate inside a `loop_group` body must be its sole terminal sink,
   like a wait.

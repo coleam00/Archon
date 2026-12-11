@@ -62,7 +62,7 @@ layout below. Existing projects keep their names and storage.
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
 ├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
-├── plugins/                        # Installed plugins: executables, installed/**/receipt.json, packs/
+├── plugins/                        # Installed plugins: executables and their companion files, installed/**/receipt.json, packs/
 ├── server/<version>/               # Cached server executable (archon serve, binary only)
 ├── web-dist/<version>/             # Cached web UI dist (archon serve, binary only)
 ├── update-check.json               # Update check cache (binary builds only, 1h release-data TTL; 24h CLI notice interval)
@@ -177,7 +177,7 @@ any-repo/.archon/
 
 **Purpose:**
 - `commands/` - Slash commands (auto-loaded on clone)
-- `workflows/` - YAML workflow definitions in flat, one-level grouped, or exact `<pack>/<workflow>/` packaged layouts
+- `workflows/` - YAML workflow definitions in flat, one-level grouped, or `<pack>/[<group>/]<workflow>/` packaged layouts
 - `scripts/` - Named scripts referenced by `script:` nodes
 - `config.yaml` - Project-specific settings
 

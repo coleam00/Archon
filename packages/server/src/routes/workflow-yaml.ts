@@ -1,9 +1,9 @@
 /**
  * Serialize a workflow definition for saving while keeping the authored YAML text.
  *
- * The builder sends the whole definition on every save. Re-serializing it from scratch drops
- * every comment and reflows the file, so instead the new definition is merged into the parsed
- * document of the file already on disk, which keeps comments and scalar styles.
+ * A save (`PUT /api/workflows/{name}`) carries the whole definition. Re-serializing it from
+ * scratch drops every comment and reflows the file, so instead the new definition is merged into
+ * the parsed document of the file already on disk, which keeps comments and scalar styles.
  *
  * Existing scalar edits replace parser-owned source tokens, keeping unrelated bytes intact.
  * Structural edits and changes involving anchors or aliases use the document merge instead.
@@ -297,8 +297,8 @@ function render(definition: Record<string, unknown>, existingText: string | unde
 
 /**
  * The workflow as authored: the YAML mapping before the engine's normalizing
- * transform. The builder edits this shape, and the normalized `workflow` cannot
- * be sent back (validate rejects it), so GET returns both. Parsed with the same
+ * transform. A client that edits a workflow sends this shape back; the normalized
+ * `workflow` cannot be sent back (validate rejects it), so GET returns both. Parsed with the same
  * parser the loader uses; undefined when the top level is not a mapping.
  */
 export function authoredForm(content: string): Record<string, unknown> | undefined {

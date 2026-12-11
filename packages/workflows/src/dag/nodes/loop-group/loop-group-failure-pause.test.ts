@@ -47,7 +47,7 @@ for (const [name, suspension] of [
     {
       loop: {
         max_iterations: 1,
-        until: 'DONE',
+        until_bash: 'false',
         interactive: true,
         gate_message: 'Please decide',
         prompt: 'Work',
@@ -74,7 +74,7 @@ for (const [name, suspension] of [
         {
           loop: {
             max_iterations: 1,
-            until: 'DONE',
+            until_bash: 'false',
             interactive: true,
             gate_message: 'Please decide',
             prompt: 'Work',
@@ -448,7 +448,7 @@ for (const [name, suspension] of [
     {
       loop: {
         max_iterations: 1,
-        until: 'DONE',
+        until_bash: 'false',
         interactive: true,
         gate_message: 'Decide',
         prompt: 'Work',

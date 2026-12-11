@@ -240,7 +240,7 @@ nodes:
   - id: a
     command: plan
 loop:
-  until: COMPLETE
+  until_bash: "true"
   max_iterations: 5
 prompt: "do something"
 `
@@ -563,7 +563,7 @@ nodes:
   - id: iterate
     loop:
       prompt: "Do the work"
-      until: "DONE"
+      until_bash: "true"
       max_iterations: 2
     agents:
       helper:

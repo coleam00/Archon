@@ -205,7 +205,7 @@ archon provider add claude codex pi
 
 Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.
 
-The command accepts only `claude`, `codex`, and `pi`, pins the first-party repository tag to the CLI version, and uses the plugin installer's checksum verification. Maintained ids cannot be installed from another repository. Remove a receipt with `archon plugin remove coleam00/Archon/plugins/provider-<id>`.
+The command accepts only `claude`, `codex`, and `pi`, pins the first-party repository tag to the CLI version, and uses the plugin installer's checksum verification. Pi also installs `photon_rs_bg.wasm` beside its executable: the image library its `read` tool needs to return an image. If you copied that file into the plugins directory by hand to restore image reads, `provider add pi` refuses to replace a file it did not install: move or delete `photon_rs_bg.wasm` from the plugins directory first, then run it again. Maintained ids cannot be installed from another repository. Remove a receipt with `archon plugin remove coleam00/Archon/plugins/provider-<id>`.
 
 Release binaries ship without Claude, Codex and Pi and load them only from what this command installs. The quick installers run it for the providers you select (`--providers` / `-Providers` / `ARCHON_PROVIDERS`), and `archon setup` runs it for its selection. An installed provider must match the CLI version, so run it again after upgrading Archon: `archon provider add claude codex pi` replaces all three in one command. Readable same-ID older-protocol receipts can establish ownership without moving the executables aside, including when several old providers are installed. Source checkouts and Docker run these providers from source over the process transport and refuse this add command.
 
@@ -315,7 +315,12 @@ archon serve --port 4000
 
 # Download the server and web UI without starting the server (binary installs only)
 archon serve --download-only
+
+# Serve the API and web UI, but continue no paused runs
+archon serve --no-wake
 ```
+
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (`approve`, `reject` and `respond` with `--detach` start their own process, and an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -370,7 +375,7 @@ It exits 0 when the checkout was updated and every step passed, or was already a
 
 - `telemetry status` shows whether anonymous telemetry is enabled, the opt-out reason if not, the install UUID, the PostHog host and the key source. Use it to confirm that an opt-out such as `DO_NOT_TRACK=1`, `ARCHON_TELEMETRY_DISABLED=1`, `CI=true` or `POSTHOG_API_KEY=off` is picked up. It never creates a `telemetry-id` file while you are opted out.
 - `telemetry reset` rotates the anonymous install UUID in `ARCHON_HOME/telemetry-id`. The old ID is overwritten and cannot be recovered. It exits 1 when the file cannot be written.
-- `telemetry no-match` records an agent's decision that the user asked for work and no available workflow fits. Chat agents on native-tool providers use `report_workflow_no_match`; CLI providers call this command. It emits the anonymous `workflow_no_match` event, respects opt-out and launches nothing. Ordinary questions and missing project or input details are not no-match decisions.
+- `telemetry no-match` records an agent's decision that the user asked for work and no available workflow fits. Chat agents on CLI-channel providers call this command; native-tool chats record no no-match decision. It emits the anonymous `workflow_no_match` event, respects opt-out and launches nothing. Ordinary questions and missing project or input details are not no-match decisions.
 
 ## Workflows
 
@@ -389,13 +394,13 @@ archon workflow list --cwd /path/to/repo --json
 archon workflow list archon-review --full --json
 ```
 
-Discovers flat, one-level grouped, and exact `<pack>/<workflow>/` packaged layouts from `.archon/workflows/` and `~/.archon/workflows/`, plus bundled defaults. See [Global Workflows](/guides/global-workflows/).
+Discovers flat, one-level grouped, and `<pack>/[<group>/]<workflow>/` packaged layouts from `.archon/workflows/` and `~/.archon/workflows/`, plus bundled defaults. See [Global Workflows](/guides/global-workflows/).
 
 The default output is a compact discovery view. Descriptions of at most 160 Unicode code points are returned unchanged. Longer descriptions are whitespace-normalized and reduced to their first sentence when it fits, or to preview content of at most 160 code points at a word boundary. Human-readable output appends ` [truncated]` after a shortened description. JSON keeps the description text separate from its truncation state: `descriptionTruncated` is `true` when content was omitted. Fetch the full description before choosing or launching a workflow when that field is `true`.
 
 The optional `name` resolves like a run does (see [Workflow name matching](#workflow-name-matching)). A name without an exact match fails with suggestions instead of choosing a workflow.
 
-`--full` returns exact authored descriptions; give it a `name` to see one workflow's full detail. With `--json`, the output is `{ "workflows": [...], "errors": [...] }`, and `--full` sets every `descriptionTruncated` to `false`. Optional fields (`provider`, `model`, `effort`, `webSearchMode`, `parseWarnings`, `deprecated`) are omitted when a workflow does not set them. `deprecated` carries the deprecation message of the workflow's pack, or of the workflow itself; the human-readable list prints it as a `Deprecated:` line. A workflow written with the deprecated `modelReasoningEffort:` reports that value as `effort`, unless it also declares `effort:`, which wins. Each `parseWarnings` entry names a key the engine dropped or deprecated, where it was found and what to write instead; see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected). Discovery errors remain in the top-level `errors` array when a name filters the workflow list. If the exact workflow name is missing, the failure envelope is `{ "ok": false, "error": "...", "errors": [...] }`, retaining errors found during the same discovery.
+`--full` returns exact authored descriptions; give it a `name` to see one workflow's full detail. With `--json`, the output is `{ "workflows": [...], "errors": [...] }`, and `--full` sets every `descriptionTruncated` to `false`. Optional fields (`provider`, `model`, `effort`, `webSearchMode`, `parseWarnings`, `deprecated`) are omitted when a workflow does not set them. `deprecated` carries the deprecation message of the workflow's pack, or of the workflow itself; the human-readable list prints it as a `Deprecated:` line. Each `parseWarnings` entry names a key the engine dropped or deprecated, where it was found and what to write instead; see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected). Discovery errors remain in the top-level `errors` array when a name filters the workflow list. If the exact workflow name is missing, the failure envelope is `{ "ok": false, "error": "...", "errors": [...] }`, retaining errors found during the same discovery.
 
 ### `workflow test`
 
@@ -624,7 +629,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 
 Fresh CLI runs do not create a chat conversation, message history, or title. Execution output stays in stdout and the run's transcript, events, and artifacts. Resuming a run with an existing chat origin keeps recording into that conversation.
 
-A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it, so a start typed in a chat thread can be released by an answer typed in the same thread. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
+A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
 
 #### Where the run executes
 
@@ -748,7 +753,7 @@ The stub file must contain one YAML mapping. Each value can be a string, object,
 
 Reached runtime `workflow:` sub-runs require an authored stub instead of being launched; skipped branches need no stubs. `--default-stubs` cannot stand in for child runs. For `workflow:` + `fan_out:`, supply a YAML array with one result per item, in item order, for example `review-each: [{ approved: true }, { approved: false }]` for two items. A non-array stub or a result count that differs from the resolved item count fails. Item expressions and static `with:` inputs resolve before the stub is accepted. When items resolve to `[]`, the node completes with `[]` without consuming or requiring a stub. Composed `include:` + `fan_out:` nodes remain unsupported in dry-run, even with a stub.
 
-For AI, bash, and script nodes, the exception to strict stub coverage is a `trigger_rule: all_done` join, which runs after its dependencies settle regardless of their result. An interaction in a loop body is an exception: a prior body failure prevents it from starting, even with `all_done` (see [loop failure behavior](/guides/loop-nodes/#how-it-works)). A reachable join gets a generated placeholder and is listed in both `missingStubs` and `toleratedMissingStubs` once the placeholder exists; invalid placeholders still fail. Without code execution, a tolerated `loop:` must also complete on its generated placeholder in the first iteration. With code execution, a placeholder may repeat while a probe that does not read it remains incomplete; the gap is tolerated only if the loop completes, including by `on_exhausted: complete`. Enabled probes refuse generated current or previous outputs, including verdicts delivered through included-block input bindings, and observation listings containing placeholders; supply authored stubs or execute the producer's body. A generated field or signal cannot short-circuit an enabled probe. A failed probe or failed exhaustion remains untolerated. If a loop's only completion channel is `until:`, the generated output must carry that sentinel as its final line. A string schema can supply it through `const`, `default`, or `enum`; without code execution, a placeholder lacking the sentinel fails immediately.
+For AI, bash, and script nodes, the exception to strict stub coverage is a `trigger_rule: all_done` join, which runs after its dependencies settle regardless of their result. An interaction in a loop body is an exception: a prior body failure prevents it from starting, even with `all_done` (see [loop failure behavior](/guides/loop-nodes/#how-it-works)). A reachable join gets a generated placeholder and is listed in both `missingStubs` and `toleratedMissingStubs` once the placeholder exists; invalid placeholders still fail. Without code execution, a tolerated `loop:` completes on its generated placeholder in the first iteration. With code execution, a placeholder may repeat while a probe that does not read it remains incomplete; the gap is tolerated only if the loop completes, including by `on_exhausted: complete`. Enabled probes refuse generated current or previous outputs, including verdicts delivered through included-block input bindings, and observation listings containing placeholders; supply authored stubs or execute the producer's body. A generated field cannot short-circuit an enabled probe. A failed probe or failed exhaustion remains untolerated. A generated placeholder always completes the first iteration without code execution: an `until_field` is generated as `true`, and an `until_bash` probe is assumed to pass.
 
 Add `--default-stubs` to fill omitted reachable AI, bash, and script nodes with the same schema-aware placeholders used by scaffold generation. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit values always take precedence. Reached child-workflow nodes still require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. Without `--exec-code`, a reachable `bash:` or `script:` node that arrived through `include:` needs a stub like any other: a stubbed node never runs its body, so the caller's `with:` values are never delivered to it. With `--exec-code` it can run unstubbed and reads those values as described below. Supplied stubs for unknown or unreachable nodes appear in `unusedStubs`, while generated placeholders do not. Whole-output references retain their normal lenient behavior, while invalid strict `$node.output.field` references fail the consuming node exactly as they do in a real run. See [Node Output References](/reference/variables/#node-output-references).
 
@@ -780,7 +785,7 @@ STUBBED   review__scope (prompt)
 
 The origin in parentheses is one of `node`, `model ref` (a tier keyword or `@alias`), `workflow`, `assistant config`, or `default assistant`. `[from <name>]` names the workflow file a composed node was authored in. A node whose declared `provider:` disagrees with the provider its `model:` ref resolves to also reports the warning a real run would emit. `--json` carries the same values under each trace entry's `resolution` object.
 
-`until_field` and legacy `until` signals are evaluated from each supplied output. With `--exec-code`, loop `until_bash` probes execute and use their actual exit status; otherwise the existing assumed first-iteration completion remains. Executed probes default to 300000 ms (five minutes) when the node omits `timeout`. See [`workflow test`](#workflow-test) for per-iteration fixture data, observation availability, the dry-run docs-path exception and the execution-mode table. Direct `workflow run --dry-run --exec-code` retains local execution in its target checkout, not the fixture runner's scratch worktree.
+`until_field` is evaluated from each supplied output. With `--exec-code`, loop `until_bash` probes execute and use their actual exit status; otherwise the existing assumed first-iteration completion remains. Executed probes default to 300000 ms (five minutes) when the node omits `timeout`. See [`workflow test`](#workflow-test) for per-iteration fixture data, observation availability, the dry-run docs-path exception and the execution-mode table. Direct `workflow run --dry-run --exec-code` retains local execution in its target checkout, not the fixture runner's scratch worktree.
 
 This validates deterministic engine wiring; it does not validate model reasoning.
 
@@ -935,7 +940,7 @@ whose owner reads `unknown` is never listed. JSON carries `ownerFilter: "unreach
 on two reads; a live process whose endpoint is unresponsive reads the same way, so check before
 `abandon`.
 
-Each run that needs something says what, with the commands that answer it: a gate and its declared decisions (`respond <id> <decision>`) or approve and reject, an attention wait, a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat's `/workflow status` and `/workflow get` and the chat agent's `manage_run` tool print the same lines, with commands spelled for chat; `end-turn` and `logs` exist only in the CLI, so a stall names them as CLI commands everywhere. `workflow get` and the paused print of `workflow run` show the same lines; the paused print pins each gate answer to the pause it showed with `--occurrence`. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause and does not list a gate's declared decisions, which the text reads from the run's metadata.
+Each run that needs something says what, with the commands that answer it: a gate and its declared decisions (`respond <id> <decision>`) or approve and reject, an attention wait, a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as gate prompts and pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the paused print pins each gate answer to the pause it showed with `--occurrence`. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause and does not list a gate's declared decisions, which the text reads from the run's metadata.
 
 Tool-call advisories appear in nonverbose text and in the JSON `attention` field. The run remains `running`; every overdue tool shows its node, provider, sanitized command/title, and elapsed/no-progress duration. The default is 30 minutes without reported progress; see [workflow attention settings](/reference/configuration/#workflow-attention-and-continuation-settings).
 
@@ -1110,7 +1115,7 @@ labels, with an exact `archon workflow respond <run-id> <decision> [text]` comma
 for each choice. JSON exposes these choices in `metadata.approval.decisions`.
 
 Once answered, `metadata.approval` also records the surface the answer came through as
-`answeredVia` (`cli`, `api`, `manage_run`, or a chat platform id such as `slack`) and the
+`answeredVia` (`cli`, `api`, `attention_tool`, or a chat platform id such as `slack`) and the
 time as `answeredAt`. The `approval_received` event carries the same surface as `via`, and
 the `occurrence` it answered.
 A reject that cancels the run leaves no resumable gate context, so on that path the
@@ -2122,7 +2127,7 @@ write is the same as who may answer.
 
 `--json` prints `{ ok, action: "attention_label", runId, occurrence, revision, labels }`.
 HTTP: `POST /api/runs/<run-id>/attention/labels` with `{ occurrence, set?, unset? }`. Chat
-agents use the `manage_run` action `label`.
+has no label action.
 
 ### `workflow respond`
 
@@ -2184,7 +2189,7 @@ the value, so it is attribution, not proof: do not let an approval or a permissi
 depend on it. Like `approve`,
 human mode continues the run inline unless a continuation host claims it first, and `--json` records the answer and returns
 `{ ok, runId, action: "answer", answer, workflowName, resumable }` without continuing
-it; `archon serve` or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
+it; `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
 is `POST /api/workflows/runs/<run-id>/answer` with
 `{ occurrence, choose?, recommended?, text?, as? }`, where `recommended: true` takes the
 place of `choose`.
@@ -2265,7 +2270,7 @@ archon workflow approve <run-id> --occurrence <occurrence> --json   # refused if
 archon workflow approve <run-id> --json   # record approval + ack; does NOT auto-resume inline
 ```
 
-In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
+In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
 
 #### Detached control verbs
 
@@ -2393,9 +2398,8 @@ Two resumes of the same run cannot both start it. The first one admitted changes
 ### `workflow cancel`
 
 Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
-surface (this command, `/workflow cancel` in chat, the Web UI's Cancel action,
-`POST /api/workflows/runs/{runId}/cancel`, the Slack Cancel button, and the chat agent's
-`manage_run` tool) does the same thing, decided by the run's status and who owns it:
+surface (this command, the Web UI's Cancel action,
+`POST /api/workflows/runs/{runId}/cancel`, and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, no owner answers for
@@ -2975,7 +2979,7 @@ registration owns a branch: a replacement may publish the same commit after the
 selected registration retires. This refusal also applies with `--force` and with
 separate fetch/push URLs. See [recovering remote branch cleanup](#recovering-remote-branch-cleanup).
 
-These ownership checks also apply to `/worktree remove` and `archon complete`;
+These ownership checks also apply to `archon complete`;
 `--force` never bypasses them.
 
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
@@ -3087,7 +3091,7 @@ modify a worktree or its branch while cleanup runs; a commit after inspection ca
 otherwise lose its checkout and branch reference.
 
 A running, pending, or paused run keeps its environment in both modes, regardless of
-age or merge state. The scheduled sweep and chat `/worktree cleanup` apply the same
+age or merge state. The scheduled sweep applies the same
 run lock. Stale environments with quiet conversations still pass the activity filter;
 the run lock is what keeps them on disk.
 
@@ -3110,7 +3114,7 @@ A **failed** run keeps its environment only until its outcome is settled:
   or one merged PR covers both existing local tips. Manual `--include-closed` also
   accepts a covering closed PR.
 - The stale sweep removes it once the run has been inactive since it failed for longer
-  than the stale window (`[days]` here; `STALE_THRESHOLD_DAYS` for the server and chat).
+  than the stale window (`[days]` here; `STALE_THRESHOLD_DAYS` for the server's scheduled cleanup).
 
 The output names each failed run whose environment it removed, with the reason:
 `merged`, `PR closed` or `stale`. Removal leaves the run's status unchanged. Resuming
@@ -3118,7 +3122,7 @@ it afterwards fails with `the working path from the run no longer exists`; start
 fresh run. To discard a failed run sooner, use `workflow abandon`.
 
 Age alone never removes work that exists nowhere else. The stale sweep, here and in the
-server's scheduled cleanup and chat `/worktree cleanup stale`, keeps any environment whose
+server's scheduled cleanup, keeps any environment whose
 worktree HEAD or branch holds a commit on no remote, whether or not a run owns it. It
 reports a failed run's environment as `failed run <id> has <n> unpushed commit(s)`, and
 any other as `<n> unpushed commit(s); remove it explicitly with archon complete <branch> --force`.
@@ -3319,8 +3323,7 @@ archon complete feature-auth other-branch
 archon complete feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
 ```
 
-Without `--force`, completion refuses an environment a workflow run can still claim, the
-same live-run lock `/worktree remove` applies: a running, pending or paused run, or a
+Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
 failed run that can still be resumed, or a start handed its worktree that still waits.
 Unlike `isolation cleanup`, completion never
 releases a failed run's lock by merge state or age. If that lookup fails, completion
@@ -3419,7 +3422,7 @@ archon project list --json   # { "projects": [ { ...project row, "key" } ] }
 
 ### `project add`
 
-`archon project add [path]` registers a project before anything runs in it, so a setup step can register the project and check it before the first run. It registers by the same rule as the API and chat `/register-project`, so a checkout gets the same row and key a first `workflow run` gives it. `path` resolves against `--cwd` or the current directory and defaults to it. A subdirectory of a git repository registers the repository root. A directory that is not a git checkout needs `--folder`, which registers the directory itself as a [folder project](/guides/multi-repo-projects/); `--folder` on a git checkout registers it as a folder project too, as `workflow run --folder` does. `--base-branch <name>` stores the project base branch, with the same checks as on a first `workflow run`.
+`archon project add [path]` registers a project before anything runs in it, so a setup step can register the project and check it before the first run. It registers by the same rule as the API and chat `/register-project`, so a checkout gets the same row and key a first `workflow run` gives it. `path` resolves against `--cwd` or the current directory and defaults to it. A subdirectory of a git repository registers the repository root, and a linked worktree registers its repository's primary checkout when Git can name it. A directory that is not a git checkout needs `--folder`, which registers the directory itself as a [folder project](/guides/multi-repo-projects/); `--folder` on a git checkout registers it as a folder project too, as `workflow run --folder` does. `--base-branch <name>` stores the project base branch, with the same checks as on a first `workflow run`.
 
 Run again on a registered project, it changes nothing, says the project is already registered, and exits 0, even when the directory is unavailable. It refuses, with exit 1, a missing directory that is not registered, a non-git directory without `--folder`, `--folder` on a project registered as a repository, `--base-branch` on a folder or an already registered project, a second clone of a registered remote, and a base branch the remote does not advertise. It needs no server.
 
@@ -3959,7 +3962,7 @@ a warning log, because no other report names it.
 
 ## Working directory
 
-The CLI starts from `--cwd`, or the current directory. A subdirectory such as `/repo/packages/cli` resolves to the nearest git repository root, `/repo`. A nested repository resolves as its own codebase and registers on first workflow use, or earlier with [`project add`](#project-add). Linked worktrees resolve to their registered source codebase. Ordinary subdirectories of registered folder projects continue to resolve to the registered folder. An exact folder registration wins over git detection. `--folder` retains the supplied directory rather than selecting a surrounding git root. Linked Git worktrees do not inherit a folder registration from the primary checkout. Listing commands do not register projects.
+The CLI starts from `--cwd`, or the current directory. A subdirectory such as `/repo/packages/cli` resolves to the nearest git repository root, `/repo`. A nested repository resolves as its own codebase and registers on first workflow use, or earlier with [`project add`](#project-add). Linked worktrees resolve to their registered source codebase: a first registration from a linked worktree records the repository's primary checkout, so every worktree of that repository, including ones created later, resolves to the same project while the run still executes in the worktree it was started from. Registration, and its preview, read the primary checkout's settings, such as `worktree.remote`, as worktree creation for the project does; an in-place `--no-worktree` run can resolve its remote and base branch from its own checkout. When Git cannot name the primary checkout, as for a worktree whose repository was created with `--separate-git-dir`, the worktree's own path is recorded. A project an older version registered at a linked worktree still serves that worktree's siblings, through their shared Git directory, while the registered worktree exists. Once it is removed, nothing links the row to the repository any more: a sibling is refused only when the row recorded the same remote, and a repository with no remote registers a second project. Move such a project with `/update-project` to a checkout that stays, normally the primary checkout. Ordinary subdirectories of registered folder projects continue to resolve to the registered folder. An exact folder registration wins over git detection. `--folder` retains the supplied directory rather than selecting a surrounding git root. Linked Git worktrees do not inherit a folder registration from the primary checkout. Listing commands do not register projects.
 
 When project registration fails, the command fails with the registration error, even with `--no-worktree`. Registering a second clone of an already-registered remote is refused with the registered project's path; use worktrees (`--branch`) for parallel checkouts. To bind a separate clone to the existing project, use its registered ID or exact name:
 

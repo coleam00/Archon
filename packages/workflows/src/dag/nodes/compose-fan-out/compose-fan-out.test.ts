@@ -88,7 +88,7 @@ nodes:
   - id: cycle
     loop_group:
       max_iterations: 2
-      until: DONE
+      until_bash: exit 1
       on_exhausted: complete
       nodes:
         - id: source

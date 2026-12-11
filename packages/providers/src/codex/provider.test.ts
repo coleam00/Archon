@@ -426,7 +426,7 @@ describe('CodexProvider', () => {
         const original = tool(async () => 'unused');
         const first = resultOf(await run(provider, { nativeTools: [original] }));
         const changed = { ...original };
-        if (change === 'name') changed.name = 'manage_run';
+        if (change === 'name') changed.name = 'sample_tool';
         if (change === 'description') changed.description = 'Changed meaning';
         if (change === 'schema')
           changed.inputSchema = { properties: { confirm: { kind: 'boolean' } }, required: [] };
@@ -438,7 +438,7 @@ describe('CodexProvider', () => {
                 change === 'removed'
                   ? []
                   : change === 'added'
-                    ? [original, { ...original, name: 'manage_run' }]
+                    ? [original, { ...original, name: 'sample_tool' }]
                     : [changed],
             },
             first.sessionId

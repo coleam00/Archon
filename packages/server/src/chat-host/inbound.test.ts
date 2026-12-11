@@ -633,7 +633,7 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
     await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
   ).toMatchObject({
     status: 'refused',
-    abandonHint: expect.stringContaining(`/fixture-workflow abandon ${started.id}`),
+    abandonHint: expect.stringContaining(`archon workflow abandon ${started.id}`),
   });
   expect((await getWorkflowRun(started.id))?.status).toBe('running');
 });
@@ -669,7 +669,7 @@ const chatActor: ChatActor = operator;
 void chatActor;
 
 test.each(['approve', 'reject'] as const)(
-  'blocked parent %s redirects with the configured spelling',
+  'blocked parent %s redirects with the CLI command',
   async decision => {
     const parent = await run();
     await pauseWorkflowRun(parent.id, {
@@ -687,7 +687,7 @@ test.each(['approve', 'reject'] as const)(
     });
     expect(response).toMatchObject({
       status: 'refused',
-      message: expect.stringContaining(`/fixture-workflow ${decision} child-full-id`),
+      message: expect.stringContaining(`archon workflow ${decision} child-full-id`),
     });
     expect(resume).not.toHaveBeenCalled();
     expect((await getWorkflowRun(parent.id))?.metadata.approval).not.toHaveProperty('resolved');

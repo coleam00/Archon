@@ -122,7 +122,7 @@ export function registerProviderThreadingTests() {
     it('node after a loop node on a DIFFERENT provider gets a fresh session', async () => {
       mockSendQueryDag.mockImplementation(async function* (prompt: string) {
         if (prompt.includes('Iterate')) {
-          yield { type: 'agent_message_chunk', text: 'all done <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'all done' };
           yield { type: 'result', sessionId: 'loop-sess' };
         } else {
           yield { type: 'agent_message_chunk', text: 'downstream done' };
@@ -141,7 +141,7 @@ export function registerProviderThreadingTests() {
               loop: {
                 fresh_context: false,
                 prompt: 'Iterate until done.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },
@@ -166,7 +166,7 @@ export function registerProviderThreadingTests() {
     it('node after a loop node on the SAME provider still threads the loop session', async () => {
       mockSendQueryDag.mockImplementation(async function* (prompt: string) {
         if (prompt.includes('Iterate')) {
-          yield { type: 'agent_message_chunk', text: 'all done <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'all done' };
           yield { type: 'result', sessionId: 'loop-sess' };
         } else {
           yield { type: 'agent_message_chunk', text: 'downstream done' };
@@ -185,7 +185,7 @@ export function registerProviderThreadingTests() {
               loop: {
                 fresh_context: false,
                 prompt: 'Iterate until done.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },
@@ -231,7 +231,7 @@ export function registerProviderThreadingTests() {
               id: 'fixer',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,
                 nodes: [
@@ -290,7 +290,7 @@ export function registerProviderThreadingTests() {
               id: 'fixer',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,
                 nodes: [
@@ -342,7 +342,7 @@ export function registerProviderThreadingTests() {
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 5,
                 fresh_context: false,
                 interactive: true,
@@ -400,7 +400,7 @@ export function registerProviderThreadingTests() {
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 5,
                 fresh_context: false,
                 interactive: true,

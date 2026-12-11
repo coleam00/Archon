@@ -27,60 +27,48 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 | `/update-project <id\|name> <path>` | Update a project's directory path |
 | `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
-| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through `manage_run`, CLI or Web controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
+| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel <run-id>` or `archon workflow abandon <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
+| `/commands` | List the commands registered for this project |
+| `/init` | Create the `.archon` folder in this conversation's project |
 
 ## Workflows
 
 | Command | Description |
 |---------|-------------|
-| `/workflow list` | Show available workflows |
+| `/workflow list` (or `ls`) | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
-| `/workflow status` | Show active workflows, each with what it needs and the commands that answer it, the same lines as [`archon workflow status`](/reference/cli/#workflow-status) |
-| `/workflow get <id>` | Show one run, whatever its status, with what it needs and the commands that answer it |
-| `/workflow cancel [id]` | Cancel a running workflow, or a pending one before it starts (default: this conversation's). A pending run that no process on this machine holds, or one waiting for its turn, is cancelled directly; a starter on another machine that shares the database is not seen ([`workflow cancel`](/reference/cli/#workflow-cancel)). A running run whose owner does not answer is refused; check the recorded host and pid, verify the owner has stopped, then use `/workflow abandon <id>` |
-| `/workflow resume <id>` | Resume a failed, paused or killed run (re-runs, skipping completed nodes) |
-| `/workflow abandon <id>` | Discard a run (running, paused, or failed) and attempt removal of the worktree it created, keeping the branch. Owner warnings retain the checkout: inspect it (`lsof` when output is still held), resolve the warning, then run abandon again on the cancelled run to retry removal. A silent descendant also retains its checkout and the selected root's checkout, even if the root's owner stopped; each descendant needs its own owner check. If the selected sub-run has no answering endpoint, cancellation succeeds but its subtree's owned checkouts remain: silence does not prove the enclosing execution stopped. Inspect the owning execution and stop or abandon it only if you intend to stop its whole scope; repeated child-only abandonment may still retain the checkouts. |
-| `/workflow approve <id> [comment]` | Answer `approve` to a paused run: an attention wait, or a deprecated approval gate (deprecated interactive-loop gates: no comment on a signal-bearing gate = accept & complete; a comment runs another iteration) |
-| `/workflow reject <id> [reason]` | Answer `reject` to a paused run (attention wait or deprecated approval gate). Rejecting an attention wait continues the run with `decision: reject` |
-| `/workflow run <name> [args]` | Run a workflow directly |
-| `/workflow cleanup [days]` | CLI only -- delete old runs and their files (default: 7 days) |
+| `/workflow run <name> [message]` | Run a workflow directly |
+| `/workflow reset-sessions <workflow-name> [<node-id>]` | Clear persisted AI session memory for this conversation |
 
 > **Note:** Workflows are YAML files in `.archon/workflows/`
+
+## Run control
+
+Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answer a run with the CLI, or with the run's controls in the Web UI. `/help` ends with the same list.
+
+| Task | CLI command |
+|------|-------------|
+| Show active runs and what each needs | [`archon workflow status`](/reference/cli/#workflow-status) |
+| Show one run | `archon workflow get <run-id>` |
+| Read a run's logs | `archon workflow logs <run-id>` |
+| Cancel a run | [`archon workflow cancel <run-id>`](/reference/cli/#workflow-cancel) |
+| Resume a failed, paused or killed run | `archon workflow resume <run-id>` |
+| Discard a run | `archon workflow abandon <run-id>` |
+| Answer a gate or attention wait | `archon workflow approve <run-id> [comment]`, `archon workflow reject <run-id> [reason]`, `archon workflow respond <run-id> <decision> [text]` |
+| List or clean up worktrees | `archon isolation list`, `archon isolation cleanup [days]`, `archon isolation cleanup --merged` |
+| Finish a branch and remove its worktree | `archon complete <branch>` |
+
+The chat agent can also list and answer the attention queue through its `attention` tool. Slack's run-action buttons still work.
+
+The chat commands that used to do this (`/workflow status`, `get`, `cancel`, `resume`, `abandon`, `approve`, `reject`, `respond`, and `/worktree`) are removed. Typing one does nothing and starts no AI turn: Archon answers `Unknown command: /workflow cancel` (or whichever was typed) and names the CLI command that replaces it.
 
 ## Session Management
 
 | Command | Description |
 |---------|-------------|
 | `/status` | Show conversation state |
-| `/reset` | Start fresh: clears the AI session, releases the execution binding (working-directory override + isolation env), and abandons this conversation's **resumable** run trees (`paused`/`failed`) so the next message does not continue one, attempting to remove the worktrees those runs created (their branches are kept). Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then use `/workflow abandon <id>` on each cancelled run to retry removal. Runs that are actively executing (`pending`/`running`) are never touched -- they may belong to another process entirely. Each cleanup effect still runs if another fails; an incomplete reset tells you to retry and does not promise a fresh next message. The project attachment (`codebase_id`) is preserved; use `/detach-project "<current-project-name>"` to detach it after resolving blockers. Retention follows the checkout ID: a separate checkout can still release after its owner stops. A sub-run without an answering endpoint retains its checkout, even if this reset stops another run with matching host, PID, and user metadata: those fields cannot identify a process incarnation, and the enclosing execution may still be active. Inspect that execution before stopping or abandoning its whole scope; repeated child-only abandonment may still retain the checkout. |
+| `/reset` | Start fresh: clears the AI session, releases the execution binding (working-directory override + isolation env), and abandons this conversation's **resumable** run trees (`paused`/`failed`) so the next message does not continue one, attempting to remove the worktrees those runs created (their branches are kept). Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then run `archon workflow abandon <run-id>` on each cancelled run to retry removal. Runs that are actively executing (`pending`/`running`) are never touched -- they may belong to another process entirely. Each cleanup effect still runs if another fails; an incomplete reset tells you to retry and does not promise a fresh next message. The project attachment (`codebase_id`) is preserved; use `/detach-project "<current-project-name>"` to detach it after resolving blockers. Retention follows the checkout ID: a separate checkout can still release after its owner stops. A sub-run without an answering endpoint retains its checkout, even if this reset stops another run with matching host, PID, and user metadata: those fields cannot identify a process incarnation, and the enclosing execution may still be active. Inspect that execution before stopping or abandoning its whole scope; repeated child-only abandonment may still retain the checkout. |
 | `/help` | Show all commands |
-
----
-
-## AI-Routed Commands
-
-The following commands exist in the command handler but are **not** deterministically routed. Instead, they are routed through the AI orchestrator, which decides whether to invoke them based on context. They work when the AI routes a message to them:
-
-| Command | Description |
-|---------|-------------|
-| `/clone <repo-url>` | Clone repository |
-| `/repos` | List repositories (numbered) |
-| `/repo <#\|name> [pull]` | Switch repo (auto-loads commands) |
-| `/repo-remove <#\|name>` | Remove repo and codebase record |
-| `/getcwd` | Show working directory |
-| `/setcwd <path>` | Set working directory |
-| `/command-set <name> <path> [text]` | Register a command from file |
-| `/load-commands <folder>` | Bulk load commands (recursive) |
-| `/commands` | List registered commands |
-| `/worktree create <branch>` | Create isolated worktree |
-| `/worktree list` | Show worktrees for this repo |
-| `/worktree remove [--force]` | Remove current worktree |
-| `/worktree cleanup merged\|stale` | Clean up worktrees |
-| `/worktree orphans` | Show secondary local-branch worktrees, including those created externally; use `git worktree list` for the full inventory |
-| `/init` | Create `.archon` structure in current repo |
-| `/reset-context` | Reset AI context, keep worktree |
-
-> **Note:** In practice, you rarely need to type these commands directly. Describe what you want in natural language and the AI router will invoke the appropriate command or workflow.
 
 ---
 

@@ -29,7 +29,6 @@ import type { ApprovalContext } from '../../../schemas';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { declaredOutputPathsFromSchema } from '../../../output-ref';
 import { logNodeComplete } from '../../../logger';
-import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { runUntilBash } from '../../until-bash';
 import {
@@ -66,7 +65,6 @@ export async function runLoopIteration(
 
   const completion = await checkCompletion(run, state, i, {
     reply,
-    structuredText: accepted.structuredText,
     prevIterationOutput: accepted.prevIterationOutput,
   });
   if (completion.kind === 'failed') return completion.failure;
@@ -164,15 +162,12 @@ async function acceptIterationReply(
   state: LoopState,
   reply: IterationReply
 ): Promise<{ structuredText: string | undefined; prevIterationOutput: string }> {
-  const { ctx, node } = run;
+  const { ctx } = run;
   const { structuredText } = reply;
   if (reply.payload !== undefined) state.lastStructuredOutput = reply.payload;
 
-  // Stripped from the whole reply: a completion tag can span reply blocks, and each
-  // block's own whitespace is part of the text.
-  const cleanOutput = stripCompletionTags(reply.fullOutput, node.loop.until);
   // Batch mode: send accumulated output
-  const batchContent = structuredText ?? cleanOutput;
+  const batchContent = structuredText ?? reply.fullOutput;
   if (ctx.platform.getStreamingMode() === 'batch' && batchContent) {
     await safeSendMessage(ctx.platform, ctx.conversationId, batchContent, run.msgContext, {
       nodeText: { stepName: run.stepName },
@@ -180,7 +175,7 @@ async function acceptIterationReply(
   }
 
   const prevIterationOutput = state.lastOutput;
-  state.lastOutput = structuredText ?? (cleanOutput || reply.fullOutput);
+  state.lastOutput = structuredText ?? reply.fullOutput;
   return { structuredText, prevIterationOutput };
 }
 
@@ -189,15 +184,10 @@ function checkCompletion(
   run: LoopRun,
   state: LoopState,
   i: number,
-  iteration: {
-    reply: IterationReply;
-    structuredText: string | undefined;
-    prevIterationOutput: string;
-  }
+  iteration: { reply: IterationReply; prevIterationOutput: string }
 ): Promise<CompletionResult<NodeExecutionResult>> {
-  const { reply, structuredText } = iteration;
+  const { reply } = iteration;
   return checkLoopCompletion(run.node.loop, {
-    outputs: structuredText === undefined ? [reply.fullOutput] : [reply.fullOutput, structuredText],
     payload: reply.payload,
     runUntilBash: script =>
       loopUntilBash(run, state, i, { script, prevOutput: iteration.prevIterationOutput }),

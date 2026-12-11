@@ -69,7 +69,6 @@ export const RUN_ACTIONS = [
   'abandon',
   'resume',
   'signal',
-  'delete',
 ] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];

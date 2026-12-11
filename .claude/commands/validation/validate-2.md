@@ -30,7 +30,7 @@ Run comprehensive end-to-end validation of the Remote Agentic Coding Platform in
 - 6 database tables (codebases, conversations, sessions, command_templates, isolation_environments, workflow_runs)
 - Worktree isolation with database tracking
 - Full GitHub workflow: Issue → Prime → Plan → Execute → PR → Review
-- Comprehensive command testing (/help, /clone, /repos, /templates, /status, /getcwd, /setcwd, /init, /reset, /worktree cleanup, /worktree orphans)
+- Comprehensive command testing (/help, /clone, /repos, /templates, /status, /getcwd, /setcwd, /init, /reset, and the removed `/worktree` command answering with its CLI replacement)
 - PR/Issue worktree sharing verification
 - GitHub close event cleanup trigger
 - Database consistency checks (orphaned records)
@@ -362,7 +362,7 @@ sleep 2
 
 HELP=$(curl -s http://localhost:3000/test/messages/test-basic | jq -r '.messages[0].message')
 echo "$HELP" | grep -q "/repos" && echo "✅ /repos in help" || echo "❌ /repos missing"
-echo "$HELP" | grep -q "/worktree" && echo "✅ /worktree in help" || echo "❌ /worktree missing"
+echo "$HELP" | grep -q "archon isolation list" && echo "✅ help names the CLI for worktrees" || echo "❌ run control missing from help"
 ```
 
 ### 5.2 Clone Test Repository
@@ -488,86 +488,31 @@ echo "$RESET_MSG" | grep -qi "reset\|cleared\|session" && echo "✅ /reset works
 
 ## Phase 6: Worktree Isolation Tests
 
-### 6.1 Create Worktree via Test Adapter
+Chat has no worktree command. `/worktree` answers as an unknown command and names the CLI commands
+that manage worktrees, so this phase checks that reply and the CLI.
+
+### 6.1 `/worktree` names its CLI replacement
 ```bash
 curl -X DELETE http://localhost:3000/test/messages/test-worktree
 
-curl -X POST http://localhost:3000/test/message \
-  -H "Content-Type: application/json" \
-  -d "{\"conversationId\":\"test-worktree\",\"message\":\"/clone https://github.com/${GITHUB_USERNAME}/${TEST_REPO_NAME}\"}"
-
-sleep 15
-
-curl -X POST http://localhost:3000/test/message \
-  -H "Content-Type: application/json" \
-  -d '{"conversationId":"test-worktree","message":"/worktree create test-validation-branch"}'
-
-sleep 5
-
-WT_MSG=$(curl -s http://localhost:3000/test/messages/test-worktree | jq -r '.messages[-1].message')
-echo "$WT_MSG" | grep -q "Worktree created\|Working in isolated" && echo "✅ Worktree created" || echo "❌ Worktree failed: $WT_MSG"
-```
-
-### 6.2 Verify Database Entry
-```bash
-docker compose exec postgres psql -U postgres -d remote_coding_agent \
-  -c "SELECT workflow_type, workflow_id, branch_name, status, created_by_platform
-      FROM remote_agent_isolation_environments
-      WHERE workflow_id LIKE '%test-validation%'
-      ORDER BY created_at DESC LIMIT 1;"
-```
-
-**Expected:** Row with `workflow_type=task`, `status=active`, `created_by_platform=test`
-
-### 6.3 List and Remove Worktree
-```bash
 curl -X POST http://localhost:3000/test/message \
   -H "Content-Type: application/json" \
   -d '{"conversationId":"test-worktree","message":"/worktree list"}'
 
 sleep 2
 
-curl -X POST http://localhost:3000/test/message \
-  -H "Content-Type: application/json" \
-  -d '{"conversationId":"test-worktree","message":"/worktree remove"}'
-
-sleep 3
-
-WT_REMOVE=$(curl -s http://localhost:3000/test/messages/test-worktree | jq -r '.messages[-1].message')
-echo "$WT_REMOVE" | grep -q "removed\|Switched back" && echo "✅ Worktree removed" || echo "❌ Remove failed"
-
-# Verify status updated
-docker compose exec postgres psql -U postgres -d remote_coding_agent \
-  -c "SELECT status FROM remote_agent_isolation_environments
-      WHERE workflow_id LIKE '%test-validation%'
-      ORDER BY created_at DESC LIMIT 1;"
+WT_MSG=$(curl -s http://localhost:3000/test/messages/test-worktree | jq -r '.messages[-1].message')
+echo "$WT_MSG" | grep -q "Unknown command" && echo "$WT_MSG" | grep -q "archon isolation list" \
+  && echo "✅ /worktree names archon isolation list" || echo "❌ unexpected reply: $WT_MSG"
 ```
 
-**Expected:** `status=destroyed`
-
-### 6.4 Test /worktree cleanup Command
+### 6.2 Worktrees through the CLI
 ```bash
-curl -X POST http://localhost:3000/test/message \
-  -H "Content-Type: application/json" \
-  -d '{"conversationId":"test-worktree","message":"/worktree cleanup merged"}'
-
-sleep 3
-
-CLEANUP_MSG=$(curl -s http://localhost:3000/test/messages/test-worktree | jq -r '.messages[-1].message')
-echo "$CLEANUP_MSG" | grep -qi "cleanup\|removed\|no.*merged\|worktree" && echo "✅ /worktree cleanup works" || echo "❌ /worktree cleanup failed"
+archon isolation list
+archon isolation cleanup --merged
 ```
 
-### 6.5 Test /worktree orphans Command
-```bash
-curl -X POST http://localhost:3000/test/message \
-  -H "Content-Type: application/json" \
-  -d '{"conversationId":"test-worktree","message":"/worktree orphans"}'
-
-sleep 2
-
-ORPHANS_MSG=$(curl -s http://localhost:3000/test/messages/test-worktree | jq -r '.messages[-1].message')
-echo "$ORPHANS_MSG" | grep -q "worktree\|main\|branch" && echo "✅ /worktree orphans works" || echo "❌ /worktree orphans failed"
-```
+**Expected:** both exit 0; `isolation list` shows the active environments by project.
 
 ---
 

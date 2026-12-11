@@ -223,7 +223,7 @@ describe('workflow_invoked telemetry', () => {
           id: 'iterate',
           depends_on: ['gen'],
           kind: 'loop',
-          loop: { prompt: 'Iterate.', until: 'DONE', fresh_context: true },
+          loop: { prompt: 'Iterate.', until_bash: 'true', fresh_context: true },
         },
         {
           id: 'summarize',

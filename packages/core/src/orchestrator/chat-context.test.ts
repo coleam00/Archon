@@ -329,7 +329,7 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.any(Array),
         'tools'
       );
-      // Native-tool provider gets the manage_run tool instead.
+      // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);
     } finally {
       capsMock.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
