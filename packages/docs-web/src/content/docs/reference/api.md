@@ -779,7 +779,7 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/config` | Get read-only configuration (safe subset) |
-| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults |
+| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults (per-field merge within a provider; a `null` field removes it) |
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers` | List registered AI providers |

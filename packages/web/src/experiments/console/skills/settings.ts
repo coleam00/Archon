@@ -42,27 +42,41 @@ export function getUpdateCheck(): Promise<UpdateCheckResponse> {
   return requestJson('/api/update-check', 'get');
 }
 
+/** The Codex-only fields to send: each set value, and `null` for one the form cleared from `stored`. */
+function codexFields(
+  form: AssistantConfigForm,
+  stored: AssistantConfigForm
+): Record<string, string | null> {
+  const fields: Record<string, string | null> = {};
+  for (const field of ['modelReasoningEffort', 'webSearchMode'] as const) {
+    if (form[field] !== '') fields[field] = form[field];
+    else if (stored[field] !== '') fields[field] = null;
+  }
+  return fields;
+}
+
 /**
  * Pure form → PATCH-body transform. Omits a provider's `model` when blank (so we
  * never overwrite a saved model with `''`) and drops a provider entirely when it
  * contributes no fields. Codex additionally carries `modelReasoningEffort` /
- * `webSearchMode` when set.
+ * `webSearchMode` when set, and `null` for one the form cleared from `stored`
+ * (the route removes a `null` field; an omitted one keeps what is on disk).
  *
  * Safety note: the PATCH route validates only provider *ids* and merges the body
  * into config.yaml UNFILTERED — per-field safe-filtering runs on the read path, not
  * the write path. So it matters that this function only ever attaches the codex-only
  * fields to the `codex` entry (it does); it must not leak them onto other providers.
  */
-export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistantConfigBody {
+export function buildAssistantUpdate(
+  form: AssistantConfigForm,
+  stored: AssistantConfigForm
+): UpdateAssistantConfigBody {
   const assistants: Record<string, Record<string, unknown>> = {};
   for (const [providerId, rawModel] of Object.entries(form.models)) {
     const entry: Record<string, unknown> = {};
     const model = rawModel.trim();
     if (model !== '') entry.model = model;
-    if (providerId === 'codex') {
-      if (form.modelReasoningEffort !== '') entry.modelReasoningEffort = form.modelReasoningEffort;
-      if (form.webSearchMode !== '') entry.webSearchMode = form.webSearchMode;
-    }
+    if (providerId === 'codex') Object.assign(entry, codexFields(form, stored));
     if (Object.keys(entry).length > 0) assistants[providerId] = entry;
   }
 
@@ -162,7 +176,8 @@ export function seedAliasRows(map: Record<string, TierEntry> | undefined): Alias
  * Pure form → PATCH body. Baseline names that no longer appear in the rows are
  * sent as `null` (unset — covers both deletion and rename), complete rows are
  * sent as entries, and incomplete rows (blank name/provider/model) are dropped.
- * Throws on a complete row whose name the server would reject.
+ * Names are not checked here: the panel checks only the entries a save sends
+ * (`aliasNameError`), so a stored name it would now reject never blocks another.
  */
 export function buildAliasesUpdate(
   rows: AliasRowForm[],
@@ -178,8 +193,6 @@ export function buildAliasesUpdate(
     const provider = row.provider.trim();
     const model = row.model.trim();
     if (!name || !provider || !model) continue;
-    const nameError = aliasNameError(name);
-    if (nameError !== null) throw new Error(nameError);
     const entry: TierEntry = { provider, model };
     if (row.effort) entry.effort = row.effort;
     aliases[name] = entry;

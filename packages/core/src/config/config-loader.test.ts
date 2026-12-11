@@ -468,6 +468,21 @@ assistants:
         expect(written()).toBe(file.replace('openai/gpt-4o', 'xai/grok-4.7'));
       });
 
+      test('a null assistants field is removed and the other fields of that provider are kept', async () => {
+        const file = `assistants:
+  codex:
+    model: gpt-a
+    modelReasoningEffort: high # was medium
+`;
+        mockFsReadFile.mockResolvedValue(file);
+
+        await updateGlobalConfig({
+          assistants: { codex: { model: 'gpt-b', modelReasoningEffort: null } },
+        });
+
+        expect(written()).toBe('assistants:\n  codex:\n    model: gpt-b\n');
+      });
+
       test('the first-run template keeps its comments', async () => {
         mockFsReadFile.mockResolvedValue('# Archon Global Configuration\n\n# botName: Archon\n');
 
