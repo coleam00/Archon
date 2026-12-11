@@ -33,7 +33,9 @@ import {
 } from '@archon/core/services/cleanup/run-lock';
 import {
   listEnvironments,
+  listEnvironmentCodebases,
   cleanupMergedWorktrees,
+  type EnvironmentCodebase,
   type CleanupOperationResult,
   type GoneCheckoutRelease,
   type MergedCleanupOutcome,
@@ -287,7 +289,7 @@ type MergedCleanupReport = { codebaseId: string; repositoryUrl: string | null; p
 type MergedSweepOptions = Parameters<typeof cleanupMergedWorktrees>[2];
 
 async function cleanupMergedCodebase(
-  codebase: Awaited<ReturnType<typeof listEnvironments>>['codebases'][number],
+  codebase: EnvironmentCodebase,
   options: MergedSweepOptions
 ): Promise<MergedCleanupReport> {
   const identity = {
@@ -406,7 +408,7 @@ function printMergedCleanupSummary(reports: readonly MergedCleanupReport[]): voi
 
 /** Sweep every codebase in turn, printing each report as it lands unless `quiet`. */
 async function sweepMergedCodebases(
-  codebases: Awaited<ReturnType<typeof listEnvironments>>['codebases'],
+  codebases: readonly EnvironmentCodebase[],
   options: MergedSweepOptions,
   quiet: boolean
 ): Promise<MergedCleanupReport[]> {
@@ -433,7 +435,9 @@ export async function isolationCleanupMergedCommand(
       "Finding worktrees covered by Git integration or eligible pull requests, and ended runs' worktrees whose commits are all on the remote..."
     );
 
-  const { codebases } = await listEnvironments();
+  // Read-only: the sweep, not the listing's ghost reconciliation, owns a record whose
+  // repository is gone.
+  const codebases = await listEnvironmentCodebases();
 
   if (codebases.length === 0 && !json) {
     console.log('No codebases with active environments found.');

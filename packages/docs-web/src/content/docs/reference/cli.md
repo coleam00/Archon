@@ -3155,14 +3155,16 @@ is gone, through the same checkout lease other removals use, and reports one lin
 `Released` deletes what is left of the worktree directory when it lies inside the project's
 Archon worktree base (`~/.archon/workspaces/<owner>/<repo>/worktrees`), reports it already
 gone when nothing is left, and keeps a directory outside that base, such as a worktree
-added by hand elsewhere or a symlink that resolves outside it, naming the path it kept. `Skipped`
-keeps a record that a live run, a failed run, or a waiting start holds, or that a
-platform no longer registered created; abandon the run first to release it. `Failed`
-keeps a record whose directory could not be deleted, and makes the exit status 1. A
-second pass reports nothing for that project. The flag changes nothing for a project
-whose checkout exists, and `--release-gone` without `--merged` is refused. The timer
-`isolation cleanup schedule` installs runs `--merged` without it, so unattended passes
-only report.
+added by hand elsewhere or a symlink that resolves outside it, naming the path it kept.
+`Skipped` keeps a record in two cases: a live run, a failed run or a waiting start holds
+it, and it stays until that holder ends (abandon a run to end it now); or the platform that
+created it is no longer registered, which abandoning a run does not clear, only registering
+that platform again. `Failed` keeps a record whose directory could not be deleted, and makes the exit
+status 1. Skipped and failed records stay active and are reported again on the next pass;
+a second pass reports nothing for the project only when every record was released. The
+flag changes nothing for a project whose checkout exists, and `--release-gone` without
+`--merged` is refused. The timer `isolation cleanup schedule` installs runs `--merged`
+without it, so unattended passes only report.
 
 Merged cleanup judges merges against `worktree.remote`, or `origin` when that is unset. A
 repository with neither, such as one with no remote, or with only remotes under other names,

@@ -92,11 +92,11 @@ async function reconcileGhosts(envs: readonly IsolationEnvironmentRow[]): Promis
   return reconciled;
 }
 
-interface CodebaseInfo {
-  id: string;
-  repository_url: string | null;
-  default_cwd: string;
-}
+/** A codebase that has active environments, as the listings name it. */
+export type EnvironmentCodebase = Pick<
+  CodebaseEnvironments,
+  'codebaseId' | 'repositoryUrl' | 'defaultCwd'
+>;
 
 /**
  * Extract unique codebases from active-with-codebase results.
@@ -107,14 +107,14 @@ function extractCodebases(
     codebase_repository_url: string | null;
     codebase_default_cwd: string;
   }[]
-): CodebaseInfo[] {
-  const map = new Map<string, CodebaseInfo>();
+): EnvironmentCodebase[] {
+  const map = new Map<string, EnvironmentCodebase>();
   for (const env of allEnvs) {
     if (!map.has(env.codebase_id)) {
       map.set(env.codebase_id, {
-        id: env.codebase_id,
-        repository_url: env.codebase_repository_url,
-        default_cwd: env.codebase_default_cwd,
+        codebaseId: env.codebase_id,
+        repositoryUrl: env.codebase_repository_url,
+        defaultCwd: env.codebase_default_cwd,
       });
     }
   }
@@ -126,13 +126,21 @@ function extractCodebases(
 // ---------------------------------------------------------------------------
 
 /**
+ * The codebases that have active environments, read without reconciling anything. The
+ * merged sweep starts from this: a worktree missing because its whole repository is gone
+ * is the sweep's to report or release, not reconcileGhosts' to retire unreported.
+ */
+export async function listEnvironmentCodebases(): Promise<EnvironmentCodebase[]> {
+  return extractCodebases(await isolationDb.listAllActiveWithCodebase());
+}
+
+/**
  * List all active isolation environments, grouped by codebase.
  * Reconciles ghost entries (worktree missing on disk) before returning.
  */
 export async function listEnvironments(): Promise<EnvironmentListData> {
   getRegisteredPlatformPolicies();
-  const allActive = await isolationDb.listAllActiveWithCodebase();
-  const codebases = extractCodebases(allActive);
+  const codebases = await listEnvironmentCodebases();
 
   if (codebases.length === 0) {
     return { codebases: [], totalEnvironments: 0, ghostsReconciled: 0 };
@@ -147,18 +155,17 @@ export async function listEnvironments(): Promise<EnvironmentListData> {
   // isn't included in the initial query. A future optimisation could add a
   // single JOIN query returning all fields to eliminate the per-codebase fetches.
   for (const codebase of codebases) {
-    const envs = await isolationDb.listByCodebaseWithAge(codebase.id);
+    const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
     if (envs.length === 0) continue;
 
     const ghosts = await reconcileGhosts(envs);
     totalGhosts += ghosts;
-    const liveEnvs = ghosts > 0 ? await isolationDb.listByCodebaseWithAge(codebase.id) : envs;
+    const liveEnvs =
+      ghosts > 0 ? await isolationDb.listByCodebaseWithAge(codebase.codebaseId) : envs;
     if (liveEnvs.length === 0) continue;
 
     result.push({
-      codebaseId: codebase.id,
-      repositoryUrl: codebase.repository_url,
-      defaultCwd: codebase.default_cwd,
+      ...codebase,
       environments: liveEnvs.map(env => {
         const reason = unknownPlatformReason(env.created_by_platform);
         return reason ? { ...env, cleanupSkipReason: reason } : env;

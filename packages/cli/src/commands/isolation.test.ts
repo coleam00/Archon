@@ -30,6 +30,8 @@ import {
   isolationCleanupMergedCommand,
   isolationListCommand,
 } from './isolation';
+import { parseArgs } from 'util';
+import { cliArgOptions } from '../args';
 import { runIsolation } from '../routes/commands';
 import type { CliRouteContext } from '../routes/context';
 
@@ -37,19 +39,22 @@ mock.module('../routes/route-loader', () => ({
   loadRoute: async <T>(loader: () => Promise<T>): Promise<T> => loader(),
 }));
 
-function cleanupRoute(
-  merged = false,
-  json = false,
-  values: CliRouteContext['values'] = {}
-): Promise<number> {
+/** Runs `archon isolation cleanup <flags>` through the real flag table and route. */
+function cleanupRoute(...flags: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: ['isolation', 'cleanup', ...flags],
+    options: cliArgOptions,
+    allowPositionals: true,
+    strict: true,
+  });
   const context: CliRouteContext = {
     command: 'isolation',
     subcommand: 'cleanup',
-    positionals: ['isolation', 'cleanup'],
-    values: { merged, ...values },
+    positionals,
+    values,
     cwd: '/test/repo',
     effectiveCwd: '/test/repo',
-    json,
+    json: Boolean(values.json),
     detachedRunConfig: undefined,
     inheritedEnv: {},
     forgeTrustedEnv: {},
@@ -196,6 +201,15 @@ const mockListEnvironments = mock<typeof IsolationOperations.listEnvironments>((
     ghostsReconciled: 0,
   })
 );
+const mockListEnvironmentCodebases = mock<typeof IsolationOperations.listEnvironmentCodebases>(() =>
+  Promise.resolve([
+    {
+      codebaseId: 'cb-1',
+      defaultCwd: '/test/repo',
+      repositoryUrl: 'https://github.com/owner/repo',
+    },
+  ])
+);
 const mockCleanupMergedWorktrees = mock<typeof IsolationOperations.cleanupMergedWorktrees>(() =>
   Promise.resolve(swept())
 );
@@ -218,6 +232,7 @@ function swept(
 
 mock.module('@archon/core/operations/isolation-operations', () => ({
   listEnvironments: mockListEnvironments,
+  listEnvironmentCodebases: mockListEnvironmentCodebases,
   cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 
@@ -1113,6 +1128,7 @@ describe('isolationCleanupMergedCommand', () => {
     consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {});
     mockCleanupMergedWorktrees.mockReset();
     mockCleanupMergedWorktrees.mockResolvedValue(swept());
+    mockListEnvironments.mockClear();
   });
 
   afterEach(() => {
@@ -1130,29 +1146,30 @@ describe('isolationCleanupMergedCommand', () => {
           errors: failed ? [{ branchName: 'kept', error: 'registration changed' }] : [],
         })
       );
-      expect(await cleanupRoute(true)).toBe(failed ? 1 : 0);
+      expect(await cleanupRoute('--merged')).toBe(failed ? 1 : 0);
     }
   );
 
   function twoCodebases(): void {
-    mockListEnvironments.mockResolvedValueOnce({
-      codebases: [
-        { codebaseId: 'gone', defaultCwd: '/tmp/gone-repo', repositoryUrl: null, environments: [] },
-        {
-          codebaseId: 'live',
-          defaultCwd: '/test/repo',
-          repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
-          environments: [],
-        },
-      ],
-      totalEnvironments: 0,
-      ghostsReconciled: 0,
-    });
+    mockListEnvironmentCodebases.mockResolvedValueOnce([
+      { codebaseId: 'gone', defaultCwd: '/tmp/gone-repo', repositoryUrl: null },
+      {
+        codebaseId: 'live',
+        defaultCwd: '/test/repo',
+        repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
+      },
+    ]);
   }
+  /** Everything the command printed, on stdout and stderr. */
+  const printed = (): string =>
+    [...consoleLogSpy.mock.calls, ...consoleErrorSpy.mock.calls].flat().join('\n');
   const goneOutcome: IsolationOperations.MergedCleanupOutcome = {
     kind: 'repository-gone',
     released: false,
-    environments: [{ branchName: 'probe/x', workingPath: '/worktrees/probe/x' }],
+    environments: [
+      { branchName: 'probe/x', workingPath: '/worktrees/probe/x' },
+      { branchName: 'probe/y', workingPath: '/worktrees/probe/y' },
+    ],
   };
 
   it('reports a gone repository with its release command and still succeeds', async () => {
@@ -1160,15 +1177,18 @@ describe('isolationCleanupMergedCommand', () => {
     mockCleanupMergedWorktrees.mockImplementation(async codebaseId =>
       codebaseId === 'gone' ? goneOutcome : swept({ removed: ['done'] })
     );
-    expect(await cleanupRoute(true)).toBe(0);
-    expect(consoleLogSpy.mock.calls.flat().join('\n')).toContain('/tmp/gone-repo');
+    expect(await cleanupRoute('--merged')).toBe(0);
+    expect(printed()).toContain('/tmp/gone-repo');
+    for (const { branchName } of goneOutcome.released ? [] : goneOutcome.environments) {
+      expect(printed()).toContain(branchName);
+    }
     expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
 
   it('--release-gone releases gone records and fails when a release failed', async () => {
-    const record = (branchName: string) => ({
-      branchName,
-      workingPath: `/worktrees/${branchName}`,
+    const record = (name: string) => ({
+      branchName: `gone/${name}`,
+      workingPath: `/worktrees/${name}`,
     });
     mockCleanupMergedWorktrees.mockResolvedValueOnce({
       kind: 'repository-gone',
@@ -1187,17 +1207,22 @@ describe('isolationCleanupMergedCommand', () => {
       ],
     });
 
-    expect(await cleanupRoute(true, false, { 'release-gone': true })).toBe(1);
+    expect(await cleanupRoute('--merged', '--release-gone')).toBe(1);
+    // The listing that retires records with a missing directory runs before nothing here.
+    expect(mockListEnvironments).not.toHaveBeenCalled();
 
     expect(mockCleanupMergedWorktrees).toHaveBeenCalledWith('cb-1', '/test/repo', {
       includeClosed: false,
       releaseGone: true,
     });
-    expect(consoleLogSpy.mock.calls.flat().join('\n')).toContain('2 cleaned, 2 skipped, 1 failed');
+    expect(printed()).toContain('2 cleaned, 2 skipped, 1 failed');
+    for (const name of ['removed', 'outside', 'held', 'refused', 'failed']) {
+      expect(printed()).toContain(`gone/${name}`);
+    }
   });
 
   it('refuses --release-gone without --merged', async () => {
-    expect(await cleanupRoute(false, false, { 'release-gone': true })).toBe(1);
+    expect(await cleanupRoute('--release-gone')).toBe(1);
     expect(mockCleanupMergedWorktrees).not.toHaveBeenCalled();
   });
 
@@ -1218,7 +1243,7 @@ describe('isolationCleanupMergedCommand', () => {
       return true;
     }) as typeof process.stdout.write);
     try {
-      expect(await cleanupRoute(true, true)).toBe(1);
+      expect(await cleanupRoute('--merged', '--json')).toBe(1);
     } finally {
       writeSpy.mockRestore();
     }
@@ -1243,10 +1268,14 @@ describe('isolationCleanupMergedCommand', () => {
       repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
       environments: [],
     };
-    const data = { codebases: [codebase], totalEnvironments: 0, ghostsReconciled: 0 };
-    mockListEnvironments.mockResolvedValueOnce(data).mockResolvedValueOnce(data);
+    mockListEnvironments.mockResolvedValueOnce({
+      codebases: [codebase],
+      totalEnvironments: 0,
+      ghostsReconciled: 0,
+    });
+    mockListEnvironmentCodebases.mockResolvedValueOnce([codebase]);
     await isolationListCommand();
-    await cleanupRoute(true);
+    await cleanupRoute('--merged');
     const shown = consoleLogSpy.mock.calls
       .map((call: unknown[]) => String(call[0]))
       .filter((line: string) => line.includes('git.example/acme/app'));
@@ -1255,18 +1284,15 @@ describe('isolationCleanupMergedCommand', () => {
   });
 
   it('continues after a codebase failure and returns failure after the summary', async () => {
-    mockListEnvironments.mockResolvedValueOnce({
-      codebases: ['broken', 'later'].map(codebaseId => ({
+    mockListEnvironmentCodebases.mockResolvedValueOnce(
+      ['broken', 'later'].map(codebaseId => ({
         codebaseId,
         defaultCwd: '/test/repo',
         repositoryUrl: null,
-        environments: [],
-      })),
-      totalEnvironments: 0,
-      ghostsReconciled: 0,
-    });
+      }))
+    );
     mockCleanupMergedWorktrees.mockRejectedValueOnce(new Error('cannot inspect repository'));
-    expect(await cleanupRoute(true)).toBe(1);
+    expect(await cleanupRoute('--merged')).toBe(1);
     expect(mockCleanupMergedWorktrees).toHaveBeenLastCalledWith('later', '/test/repo', {
       includeClosed: false,
       releaseGone: false,

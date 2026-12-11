@@ -31,7 +31,7 @@ import {
 } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import {
@@ -1552,7 +1552,18 @@ describe('releasing the worktrees of a gone repository', () => {
 
   test('releases every record, deleting directories only inside the worktree base', async () => {
     const inBase = await registerWorktree('in-base', join(worktreeBase, 'in-base'));
-    const outside = await registerWorktree('outside', join(root, 'outside'));
+    // Beside the base, not under it: a containment check widened to the base's parent
+    // would delete it.
+    const outside = await registerWorktree('outside', join(dirname(worktreeBase), 'outside'));
+    // Containers on the same project are the isolation contract's, not this sweep's.
+    const container = await isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'container',
+      provider: 'container',
+      working_path: join(root, 'container-workspace'),
+      branch_name: toBranchName('container'),
+    });
     // A record inside the base that is a symlink to a directory outside it.
     const target = join(root, 'target');
     await mkdir(target);
@@ -1588,6 +1599,7 @@ describe('releasing the worktrees of a gone repository', () => {
     for (const row of [env, inBase, outside, linked]) {
       expect((await isolationDb.getById(row.id))?.status).toBe('destroyed');
     }
+    expect((await isolationDb.getById(container.id))?.status).toBe('active');
     expect(existsSync(inBase.working_path)).toBe(false);
     expect(existsSync(join(outside.working_path, 'file'))).toBe(true);
     expect(await readFile(join(target, 'file'), 'utf8')).toBe('kept');

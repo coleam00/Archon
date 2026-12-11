@@ -111,6 +111,7 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 mock.module('@archon/core/operations/isolation-operations', () => ({
   listEnvironments: mock(),
+  listEnvironmentCodebases: mock(),
   cleanupMergedWorktrees: mock(),
 }));
 mock.module('@archon/core', () => ({ loadRepoConfig: async () => ({}) }));
