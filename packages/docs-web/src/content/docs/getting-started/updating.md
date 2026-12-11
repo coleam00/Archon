@@ -81,12 +81,11 @@ steps by hand:
    archon workflow wake schedule remove
    ```
 
-4. Back up the database. There is no migration ledger, so the backup is the
-   way back. For SQLite, with no Archon process using it:
+4. Back up the install. There is no migration ledger, so the backup is the
+   way back. For SQLite ([what a backup holds](#back-up-the-install)):
 
    ```bash
-   sqlite3 ~/.archon/archon.db ".backup '$HOME/archon-before-update.db'"
-   sqlite3 ~/archon-before-update.db "pragma quick_check"   # prints ok
+   archon home backup --to ~/archon-backups
    ```
 
    For PostgreSQL, take a backup with your provider's tools or `pg_dump`; see
@@ -136,6 +135,67 @@ steps by hand:
 
 See [`hold`](/reference/cli/#hold) for what the hold keeps and what it lets
 through.
+
+## Back up the install
+
+Everything an install holds lives in its home (`~/.archon` unless `ARCHON_HOME`
+says otherwise). A backup copies what you cannot rebuild into a directory you
+name, while the install keeps running:
+
+```bash
+archon home backup --to ~/archon-backups
+archon home backups --from ~/archon-backups   # list what is there
+```
+
+Each backup is a new directory, `archon-backup-<time>/`, readable without any
+tool:
+
+- `archon.db`: a consistent copy of the SQLite database, taken while runs go on
+  writing, and checked with `PRAGMA quick_check`. A copy that fails or does not
+  check is reported as a failure and leaves nothing behind.
+- `files/`: the files you own: `config.yaml`, `.env`, `credential-key`,
+  `bindings/`, `triggers/`, home-scoped `workflows/`, `commands/` and
+  `scripts/`, the web push keys, `store-id`, and the GitHub App private key the
+  install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
+  environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
+  and either is stored under `files/external/` unless the key file lives in
+  the home. The event-sources file `ARCHON_WEBHOOK_SOURCES` names is held the
+  same way, in the home or outside it, and so is the sources file an installed
+  wake watcher loads (its `--sources`), taken from the record the watcher
+  keeps. A watcher's file the backup cannot copy is named by path in the
+  result's `notHeld`, so the backup never reports plain success without it.
+  A backup holds no links: a link to a
+  file is copied as the file, so the backup holds it independently, and a link
+  to a directory inside a copied entry is left out.
+  Secret files keep owner-only permissions, and the backup directory is
+  readable by you alone.
+- `manifest.json`: when the backup was taken, by which install and version,
+  each file it wrote by path and size, what was left out and why, and any entry of the
+  home the backup does not know (`unclassified`). It never holds a file's
+  contents.
+
+A backup leaves out what Archon rebuilds or what changes by the second:
+`workspaces/` (clones, worktrees and run artifacts), logs, installed plugins and
+pack copies, downloaded builds, and caches. An entry of the home it does not
+know, such as a copy you made by hand, is not copied but is named in the
+result and the manifest, so nothing is skipped silently.
+
+- `--to` takes an absolute path outside the home, so deleting the home does not
+  delete the backup. A path inside the home is refused unless you pass
+  `--inside-home`, and a path inside an entry the backup copies, such as
+  `bindings/`, is refused either way.
+- Only SQLite can be copied this way. On PostgreSQL the backup is refused,
+  because Archon does not own that server's dumps: take one with `pg_dump` or
+  your provider. The file store (`store: files`) is refused too, because it
+  cannot be copied consistently while runs write to it.
+- `archon home backups` reads each backup's manifest and lists its time,
+  install, version and files, each reported present or missing. A directory
+  that looks like a backup but whose manifest does not read, such as an
+  unfinished `.partial` one, is named under `unreadable`.
+
+`archon update` takes its pre-upgrade backup the same way, into
+`<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`
+says otherwise.
 
 ## Update a pack and its bindings
 
@@ -251,7 +311,8 @@ the config again.
 ## Homebrew
 
 Run `archon update`. It does what a quick-installer update does: holds new
-starts, waits for live runs to end, backs up a SQLite database, reinstalls the
+starts, waits for live runs to end, backs up a SQLite install
+([what it holds](#back-up-the-install)), reinstalls the
 providers you had installed and updates the GitHub forge and other
 `coleam00/Archon` plugins to the new release, checks the install on the new
 code, waits for the wake job to pass again on it, and lifts the hold, only if
@@ -305,7 +366,8 @@ From then on, `archon update` does this for you.
 ## Quick installer
 
 Run `archon update`. It does what a source install's update does: holds new
-starts, waits for live runs to end, backs up a SQLite database, checks the
+starts, waits for live runs to end, backs up a SQLite install
+([what it holds](#back-up-the-install)), checks the
 install on the new code, waits for the wake job to pass again on it, and lifts
 the hold, only if it set the hold and every step passed. In place of the git
 fast-forward it:
@@ -398,7 +460,7 @@ used for deployment; rebuilding and recreating the app loads the updated source.
 
 In your Archon checkout, run `archon update` (it refuses to run from another
 directory). It holds new starts, waits for live runs to end, backs up a SQLite
-database, fast-forwards the checkout to the upstream of its branch, installs
+install, fast-forwards the checkout to the upstream of its branch, installs
 dependencies, runs `archon doctor`, `archon trigger check` and
 `archon validate workflows` on the new code, waits for the wake job to pass
 again on it, and lifts the hold, only if it set the hold and every step passed.
