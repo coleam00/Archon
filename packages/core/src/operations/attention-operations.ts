@@ -11,6 +11,7 @@ import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import {
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
@@ -291,8 +292,10 @@ const closeFields = {
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
  * its close did. `run`: the pause a run holds, named by `runId`, with `cancelled` (a gate
- * rejected with no rework path) and `continues` (a continuation host continues it). `item`
- * is the item answered, as it was read.
+ * rejected with no rework path) and `continues` (a continuation host continues it). When
+ * neither holds, nothing continues the run until the operator does: `resumeCommand` is the
+ * CLI command that does, which every surface prints as it is. `item` is the item answered,
+ * as it was read.
  */
 export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', [
   z.object({
@@ -312,6 +315,7 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     runId: z.string(),
     continues: z.boolean(),
     cancelled: z.boolean(),
+    resumeCommand: z.string().optional(),
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -371,6 +375,14 @@ async function answerOutcome(
           runId: result.item.run.id,
           continues: result.continues,
           cancelled: result.cancelled,
+          ...(result.continues || result.cancelled
+            ? {}
+            : {
+                resumeCommand: spellWorkflowCommand(
+                  CLI_WORKFLOW_SURFACE,
+                  `resume ${result.item.run.id}`
+                ),
+              }),
         },
       };
     case 'unknown':

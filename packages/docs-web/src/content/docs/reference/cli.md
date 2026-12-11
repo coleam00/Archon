@@ -616,7 +616,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--project <id\|name>` | Bind a fresh run to an existing registered repository by ID or exact name (for example `owner/repo`); see `archon project list`. Folder projects are unsupported. See `archon workflow run --help` for incompatible flags. |
 | `--no-worktree` | Run directly in the live checkout, without isolation |
 | `--folder` | Register the current directory, git or not, as a folder project on first use and run in place, without a worktree. Rejects `--branch`, `--from` and `--base`. |
-| `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until an approval-gated write-back). Folder-only; a repo project errors. Requires the runner image (`bun run build:runner-image`). Normal gate pauses `docker stop` the container; `workflow resume`/`approve`/`reject` rediscover and restart it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
+| `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until an approval-gated write-back). Folder-only; a repo project errors. Requires the runner image (`bun run build:runner-image`). Normal gate pauses `docker stop` the container; `workflow answer --ref` records the decision, and `workflow resume` rediscovers and restarts it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
 | `--input <name>=<value>` | Supply one value for the workflow's declared `inputs:`. **Repeat the flag per input.** Splits on the first `=`, so the value may itself contain `=`; `--input name=` supplies an empty string. Omitted inputs take their declared `default:`. A missing **required** input or an **undeclared** name is refused before any worktree, clone, or AI cost, through the same contract a composing `with:` map goes through. Works with `--dry-run` (inputs resolve exactly as in a real run). A continuation (`workflow resume`, `approve`, `reject`, `respond`, `answer`) keeps the inputs recorded on the run and refuses `--input`. A value that looks like a path stays that string; for a large value, use `--input-file`. See [Running a workflow that declares inputs](/reference/workflow-language/#running-a-workflow-that-declares-inputs). |
 | `--input-file <name>=<path>` | Supply one declared input from a file. **Repeat the flag per input.** The value is the file's exact contents read as UTF-8, trailing newline included (unlike `$(cat file)`), and the run records it exactly as it would record the same value given with `--input`. A relative path resolves from `--cwd`, like `--config`. A missing or unreadable file is refused before any worktree, clone, or AI cost, naming the input and the path; so is a name given by both `--input` and `--input-file`, naming the input. Only `workflow run` takes it; any other command refuses it. The launching command reads the file once: a `--detach` child takes the inputs recorded on its run, so the file may be removed as soon as the command returns. Works with `--dry-run`; continuations refuse it like `--input`. Use it for a large value: on Linux a single command-line argument over 128 KiB fails with "Argument list too long", and an argument shows in process listings and shell history. `trigger fire --inputs <file>` takes a different shape on purpose: one JSON object of event inputs that the binding maps onto its workflow, not the workflow's declared inputs; `trigger fire --input` sets those event inputs too. |
 | `--model <name>=<spec>` | Rebind one `small`, `medium`, `large`, or `@alias` for this run. **Repeat the flag per binding.** An Archon agent prefix selects that agent (`codex/gpt-6.1-sol`); another valid vendor/model ref selects Pi (`openai/gpt-5.6`); an unqualified model keeps the binding's current provider, so binding an `@alias` no config defines (one a workflow's model preference list names, such as `@reviewer`) needs a prefixed model, a tier, or another alias; a tier or alias RHS copies that preset. Unspecified names keep their user → repo → global → built-in values. Literal `model:` pins and nodes that never reference the rebound name do not change. Bare `--model <spec>` is invalid and there is no run-wide `--provider`. A resume keeps the run's own bindings. Works with `--dry-run`. |
@@ -2275,9 +2275,11 @@ the starts on its own install's hosts before it returns; a server prepares only 
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
 stands, and `archon trigger inspect <receipt>` shows it. For the pause a run holds,
-`answered: "run"` with `{ ref, action: "answer", item, runId, cancelled, continues }`:
+`answered: "run"` with `{ ref, action: "answer", item, runId, cancelled, continues, resumeCommand? }`:
 `cancelled` when a gate was rejected with no rework path, `continues` when a continuation host
-continues the run by itself. The text names, for each start
+continues the run by itself, and `resumeCommand` when neither holds: the command that
+continues the run (`archon workflow resume <run-id>`, from the CLI in the run's project), as
+for a container run. The text names, for each start
 waiting on a host, whether a trigger file on this install names that host, and for each one not
 started, how to start the stage by hand.
 
@@ -2947,7 +2949,7 @@ archon validate workflows my-workflow --json  # Machine-readable JSON output
 archon validate workflows --workflow-source ~/dev/my-pack  # Validate a staged pack
 ```
 
-With `--workflow-source <dir>`, the command validates the workflows in that directory, split between source and project as a fresh [`workflow run --workflow-source`](#running-a-workflow-from-another-checkout) splits them. `<dir>` can be a checkout root or [a pack's own folder](#a-pack-folder-as-the-source). Workflows, their commands and scripts, the source's command settings and its `archon-plugin.json` come from the source. Config, `.archon/.env` names, MCP configs, skills and project pack settings come from the project (`--cwd`). Only the source's own workflows are reported. A bundled, global or installed workflow still resolves what a source workflow composes, but it is not reported in the source's place. A source with no workflows, or a named workflow found only in another scope, exits 1. The directory is read live, as `--dry-run` reads it, so in a Git pack folder validation also sees ignored files that a real run's capture leaves out. The output names the source it read, and `--json` carries it as a top-level `source`. Only `workflow run`, `validate workflows`, `pack bindings` and `pack graph` accept `--workflow-source`; every other command refuses it and exits 1.
+With `--workflow-source <dir>`, the command validates the workflows in that directory, split between source and project as a fresh [`workflow run --workflow-source`](#running-a-workflow-from-another-checkout) splits them. `<dir>` can be a checkout root or [a pack's own folder](#a-pack-folder-as-the-source). Workflows, their commands and scripts, the source's command settings and its `archon-plugin.json` come from the source. Config, `.archon/.env` names, MCP configs, skills and project pack settings come from the project (`--cwd`). Only the source's own workflows are reported. A bundled, global or installed workflow still resolves what a source workflow composes, but it is not reported in the source's place. A source with no workflows, or a named workflow found only in another scope, exits 1. The directory is read live, as `--dry-run` reads it, so in a Git pack folder validation also sees ignored files that a real run's capture leaves out. The output names the source it read, and `--json` carries it as a top-level `source`. Only `workflow run`, `validate workflows`, `pack bindings`, `pack graph` and `update` accept `--workflow-source`; every other command refuses it and exits 1.
 
 Checks: YAML syntax, DAG structure (cycles, dependency refs), command file existence, MCP config files, skill directories, provider compatibility, tier/alias model refs (with your [user-scope AI settings](#ai) applied, as a run applies them), and supported static environment reads in inline or named exec sources. An unprovided `INPUTS_*` read is an error when the workflow declares an input contract; other unprovided Python or JavaScript/TypeScript environment reads warn. See [Variables](/reference/variables/#shell-quoting-in-bash-vs-script) for the supported forms and fixes. For bundled and global workflows, validation rejects a bare `@custom` model alias because it isn't portable across projects; use `small`, `medium`, `large`, a literal provider model string, or a preference list that ends in one, such as `['@reviewer', medium]`. Returns actionable error messages with "did you mean?" suggestions for typos.
 
@@ -3078,6 +3080,9 @@ archon isolation cleanup 14
 
 # Remove environments covered by a merged PR (retains remote refs for operator inspection)
 archon isolation cleanup --merged
+
+# Also release the records of a project whose checkout is gone
+archon isolation cleanup --merged --release-gone
 ```
 
 Before any evidence counts, merged cleanup asks the forge about the branch and each
@@ -3136,12 +3141,32 @@ explicitly with archon complete <branch> --force` or `has uncommitted changes`, 
 When a project's checkout directory no longer exists, for example a checkout under a
 temporary directory a restart emptied or a disk that is not mounted, `--merged` does not
 check that project's worktree environments. It reports the missing directory once, lists
-each environment with its worktree path, and keeps every record. These environments are not
-failures and do not change the exit status. Archon does not judge whether the project was
-deleted or the disk is only unmounted. To release a record, delete its worktree directory once
-nothing in it is needed, then run `archon isolation list`, which retires a record whose worktree
-is missing unless a run can still claim it; the next cleanup pass does the same. A checkout that exists but cannot be read
-still fails the pass.
+each environment with its worktree path, keeps every record, and names the command that
+releases them. These environments are not failures and do not change the exit status. A
+checkout that exists but cannot be read still fails the pass.
+
+Archon cannot tell a deleted project from an unmounted disk, so releasing these records
+takes an explicit flag:
+
+```bash
+archon isolation cleanup --merged --release-gone
+```
+
+With `--release-gone`, `--merged` releases each worktree record of a project whose checkout
+is gone, through the same checkout lease other removals use, and reports one line per record.
+`Released` deletes what is left of the worktree directory when it lies inside the project's
+Archon worktree base (`~/.archon/workspaces/<owner>/<repo>/worktrees`), reports it already
+gone when nothing is left, and keeps a directory outside that base, such as a worktree
+added by hand elsewhere or a symlink that resolves outside it, naming the path it kept.
+`Skipped` keeps a record in two cases: a live run, a failed run or a waiting start holds
+it, and it stays until that holder ends (abandon a run to end it now); or the platform that
+created it is no longer registered, which abandoning a run does not clear, only registering
+that platform again. `Failed` keeps a record whose directory could not be deleted, and makes the exit
+status 1. Skipped and failed records stay active and are reported again on the next pass;
+a second pass reports nothing for the project only when every record was released. The
+flag changes nothing for a project whose checkout exists, and `--release-gone` without
+`--merged` is refused. The timer `isolation cleanup schedule` installs runs `--merged`
+without it, so unattended passes only report.
 
 Merged cleanup judges merges against `worktree.remote`, or `origin` when that is unset. A
 repository with neither, such as one with no remote, or with only remotes under other names,
@@ -3154,7 +3179,10 @@ run-ownership rules above. These skips are not failures and do not change the ex
 With `--json`, `--merged` prints one document, `{ "codebases": [...] }`. Each entry carries
 `codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
-`environments` (`branchName`, `workingPath`); or `failed` with `error`. The exit status is
+`released: false` and `environments` (`branchName`, `workingPath`), or, with `--release-gone`,
+`released: true` and `releases`, each with `branchName`, `workingPath` and a `kind`:
+`released` with `directory` (`removed`, `already-gone` or `kept-outside-base`), `held` or
+`refused` with `reason`, or `failed` with `error`; or `failed` with `error`. The exit status is
 the same as without `--json`.
 
 Manual `--merged` cleanup reports ordinary retained work as
@@ -4002,7 +4030,7 @@ See [Forge operations](/reference/forge/) for request shapes, plugin configurati
 
 ## Global options
 
-These flags apply to every command. Command-specific flags are described under their command and in `archon <command> --help`.
+These flags apply to every command, except `--chat-project-id`, which the `workflow` commands that look up a run or a project take. Command-specific flags are described under their command and in `archon <command> --help`. A command refuses any flag it does not read, before it starts anything: it exits 1 naming the flag, and the flag you probably meant when there is one (`--input` for `--inputs` on `workflow run`).
 
 | Option | Effect |
 |--------|--------|

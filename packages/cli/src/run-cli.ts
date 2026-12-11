@@ -5,7 +5,8 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { rejectRunFlagsOutsideRun } from './dispatch-guards';
+import { acceptedFlagsServing } from './accepted-flags';
+import { rejectFlags } from './dispatch-guards';
 import { resolveCliExitCode } from './utils/workflow-exit-code';
 import { trackerExit } from './utils/tracker-exit';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
@@ -224,17 +225,6 @@ async function runParsedCommand(
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
-  const registers =
-    (command === 'workflow' && subcommand === 'run') ||
-    (command === 'project' && subcommand === 'add');
-  if (values['base-branch'] !== undefined && !registers) {
-    await fail(
-      values.json === true,
-      '--base-branch is only supported by workflow run and project add for initial project registration.'
-    );
-    await shutdownTelemetry();
-    return 1;
-  }
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
@@ -247,6 +237,16 @@ async function runParsedCommand(
     await printUsageFor(positionals);
     await shutdownTelemetry();
     return 0;
+  }
+
+  // A flag the command does not read is refused before anything opens, as a parse error is,
+  // so a mistaken flag cannot start work with its value dropped.
+  const refusal = rejectFlags(positionals, values, acceptedFlagsServing(operations.declarations));
+  if (refusal) {
+    await fail(json, refusal);
+    if (!json) await printUsageFor(positionals);
+    await shutdownTelemetry();
+    return 1;
   }
 
   const showUpdateNotice = shouldShowUpdateNotice(BUNDLED_IS_BINARY, values, command, subcommand);
@@ -338,9 +338,7 @@ async function decodeDetachedRunConfig({
 
 /** Routes the commands that run before the project gate, then gates and routes the rest. */
 async function dispatchCommand(operations: CliOperations, base: CliRouteContext): Promise<number> {
-  const { command, subcommand, values } = base;
-  const flagOutsideRun = rejectRunFlagsOutsideRun(command, subcommand, values);
-  if (flagOutsideRun) return await fail(base.json, flagOutsideRun);
+  const { command, subcommand } = base;
   await assertFileStoreIfNeeded(base);
   const ctx = { ...base, detachedRunConfig: await decodeDetachedRunConfig(base) };
 
@@ -522,7 +520,6 @@ async function dispatchGatedCommand(
   const operation = operationOf(operations.declarations, command, subcommand, ctx.values);
   if (operation !== undefined) {
     const route = await workflowRoutes.prepareWorkflowRoute(ctx);
-    if (typeof route === 'number') return route;
     return await runOperation(route, operations, operation);
   }
   switch (command) {
@@ -552,7 +549,6 @@ async function dispatchGatedCommand(
       // `list` reads definitions only, so it builds no workflow host.
       if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
-      if (typeof route === 'number') return route;
       switch (subcommand) {
         case 'run':
           return await runWorkflowRun(route);

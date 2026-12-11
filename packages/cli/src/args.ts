@@ -2,7 +2,10 @@ import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliFlagKind, OperationDeclaration } from '@archon/core/operations/operation';
 // Plain data: the one core module CLI startup may load (`check:cli-import-boundary`).
-import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import {
+  operatorDeclarations,
+  type OperatorDeclarations,
+} from '@archon/core/operations/operator-declarations';
 
 type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
 type CliArgOption = CliArgOptions[string];
@@ -10,7 +13,7 @@ type CliArgOption = CliArgOptions[string];
 // The commands' options for the top-level CLI parse; the operations served add their own
 // input flags (`cliArgOptionsServing`). Kept in its own module so tests can import it
 // without executing cli.ts (whose import runs main).
-const commandArgOptions: CliArgOptions = {
+const commandArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
   // No parser default: main() falls back to the process directory, and `pack bindings`
   // tells an omitted --cwd from one that names the current directory.
@@ -83,6 +86,8 @@ const commandArgOptions: CliArgOptions = {
   merged: { type: 'boolean' },
   move: { type: 'boolean' },
   'include-closed': { type: 'boolean' },
+  // isolation cleanup --merged: release the records of a codebase whose checkout is gone
+  'release-gone': { type: 'boolean' },
   'conversation-id': { type: 'string' },
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
@@ -187,7 +192,25 @@ const commandArgOptions: CliArgOptions = {
   // Private handoff: the run row the detached parent created before forking (#2872).
   'internal-detached-run-id': { type: 'string' },
   'internal-detached-worktree-identifier': { type: 'string' },
-};
+} as const satisfies CliArgOptions;
+
+/** The input flags the operator operations declare. */
+type DeclaredFlag = {
+  [N in keyof OperatorDeclarations]: keyof OperatorDeclarations[N]['cli']['input'];
+}[keyof OperatorDeclarations] &
+  string;
+
+/** A flag the CLI parses: every name a command's accepted set may list. */
+export type CliFlag = keyof typeof commandArgOptions | DeclaredFlag;
+
+/** The flags every command accepts besides its own (`accepted-flags.ts`). */
+export const GLOBAL_FLAGS = [
+  'cwd',
+  'help',
+  'json',
+  'quiet',
+  'verbose',
+] as const satisfies readonly CliFlag[];
 
 const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },

@@ -428,9 +428,10 @@ async function answerItem(
   if (result.cancelled)
     return `Answered ${subject} with ${describe(answer)}. The gate has no rework path, so the run is cancelled and nothing further runs.`;
   log.info({ runId: result.runId, kind: item.kind }, 'attention_tool.answered');
-  const continues = result.continues
-    ? `The run continues on its own while an Archon server is running; \`archon workflow resume ${result.runId}\` continues it otherwise.`
-    : `It does not continue from here: run \`archon workflow resume ${result.runId}\` from the CLI in its project.`;
+  const continues =
+    result.resumeCommand === undefined
+      ? `The run continues on its own while an Archon server is running; \`archon workflow resume ${result.runId}\` continues it otherwise.`
+      : `It does not continue from here: run \`${result.resumeCommand}\` from the CLI in its project.`;
   // The result repeats what was asked, so the user sees at once what the answer went to.
   return `Answered ${subject} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${continues}`;
 }

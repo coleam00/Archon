@@ -24,7 +24,6 @@ import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow
 import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
 import { engineFingerprint } from '../utils/engine-fingerprint';
-import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 
@@ -283,7 +282,6 @@ async function signalEvent(
   values: Values,
   json: boolean
 ): Promise<number> {
-  validateFlags(values, ['event', 'occurrence', 'resume-at', 'data']);
   const runId = args[0];
   if (
     !runId ||
@@ -730,7 +728,6 @@ async function wake(
   json: boolean,
   observation?: WakeObservation
 ): Promise<number> {
-  validateFlags(values, ['watch', 'sources']);
   if (args.length)
     throw new Error('Usage: archon workflow wake [--watch] [--sources <file>] [--json]');
   await announceObserving(observation, values.watch === true, json);

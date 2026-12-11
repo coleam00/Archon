@@ -11,7 +11,7 @@ import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { GLOBAL_FLAG_NAMES } from '../help-table/options';
+import { type CliFlag, GLOBAL_FLAGS } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -39,7 +39,7 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
 };
 
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
-const OPERATION_FLAGS = ['data-file', 'as'];
+export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
 
 function selects(
   cli: CliAddress,
@@ -68,9 +68,10 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a
- * flag the operation does not read, is refused rather than dropped: `withdraw --ref x
- * --choose a` must not withdraw.
+ * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a flag
+ * only the command's other mode reads, is refused rather than dropped: `answer --ref x
+ * --occurrence y` must not answer. Flags no mode of the command reads were refused before
+ * dispatch (`accepted-flags.ts`).
  */
 export function operationArgvRefusal(
   cli: CliAddress,
@@ -81,10 +82,12 @@ export function operationArgvRefusal(
   // An operation's scope is its input; a project flag would be silently ignored.
   if (given.includes(CHAT_PROJECT_ID_ARG))
     return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
-  const input = Object.keys(cli.input);
-  const stray = given.find(
-    flag => !input.includes(flag) && !OPERATION_FLAGS.includes(flag) && !GLOBAL_FLAG_NAMES.has(flag)
-  );
+  const accepted: readonly string[] = [
+    ...Object.keys(cli.input),
+    ...OPERATION_FLAGS,
+    ...GLOBAL_FLAGS,
+  ];
+  const stray = given.find(flag => !accepted.includes(flag));
   if (stray !== undefined) return `--${stray} does not apply to this command.\n${cli.usage}`;
   if (positionals[2] !== undefined)
     return `'${positionals[2]}' does not apply to this command.\n${cli.usage}`;

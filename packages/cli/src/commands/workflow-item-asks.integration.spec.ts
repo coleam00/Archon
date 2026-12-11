@@ -35,16 +35,15 @@ const ask = (question: string) => ({
   artifacts: [],
 });
 
-/** A workflow whose script returns node leaves two asks; `later` runs after it. */
-function leavesAsks(name: string, later = 'true'): string {
+/** A workflow whose script returns node leaves two asks. */
+function leavesAsks(name: string): string {
   const value = JSON.stringify({ summary: 'planned', asks: [ask('Keep it?'), ask('Rename it?')] });
   return (
     `name: ${name}\ndescription: Leaves two asks.\nmutates_checkout: false\n` +
     'returns: { node: decide, asks: asks }\nnodes:\n' +
     `  - id: decide\n    bash: |\n      echo '${value}'\n` +
     '    output_format:\n      type: object\n' +
-    '      properties:\n        summary: { type: string }\n      required: [summary]\n' +
-    `  - id: later\n    depends_on: [decide]\n    bash: "${later}"\n`
+    '      properties:\n        summary: { type: string }\n      required: [summary]\n'
   );
 }
 
@@ -84,7 +83,6 @@ async function makeFixture(): Promise<Fixture> {
   const workflows = join(projectRoot, '.archon', 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'leave-asks.yaml'), leavesAsks('leave-asks'));
-  writeFileSync(join(workflows, 'leave-asks-fails.yaml'), leavesAsks('leave-asks-fails', 'exit 1'));
   writeFileSync(join(workflows, 'declared.yaml'), declaresOptions('declared', 'take-as-is'));
   writeFileSync(join(workflows, 'declared-stray.yaml'), declaresOptions('declared-stray', 'drop'));
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
@@ -360,17 +358,6 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     await watch.close();
   }
 }, 30_000);
-
-test('a run that fails after its returns node ran leaves no ask', async () => {
-  const fixture = await makeFixture();
-  const result = await run(fixture, 'leave-asks-fails', 'issue-2');
-  expect(result.exitCode).not.toBe(0);
-  expect(await listed(fixture)).toEqual([]);
-  // The failure itself is what the item shows: it stopped there.
-  expect(await listedAll(fixture)).toEqual([
-    expect.objectContaining({ kind: 'stopped', item: expect.objectContaining({ key: 'issue-2' }) }),
-  ]);
-});
 
 test('a workflow that declares asks is refused at start without an item', async () => {
   const fixture = await makeFixture();

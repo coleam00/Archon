@@ -25,6 +25,7 @@ import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { workflowAbandonCommand, workflowCancelCommand } from './workflow-control';
 import { workflowContinuationCommand } from './workflow-continuations';
+import { detachedRunLogPath } from './workflow-detach';
 import {
   workflowWaitContextSchema,
   type WorkflowWaitContext,
@@ -621,7 +622,7 @@ describe('archon workflow wait against a detached run', () => {
           { env: { DATABASE_URL: '' } }
         );
         const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
-        const { runId } = await launchDetached(fixture, 'wait-signaled');
+        const { runId, conversationId } = await launchDetached(fixture, 'wait-signaled');
         const owner = await waitFor(
           'the detached owner to start',
           () =>
@@ -643,7 +644,7 @@ describe('archon workflow wait against a detached run', () => {
         );
         expect(existsSync(exitPath)).toBe(false);
         process.kill(owner.pid, 0);
-        return { fixture, exitPath, runId, owner, wait };
+        return { delivery, fixture, exitPath, runId, conversationId, owner, wait };
       })
     );
     const [recorded, sent] = parked.map(branch => {
@@ -684,7 +685,10 @@ describe('archon workflow wait against a detached run', () => {
       () => (readRunStatus(sent.fixture.archonHome, sent.runId) === 'completed' ? true : undefined),
       20_000
     );
-    for (const { fixture, exitPath, runId, owner, wait } of [recorded, sent]) {
+    for (const { delivery, fixture, exitPath, runId, conversationId, owner, wait } of [
+      recorded,
+      sent,
+    ]) {
       expect(Date.now()).toBeLessThan(Date.parse(wait.resumeAt));
       expect(readNodeCompletedOutput(fixture.archonHome, runId, 'checks')).toMatchObject({
         status: 'satisfied',
@@ -699,7 +703,14 @@ describe('archon workflow wait against a detached run', () => {
         15_000
       );
       observedDetachedOwners.delete(owner.pid);
-      expect(exit).toEqual({ code: 0 });
+      // The owner's run log records how it left, so a non-zero exit names its own cause.
+      if (exit.code !== 0) {
+        const logPath = detachedRunLogPath(fixture.archonHome, conversationId);
+        throw new Error(
+          `the ${delivery} branch's detached owner exited ${String(exit.code)}, expected 0 — run log:\n` +
+            (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '(missing)')
+        );
+      }
       activeRunIds.delete(runId);
       expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
     }

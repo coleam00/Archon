@@ -466,6 +466,7 @@ describe('cleanupMergedWorktrees', () => {
     expect(mockCheckoutExists).toHaveBeenCalledWith('/workspace/gone');
     expect(outcome).toEqual({
       kind: 'repository-gone',
+      released: false,
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },
@@ -475,6 +476,19 @@ describe('cleanupMergedWorktrees', () => {
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
     expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
+  test('releaseGone leaves a checkout that exists to the merged sweep', async () => {
+    mergedSweepFinds(worktreeEnv('merged-branch'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+
+    const outcome = await cleanupMergedWorktrees('codebase-1', '/workspace/repo', {
+      releaseGone: true,
+    });
+
+    expect(outcome.kind).toBe('swept');
+    if (outcome.kind !== 'swept') return;
+    expect(outcome.result.removed).toEqual(['merged-branch']);
   });
 
   test('an unreadable checkout fails the sweep', async () => {

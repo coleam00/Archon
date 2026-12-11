@@ -35,7 +35,6 @@ export type CliRoute = (ctx: CliRouteContext) => Promise<number>;
 export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): CliRoute {
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
-    if (typeof route === 'number') return route;
     const operations = operatorCliOperations;
     const operation = operationOf(
       operations.declarations,

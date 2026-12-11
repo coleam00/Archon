@@ -196,17 +196,9 @@ beforeEach(() => {
   drain.mockImplementation(realDrain);
 });
 
-test('empty wake succeeds and rejects fresh execution flags before scanning', async () => {
+test('empty wake succeeds', async () => {
   expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
   expect(output[0]).toMatchObject({ ok: true, accepted: 0 });
-  for (const flags of [
-    { model: ['fast=x'] },
-    { input: ['a=b'] },
-    { container: true },
-    { config: 'file' },
-  ]) {
-    expect(await workflowContinuationCommand(host, 'wake', [], { json: true, ...flags })).toBe(1);
-  }
   expect(scan).toHaveBeenCalledTimes(1);
 });
 
@@ -432,10 +424,6 @@ test('schedule installs on Windows with a one-minute default and status reports 
       executableMissing: false,
       passesHere: null,
     });
-    // --interval belongs to install only.
-    expect(
-      await workflowWakeScheduleCommand(['schedule', 'status'], { json: true, interval: '60' })
-    ).toBe(1);
   }));
 
 test('schedule status reports the installed interval and executable, and repairs by remove then install', () =>

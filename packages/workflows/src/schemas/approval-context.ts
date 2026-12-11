@@ -33,11 +33,10 @@ const approvalContextBaseSchema = z.object({
    * pointer each variant carries:
    *  - `approval`         — a DAG approval node awaiting a human decision.
    *  - `interactive_loop` — an interactive loop gate.
-   *  - `writeback`        — the ENGINE-level container write-back gate (Phase C):
-   *    no DAG node behind it (`nodeId` is the synthetic `__writeback__`), the
-   *    overlay diff of a finished container run awaiting approve→apply / reject→
-   *    discard. Reuses the approve/reject CAS machinery; the executor's resume
-   *    path branches on the persisted `pending_writeback` marker, not this node.
+   *  - `writeback`        — the legacy container write-back gate (`nodeId` is the
+   *    synthetic `__writeback__`). No binary writes it any more: write-back is now an
+   *    attention wait (dag/container-gate.ts). It is still read so runs paused at it
+   *    before that change resolve through approve and reject; issue 7494 removes it.
    *  - `child_workflow`   — a `workflow:` sub-run node (#2121 Phase 2) whose CHILD
    *    run paused at its own gate. The parent pauses "blocked on child"; `nodeId`
    *    is the parent's workflow node, `childRunId` the paused child. When the child

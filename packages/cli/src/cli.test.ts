@@ -43,15 +43,10 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sealWorkflowRunConfig } from '@archon/core/config';
-import {
-  isContinueSubcommand,
-  rejectConfigOutsideRun,
-  rejectInputFileOutsideRun,
-  rejectRunFlagsOnContinue,
-  rejectWorkflowSourceOutsideReaders,
-} from './dispatch-guards';
+import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
+import { helpEntries } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
@@ -563,7 +558,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     expect(result.stderr).toContain('keeps the model bindings it started with');
   });
 
-  it('refuses --detach on answer before recording an answer', async () => {
+  it('refuses --detach on answer, which only gates that continue take, before recording an answer', async () => {
     const result = await invoke([
       'answer',
       'missing-run',
@@ -575,7 +570,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
-      error: expect.stringContaining('--detach cannot be used with workflow answer'),
+      error: 'Error: --detach does not apply to archon workflow answer.',
     });
   });
 
@@ -696,61 +691,13 @@ describe('workflow run config argument', () => {
         expect(result.status, result.stderr).toBe(1);
         expect(initialized).toEqual([]);
         if (json) expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
-        else expect(result.stderr).toContain(`--${flag} can only be used`);
+        else expect(result.stderr).toContain(`--${flag} does not apply to archon`);
       } finally {
         for (const spy of spies) spy.mockRestore();
         await removeTempTree(root);
       }
     }
   );
-
-  it('refuses --input-file outside workflow run, leaving continuations their own message', () => {
-    const files = ['diff=changes.diff'];
-    expect(rejectInputFileOutsideRun('trigger', 'fire', files)).toBe(
-      'Error: --input-file can only be used with workflow run.'
-    );
-    expect(rejectInputFileOutsideRun('workflow', 'list', files)).toBeDefined();
-    expect(rejectInputFileOutsideRun('workflow', 'run', files)).toBeUndefined();
-    expect(rejectInputFileOutsideRun('workflow', 'resume', files)).toBeUndefined();
-    expect(rejectInputFileOutsideRun('trigger', 'fire', undefined)).toBeUndefined();
-  });
-
-  it('allows --workflow-source only on the commands that read it', () => {
-    for (const [command, subcommand] of [
-      ['workflow', 'list'],
-      ['workflow', 'get'],
-      ['validate', 'commands'],
-    ]) {
-      expect(rejectWorkflowSourceOutsideReaders(command, subcommand, 'src')).toBeDefined();
-    }
-    for (const [command, subcommand] of [
-      ['workflow', 'run'],
-      ['validate', 'workflows'],
-      ['pack', 'bindings'],
-      ['pack', 'graph'],
-    ]) {
-      expect(rejectWorkflowSourceOutsideReaders(command, subcommand, 'src')).toBeUndefined();
-    }
-    expect(rejectWorkflowSourceOutsideReaders('workflow', 'list', undefined)).toBeUndefined();
-  });
-
-  it('accepts config flags on their owning commands', () => {
-    expect(rejectConfigOutsideRun('workflow', 'run', 'config.yaml')).toBeUndefined();
-    expect(rejectConfigOutsideRun('workflow', 'run', undefined, 'run-1')).toBeUndefined();
-    for (const subcommand of ['fire', 'schedule']) {
-      expect(rejectConfigOutsideRun('trigger', subcommand, 'config.yaml')).toBeUndefined();
-    }
-    expect(rejectConfigOutsideRun('pack', 'bindings', 'run.yaml')).toBeUndefined();
-  });
-
-  it('refuses --config-from-run on the trigger commands that take --config', () => {
-    for (const subcommand of ['fire', 'schedule']) {
-      expect(rejectConfigOutsideRun('trigger', subcommand, undefined, 'paused-run')).toBe(
-        'Error: --config-from-run can only be used with workflow run.'
-      );
-    }
-    expect(rejectConfigOutsideRun('workflow', 'run', undefined, 'paused-run')).toBeUndefined();
-  });
 
   it('resolves a relative config path from the requested subdirectory cwd', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'archon-cli-config-cwd-'));
@@ -919,6 +866,117 @@ describe('unknown flag rejection (#2769)', () => {
   });
 });
 
+describe('flags a command does not read (#7443)', () => {
+  it('refuses a stray flag on workflow run, naming it and the flags meant, and accepts its own', () => {
+    expect(rejectFlags(['workflow', 'run', 'wf'], { inputs: 'f.json' })).toBe(
+      'Error: --inputs does not apply to archon workflow run. Did you mean --input or --input-file?'
+    );
+    expect(rejectFlags(['workflow', 'run', 'wf'], { input: ['a=b'] })).toBeUndefined();
+  });
+
+  it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts the global --%s', flag => {
+    expect(rejectFlags(['workflow', 'run', 'wf'], { [flag]: true })).toBeUndefined();
+  });
+
+  it("refuses workflow run's --input-file on trigger fire, pointing at --inputs", () => {
+    expect(rejectFlags(['trigger', 'fire'], { 'input-file': ['a=f'] })).toBe(
+      'Error: --input-file does not apply to archon trigger fire. Did you mean --inputs?'
+    );
+  });
+
+  it('accepts --config and --workflow-source on the commands that read them', () => {
+    for (const positionals of [
+      ['trigger', 'fire'],
+      ['trigger', 'schedule', 'install'],
+      ['pack', 'bindings', 'p'],
+    ])
+      expect(rejectFlags(positionals, { config: 'c.json' })).toBeUndefined();
+    for (const positionals of [['validate', 'workflows'], ['pack', 'graph', 'p'], ['update']])
+      expect(rejectFlags(positionals, { 'workflow-source': 'src' })).toBeUndefined();
+    expect(rejectFlags(['workflow', 'get', 'r'], { 'workflow-source': 'src' })).toBeDefined();
+  });
+
+  it('gives a continuation the run flag refusal that says what the run keeps', () => {
+    expect(rejectFlags(['workflow', 'resume', 'r'], { model: ['large=x'] })).toContain(
+      'The run keeps the model bindings it started with.'
+    );
+  });
+
+  it('leaves an unknown command to its own refusal', () => {
+    expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
+  });
+
+  it.each(['workflow wake schedule', 'isolation cleanup schedule'])(
+    'accepts --interval on %s install only',
+    async schedule => {
+      const path = schedule.split(' ');
+      expect(rejectFlags([...path, 'install'], { interval: '60' })).toBeUndefined();
+      for (const operation of ['status', 'remove'])
+        expect(rejectFlags([...path, operation], { interval: '60' })).toContain('--interval');
+      // Refused before the command reads the OS scheduler.
+      const root = mkdtempSync(join(tmpdir(), 'archon-schedule-interval-'));
+      try {
+        const result = await captureCli([...path, 'status', '--interval', '60', '--json'], {
+          ARCHON_HOME: root,
+        });
+        expect(result.status).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      } finally {
+        await removeTempTree(root);
+      }
+    }
+  );
+
+  it('prints the command usage after a refusal that names the flag and the one meant', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-stray-flag-usage-'));
+    try {
+      const argv = ['workflow', 'run', 'wf'];
+      const result = await captureCli([...argv, '--inputs', 'f.json', '--cwd', root], {
+        ARCHON_HOME: root,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--inputs');
+      expect(result.stderr).toContain('--input or --input-file');
+      // The run entry's own synopsis, from the help table: present only when the usage printed.
+      const run = helpEntries.find(e => e.command === 'workflow' && e.subcommand === 'run');
+      expect(run?.spec).toBeDefined();
+      expect(result.stdout).toContain(run?.spec ?? '');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it('refuses workflow run --inputs before the store or a provider is touched', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-stray-flag-'));
+    const initialized: string[] = [];
+    const spies = [
+      spyOn(hostProviders, 'registerHostProviders').mockImplementation(async () => {
+        initialized.push('providers');
+      }),
+      spyOn(routeLoader, 'usesDatabaseStore').mockImplementation(async () => {
+        initialized.push('store');
+        return false;
+      }),
+    ];
+    try {
+      const result = await captureCli(
+        ['workflow', 'run', 'wf', '--inputs', 'f.json', '--json', '--cwd', root],
+        { ARCHON_HOME: root }
+      );
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error:
+          'Error: --inputs does not apply to archon workflow run. Did you mean --input or --input-file?',
+      });
+      expect(initialized).toEqual([]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      await removeTempTree(root);
+    }
+  });
+});
+
 describe('workflow read argument refusals', () => {
   it.each([
     ['status with a run id', ['status', 'abc123'], 'Usage: archon workflow status'],
@@ -927,7 +985,6 @@ describe('workflow read argument refusals', () => {
     ['logs with an extra positional', ['logs', 'abc123', 'extra'], 'Usage: archon workflow logs'],
     ['logs with --json', ['logs', 'abc123', '--json'], 'already emits JSONL'],
     ['logs with an unknown --format', ['logs', 'abc123', '--format', 'yaml'], '--format must be'],
-    ['logs with the get-only --events', ['logs', 'abc123', '--events'], '--events applies'],
   ])('refuses %s', async (_label, args, refusal) => {
     const result = await captureCli(['workflow', ...args, '--cwd', repoRoot]);
     expect(result.status).toBe(1);
@@ -2219,7 +2276,10 @@ describe('registration base branch parsing', () => {
       repoRoot,
     ]);
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('--base-branch is only supported by workflow run');
+    expect(JSON.parse(result.stdout)).toEqual({
+      ok: false,
+      error: 'Error: --base-branch does not apply to archon version.',
+    });
   });
 });
 

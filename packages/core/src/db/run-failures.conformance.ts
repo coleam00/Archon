@@ -279,6 +279,29 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     }
   );
 
+  withHarness('an abandoned launch failure on an item is its cancelled stop', async harness => {
+    const { store } = harness;
+    const id = await createOnItem(harness, 'discoveries', 'pr-9');
+    await store.failWorkflowRun(id, 'remote could not be read', {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+    });
+    // While failed it is listed once, as a run failure and not also as a stop.
+    expect((await listed(harness)).map(item => item.ref)).toEqual([`run-failed:${id}`]);
+    await store.cancelWorkflowRun(id);
+    expect(
+      (await listed(harness)).map(item =>
+        item.kind === 'stopped'
+          ? { kind: item.kind, ref: item.ref, cancelled: item.cancelled }
+          : item
+      )
+    ).toEqual([{ kind: 'stopped', ref: `stopped:${id}`, cancelled: true }]);
+    expect((await readItemOfRun(itemDeps(harness).queue, id))?.standing).toMatchObject({
+      state: 'stopped',
+      runId: id,
+    });
+  });
+
   withHarness(
     'a run with no recorded fact, a scheduled resume or an unknown outcome is not listed',
     async harness => {

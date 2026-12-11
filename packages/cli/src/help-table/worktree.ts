@@ -31,6 +31,11 @@ export const worktreeHelp: HelpGroup = {
           spec: '--include-closed',
           description: 'Also remove worktrees covered by closed PRs',
         },
+        {
+          spec: '--release-gone',
+          description:
+            "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
+        },
       ],
     },
     {
@@ -40,7 +45,7 @@ export const worktreeHelp: HelpGroup = {
       description: 'Manage the OS timer that runs the merged cleanup',
       scopedFlags: [
         {
-          spec: '--interval <seconds>',
+          spec: 'schedule install --interval <seconds>',
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],

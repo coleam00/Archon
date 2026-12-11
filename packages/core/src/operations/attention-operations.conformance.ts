@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRefusal } from './attention-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -220,6 +221,43 @@ export function attentionConformance(host: ConformanceHost): void {
         },
       });
       expect(await call('get', { ref })).toEqual(refused('item_closed'));
+    });
+
+    test('an answer no host continues names the command that does', async () => {
+      // A container run: no continuation host can restart its container.
+      const runId = await runningRun('build');
+      await host.store.updateWorkflowRun(runId, {
+        metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
+      });
+      await host.store.pauseWorkflowRunForWait(
+        runId,
+        {
+          owner: 'node',
+          nodeId: 'decide',
+          kind: 'attention',
+          form: 'select',
+          options: [{ id: 'apply' }, { id: 'discard' }],
+          pauseId: 'decide-1',
+          waitingSince: new Date().toISOString(),
+          message: 'Apply the changes?',
+        },
+        { kind: 'started', stepName: 'decide' }
+      );
+      const item = await readAttentionQueueItem(host.deps.queue, runId);
+      if (item === null || item === undefined) throw new Error('the wait is not in the queue');
+      expect(await call('answer', { ref: item.ref, choose: ['apply'] })).toEqual({
+        ok: true,
+        result: {
+          ref: item.ref,
+          answered: 'run',
+          action: 'answer',
+          item: expect.objectContaining({ ref: item.ref, kind: 'attention' }),
+          runId,
+          continues: false,
+          cancelled: false,
+          resumeCommand: `archon workflow resume ${runId}`,
+        },
+      });
     });
 
     test('a pause that is over points to what its run asks now', async () => {
