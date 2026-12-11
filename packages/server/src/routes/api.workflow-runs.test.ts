@@ -1111,6 +1111,19 @@ describe('GET /api/dashboard/runs', () => {
           cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
         },
       },
+      // The other cause kinds, so each is served as the shared formatter words it.
+      ...(
+        [
+          { kind: 'run_failed', runId: 'run-before', sourceInstanceId: 'on-fail' },
+          { kind: 'asks_settled', runId: 'run-before' },
+          { kind: 'run_fired', runId: 'run-before', node: null },
+          { kind: 'run_fired', runId: 'run-before', node: 'plan.fire' },
+        ] as const
+      ).map((cause, n) => ({
+        ...run,
+        id: `run-cause-${String(n)}`,
+        start_origin: { bindingId: 'follow-up', cause },
+      })),
       { ...run, id: 'run-hand' },
     ];
     mockListDashboardRuns.mockImplementationOnce(async () =>
@@ -1119,7 +1132,7 @@ describe('GET /api/dashboard/runs', () => {
     const body = z
       .object({ runs: z.array(listedWorkflowRunSchema) })
       .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
-    // Each origin carries the CLI's wording of it, so the console shows the same text.
+    // Each origin carries the shared formatter's wording of it, which the CLI prints too.
     expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
       origins.map(origin => [
         origin.id,
@@ -1129,12 +1142,6 @@ describe('GET /api/dashboard/runs', () => {
           : { ...origin.start_origin, text: startOriginText(origin.start_origin) },
       ])
     );
-    expect(body.runs.map(listed => listed.start_origin?.text ?? null)).toEqual([
-      'binding after-plan · after run run-befo ended',
-      'binding research-lane',
-      'binding nightly · trigger cron-nightly',
-      null,
-    ]);
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {

@@ -61,12 +61,12 @@ test('a run ended by its own cancel node says so and shows the first line of its
   expect(document.body.textContent).not.toContain('the plan is empty');
 });
 
-/** The row's text for a run with `message` and `start_origin`, on item `itemKey`. */
-function rowText(
+/** The row for a run with `message` and `start_origin`, on item `itemKey`. */
+function rowOf(
   message: string,
   startOrigin: Parameters<typeof toRun>[0]['start_origin'],
   itemKey: string | null = null
-): string {
+): Window['document'] {
   const run = toRun({
     ...detailFixture.run,
     user_message: message,
@@ -79,29 +79,30 @@ function rowText(
       <RecentRunRow run={run} />
     </MemoryRouter>
   );
-  return document.body.textContent ?? '';
+  return document;
 }
 
 const LANE = {
   bindingId: 'wiz-lane-research',
   cause: { kind: 'receipt', receiptId: 'r-1', sourceInstanceId: 'wiz-lane-research' },
-  text: 'binding wiz-lane-research',
+  // Not what the binding and cause would word: the row must show the served text verbatim.
+  text: 'served wording for wiz-lane-research',
 } as const;
 
-test('a run a binding started with no message names its item and binding', () => {
-  const rows = Array.from({ length: 9 }, (_, n) => rowText('', LANE, `acme/web#${String(n + 1)}`));
-  expect(new Set(rows).size).toBe(9);
+test('a run a binding started with no message names its item and shows the served wording', () => {
+  const rows = Array.from({ length: 9 }, (_, n) => rowOf('', LANE, `acme/web#${String(n + 1)}`));
+  expect(new Set(rows.map(row => row.body.textContent)).size).toBe(9);
   for (const [n, row] of rows.entries()) {
-    expect(row).toContain(`acme/web#${String(n + 1)}`);
-    // The served wording, as the CLI prints it.
-    expect(row).toContain('binding wiz-lane-research');
+    expect(row.body.textContent).toContain(`acme/web#${String(n + 1)}`);
+    const origin = row.querySelector(`span[title="${LANE.text}"]`);
+    expect(origin?.textContent).toBe(LANE.text);
   }
 });
 
 test('a run with a message shows the message, not why it started', () => {
   for (const origin of [LANE, null]) {
-    const row = rowText('Fix the login redirect', origin);
+    const row = rowOf('Fix the login redirect', origin).body.textContent ?? '';
     expect(row).toContain('Fix the login redirect');
-    expect(row).not.toContain('binding');
+    expect(row).not.toContain(LANE.text);
   }
 });

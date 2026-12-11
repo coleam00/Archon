@@ -8,9 +8,9 @@ import { activeRuns, visible } from './run-views.test-fixtures';
 
 const { keyOnlyRun, noItemRun, titledRun } = activeRuns();
 
-// The console shows the wording the server serves; the owner (`startOriginText`) is tested
-// where it lives.
-const LABEL = 'binding research-lane · trigger manual-research';
+// The console shows the wording the server serves, verbatim. The fixture's text cannot be
+// rebuilt from its binding and cause, so a console that worded the origin itself fails here.
+const LABEL = 'served wording for research-lane';
 const ORIGIN: NonNullable<Run['startOrigin']> = {
   bindingId: 'research-lane',
   cause: { kind: 'receipt', receiptId: 'r-1', sourceInstanceId: 'manual-research' },
@@ -69,7 +69,7 @@ describe('a run a binding started with no message', () => {
         startOrigin: {
           bindingId: 'after-plan',
           cause: { kind: 'run_ended', runId: '1a2b3c4d-ffff', sourceInstanceId: 'after-plan' },
-          text: 'binding after-plan · after run 1a2b3c4d ended',
+          text: 'served wording for after-plan',
         },
       };
       const document = new Window().document;
@@ -89,9 +89,9 @@ describe('a run a binding started with no message', () => {
       );
       expect(document.body.textContent).toContain('Version history');
       expect(document.querySelector('[data-start-origin-key]')?.textContent).toBe('acme/web#138');
-      const origin = document.querySelector('[data-start-origin]')?.textContent ?? '';
-      expect(origin).toContain('after-plan');
-      expect(origin).toContain('1a2b3c4d');
+      expect(document.querySelector('[data-start-origin]')?.textContent).toBe(
+        'served wording for after-plan'
+      );
     });
 
   for (const view of ['cards', 'rows'] as const)
@@ -99,6 +99,6 @@ describe('a run a binding started with no message', () => {
       const text = feed([{ ...noItem, userMessage: 'Implement the change' }], view);
 
       expect(text).toContain('Implement the change');
-      expect(text).not.toContain('binding research-lane');
+      expect(text).not.toContain(LABEL);
     });
 });
