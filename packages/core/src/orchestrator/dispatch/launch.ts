@@ -282,11 +282,12 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
     undefined,
     scope.userId
   );
-  await db.updateConversation(worker.id, {
+  // The worker's own record, created on the start's project: its checkout is the project's
+  // until its run's is bound, and it is hidden.
+  await db.bindConversationCheckout(worker.id, scope.codebase.id, {
     cwd: scope.codebase.default_cwd,
-    codebase_id: scope.codebase.id,
-    hidden: true,
   });
+  await db.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
     conversationId: workerConversationId,
