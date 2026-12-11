@@ -2228,7 +2228,9 @@ archon workflow answer --data-file answer.json --json                     # the 
 `-`, from stdin: `{ "ref": "<ref>", "choose": ["<id>"], "recommended": true, "text": "<text>" }`,
 with `choose` or `recommended` and optional `text`. It takes the place of `--ref`, `--choose`,
 `--recommended` and `--text`, so text with quotes or parentheses never passes through a shell.
-`--as` stays a flag: it names who answers, not what the answer is.
+Either way an answer names its ref: one without a ref, as a flag or in the JSON, is refused
+before anything is read or recorded. `--as` stays a flag: it names who answers, not what the
+answer is.
 
 An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or

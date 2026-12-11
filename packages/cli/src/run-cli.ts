@@ -426,8 +426,6 @@ function requiresGitRepo(
   // An operator operation's scope is its input, never the working project.
   if (operationOf(operations.declarations, command, subcommand, values) !== undefined) return false;
   if (command !== 'workflow') return true;
-  // An unknown subcommand is refused as such by its route, not by the project gate.
-  if (!workflowRoutes.WORKFLOW_SUBCOMMANDS.includes(subcommand ?? '')) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   // Run-file retention and the orphan listing cover the whole install and never read the
   // working project.

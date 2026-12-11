@@ -8,7 +8,12 @@
  * case. Each guard returns the error message to print before exiting 1, or
  * undefined when the invocation is allowed.
  */
-import { acceptedFlagsFor, DID_YOU_MEAN, type AcceptedFlagTable } from './accepted-flags';
+import {
+  acceptedFlagsFor,
+  DID_YOU_MEAN,
+  type AcceptedFlagTable,
+  workflowSubcommands,
+} from './accepted-flags';
 import type { CliFlag } from './args';
 
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
@@ -70,9 +75,36 @@ export function rejectUndeclaredFlag(
   return `Error: --${stray} does not apply to archon ${accepted.path}.${hint}`;
 }
 
+/** What `archon workflow <subcommand>` prints when the table declares no such subcommand. */
+export function unknownWorkflowSubcommand(
+  subcommand: string | undefined,
+  table?: AcceptedFlagTable
+): string {
+  const problem =
+    subcommand === undefined
+      ? 'Missing workflow subcommand'
+      : `Unknown workflow subcommand: ${subcommand}`;
+  return `${problem}\nAvailable: ${workflowSubcommands(table).join(', ')}`;
+}
+
 /**
- * The refusal of a flag the command does not read. A continuation's run flags are refused
- * first, with what the run keeps instead.
+ * The refusal of a `workflow` subcommand the table does not declare, before anything opens:
+ * a removed or mistyped verb is reported as unknown, not as whatever reading config or the
+ * project would have failed on first.
+ */
+function rejectUnknownWorkflowSubcommand(
+  positionals: readonly string[],
+  table: AcceptedFlagTable | undefined
+): string | undefined {
+  if (positionals[0] !== 'workflow') return undefined;
+  const subcommand = positionals[1];
+  if (subcommand !== undefined && workflowSubcommands(table).includes(subcommand)) return undefined;
+  return unknownWorkflowSubcommand(subcommand, table);
+}
+
+/**
+ * The refusal of an unknown `workflow` subcommand, or of a flag the command does not read. A
+ * continuation's run flags are refused before other flags, with what the run keeps instead.
  */
 export function rejectFlags(
   positionals: readonly string[],
@@ -81,6 +113,7 @@ export function rejectFlags(
 ): string | undefined {
   const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
+    rejectUnknownWorkflowSubcommand(positionals, table) ??
     rejectRunFlagsOnContinue(continuation, values) ??
     rejectUndeclaredFlag(positionals, values, table)
   );

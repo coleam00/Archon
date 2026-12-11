@@ -545,17 +545,22 @@ describe('workflow answer flag rejection and command discovery', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
     }
-    // From a directory that is no project, the verb is still unknown, not a project error.
+    // From a directory that is no project, under a config that does not load, the verb is
+    // still unknown: it is refused before the project or the config is read.
     const plain = mkdtempSync(join(tmpdir(), 'archon-cli-plain-'));
+    const brokenHome = join(plain, 'home');
+    mkdirSync(brokenHome);
+    writeFileSync(join(brokenHome, 'config.yaml'), 'concurrency:\n  runs: -3\n');
     try {
       for (const subcommand of ['approve', 'reject', 'respond']) {
         const result = await captureCli(['workflow', subcommand, 'run-id', '--cwd', plain], {
-          ARCHON_HOME: home,
+          ARCHON_HOME: brokenHome,
           GITHUB_APP_ID: '',
           TOKEN_ENCRYPTION_KEY: '',
         });
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
+        expect(result.stderr).not.toContain('Invalid concurrency config');
       }
     } finally {
       await removeTempTree(plain);

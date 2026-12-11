@@ -279,12 +279,22 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
+    // On the CLI the input is a `--data-file`: a ref in the JSON is the only way to name what is
+    // answered, so a JSON answer without one is refused before anything is read or written.
+    test('an answer that names no ref is refused and records nothing', async () => {
+      const ref = await openAsk();
+      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
+      expect(await call('answer', { ref, choose: ['keep'] })).toMatchObject({
+        ok: true,
+        result: { answered: 'ask', unchanged: false },
+      });
+    });
+
     test('an input the operation schema refuses is input_invalid and records nothing', async () => {
       const ref = await openAsk();
       expect(await call('answer', { ref, choose: ['keep'], recommended: true })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
       expect(await call('withdraw', { ref: '' })).toEqual(refused('input_invalid'));
       // A misspelt key is refused, not dropped: the answer would lose its text.
       expect(await call('answer', { ref, choose: ['keep'], txt: 'why' })).toEqual(

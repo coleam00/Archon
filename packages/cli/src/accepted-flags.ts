@@ -217,6 +217,15 @@ export function acceptedFlagsServing(
 /** The flags each command path of the CLI as it ships reads. */
 export const ACCEPTED_FLAGS: AcceptedFlagTable = acceptedFlagsServing(operatorDeclarations);
 
+/** The `workflow` subcommands a table declares: every one the CLI dispatches, sorted. */
+export function workflowSubcommands(accepted: AcceptedFlagTable = ACCEPTED_FLAGS): string[] {
+  const names = Object.keys(accepted).flatMap(path => {
+    const [command, subcommand] = path.split(' ');
+    return command === 'workflow' && subcommand !== undefined ? [subcommand] : [];
+  });
+  return [...new Set(names)].sort();
+}
+
 /** A declared command path and every flag it accepts, global flags included. */
 export interface AcceptedFlags {
   path: string;
