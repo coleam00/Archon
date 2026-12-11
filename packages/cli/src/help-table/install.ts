@@ -36,7 +36,7 @@ export const installHelp: HelpGroup = {
       command: 'update',
       spec: 'update',
       description:
-        'Update a source or quick-installer install: hold new starts, wait for live runs, back up,\nmove to the new code, check, and lift only the hold it set; Homebrew and Docker are told what to run',
+        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and lift only the hold it set; Docker is told what to run',
       scopedFlags: [
         {
           spec: '--dry-run',

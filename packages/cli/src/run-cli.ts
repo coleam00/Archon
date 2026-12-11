@@ -54,8 +54,7 @@ function printUpdateNotice(): void {
     if (result) {
       process.stderr.write(
         `Update available: v${result.currentVersion} → v${result.latestVersion}\n` +
-          'Homebrew: brew upgrade archon\n' +
-          'Quick installer: archon update\n' +
+          'Update: archon update\n' +
           `Release notes: ${result.releaseUrl}\n` +
           'Updating Archon: https://archon.diy/getting-started/updating/\n'
       );

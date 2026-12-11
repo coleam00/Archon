@@ -16,9 +16,9 @@ and stop any running Archon server before replacing its executable or source che
 and new runs use the updated version.
 
 A release binary checks that each installed provider matches its own version.
-`archon update` reinstalls them on a quick-installer install. After a Homebrew
-update, or a run of the installer, reinstall the providers you use (the
-installer asks; Homebrew does not):
+`archon update` reinstalls them on a quick-installer or Homebrew install. After
+a run of the installer by hand, or a `brew upgrade` you ran yourself, reinstall
+the providers you use (the installer asks; Homebrew does not):
 
 ```bash
 archon provider add claude codex   # the providers you use
@@ -29,8 +29,9 @@ command. `archon doctor` lists each provider's installed version. Docker and
 source installs run providers from source and skip this step.
 
 A release binary also runs the GitHub forge plugin you installed, at the version
-you installed. `archon update` updates it on a quick-installer install; otherwise
-update it with `archon plugin update coleam00/Archon/plugins/forge-github`.
+you installed. `archon update` updates it on a quick-installer or Homebrew
+install; otherwise update it with
+`archon plugin update coleam00/Archon/plugins/forge-github`.
 Docker and source installs run the GitHub forge plugin from source too, so it
 always matches the checkout.
 
@@ -46,11 +47,12 @@ token until it is resumed ([who the credential source answers](/adapters/github-
 Resuming a run gives it a fresh credential. So let the install go quiet before
 you update, and resume what waited afterward.
 
-On a source or quick-installer install, `archon update` ([from source](#from-source),
-[quick installer](#quick-installer)) holds, waits, backs up, updates, checks and
-lifts for you; you restart the server, and resume what failed (step 10). Its
-wake watcher restarts on the new code by itself. On a Homebrew or Docker
-install, follow these steps by hand:
+On a source, quick-installer or Homebrew install, `archon update`
+([from source](#from-source), [quick installer](#quick-installer),
+[Homebrew](#homebrew)) holds, waits, backs up, updates, checks and lifts for
+you; you restart the server, and resume what failed (step 10). Its wake watcher
+restarts on the new code by itself. On a Docker install, follow these steps by
+hand:
 
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
@@ -247,13 +249,37 @@ the config again.
 
 ## Homebrew
 
-`archon update` does not update a Homebrew install; it prints these steps.
+Run `archon update`. It does what a quick-installer update does: holds new
+starts, waits for live runs to end, backs up a SQLite database, reinstalls the
+providers you had installed and updates the GitHub forge and other
+`coleam00/Archon` plugins to the new release, checks the install on the new
+code, waits for the wake job to pass again on it, and lifts the hold, only if
+it set the hold and every step passed. Homebrew keeps owning the files: in
+place of replacing the binary, `archon update` runs
+`brew upgrade coleam00/archon/archon`, which upgrades only archon.
 
 ```bash
-brew update
-brew upgrade archon
+archon update --dry-run
+archon update
 archon version
 ```
+
+- Before it holds anything, it runs `brew update`, so it sees the newest
+  published release. A dry run skips that and reads the tap as brew last
+  refreshed it.
+- It uses the `brew` in the Homebrew prefix archon is installed under, and runs
+  every check and plugin command through `<prefix>/bin/archon`, the link the
+  upgrade moves to the new version.
+- It refuses, with nothing changed, when that prefix has no `brew`, when the
+  formula is pinned (`brew unpin coleam00/archon/archon` first), when Homebrew
+  does not link the running archon, or when the wake job runs the versioned
+  file the upgrade removes, as a job an earlier version installed does (remove
+  it and install it again from `archon`).
+- `--ref` is refused: Homebrew installs only its formula's version.
+- When `brew upgrade` fails, the hold the update set stays set, and the report
+  carries brew's output and the commands to run once you fixed it.
+- It does not go back to an older release: Homebrew removes the old version
+  when it upgrades.
 
 ## Quick installer
 
