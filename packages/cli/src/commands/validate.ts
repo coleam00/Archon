@@ -69,14 +69,18 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 
 /**
- * Build ValidationConfig from the repo's .archon/config.yaml
+ * Build ValidationConfig: command settings from the repo's .archon/config.yaml, and the
+ * `env:` a run gets from the merged config. A malformed config falls back to defaults with
+ * a warning rather than aborting validation.
  */
 async function buildValidationConfig(cwd: string): Promise<ValidationConfig> {
   try {
     const repoConfig = await loadRepoConfig(cwd);
+    const merged = await loadConfig(cwd);
     return {
       loadDefaultCommands: repoConfig?.defaults?.loadDefaultCommands,
       commandFolder: repoConfig?.commands?.folder,
+      env: workflowValidationConfig(merged).env,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
@@ -738,7 +742,8 @@ export async function validateCommandsCommand(
 
   // Validate all scripts
   const allScripts = await discoverAvailableScripts(cwd);
-  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd)));
+  const host = { cwd, envVars: config.env };
+  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;
   const totalScriptErrors = scriptResults.filter(r => !r.valid).length;

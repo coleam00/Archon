@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowDisplay } from '@archon/workflows/schemas/display';
@@ -1250,4 +1250,94 @@ describe('validateCommandsCommand output', () => {
   function mockedLogLines(): unknown[] {
     return logSpy.mock.calls.map(args => args[0]);
   }
+});
+
+describe('validateCommandsCommand script runtime lookup', () => {
+  const trackTempRoot = trackTempRoots();
+  const originalPath = process.env.PATH;
+  const originalArchonHome = process.env.ARCHON_HOME;
+  let cwd: string;
+  let bin: string;
+  let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
+  let writeSpy: ReturnType<typeof spyOn<typeof stdout, 'writeStdout'>>;
+
+  beforeEach(async () => {
+    cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-validate-commands-')));
+    bin = join(cwd, 'bin');
+    await mkdir(bin);
+    await mkdir(join(cwd, '.archon', 'scripts'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'scripts', 'check.ts'), 'console.log("ok");\n');
+    // A scratch home keeps the operator's home scripts out; an empty process PATH means only
+    // the project `env:` can supply the runtime.
+    const scratchHome = join(cwd, 'home');
+    await mkdir(scratchHome);
+    process.env.ARCHON_HOME = scratchHome;
+    process.env.PATH = join(cwd, 'empty');
+    mockLoadRepoConfig.mockResolvedValue(null);
+    mockLoadConfig.mockResolvedValue({
+      assistant: 'claude',
+      aliases: {},
+      tiers: {},
+      assistants: { claude: {} },
+      envVars: { PATH: bin },
+    });
+    spyOn(console, 'log').mockImplementation(() => {});
+    errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    writeSpy = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalArchonHome;
+    mock.restore();
+  });
+
+  async function checkScriptIssues(): Promise<validator.ValidationIssue[]> {
+    expect(await validateCommandsCommand(cwd, undefined, true)).toBe(0);
+    const output = JSON.parse(String(writeSpy.mock.calls[0]?.[0]));
+    const check = output.scripts.find(
+      (s: validator.ScriptValidationResult) => s.scriptName === 'check'
+    );
+    expect(check).toBeDefined();
+    return check.issues;
+  }
+
+  // Windows finds a command by its extension, not a mode bit.
+  test.skipIf(process.platform === 'win32')(
+    "a runtime on the project env's PATH is found",
+    async () => {
+      await writeFile(join(bin, 'bun'), '#!/bin/sh\nexit 0\n');
+      await chmod(join(bin, 'bun'), 0o755);
+      expect(await checkScriptIssues()).toEqual([]);
+    }
+  );
+
+  test("a runtime missing from the project env's PATH is warned about", async () => {
+    expect(await checkScriptIssues()).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        field: 'runtime',
+        message: "Runtime 'bun' is not available on PATH",
+      }),
+    ]);
+  });
+
+  test.each([
+    ['repo', mockLoadRepoConfig],
+    ['merged', mockLoadConfig],
+  ] as const)(
+    'a malformed %s config falls back to defaults and still validates',
+    async (_, load) => {
+      load.mockRejectedValue(new Error('bad yaml'));
+      // The fallback drops the project env, so the runtime is looked up on the process PATH alone.
+      expect((await checkScriptIssues()).map(i => i.field)).toEqual(['runtime']);
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Warning: failed to load .archon/config.yaml: bad yaml'
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Validation will proceed with defaults (your config settings will not apply)'
+      );
+    }
+  );
 });
