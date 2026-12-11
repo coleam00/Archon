@@ -64,6 +64,8 @@ export const route = {
   answer: workflowRoute(runWorkflowAnswer),
   // Dispatch selects the withdraw operation from the table before the subcommand runs.
   withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  // `trigger retry` is an operation only; dispatch always selects it.
+  retry: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),

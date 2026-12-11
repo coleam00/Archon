@@ -96,8 +96,7 @@ export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
- * start with one has a recorded run to rebuild it from: `archon trigger retry` accepts it,
- * and attention names that command for it.
+ * start with one has a recorded run: `archon trigger retry` rebuilds it from its trigger file.
  */
 export function formOfSource(
   source: string | undefined
@@ -105,6 +104,17 @@ export function formOfSource(
   if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
   if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
   return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
+}
+
+/**
+ * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
+ * would have made (`intent`), whatever its source. A start refused while its inputs were
+ * being mapped from an event records none, since nothing stores that event's content. The
+ * one rule: attention and the refused-starts listing offer the retry by it, and the retry
+ * refuses by it; for a start a run caused, the retry also checks its trigger file.
+ */
+export function refusedStartRetryable<T>(intent: T | null | undefined): intent is T {
+  return intent !== null && intent !== undefined;
 }
 
 /**

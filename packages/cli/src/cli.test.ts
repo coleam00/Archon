@@ -75,6 +75,20 @@ it('plugin install is refused with the usage line naming add', async () => {
   }
 });
 
+it('trigger retry is the operation on the table, ahead of the trigger subcommands', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-trigger-retry-'));
+  try {
+    // The trigger subcommands no longer read `retry`: a positional is the operation's refusal.
+    const positional = await captureCli(['trigger', 'retry', 'some-receipt', '--cwd', repoRoot], {
+      ARCHON_HOME: root,
+    });
+    expect(positional.status).toBe(1);
+    expect(positional.stderr).toContain('archon trigger retry --receipt <receipt-id>');
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
 describe('forge user trust boundary', () => {
   it('resolves a workflow probe without changing the host environment', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-probe-env-'));

@@ -153,15 +153,15 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
 }
 
 /**
- * The command that starts a refused start again from its receipt, as its binding would: one
- * spelling for attention and the CLI's refused-again message.
+ * The command that starts a refused start again from the start its receipt recorded: one
+ * spelling for attention, the causing stage's output and the CLI's refused-again message.
  */
 export function retryCommand(receiptId: string, bindingId?: string): string {
-  return `archon trigger retry ${receiptId}${bindingId === undefined ? '' : ` ${bindingId}`}`;
+  return `archon trigger retry --receipt ${receiptId}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;
 }
 
 function retryLine(receiptId: string): string {
-  return `once that is fixed, start it again as its binding would: ${retryCommand(receiptId)}`;
+  return `once that is fixed, start it again from its recorded start: ${retryCommand(receiptId)}`;
 }
 
 /**
@@ -554,7 +554,7 @@ function refusedStartItemLines(
   lines.push(
     item.start.retryable
       ? retryLine(receiptId)
-      : 'archon trigger retry does not apply: no recorded run caused it, so nothing records the inputs to rebuild it from'
+      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then fire the binding again or let its source deliver the event again'
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.

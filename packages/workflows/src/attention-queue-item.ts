@@ -264,8 +264,8 @@ const refusedStartItemSchema = z
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
       /**
-       * `archon trigger retry <receiptId>` accepts it: its receipt names a run's end, failure
-       * or settled asks as its cause, which the retry rebuilds it from.
+       * `archon trigger retry` can start it again: it recorded the start it would have made
+       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped.
        */
       retryable: z.boolean(),
     }),

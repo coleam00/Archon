@@ -201,7 +201,7 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
-  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;

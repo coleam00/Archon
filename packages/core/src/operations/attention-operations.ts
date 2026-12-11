@@ -12,6 +12,7 @@ import {
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
@@ -243,6 +244,17 @@ export const attentionStartSchema = z.object({
 });
 export type AttentionStart = z.infer<typeof attentionStartSchema>;
 
+/** Where each binding of a start stands, as its receipt reads now. */
+export function startBindingsOf(inspected: StartReceiptInspection): AttentionStart['bindings'] {
+  return inspected.bindings.map(binding => ({
+    bindingId: binding.bindingId,
+    hostId: binding.hostId,
+    workflow: binding.intent?.launch.workflowName ?? null,
+    status: binding.status,
+    error: binding.error,
+  }));
+}
+
 /** Each start a settlement wrote, read back once the close returned. */
 async function startsOf(
   deps: AttentionItemDeps,
@@ -259,16 +271,7 @@ async function startsOf(
       try {
         const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
         if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };
-        return {
-          ...start,
-          bindings: inspected.bindings.map(binding => ({
-            bindingId: binding.bindingId,
-            hostId: binding.hostId,
-            workflow: binding.intent?.launch.workflowName ?? null,
-            status: binding.status,
-            error: binding.error,
-          })),
-        };
+        return { ...start, bindings: startBindingsOf(inspected) };
       } catch (error) {
         return { ...start, bindings: [], unread: (error as Error).message };
       }

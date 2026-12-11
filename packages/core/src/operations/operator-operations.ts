@@ -9,6 +9,7 @@
 import { attentionOperationEntries } from './attention-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { triggerOperationEntries } from './trigger-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
 
@@ -24,7 +25,10 @@ function operatorTable<
   return table;
 }
 
-export const operatorOperations = operatorTable({ ...attentionOperationEntries });
+export const operatorOperations = operatorTable({
+  ...attentionOperationEntries,
+  ...triggerOperationEntries,
+});
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */
 export type OperatorDeps = TableDeps<OperatorOperations>;

@@ -70,6 +70,23 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  retryRefusedStart: {
+    name: 'retryRefusedStart',
+    cli: {
+      command: ['trigger', 'retry'],
+      input: { receipt: 'string', binding: 'string' },
+      usage:
+        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] [--json]\n' +
+        '       archon trigger retry --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/triggers/retry',
+      summary: 'Start a refused binding start again from the start it recorded',
+      names: { input: 'RetryRefusedStartBody', result: 'RetryRefusedStartResponse' },
+      failure: 'Failed to retry the refused start',
+    },
+  },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
 
 export type OperatorDeclarations = typeof operatorDeclarations;

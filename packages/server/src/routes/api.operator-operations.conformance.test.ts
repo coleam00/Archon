@@ -4,8 +4,8 @@ import { runOperatorConformance } from '@archon/core/operations/operation.confor
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { httpSurface } from '../test-support/operation-surface';
 
-/** The status of each attention refusal, as the API reference publishes it. */
-const ATTENTION_STATUS = {
+/** The status of each refusal, as the API reference publishes it. */
+const REFUSAL_STATUS = {
   unknown_ref: 404,
   not_permitted: 403,
   run_deleted: 409,
@@ -16,8 +16,11 @@ const ATTENTION_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
+  unknown_receipt: 404,
+  not_refused: 409,
+  binding_required: 400,
+  not_retryable: 409,
+  refused_again: 409,
 };
 
-runOperatorConformance('HTTP', ({ deps }) =>
-  httpSurface(operatorOperations, deps, ATTENTION_STATUS)
-);
+runOperatorConformance('HTTP', ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS));

@@ -8,7 +8,8 @@ import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { listSlotOccupancy } from '@archon/core/db/resource-slots';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
@@ -170,7 +171,12 @@ export function registerApiRoutes(
   );
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems, operations);
-  registerOperatorOperationRoutes(app, attentionItems);
+  registerOperatorOperationRoutes(app, {
+    ...attentionItems,
+    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
+    // server's trigger host at its next continuation tick, or by another host's drain.
+    ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+  });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>

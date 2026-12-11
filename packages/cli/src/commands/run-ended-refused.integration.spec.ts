@@ -9,7 +9,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { type CliRoute, route } from '../test-support/cli-route';
+import { queuedStarts } from '../test-support/in-process-executor';
 import {
   makeFixture,
   RUN_ENDED,
@@ -92,6 +94,7 @@ async function noProviderFixture(label: string) {
   };
   mkdirSync(claude.CLAUDE_CONFIG_DIR);
   const cli = (cliRoute: CliRoute, args: string[]) => fixture.cli(cliRoute, args, claude);
+  const attempt = (cliRoute: CliRoute, args: string[]) => fixture.attempt(cliRoute, args, claude);
   const attention = async () =>
     (
       JSON.parse(await cli(route.attention, ['workflow', 'attention', '--all', '--json'])) as {
@@ -104,7 +107,7 @@ async function noProviderFixture(label: string) {
         }[];
       }
     ).items;
-  return { fixture, cli, attention };
+  return { fixture, cli, attempt, attention };
 }
 
 describe('a start refused before launch', () => {
@@ -372,5 +375,74 @@ describe('a start refused before launch', () => {
     );
     expect(order.standing.state).toBe('stopped');
     expect(order.questions.map(question => question.ref)).toEqual([String(onOrder?.ref)]);
+  });
+});
+
+describe('a fire refused before launch, retried', () => {
+  test('is refused again while no provider is set, then starts with its recorded inputs', async () => {
+    const { fixture, cli, attempt, attention } = await noProviderFixture('fire-retry');
+    const config = fixture.fireConfig(
+      'judge-by-hand',
+      'stage-ai',
+      'stage-ai',
+      undefined,
+      undefined,
+      true
+    );
+    await attempt(route.trigger, [
+      ...['trigger', 'fire', '--binding', config, '--item', 'issue-9'],
+      ...['--input', 'plan=p9', '--input', 'issue=i9'],
+    ]);
+    const receipts = () =>
+      fixture.rows<{ id: string; retries: string | null; status: string; refusal: string | null }>(
+        `SELECT r.id, r.retries_receipt_id AS retries, b.preparation_status AS status, b.refusal
+           FROM remote_agent_start_receipts r
+           JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
+      );
+    const [fired] = receipts();
+    expect(fired).toMatchObject({ retries: null, status: 'rejected' });
+    expect(fired?.refusal).toContain('no_default_provider');
+    // Attention offers the retry: the fire recorded the start it would have made.
+    const listed = (await attention()).find(item => item.kind === 'refused_start');
+    expect(listed).toMatchObject({ start: { retryable: true } });
+    expect(await cli(route.attention, ['workflow', 'attention'])).toContain(
+      `archon trigger retry --receipt ${fired?.id ?? ''}`
+    );
+
+    // Still no provider: refused again with the current reason, on a receipt of its own.
+    const again = await attempt(route.retry, ['trigger', 'retry', '--receipt', fired?.id ?? '']);
+    expect(again.exitCode, again.stderr).toBe(2);
+    expect(again.stderr).toContain('The retry was refused again');
+    const second = receipts()[1];
+    expect(second).toMatchObject({ retries: fired?.id, status: 'rejected' });
+    expect(second?.refusal).toContain('no_default_provider');
+    expect(receipts()[0]).toEqual(fired);
+
+    // Fixed: the retry starts the stage with the inputs the fire recorded.
+    await cli(route.ai, ['ai', 'default', 'claude']);
+    const fixed = await attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', second?.id ?? '', '--json'],
+    ]);
+    expect(fixed.exitCode, fixed.stderr).toBe(0);
+    expect(JSON.parse(fixed.stdout)).toMatchObject({
+      ok: true,
+      retries: second?.id,
+      snapshot: true,
+      start: { bindings: [{ workflow: 'stage-ai', status: 'complete' }] },
+    });
+    // Executed as its detached executor would be, with the provider's credential.
+    const [queued] = queuedStarts();
+    expect(queuedStarts()).toHaveLength(1);
+    const executed = await attempt(route.trigger, [
+      ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
+    ]);
+    expect(executed.exitCode, executed.stderr).toBe(0);
+    const [run] = fixture.rows<RunRow>(RUNS_SQL);
+    expect(run).toMatchObject({ workflow_name: 'stage-ai', status: 'completed' });
+    expect(readSubrunMetadata(JSON.parse(run?.metadata ?? '{}')).inputs).toEqual({
+      plan: 'p9',
+      issue: 'i9',
+    });
+    expect(receipts()[2]).toMatchObject({ retries: second?.id, status: 'complete' });
   });
 });

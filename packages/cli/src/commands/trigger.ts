@@ -60,7 +60,6 @@ import {
   receiptHolds,
   writeFiredReceipt,
 } from './trigger-receipt';
-import { retryTrigger } from './trigger-retry';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -602,7 +601,7 @@ export interface TriggerDependencies {
   env?: NodeJS.ProcessEnv;
   /** The scheduler `check` and `schedule` use; by default this host's. */
   schedules?: NativeScheduleOptions;
-  /** How long `fire` and `retry` wait for another process preparing their binding; by default a minute. */
+  /** How long `fire` waits for another process preparing its binding; by default a minute. */
   preparationWait?: PreparationWait;
 }
 
@@ -649,8 +648,6 @@ export async function triggerCommand(
       return triggerDrain(host, options, dispatch);
     case 'execute':
       return triggerExecute(host, args, options);
-    case 'retry':
-      return retryTrigger(host, args, dispatch, dependencies.preparationWait ?? PREPARATION_WAIT);
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':

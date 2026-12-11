@@ -1,0 +1,167 @@
+/**
+ * The trigger operations' conformance fixtures: every surface (core called directly, the CLI,
+ * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
+ * the same result, or the same refusal, for the same input. The surfaces under test start
+ * nothing they write, so a retried start stays `pending` for its host's drain.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import type { RefusedStartRefusal } from './trigger-operations';
+
+/** The trigger operations' fixtures, over the install `host` opens. */
+export function triggerConformance(host: ConformanceHost): void {
+  describe('trigger operations', () => {
+    const { call } = host;
+
+    const receipt = (): SourceReceiptAcceptance['receipt'] => {
+      const id = crypto.randomUUID();
+      return {
+        id,
+        sourceInstanceId: 'fire',
+        deliveryId: id,
+        contentDigest: id,
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+        itemKey: `retry-${id}`,
+      };
+    };
+
+    /**
+     * A webhook delivery that started binding `build` with inputs mapped from its event, refused
+     * in preparation because no default provider is set.
+     */
+    async function refusedDelivery(): Promise<string> {
+      const fired = { ...receipt(), sourceActor: { source: 'github', id: 'octo' } };
+      await host.store.acceptStartReceipt({
+        receipt: fired,
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: 'r1',
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'pool',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: host.home,
+              workflowName: 'build',
+              inputs: { goal: 'ship' },
+              isolation: { kind: 'in-place' },
+            },
+            eventInputs: { pr: 7 },
+          },
+        ],
+      });
+      const identity = { receiptId: fired.id, bindingId: 'build', ownerId: crypto.randomUUID() };
+      if (!(await host.store.claimStartBindingPreparation(identity)))
+        throw new Error('the start was not claimed');
+      await host.store.failStartBindingPreparation({
+        ...identity,
+        error: 'launch_preparation_failed',
+        retryable: false,
+        refusal: 'no_default_provider',
+      });
+      return fired.id;
+    }
+
+    /** A source that refused bindings while mapping its event: they recorded no start. */
+    async function refusedWhileMapping(bindingIds: readonly string[]): Promise<string> {
+      const delivered = receipt();
+      await host.store.acceptStartReceipt({
+        receipt: delivered,
+        outcome: 'unmatched',
+        bindings: [],
+        evaluatedBindings: bindingIds.map(bindingId => ({
+          bindingId,
+          bindingRevision: null,
+          status: 'rejected' as const,
+          reason: 'the item mapping named nothing',
+        })),
+      });
+      return delivered.id;
+    }
+
+    // The message is prose for whoever reads it, so only its presence is compared.
+    const refused = (code: RefusedStartRefusal['code'], fields: object = {}): SurfaceOutcome => ({
+      ok: false,
+      refusal: { code, message: expect.any(String), ...fields } as RefusedStartRefusal,
+    });
+
+    test('a refused webhook start starts again as recorded, once; a second retry replays it', async () => {
+      const refusedId = await refusedDelivery();
+      const first = await call('retryRefusedStart', { receipt: refusedId });
+      const start = {
+        receiptId: expect.any(String),
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            hostId: 'host',
+            workflow: 'build',
+            status: 'pending',
+            error: null,
+          },
+        ],
+      };
+      expect(first).toEqual({
+        ok: true,
+        result: {
+          receiptId: expect.any(String),
+          retries: refusedId,
+          bindingId: 'build',
+          replay: false,
+          bindingRevision: 'r1',
+          snapshot: true,
+          start,
+        },
+      });
+      if (!first.ok) throw new Error('the retry was refused');
+      const { receiptId } = first.result as { receiptId: string };
+      const retry = await host.store.getStartReceipt(receiptId);
+      expect(retry?.retries).toBe(refusedId);
+      // The recorded inputs, not typed ones: the binding's own and those mapped from the event.
+      expect(retry?.bindings[0]?.intent?.launch.inputs).toEqual({ goal: 'ship' });
+      expect(retry?.bindings[0]?.intent?.eventInputs).toEqual({ pr: 7 });
+      // The refused receipt keeps its refusal.
+      expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');
+
+      expect(await call('retryRefusedStart', { receipt: refusedId, binding: 'build' })).toEqual({
+        ok: true,
+        result: expect.objectContaining({ receiptId, replay: true, retries: refusedId }),
+      });
+    });
+
+    test('names what it cannot retry', async () => {
+      expect(await call('retryRefusedStart', { receipt: crypto.randomUUID() })).toEqual(
+        refused('unknown_receipt')
+      );
+      const refusedId = await refusedDelivery();
+      const retried = await call('retryRefusedStart', { receipt: refusedId });
+      if (!retried.ok) throw new Error('the retry was refused');
+      // The retry's own start is pending, not refused.
+      const { receiptId } = retried.result as { receiptId: string };
+      expect(await call('retryRefusedStart', { receipt: receiptId })).toEqual(
+        refused('not_refused')
+      );
+      expect(await call('retryRefusedStart', { receipt: refusedId, binding: 'other' })).toEqual(
+        refused('not_refused')
+      );
+      // Refused while mapping: no start was recorded to start again.
+      const unmapped = await refusedWhileMapping(['label']);
+      expect(await call('retryRefusedStart', { receipt: unmapped })).toEqual(
+        refused('not_retryable')
+      );
+      const several = await refusedWhileMapping(['a', 'b']);
+      expect(await call('retryRefusedStart', { receipt: several })).toEqual(
+        refused('binding_required', { refused: ['a', 'b'] })
+      );
+      expect(await call('retryRefusedStart', { receipt: refusedId, extra: true })).toEqual(
+        refused('input_invalid')
+      );
+    });
+  });
+}

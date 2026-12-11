@@ -1,6 +1,6 @@
 /**
- * What `trigger fire` and `trigger retry` share once a receipt is accepted: draining the hosts
- * its bindings name, waiting on another process's preparation, and printing the receipt.
+ * What `trigger fire` does once its receipt is accepted: draining the hosts its bindings name,
+ * waiting on another process's preparation, and printing the receipt.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';

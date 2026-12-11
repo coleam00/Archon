@@ -73,32 +73,67 @@ async function serveGitCredentials(
 }
 
 /**
+ * Start the starts this process wrote, each on the host its binding names, as `trigger fire`
+ * starts its receipt: only these receipts are prepared, so other work on a host waits for its
+ * drain. Each admitted run starts in its own detached `trigger execute` process. A failure on
+ * one host does not keep the others from starting; the failures are returned.
+ */
+export async function startWrittenStarts(
+  host: WorkflowHost,
+  written: readonly SourceReceiptAcceptance[]
+): Promise<unknown[]> {
+  const byHost = new Map<string, Set<string>>();
+  for (const { receipt, bindings } of written)
+    for (const binding of bindings) {
+      const ids = byHost.get(binding.hostId) ?? new Set<string>();
+      ids.add(receipt.id);
+      byHost.set(binding.hostId, ids);
+    }
+  if (byHost.size === 0) return [];
+  // Loaded only when a start was written, so a process that writes none pays nothing.
+  const [{ startReceiptBindings }, { spawnAdmitted }] = await Promise.all([
+    import('@archon/core/workflows/resource-start-host'),
+    import('./spawn-admitted'),
+  ]);
+  const failures: unknown[] = [];
+  for (const [hostId, receiptIds] of byHost)
+    await startReceiptBindings(
+      {
+        ...host,
+        hostId,
+        startAdmitted: requestId => spawnAdmitted(host, requestId, hostId),
+        engineChanged: engineChangedSinceLoad,
+      },
+      receiptIds
+    ).catch((error: unknown) => {
+      failures.push(error);
+    });
+  return failures;
+}
+
+/**
  * After a run this process ended, or a set of asks this process settled: start the starts
- * its completion or settlement wrote, each on the host its binding names, as `trigger fire`
- * starts its receipt; then drain every host this install serves (`drainInstallHosts`), so
- * a start queued behind the slot the run released is admitted whoever started that run.
- * Each admitted run starts in its own detached `trigger execute` process.
+ * its completion or settlement wrote (`startWrittenStarts`); then drain every host this
+ * install serves (`drainInstallHosts`), so a start queued behind the slot the run released is
+ * admitted whoever started that run.
  */
 async function afterRunEnded(
   getHost: () => WorkflowHost | undefined,
   executorHost: string | undefined
 ): Promise<(runId: string, caused: readonly SourceReceiptAcceptance[]) => Promise<void>> {
   const { serializedDrain } = await import('@archon/core/workflows/run-end-drain');
-  // Loaded only when an end happens, so a process that ends no run pays nothing.
-  const starting = async (host: WorkflowHost) => {
-    const [{ startReceiptBindings }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
-      import('@archon/core/workflows/resource-start-host'),
-      import('./spawn-admitted'),
-      import('./install-hosts'),
-    ]);
-    const dispatch = (requestId: string, hostId: string) => spawnAdmitted(host, requestId, hostId);
-    return { startReceiptBindings, drainInstallHosts, dispatch };
-  };
   const drainInstall = serializedDrain(async () => {
     const host = getHost();
     if (!host) return;
-    const { drainInstallHosts, dispatch } = await starting(host);
-    const { failures } = await drainInstallHosts(host, { executorHost, dispatch });
+    // Loaded only when an end happens, so a process that ends no run pays nothing.
+    const [{ spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
+      import('./spawn-admitted'),
+      import('./install-hosts'),
+    ]);
+    const { failures } = await drainInstallHosts(host, {
+      executorHost,
+      dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+    });
     if (failures.length > 0)
       throw new AggregateError(
         failures.map(failure => failure.error),
@@ -114,34 +149,13 @@ async function afterRunEnded(
       { workflowRunId: runId, executorHost, caused: caused.length },
       'run_end_drain'
     );
-    const byHost = new Map<string, Set<string>>();
-    for (const { receipt, bindings } of caused)
-      for (const binding of bindings) {
-        const ids = byHost.get(binding.hostId) ?? new Set<string>();
-        ids.add(receipt.id);
-        byHost.set(binding.hostId, ids);
-      }
     if (engineChangedSinceLoad()) {
-      await handOffToInstalledEngine(runId, [...byHost.keys()], executorHost);
+      const causedHosts = caused.flatMap(({ bindings }) => bindings.map(({ hostId }) => hostId));
+      await handOffToInstalledEngine(runId, [...new Set(causedHosts)], executorHost);
       return;
     }
     // One host's failure must not keep the others, or the install's drain, from running.
-    const failures: unknown[] = [];
-    if (byHost.size > 0) {
-      const { startReceiptBindings, dispatch } = await starting(host);
-      for (const [hostId, receiptIds] of byHost)
-        await startReceiptBindings(
-          {
-            ...host,
-            hostId,
-            startAdmitted: requestId => dispatch(requestId, hostId),
-            engineChanged: engineChangedSinceLoad,
-          },
-          receiptIds
-        ).catch((error: unknown) => {
-          failures.push(error);
-        });
-    }
+    const failures = await startWrittenStarts(host, caused);
     await drainInstall().catch((error: unknown) => {
       failures.push(error);
     });
