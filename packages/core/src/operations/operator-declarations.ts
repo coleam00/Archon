@@ -1,6 +1,6 @@
 /**
- * What each operator operation is, as plain data: its name, its CLI address and its HTTP
- * address. The operator table (`./operator-operations`) joins every declaration here to its
+ * What each operator operation is, as plain data: its name, its CLI address (with the help of
+ * its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
  * implementation, and the type of that join checks the declaration against the
  * implementation's input, so the two cannot drift.
  *
@@ -20,7 +20,14 @@ export const operatorDeclarations = {
     name: 'get',
     cli: {
       command: ['workflow', 'attention'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'Read the open item the queue lists under that ref; refused (exit 2) once it closed or moved',
+        },
+      },
       selectedBy: 'ref',
       usage:
         'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
@@ -38,7 +45,28 @@ export const operatorDeclarations = {
     name: 'answer',
     cli: {
       command: ['workflow', 'answer'],
-      input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The pause or ask to answer, by the ref the attention queue lists',
+        },
+        choose: {
+          kind: 'strings',
+          value: '<id>',
+          description:
+            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
+        },
+        recommended: {
+          kind: 'boolean',
+          description: 'In place of --choose: the option the wait or ask recommends',
+        },
+        text: {
+          kind: 'string',
+          value: '<text>',
+          description: 'Free text recorded with the answer',
+        },
+      },
       selectedBy: 'ref',
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
@@ -57,7 +85,13 @@ export const operatorDeclarations = {
     name: 'withdraw',
     cli: {
       command: ['workflow', 'withdraw'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The ask, or wait:<run-id> for the open waits of a completed run',
+        },
+      },
       usage:
         'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,

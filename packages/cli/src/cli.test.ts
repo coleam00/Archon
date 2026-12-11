@@ -903,6 +903,18 @@ describe('flags a command does not read (#7443)', () => {
     );
   });
 
+  it('decides per mode: the ref operation refuses what only the gate mode reads', () => {
+    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
+      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
+    );
+    expect(rejectFlags(['workflow', 'answer', 'r1'], { occurrence: 'y', choose: ['a'] })).toBe(
+      undefined
+    );
+    expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
+      '--chat-project-id does not apply to a ref:'
+    );
+  });
+
   it('leaves an unknown command to its own refusal', () => {
     expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
   });

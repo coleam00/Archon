@@ -8,7 +8,8 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
-import { acceptedFlagsFor } from './accepted-flags';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
@@ -87,21 +88,25 @@ describe('help shows only flags the command accepts', () => {
 
   /**
    * The argv positionals a help spec advertises: the literal words it starts with, each
-   * `a|b` alternative its own invocation, after `base` when the spec is relative to its entry.
+   * `a|b` or `<a|b>` alternative its own invocation, after `base` when the spec is relative
+   * to its entry.
    */
   const invocationsOf = (spec: string, base: readonly string[]): string[][] => {
     let invocations = [[...base]];
     for (const token of spec.split(/\s+/)) {
-      const words = token.replace(/,$/, '').split('|');
+      const words = token
+        .replace(/,$/, '')
+        .replace(/^<(.*\|.*)>$/, '$1')
+        .split('|');
       if (!words.every(word => /^[a-z][a-z0-9.-]*$/.test(word))) break;
       invocations = invocations.flatMap(invocation => words.map(word => [...invocation, word]));
     }
     return invocations;
   };
 
-  /** The refusal the dispatch guard gives `archon <positionals> --<flag>`, if any. */
-  const refusal = (positionals: readonly string[], flag: string): string | undefined =>
-    rejectFlags(positionals, { [flag]: true });
+  /** The refusal the dispatch guard gives `archon <positionals>` with these flags, if any. */
+  const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
+    rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
   it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
     const globals: readonly string[] = GLOBAL_FLAGS;
@@ -110,7 +115,7 @@ describe('help shows only flags the command accepts', () => {
         if (owners.length === 0) expect(globals, spec).toContain(name);
         for (const { command, subcommand } of owners) {
           const positionals = [command, ...(subcommand?.split(' ') ?? [])];
-          expect(refusal(positionals, name), spec).toBeUndefined();
+          expect(refusal(positionals, [name]), spec).toBeUndefined();
         }
       }
   });
@@ -118,17 +123,37 @@ describe('help shows only flags the command accepts', () => {
   it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
-      expect(acceptedFlagsFor(base), base.join(' ')).toBeDefined();
+      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
       for (const flag of [{ spec: entry.spec }, ...(entry.scopedFlags ?? [])]) {
-        // A synopsis names its command; a scoped spec is relative to its entry.
+        // A synopsis names its command; a scoped spec is relative to its entry. The flags one
+        // spec shows go in one argv, so they select the mode as dispatch would.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
         for (const positionals of invocationsOf(flag.spec, relativeTo))
-          for (const name of flagsIn(flag.spec))
-            expect(
-              refusal(positionals, name),
-              `${positionals.join(' ')}: ${flag.spec}`
-            ).toBeUndefined();
+          expect(
+            refusal(positionals, flagsIn(flag.spec)),
+            `${positionals.join(' ')}: ${flag.spec}`
+          ).toBeUndefined();
       }
+    }
+  });
+
+  it("an operation's scoped help lists every flag it accepts, and an operation-only command no more", () => {
+    const globals: readonly string[] = GLOBAL_FLAGS;
+    for (const { cli } of Object.values(operatorDeclarations)) {
+      const argv = [...cli.command];
+      const shown = new Set(
+        scopedHelpOptions(argv)
+          .split('\n')
+          .filter(line => line.startsWith('  --'))
+          .map(line => flagNameOf(line.trim()))
+      );
+      // `--data-file` selects the operation even where the command has another mode.
+      const operation = modeOf(argv, { 'data-file': true });
+      expect(operation?.kind, argv.join(' ')).toBe('operation');
+      const accepted = [...(operation?.flags ?? [])].filter(flag => !globals.includes(flag));
+      for (const flag of accepted) expect([...shown], argv.join(' ')).toContain(flag);
+      if (modeOf(argv, {})?.kind === 'operation')
+        expect([...shown].sort(), argv.join(' ')).toEqual(accepted.sort());
     }
   });
 });

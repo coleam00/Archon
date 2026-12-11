@@ -17,7 +17,9 @@ import { metaHelp } from './help-table/meta';
 import { homeHelp } from './help-table/home';
 import { metricsHelp } from './help-table/metrics';
 import { operatorHelp } from './help-table/operator';
-import { orderedFlags } from './help-table/options';
+import type { CliAddress } from '@archon/core/operations/operation';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
 import { trackerHelp } from './help-table/tracker';
 import type { ExampleHelp, FlagHelp, FlagOwner, HelpEntry, HelpGroup } from './help-table/types';
@@ -76,24 +78,26 @@ function ownerKey(owner: FlagOwner): string {
   return `${owner.command}|${owner.subcommand ?? ''}`;
 }
 
-function selectFlagsFor(selected: HelpEntry[], scopedOnly: FlagHelp[] = []): FlagHelp[] {
+/** The CLI addresses of the operator operations an entry's command runs. */
+function operationsOf(entry: HelpEntry): CliAddress[] {
+  return Object.values(operatorDeclarations)
+    .map(({ cli }) => cli)
+    .filter(cli => cli.command[0] === entry.command && cli.command[1] === entry.subcommand);
+}
+
+function selectFlagsFor(selected: HelpEntry[]): FlagHelp[] {
   const keys = new Set(selected.map(e => ownerKey(e)));
+  // Scoped flags come first so they appear at the top of the scoped Options block: an
+  // operation's input flags from its declaration, then the entry's own. The flags every
+  // operation takes come last, so a global row that also covers the command's other
+  // modes is the one shown.
+  const rows = [
+    ...selected.flatMap(e => [...operationsOf(e).flatMap(inputFlagRows), ...(e.scopedFlags ?? [])]),
+    ...orderedFlags.filter(f => f.owners?.some(o => keys.has(ownerKey(o)))),
+    ...(selected.some(e => operationsOf(e).length > 0) ? Object.values(OPERATION_FLAG_ROWS) : []),
+  ];
   const seen = new Set<string>();
-  const out: FlagHelp[] = [];
-  // Scoped-only flags come first so they appear at the top of the scoped
-  // Options block; the matching entry's Commands alias already mentions them.
-  for (const f of scopedOnly) {
-    if (seen.has(f.spec)) continue;
-    seen.add(f.spec);
-    out.push(f);
-  }
-  for (const f of orderedFlags) {
-    if (!f.owners?.some(o => keys.has(ownerKey(o)))) continue;
-    if (seen.has(f.spec)) continue;
-    seen.add(f.spec);
-    out.push(f);
-  }
-  return out;
+  return rows.filter(f => !seen.has(f.spec) && seen.add(f.spec));
 }
 
 function selectExamplesFor(selected: HelpEntry[]): ExampleHelp[] {
@@ -138,13 +142,7 @@ export function renderHelp(command?: string, subcommand?: string): string {
   sections.push('');
   sections.push('Commands:');
   sections.push(entries.map(e => formatSpecLine(e.spec, e.description)).join('\n'));
-  const flags =
-    command === undefined
-      ? orderedFlags
-      : selectFlagsFor(
-          entries,
-          entries.flatMap(e => e.scopedFlags ?? [])
-        );
+  const flags = command === undefined ? orderedFlags : selectFlagsFor(entries);
   if (flags.length > 0) {
     sections.push('');
     sections.push('Options:');
