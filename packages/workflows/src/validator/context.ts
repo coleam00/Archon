@@ -5,7 +5,7 @@ import type { ResolutionOrigin } from '../node-model-resolution';
 import type { IgnoredFieldContext } from '../dag/provider-resolution';
 import type { ValidationConfig, ValidationIssue } from './types';
 
-/** A workflow as the resource pass reads it: its nodes may still hold include directives. */
+/** A workflow as the resource pass reads it: as discovery returns it, scope collapsed. */
 export type ValidatedWorkflow = Omit<WorkflowDefinition, 'nodes'> & {
   readonly nodes: readonly (DagNode | IncludeDirective)[];
 };

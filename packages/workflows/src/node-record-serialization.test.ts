@@ -16,6 +16,7 @@ import { declaredOutputPathsFromSchema, resolveNodeOutputField } from './output-
 import { describe, expect, it } from 'bun:test';
 import { execNodeSchema } from './schemas/exec-node';
 import {
+  NODE_EXECUTION_EVENT_TYPES,
   nodeCostScope,
   serializeNodeEmitter,
   serializeNodeOutput,
@@ -29,7 +30,6 @@ import {
   nodeExecutionMetadataSchema,
   type NodeExecutionRecord,
 } from './schemas/node-execution';
-import { NODE_LIFECYCLE_EVENT_TYPES } from './store';
 import { readNodeEmitterEvent } from './node-event-write';
 
 const record = (): NodeExecutionRecord => ({
@@ -127,7 +127,9 @@ describe('node record serializers', () => {
     lifecycle => {
       const source = { ...record(), lifecycle };
       const durable = serializeNodeStateRecord(source);
-      expect(NODE_LIFECYCLE_EVENT_TYPES.some(type => type === durable.event_type)).toBe(true);
+      expect(
+        Object.values(NODE_EXECUTION_EVENT_TYPES).some(type => type === durable.event_type)
+      ).toBe(true);
       expect(readNodeRecordEvent(durable)?.metadata?.lifecycle).toEqual(lifecycle);
     }
   );

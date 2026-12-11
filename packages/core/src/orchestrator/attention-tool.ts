@@ -16,14 +16,13 @@ import {
   type AttentionItemDeps,
   type TakesNoAnswerItem,
 } from '../operations/attention-items';
-import {
-  attentionOperations,
-  parseAttentionInput,
-  type AnswerAttentionItemInput,
-  type AnswerAttentionItemResult,
-  type AttentionRefusal,
-  type AttentionStart,
+import type {
+  AnswerAttentionItemInput,
+  AnswerAttentionItemResult,
+  AttentionStart,
 } from '../operations/attention-operations';
+import { parseOperationInput, type RefusalOf } from '../operations/operation';
+import { operatorOperations } from '../operations/operator-operations';
 import type { RunActor } from '../operations/run-authorization';
 import {
   workflowOperationErrorMessage,
@@ -32,10 +31,7 @@ import {
 
 const log = createLogger('orchestrator.attention_tool');
 
-type AnswerRefusal = Extract<
-  AttentionRefusal,
-  { code: (typeof attentionOperations.answer.refusals)[number] | 'input_invalid' }
->;
+type AnswerRefusal = RefusalOf<typeof operatorOperations.answer>;
 
 /** The surface an answer from this tool is recorded under. */
 const SURFACE = 'attention_tool';
@@ -99,7 +95,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
  * the answer operations every other surface uses.
  *
  * An item is addressed by its `ref`, which this tool hands out and takes back without
- * reading: the answer operation (`attentionOperations.answer`) reads it. A list hands every item to
+ * reading: the answer operation (`operatorOperations.answer`) reads it. A list hands every item to
  * the agent as the queue describes it, so a field the queue adds reaches the agent without
  * a change here.
  *
@@ -415,10 +411,10 @@ async function answerItem(
   const raw = answerInput(input);
   if (typeof raw === 'string') return raw;
   const ref = typeof raw.ref === 'string' ? raw.ref : '';
-  const parsed = parseAttentionInput(attentionOperations.answer, raw);
+  const parsed = parseOperationInput(operatorOperations.answer, raw);
   if (!parsed.ok) return notAnswered(ref, parsed.refusal);
   const answer = parsed.input;
-  const outcome = await attentionOperations.answer.run(ctx, answer, ctx.actor, SURFACE);
+  const outcome = await operatorOperations.answer.run(ctx, answer, ctx.actor, SURFACE);
   if (!outcome.ok) return notAnswered(answer.ref, outcome.refusal);
   const { result } = outcome;
   if (result.answered === 'ask') {

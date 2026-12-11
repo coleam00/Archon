@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two continues after the failed attempt rather than from where round two started. So does a structured-output correction in it on a provider whose correction continues the same session (Codex); a provider that corrects in a fresh session (Pi) re-runs the prompt with the errors in a throwaway session instead.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 
@@ -2270,7 +2270,12 @@ On Claude, Codex and Pi the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
 so the write records the run and the AI node's path. On the host the shell's PATH also starts
 with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
-argv there. Configured project env cannot override these keys. Any process that sets a run's `WORKFLOW_ID` and matching
+argv there. The agent's provider process and shell get `ARCHON_HOME` empty, in container
+runs too, so a slip such as `rm -rf "$ARCHON_HOME"` after a skipped `export` cannot name the
+install; the install's home is in `ARCHON_INSTALL_HOME`, which `archon` reads when
+`ARCHON_HOME` is empty, so `archon` there (shim or argv) still acts on the run's install, and
+a scratch `ARCHON_HOME` the agent exports still wins. Bash and script nodes get the install's
+`ARCHON_HOME`, also in a run the agent starts from its shell. Configured project env cannot override these keys. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.
 
 The ledger prevents lost state updates; it does not make an external review/comment and
@@ -4573,7 +4578,7 @@ A workflow started from the Web UI runs in the background in a worker conversati
 
 ### Provider Validation
 
-A provider that is not installed does not stop a workflow from loading, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` and `POST /api/workflows/validate` (with a project `cwd`) report it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
+A provider that is not installed does not stop a workflow from loading, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` reports it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
 
 ```
 Unknown provider: 'claud'. Available: claude, codex, pi

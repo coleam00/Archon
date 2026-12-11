@@ -7,6 +7,7 @@ import { ALL_SCOPE, K, type Scope } from '../../store/keys';
 import * as skill from '../../skills';
 import type { MetricViews, MetricsReport } from '../../skills/metrics';
 import type { Project } from '../../primitives/project';
+import { projectPath } from '../../primitives/run';
 import { MetricsDetails } from './MetricsDetails';
 import { MetricsOverview } from './MetricsOverview';
 import {
@@ -226,7 +227,7 @@ function calibrationsOf({ data, error }: { data?: MetricsReport; error?: Error }
 }
 
 function screenPath(scope: Scope, view: MetricsView, days: WindowDays): string {
-  const base = scope === ALL_SCOPE ? '/console/metrics' : `/console/p/${scope}/metrics`;
+  const base = scope === ALL_SCOPE ? '/console/metrics' : projectPath(scope, 'metrics');
   return `${base}${view === 'details' ? '/details' : ''}?window=${days.toString()}d`;
 }
 

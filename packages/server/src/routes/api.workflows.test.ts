@@ -1,8 +1,6 @@
-import { clearRegistry } from '@archon/providers';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { afterAll, afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { Codebase, ConversationLockManager, User } from '@archon/core';
+import type { Codebase, ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, realpathSync } from 'fs';
@@ -19,8 +17,6 @@ import {
   makeTestWorkflowWithSource,
 } from '@archon/workflows/test-utils';
 import { parseYaml } from '@archon/workflows/loader';
-import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
-import * as userDb from '@archon/core/db/users';
 import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -48,7 +44,7 @@ const mockCatalog = async (): Promise<unknown> => ({
 const mockDiscoverWorkflows =
   mock<(...args: Parameters<typeof discoverWorkflowsWithConfig>) => Promise<unknown>>(mockCatalog);
 
-// Default: returns a valid workflow. Use mockReturnValueOnce in tests that need a parse failure.
+// Every file discovery parses loads as a valid workflow named for its `name:`.
 const mockParseWorkflow = mock<typeof import('@archon/workflows/loader')['parseWorkflow']>(
   (content: string, _filename: string) => {
     const raw = parseYaml(content);
@@ -103,7 +99,6 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
-// Kept before the mock replaces it, for the tests that need what a save actually lists.
 const realDiscoverWorkflows = discoverWorkflowsWithConfig;
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
@@ -381,157 +376,11 @@ describe('GET /api/workflows', () => {
   });
 });
 
-describe('POST /api/workflows/validate', () => {
-  test('reports each failing node as its own issue', async () => {
-    mockParseWorkflow.mockReturnValueOnce({
-      workflow: null,
-      error: {
-        filename: 'test.yaml',
-        error: "DAG node validation failed: Node 'a': bad; Node 'b': worse",
-        errorType: 'validation_error',
-        problems: [
-          { nodeId: 'a', message: "Node 'a': bad" },
-          { nodeId: 'b', message: "Node 'b': worse" },
-        ],
-      },
-    });
-
-    const response = await makeApp().request(
-      `/api/workflows/validate${inDefault}`,
-      sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
-    );
-    const body = (await response.json()) as {
-      valid: boolean;
-      errors: string[];
-      issues: { level: string; nodeId?: string; message: string }[];
-    };
-    expect(body.valid).toBe(false);
-    // The pre-existing field keeps its shape for older callers.
-    expect(body.errors).toEqual(["DAG node validation failed: Node 'a': bad; Node 'b': worse"]);
-    expect(body.issues.map(i => [i.level, i.nodeId, i.message])).toEqual([
-      ['error', 'a', "Node 'a': bad"],
-      ['error', 'b', "Node 'b': worse"],
-    ]);
-  });
-
-  test("with a project, reports a node's missing command as an error on that node", async () => {
-    await withProject({}, async (dir, app) => {
-      mockParseWorkflow.mockReturnValueOnce({
-        workflow: makeTestWorkflow({
-          name: 'w',
-          description: 'd',
-          nodes: [{ id: 'run', command: 'no-such-command-xyz' }],
-        }),
-        error: null,
-        warnings: ["Node 'run': unknown key 'x' will be ignored."],
-      });
-
-      const response = await app.request(
-        `/api/workflows/validate?cwd=${dir}`,
-        sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
-      );
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        valid: boolean;
-        issues: { level: string; nodeId?: string; field: string }[];
-      };
-      expect(body.valid).toBe(false);
-      expect(body.issues).toContainEqual(
-        expect.objectContaining({ level: 'error', nodeId: 'run', field: 'command' })
-      );
-      expect(body.issues.at(-1)).toEqual(
-        expect.objectContaining({ level: 'warning', field: 'parse_warning' })
-      );
-    });
-  });
-
-  test("with a project, resolves model refs with the request user's AI preferences", async () => {
-    const findUser = spyOn(userDb, 'findOrCreateUserByPlatformIdentity').mockImplementation(
-      async (_platform, id) => ({ id: `user-${id}`, role: 'member' }) as User
-    );
-    const requirePrefs = spyOn(userAiPrefsStore, 'requireUserAiPrefs');
-    registerBuiltinProviders();
-    try {
-      await withProject({}, async (dir, app) => {
-        const validate = async (user?: string) => {
-          mockParseWorkflow.mockReturnValueOnce({
-            workflow: makeTestWorkflow({
-              name: 'w',
-              description: 'd',
-              nodes: [{ id: 'ask', prompt: 'hi', model: '@reviewer' }],
-            }),
-            error: null,
-            warnings: [],
-          });
-          const response = await app.request(`/api/workflows/validate?cwd=${dir}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(user ? { 'X-Archon-User': user } : {}),
-            },
-            body: JSON.stringify({ definition: { name: 'w', description: 'd', nodes: [] } }),
-          });
-          expect(response.status).toBe(200);
-          const body = (await response.json()) as {
-            valid: boolean;
-            issues: { level: string; field: string; message: string; hint?: string }[];
-          };
-          return {
-            valid: body.valid,
-            issues: body.issues.filter(issue => issue.field === 'model'),
-          };
-        };
-
-        requirePrefs.mockImplementation(async userId =>
-          userId === 'user-ada'
-            ? { aliases: { '@reviewer': { provider: 'claude', model: 'opus' } } }
-            : {}
-        );
-        expect(await validate('ada')).toEqual({ valid: true, issues: [] });
-        expect((await validate('bob')).issues).toHaveLength(1);
-        const anonymous = await validate();
-        expect(anonymous.issues).toHaveLength(1);
-        expect(anonymous.issues[0]?.hint).not.toContain('archon doctor');
-
-        requirePrefs.mockImplementation(async () => {
-          throw new Error('db down');
-        });
-        const expectRefused = async () => {
-          const { valid, issues } = await validate('ada');
-          expect(valid).toBe(false);
-          expect(issues).toEqual([
-            expect.objectContaining({
-              level: 'error',
-              hint: expect.stringContaining('archon doctor'),
-            }),
-          ]);
-          expect(JSON.stringify(issues)).not.toContain('db down');
-        };
-        await expectRefused();
-
-        // A named user whose record cannot be read has unknown preferences, not none.
-        requirePrefs.mockImplementation(async () => ({}));
-        findUser.mockImplementation(async () => {
-          throw new Error('db down');
-        });
-        await expectRefused();
-      });
-    } finally {
-      clearRegistry();
-      requirePrefs.mockRestore();
-      findUser.mockRestore();
-    }
-  });
-});
-
-test('a request without a usable definition body is refused with 400', async () => {
-  const app = makeApp();
-  for (const [path, init] of [
-    ['/api/workflows/validate', sendJson('POST', { other: 'data' })],
-    ['/api/workflows/validate', sendJson('POST', 'not json at all {{{')],
-  ] as const) {
-    expect((await app.request(path, init)).status).toBe(400);
-  }
+test('the removed validate route is not in the published API', async () => {
+  const response = await makeApp().request('/api/openapi.json');
+  expect(response.status).toBe(200);
+  const doc = (await response.json()) as { paths: Record<string, unknown> };
+  expect(doc.paths['/api/workflows/validate']).toBeUndefined();
 });
 
 // The builder's by-name routes are removed: a workflow is read, written and deleted as a file.
@@ -592,10 +441,7 @@ describe('cwd resolution', () => {
 
   test('every workflow route refuses a missing cwd', async () => {
     const app = makeApp();
-    for (const [path, init] of [
-      ['/api/workflows', undefined],
-      ['/api/workflows/validate', sendJson('POST', { definition: { name: 'w', nodes: [] } })],
-    ] as const) {
+    for (const [path, init] of [['/api/workflows', undefined]] as const) {
       expect(await refusal(await app.request(path, init))).toEqual([400, 'CWD_REQUIRED']);
     }
   });
@@ -614,13 +460,7 @@ describe('cwd resolution', () => {
         'tmp/project',
       ]) {
         const query = `?cwd=${encodeURIComponent(cwd)}`;
-        for (const [path, init] of [
-          [`/api/workflows${query}`, undefined],
-          [
-            `/api/workflows/validate${query}`,
-            sendJson('POST', { definition: { name: 'w', nodes: [] } }),
-          ],
-        ] as const) {
+        for (const [path, init] of [[`/api/workflows${query}`, undefined]] as const) {
           expect(await refusal(await app.request(path, init))).toEqual([400, 'INVALID_CWD']);
         }
       }
@@ -649,35 +489,13 @@ describe('cwd resolution', () => {
     }
   );
 
-  test('a cwd inside a repository acts on the project root: list and validate', async () => {
+  test('a cwd inside a repository acts on the project root: list', async () => {
     await withProject(
-      {
-        'sub/.keep': '',
-        '.archon/commands/only-at-root.md': '# only at root',
-        '.archon/workflows/x.yaml': X_WORKFLOW,
-      },
+      { 'sub/.keep': '', '.archon/workflows/x.yaml': X_WORKFLOW },
       async (dir, app) => {
         gitRepo(dir);
         const sub = encodeURIComponent(join(dir, 'sub'));
         expect(await listed(app, sub)).toContainEqual({ name: 'x', source: 'project' });
-
-        // A command only the project root holds resolves from the subdirectory.
-        mockParseWorkflow.mockReturnValueOnce({
-          workflow: makeTestWorkflow({
-            name: 'w',
-            description: 'd',
-            nodes: [{ id: 'run', command: 'only-at-root' }],
-          }),
-          error: null,
-          warnings: [],
-        });
-        const validated = await app.request(
-          `/api/workflows/validate?cwd=${sub}`,
-          sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
-        );
-        expect(validated.status).toBe(200);
-        const { issues } = (await validated.json()) as { issues: { field: string }[] };
-        expect(issues.filter(issue => issue.field === 'command')).toEqual([]);
       }
     );
   });

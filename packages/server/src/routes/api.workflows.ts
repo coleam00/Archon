@@ -4,8 +4,6 @@ import { statSync } from 'fs';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
-import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
-import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -14,24 +12,15 @@ import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
-import { parseWorkflow } from '@archon/workflows/loader';
-import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
-import { workflowValidationConfig } from '@archon/workflows/validation-config';
-import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
-  getValidatedBody,
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
 import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
-import {
-  workflowLoadErrorSchema,
-  validateWorkflowBodySchema,
-  validateWorkflowResponseSchema,
-} from './schemas/workflow.schemas';
+import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
 import { errorSchema } from './schemas/common.schemas';
 
 /** Why a workflow route refused its `cwd`: missing, or in no registered project. */
@@ -77,28 +66,6 @@ const getWorkflowsRoute = createRoute({
     200: {
       content: { 'application/json': { schema: workflowListResponseSchema } },
       description: 'OK',
-    },
-    400: workflowBadRequest,
-    500: jsonError('Server error'),
-  },
-});
-
-const validateWorkflowRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/validate',
-  tags: ['Workflows'],
-  summary: 'Validate a workflow definition without saving',
-  request: {
-    query: cwdQuerySchema,
-    body: {
-      content: { 'application/json': { schema: validateWorkflowBodySchema } },
-      required: true,
-    },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: validateWorkflowResponseSchema } },
-      description: 'Validation result',
     },
     400: workflowBadRequest,
     500: jsonError('Server error'),
@@ -206,77 +173,6 @@ export function registerWorkflowListRoute(app: OpenAPIHono): void {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err }, 'workflow_discovery_failed');
       return apiError(c, 500, `Workflow discovery failed: ${err.message}`);
-    }
-  });
-}
-
-export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
-  const registerOpenApiRoute = openApiRouteRegistrar(app);
-
-  // POST /api/workflows/validate - Validate a workflow definition without saving
-  registerOpenApiRoute(validateWorkflowRoute, async c => {
-    const { definition } = getValidatedBody(c, validateWorkflowBodySchema);
-    const { cwd } = getValidatedQuery(c, cwdQuerySchema);
-
-    let yamlContent: string;
-    try {
-      yamlContent = Bun.YAML.stringify(definition);
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      getLog().error({ err }, 'workflow.serialize_failed');
-      return apiError(c, 400, 'Failed to serialize workflow definition');
-    }
-
-    try {
-      const project = await resolveProjectRoot(cwd);
-      if ('refused' in project) return refuseCwd(c, project.refused);
-      const { root } = project;
-      const result = parseWorkflow(yamlContent, 'validate-input.yaml', providerRegistry);
-
-      if (result.error) {
-        const { error, errorType, problems } = result.error;
-        return c.json({
-          valid: false,
-          errors: [error],
-          issues: (problems ?? [{ message: error }]).map(problem => ({
-            level: 'error' as const,
-            field: errorType,
-            ...problem,
-          })),
-        });
-      }
-
-      // The same checks `archon validate workflows` runs on a loaded workflow: its
-      // resources in the project, then its parse warnings.
-      const config = await loadConfig(root);
-      const userAiPrefs = await readActorAiPrefs(
-        { getUserAiPrefs: requireUserAiPrefs },
-        await resolveRunActor(c)
-      );
-      const issues: ValidationIssue[] = await validateWorkflowResources(
-        result.workflow,
-        root,
-        providerRegistry,
-        { ...workflowValidationConfig(config), userAiPrefs },
-        config.assistant
-      );
-      for (const warning of result.warnings) {
-        issues.push({ level: 'warning', field: 'parse_warning', message: warning });
-      }
-      return c.json({
-        valid: !issues.some(issue => issue.level === 'error'),
-        issues: issues.map(({ level, nodeId, field, message, hint }) => ({
-          level,
-          nodeId,
-          field,
-          message,
-          hint,
-        })),
-      });
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      getLog().error({ err }, 'workflow.validate_failed');
-      return apiError(c, 500, 'Failed to validate workflow');
     }
   });
 }

@@ -2462,6 +2462,22 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
+  test('project deletion keeps a worktree whose edits only an index flag hides', async () => {
+    const { deleteProject, ProjectWorktreeCleanupError } = await import(
+      '../../operations/project-delete'
+    );
+    await git(env.working_path, 'update-index', '--skip-worktree', 'file');
+    await writeFile(join(env.working_path, 'file'), 'hidden edit');
+    expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
+
+    await expect(deleteProject({ id: codebaseId, default_cwd: repo })).rejects.toBeInstanceOf(
+      ProjectWorktreeCleanupError
+    );
+    expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
+    expect(await status()).toBe('active');
+    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+  });
+
   /**
    * The project as Archon's own clone: `default_cwd` names it under the workspaces root
    * (`ARCHON_HOME/workspaces`, a link to the fixture's root here).

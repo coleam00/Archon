@@ -266,7 +266,6 @@ Returns the active isolation environments (worktrees and containers) associated 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/workflows` | List available workflows |
-| POST | `/api/workflows/validate` | Validate a workflow definition (in-memory, no save) |
 | GET | `/api/observing` | What this install reads for event bindings without receiving webhooks, as `Observing`: `sources`, the observing sources of the file the server started with (`ARCHON_WEBHOOK_SOURCES`), each with its interval, the label reads its bindings name and the label bindings it cannot read with why; `lastPass`, the last pass the wake watcher recorded with its failures, null when none is recorded or its record does not read; and `lastPassUnreadable`, why a record that exists could not be read or validated, null otherwise. The reads are the whole install's, not a project's. It does not say whether a scheduler job runs the watcher: `archon workflow wake schedule status` does |
 | GET | `/api/packs/{pack}/graph` | A pack's [stage graph](/guides/workflow-triggers/#see-how-a-packs-stages-connect) as `PackGraph`: its stages with their outcomes and nodes, and the run-ended arrows between them, each active or declared and inactive. A stage, outcome value and node carry the workflow's `display:` words as written, absent when it has none, and the pack's document its groups, `words` and `exit`. A stage's `options` are the options every ask of it offers, its declared `returns.options` in order, each with its `label` when it declares one, then the reserved `other`; null when it declares none. `codebaseId` (required) names the project the pack is discovered from and its arrows launch in; `workflowSource` (an absolute directory, optional) discovers the pack there instead, as a binding's `launch.discoveryCwd` does. 400 for a relative `workflowSource`; 404 for an unknown codebase or a pack with no workflow there; 422 naming the files for run-ended files under `store: files`. A trigger file that does not read is served in `unreadTriggerFiles` with why and its fix, not refused. The same read as `archon pack graph --json` |
 | DELETE | `/api/workflows/{name}/node-sessions` | Reset persisted per-node provider sessions with optional `scope` and `node` filters; omitting `scope` requires `confirm=all-scopes`, and returns `403` when conversations are private ([Security](/reference/security/#adapter-authorization)); there `scope` must name an existing conversation, and a web or CLI one must be the caller's own (chat and forge conversations need no ownership) |
@@ -280,26 +279,13 @@ curl 'http://localhost:3090/api/workflows?cwd=/path/to/project'
 Query parameters:
 - `cwd` (required) -- A path inside a registered project. The route acts on that project's root, so a subdirectory or a linked worktree of the project lists the same workflows as its root.
 
-Both workflow definition routes (list and validate) require `cwd` and resolve it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist, is not a directory, or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on these routes carry no `code`.
+The list route requires `cwd` and resolves it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist, is not a directory, or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on this route carry no `code`.
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
 - `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
-
-#### Validate a Workflow
-
-```bash
-curl -X POST 'http://localhost:3090/api/workflows/validate?cwd=/path/to/project' \
-  -H "Content-Type: application/json" \
-  -d '{"definition": {"name": "my-wf", "description": "Test", "nodes": [{"id": "a", "prompt": "hello"}]}}'
-```
-
-Query parameters:
-- `cwd` (required) -- A path inside a registered project to check the workflow's resources against
-
-Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings and the resource checks against the project (commands, scripts, MCP configs, skills, models and providers, including a provider that is not installed), and `valid` is false when any issue is an error. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
 
 ### Runs
 
@@ -606,9 +592,10 @@ reading a run, so the server looks up a run with the unsupported status only whe
 If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
 error does not include those details.
 
-Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
-failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
+Each run includes `active_nodes`, in the order the nodes became active, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
+failure, both skip events, and a resume's cache reset (`node_always_run_reset`, `node_prior_cache_invalidated`) remove a node;
+`node_suspended` keeps it active; a scheduled retry (`node_retry_scheduled`) keeps it active through its backoff and into
+the next attempt. A node in backoff holds no provider slot, so it is not in `queued_nodes`. Concurrent nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
@@ -618,10 +605,11 @@ item of its own, so both fields are `null` on it even though it works on its roo
 read them from the root run.
 
 Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
-started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
-`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
-gone. It is `null` for a run no binding started, and is read for display only: the console
-shows it where the message would be when the run has none. The `runs` of
+started it: `{ bindingId, cause, text }`, where `cause` is the cause its start receipt records
+(a `StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt
+is gone, and `text` is the same wording `archon workflow runs` prints for the run. It is `null`
+for a run no binding started, and is read for display only: the console shows its `text` where
+the message would be when the run has none. The `runs` of
 `GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of

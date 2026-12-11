@@ -96,9 +96,12 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
   return { text: `${queued.ahead} ${starts} ahead on resource '${queued.resource}'` };
 }
 
-/** What the item's next start waits for: its queued, held or preparing start, else its pending run. */
+/**
+ * What the item's next start waits for: its queued start that moves it, its held or preparing
+ * start, else its pending run.
+ */
 export function itemStartWait(read: ItemRead): StartWait | null {
-  const [queued] = read.queued;
+  const queued = read.queued.find(start => start.movesItem);
   if (queued !== undefined) return queuedStartWait(read, queued);
   if (read.held.length > 0)
     return read.holds.length === 0

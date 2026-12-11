@@ -197,7 +197,7 @@ export async function listRunFailures(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
        FROM remote_agent_workflow_runs r
       WHERE ${named}r.status = 'failed' AND r.parent_run_id IS NULL
-        -- A superset of what runFailureListed reads; it decides each row below.
+        -- A superset of what runFailureListed reads, status included; it decides each row below.
         AND (${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
           OR ${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
         -- A failed run with a scheduled resume is due to move on by itself.
@@ -209,7 +209,7 @@ export async function listRunFailures(
       ORDER BY r.started_at, r.${tie}`,
     params
   );
-  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run.metadata));
+  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run));
 }
 
 /**

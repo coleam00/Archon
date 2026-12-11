@@ -4412,67 +4412,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/validate': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Validate a workflow definition without saving */
-    post: {
-      parameters: {
-        query: {
-          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
-          cwd: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['ValidateWorkflowBody'];
-        };
-      };
-      responses: {
-        /** @description Validation result */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ValidateWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowBadRequest'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/{runId}/artifacts': {
     parameters: {
       query?: never;
@@ -9107,6 +9046,7 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         waitsForRunLimit: boolean;
+        movesItem: boolean;
       }[];
       skipped: {
         requestId: string;
@@ -9921,6 +9861,7 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         waitsForRunLimit: boolean;
+        movesItem: boolean;
       }[];
       skipped: {
         requestId: string;
@@ -10726,6 +10667,7 @@ export interface components {
     RunStartOrigin: {
       bindingId: string;
       cause: components['schemas']['StartCause'] | (never | null);
+      text: string;
     } | null;
     /** @enum {string} */
     WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
@@ -12672,24 +12614,6 @@ export interface components {
         reason: string;
         fix: string;
       }[];
-    };
-    ValidateWorkflowResponse: {
-      valid: boolean;
-      errors?: string[];
-      issues?: components['schemas']['WorkflowValidationIssue'][];
-    };
-    WorkflowValidationIssue: {
-      /** @enum {string} */
-      level: 'error' | 'warning';
-      nodeId?: string;
-      field: string;
-      message: string;
-      hint?: string;
-    };
-    ValidateWorkflowBody: {
-      definition: {
-        [key: string]: unknown;
-      };
     };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
