@@ -24,6 +24,7 @@ const commandArgOptions = {
   'from-branch': { type: 'string' },
   base: { type: 'string' },
   'base-branch': { type: 'string' },
+  'clear-base-branch': { type: 'boolean' },
   'workflow-source': { type: 'string' },
   'no-worktree': { type: 'boolean' },
   folder: { type: 'boolean' },

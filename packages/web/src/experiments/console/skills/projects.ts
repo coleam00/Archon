@@ -43,7 +43,7 @@ export async function addProjectByPath(
 export async function renameProject(id: string, name: string): Promise<Project> {
   const raw = await requestJson('/api/codebases/{id}', 'patch', {
     params: { id },
-    body: { name } satisfies components['schemas']['RenameCodebaseBody'],
+    body: { name } satisfies components['schemas']['UpdateCodebaseBody'],
   });
   return toProject(raw);
 }

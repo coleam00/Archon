@@ -12,7 +12,8 @@ import {
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 
 const USAGE =
-  'Usage: archon project list|add [path] [--folder] [--base-branch <name>]|config <id|name> [--json]';
+  'Usage: archon project list|add [path] [--folder] [--base-branch <name>]|config <id|name>' +
+  '|set <id|name> --base-branch <name>|--clear-base-branch|remove <id|name> [--force] [--json]';
 
 export interface ProjectCommandOptions {
   json?: boolean;
@@ -20,16 +21,22 @@ export interface ProjectCommandOptions {
   cwd: string;
   folder?: boolean;
   baseBranch?: string;
+  clearBaseBranch?: boolean;
+  force?: boolean;
 }
 
-/** `archon project <args>`: `list`, `add [path]`, or `config <id|name>`. */
+/** `archon project <args>`: `list`, `add [path]`, `config`, `set` or `remove <id|name>`. */
 export async function projectCommand(args: string[], opts: ProjectCommandOptions): Promise<number> {
   const { json } = opts;
   const [subcommand, operand] = args;
   const valid =
     (subcommand === 'list' && args.length === 1) ||
     (subcommand === 'add' && args.length <= 2) ||
-    (subcommand === 'config' && args.length === 2 && operand);
+    ((subcommand === 'config' || subcommand === 'remove') && args.length === 2 && operand) ||
+    (subcommand === 'set' &&
+      args.length === 2 &&
+      operand &&
+      (opts.baseBranch !== undefined) !== (opts.clearBaseBranch === true));
   if (!valid) return await refuse(USAGE, json);
   if (opts.baseBranch !== undefined && !opts.baseBranch.trim())
     return await refuse('Error: --base-branch requires a nonempty branch name.', json);
@@ -38,6 +45,13 @@ export async function projectCommand(args: string[], opts: ProjectCommandOptions
   if (subcommand === 'list') return projectListCommand(host.records.codebases, { json });
   if (subcommand === 'add')
     return projectAddCommand(host, { ...opts, path: resolve(opts.cwd, operand ?? '.') });
+  if (subcommand === 'set')
+    return projectSetCommand(host.records.codebases, operand, {
+      baseBranch: opts.baseBranch ?? null,
+      json,
+    });
+  if (subcommand === 'remove')
+    return projectRemoveCommand(host.records.codebases, operand, { force: opts.force, json });
   return projectConfigCommand(host.records.codebases, operand, { json });
 }
 
@@ -148,31 +162,109 @@ export async function projectConfigCommand(
   selector: string,
   opts: { json?: boolean }
 ): Promise<number> {
-  let claims: Awaited<ReturnType<typeof codebases.listCodebaseClaims>>;
-  try {
-    claims = await codebases.listCodebaseClaims();
-  } catch (error) {
-    return await refuse(`Error: ${(error as Error).message}`, opts.json);
-  }
-  const reference = resolveProjectReference(claims, selector);
-  if (reference.kind === 'ambiguous')
-    return await refuse(
-      `Error: ${ambiguousProjectNameMessage(selector, reference.candidates)}`,
-      opts.json
-    );
-  const codebase =
-    reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
-  if (!codebase) {
-    return await refuse(
-      `Error: Project '${selector}' is not registered. Use archon project list to find one.`,
-      opts.json
-    );
-  }
+  const codebase = await resolveRegisteredProject(codebases, selector, opts.json);
+  if (codebase === 1) return 1;
   const view = {
     project: { id: codebase.id, name: codebase.name },
     ...toSafeProjectConfig(await loadConfig(codebase.default_cwd, { readOnly: true })),
   };
   if (opts.json) await writeJsonLine(view);
   else await writeStdout(`${Bun.YAML.stringify(view, null, 2)}\n`);
+  return 0;
+}
+
+/**
+ * The registered project `selector` (ID or name) names, by the install-wide rule
+ * `resolveProjectReference` owns, or 1 after printing why there is none.
+ */
+async function resolveRegisteredProject(
+  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims' | 'getCodebase'>,
+  selector: string,
+  json?: boolean
+): Promise<Codebase | 1> {
+  let claims: Awaited<ReturnType<typeof codebases.listCodebaseClaims>>;
+  try {
+    claims = await codebases.listCodebaseClaims();
+  } catch (error) {
+    return await refuse(`Error: ${(error as Error).message}`, json);
+  }
+  const reference = resolveProjectReference(claims, selector);
+  if (reference.kind === 'ambiguous')
+    return await refuse(
+      `Error: ${ambiguousProjectNameMessage(selector, reference.candidates)}`,
+      json
+    );
+  const codebase =
+    reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
+  if (!codebase) {
+    return await refuse(
+      `Error: Project '${selector}' is not registered. Use archon project list to find one.`,
+      json
+    );
+  }
+  return codebase;
+}
+
+/**
+ * `archon project set <id|name> --base-branch <name>|--clear-base-branch`: change the branch a
+ * registered project's worktrees start from, by the operation `PATCH /api/codebases/{id}`
+ * uses. Clearing follows the remote's default branch.
+ */
+export async function projectSetCommand(
+  codebases: Pick<
+    IWorkflowHostStore['codebases'],
+    'listCodebaseClaims' | 'getCodebase' | 'updateCodebase'
+  >,
+  selector: string,
+  opts: { baseBranch: string | null; json?: boolean }
+): Promise<number> {
+  const codebase = await resolveRegisteredProject(codebases, selector, opts.json);
+  if (codebase === 1) return 1;
+  const { setProjectBaseBranch } = await import('@archon/core/operations/project-base-branch');
+  let updated: Codebase;
+  try {
+    updated = await setProjectBaseBranch(codebases, codebase, opts.baseBranch);
+  } catch (error) {
+    return await refuse(`Error: ${(error as Error).message}`, opts.json);
+  }
+  if (opts.json) {
+    await writeJsonLine({ project: withKey(updated) });
+    return 0;
+  }
+  console.log(
+    updated.default_branch === null
+      ? `Project ${updated.name} follows its remote's default branch.`
+      : `Project ${updated.name} base branch: ${updated.default_branch}`
+  );
+  return 0;
+}
+
+/**
+ * `archon project remove <id|name> [--force]`: remove a project by the operation
+ * `DELETE /api/codebases/{id}` uses, with the same refusals; `--force` is its `force=true`.
+ * A refusal exits 1 and, with `--json`, names its kind in `refusal`.
+ */
+export async function projectRemoveCommand(
+  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebaseClaims' | 'getCodebase'>,
+  selector: string,
+  opts: { force?: boolean; json?: boolean }
+): Promise<number> {
+  const codebase = await resolveRegisteredProject(codebases, selector, opts.json);
+  if (codebase === 1) return 1;
+  const { deleteProject, projectRemovalRefusalOf } = await import(
+    '@archon/core/operations/project-delete'
+  );
+  try {
+    await deleteProject(codebase, { force: opts.force === true });
+  } catch (error) {
+    const refusal = projectRemovalRefusalOf(error);
+    if (!refusal) throw error;
+    if (opts.json)
+      await writeJsonLine({ ok: false, error: refusal.message, refusal: refusal.kind });
+    else await writeStderr(`Error: ${refusal.message}\n`);
+    return 1;
+  }
+  if (opts.json) await writeJsonLine({ removed: { id: codebase.id, name: codebase.name } });
+  else console.log(`Removed project ${codebase.name}.`);
   return 0;
 }

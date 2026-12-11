@@ -80,19 +80,13 @@ longer select a provider. Set `assistant:` in repository configuration to choose
 
 Projects registered by older versions retain their stored provider. Upgrades cannot
 distinguish an explicit choice from a registration-time snapshot, so they preserve
-all stored values. To let one of these projects follow configuration, find its ID
-and clear only that project's choice in your SQLite or PostgreSQL database:
+all stored values, and a stored provider outranks configuration. No command clears a
+stored provider yet, so such a project keeps it.
 
-```sql
-SELECT id, name, ai_assistant_type FROM remote_agent_codebases;
-UPDATE remote_agent_codebases
-SET ai_assistant_type = NULL
-WHERE id = '<project-id>';
-```
-
-This affects new conversations. Existing conversations retain the provider recorded
-when they were created. Older Archon binaries can still open the database, but resolve
-a project's `NULL` choice to Claude instead of the configured default on downgrade.
+A project's provider applies to new conversations. Existing conversations retain the
+provider recorded when they were created. Older Archon binaries can still open the
+database, but resolve a project with no stored provider to Claude instead of the
+configured default on downgrade.
 
 ## Bot Not Responding
 
@@ -494,21 +488,16 @@ The engine reads the remote's live HEAD advertisement, so a renamed default is p
 without refreshing local `origin/HEAD`. An unreachable remote or unknown HEAD fails resolution
 with configuration guidance rather than guessing a branch.
 
-Until project settings support editing this value, look up the project in your database:
+Find the project with `archon project list`, then make it follow its remote default:
 
-```sql
-SELECT id, name, default_branch FROM remote_agent_codebases;
+```bash
+archon project set <id|name> --clear-base-branch
 ```
 
-To make that project follow its remote default, replace the ID below with the selected ID:
-
-```sql
-UPDATE remote_agent_codebases SET default_branch = NULL WHERE id = '<project-id>';
-```
-
-This leaves other projects unchanged. `worktree.baseBranch` in `.archon/config.yaml` still
-outranks the project choice, and `--base` overrides the base for a single dispatch.
-`--base-branch` is for initial CLI registration, not editing an existing project.
+or pin the branch it should use with `archon project set <id|name> --base-branch <name>`
+(see [`project set`](/reference/cli/#project-set)). This leaves other projects unchanged.
+`worktree.baseBranch` in `.archon/config.yaml` still outranks the project choice, and `--base`
+overrides the base for a single dispatch.
 No database migration is needed: older binaries already accept `NULL` as auto-detection,
 although they retain their older cached remote-HEAD behavior.
 

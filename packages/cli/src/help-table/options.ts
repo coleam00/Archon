@@ -44,11 +44,17 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      'Initial repository registration only; omit to follow the remote default. Use --base for a run override.',
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
+      { command: 'project', subcommand: 'set' },
     ],
+  },
+  {
+    spec: '--clear-base-branch',
+    description: "For 'project set': follow the remote's default branch instead of a pinned one",
+    owners: [{ command: 'project', subcommand: 'set' }],
   },
   {
     spec: '--base <branch>',
@@ -346,8 +352,12 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--force',
     description:
-      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it",
-    owners: [{ command: 'setup' }, { command: 'complete' }],
+      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it\nFor 'project remove': remove even while runs or asks hold its checkouts (as DELETE ?force=true)",
+    owners: [
+      { command: 'setup' },
+      { command: 'complete' },
+      { command: 'project', subcommand: 'remove' },
+    ],
   },
 ];
 

@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /** Covers project-commands.ts through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
 import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import { mkdir, mkdtemp } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -38,6 +38,10 @@ import {
 import { handleRegisterProject, handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
+import * as isolationEnvUsers from '../db/isolation-env-users';
+
+// Project deletion reads the project's live runs; these projects have none.
+spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
 
 const trackTempRoot = trackTempRoots();
 

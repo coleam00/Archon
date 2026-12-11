@@ -1,5 +1,6 @@
 /**
- * Deleting a project: the one operation the HTTP API and chat `/remove-project` share.
+ * Deleting a project: the one operation the HTTP API, `archon project remove` and chat
+ * `/remove-project` share.
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
@@ -9,6 +10,7 @@ import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/
 import {
   isWorktreeRegistered,
   removeWorktree,
+  worktreeRemovalBlocker,
   toRepoPath,
   toWorktreePath,
   type RepoPath,
@@ -17,7 +19,11 @@ import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/pa
 import { canonicalPath } from '@archon/paths/canonical-path';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
-import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';
+import {
+  readCheckoutHolders,
+  readClaimableRunPaths,
+  readLiveProjectRuns,
+} from '../db/isolation-env-users';
 import {
   ActiveContainerEnvironmentsError,
   ActiveWorktreeEnvironmentsError,
@@ -114,17 +120,19 @@ export class ProjectWorkspaceRetainedError extends Error {
 /**
  * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
  * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
- * it has one; chat shows the message.
+ * it has one; the CLI prints the message and names the kind in JSON; chat shows the message.
  *
  * The project registration is kept:
- * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts.
+ * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts,
+ *   or a run of the project is not terminal.
  * `clone_holds_other_checkouts`: its managed clone holds another project's checkout.
  * `clone_path_unreadable`: a path the managed-clone check must resolve could not be read.
  * `active_containers`: container environments remain.
  * `active_worktrees`: active worktree environments remained when the row was to be deleted.
  * `registration_changed`: a worktree's registration changed, or is being removed, while
  *   the deletion claimed it.
- * `worktree_cleanup_failed`: a worktree could not be removed; that worktree's record is kept.
+ * `worktree_cleanup_failed`: Git would refuse to remove a worktree (found before anything is
+ *   removed) or did refuse it; that worktree's record is kept.
  *
  * The project registration is gone:
  * `workspace_retained`: the managed clone stayed on disk.
@@ -170,11 +178,14 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
 
 /**
  * Delete a project. Refuses, before removing anything, while active containers remain
- * (ActiveContainerEnvironmentsError) or while a run, a waiting start, or open asks or
- * waits hold any of its worktrees, or a run without a worktree works in the managed
- * clone this would delete (ProjectCheckoutsHeldError). Then removes every worktree, deletes
- * the row, and removes the managed clone. `force` skips the holder reads and nothing else:
- * a worktree Git refuses to remove still keeps the project.
+ * (ActiveContainerEnvironmentsError); while a run, a waiting start, or open asks or
+ * waits hold any of its worktrees, a run without a worktree works in the managed clone
+ * this would delete, or any run of the project is not terminal (ProjectCheckoutsHeldError);
+ * or while one of its worktrees cannot be removed (`worktreeRemovalBlocker`: locked,
+ * initialized submodules, uncommitted work, or absent while Git still registers it;
+ * ProjectWorktreeCleanupError). Then removes every worktree, deletes the row, and removes the
+ * managed clone. `force` skips the holder reads and nothing else: a worktree that cannot be
+ * removed still keeps the project.
  *
  * Every worktree's removal claim is taken, and its holders read inside it, before the
  * first worktree is removed, so a holder that appears on any of them after the early read
@@ -199,7 +210,7 @@ export async function deleteProject(
     // A clone that is gone or loops has no tree to inspect, and its removal deletes nothing.
     const realClone = managedClone ? await checkoutRealPath(managedClone) : undefined;
     if (realClone) await refuseOtherCheckoutsInClone(codebase.id, realClone);
-    await refuseHeldCheckouts(realClone, worktrees);
+    await refuseHeldCheckouts(codebase.id, realClone, worktrees);
   }
   const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
@@ -212,11 +223,13 @@ export async function deleteProject(
 
 /**
  * The early holder read, for one complete refusal: every holder of the project's own
- * worktrees (read again inside their claims), and any run of the project working in the
- * managed clone itself. Other projects inside the clone are refused by
- * refuseOtherCheckoutsInClone, whatever holds them.
+ * worktrees (read again inside their claims), any run working in the managed clone itself,
+ * and any other run of the project that is not terminal, which works in place in its
+ * checkout, whether Archon manages that checkout or not, or has not started yet. Other
+ * projects inside the clone are refused by refuseOtherCheckoutsInClone, whatever holds them.
  */
 async function refuseHeldCheckouts(
+  codebaseId: string,
   realClone: string | undefined,
   worktrees: readonly IsolationEnvironmentRow[]
 ): Promise<void> {
@@ -233,6 +246,14 @@ async function refuseHeldCheckouts(
   for (const env of worktrees) {
     const { holder } = await readCheckoutHolders(env.id);
     if (holder) held.push({ envId: env.id, holder });
+  }
+  // A run already named above, by its worktree or the clone, is not named twice.
+  const named = new Set(
+    held.flatMap(({ holder }) => (holder.reason === 'live_run' ? [holder.runId] : []))
+  );
+  for (const holder of await readLiveProjectRuns(codebaseId)) {
+    if (holder.reason === 'live_run' && !named.has(holder.runId))
+      held.push({ envId: null, holder });
   }
   if (held.length > 0) throw new ProjectCheckoutsHeldError(held);
 }
@@ -291,10 +312,11 @@ type RemovalOutcome =
 
 /**
  * Claim `worktrees[claimed.length]` and the rest through the checkout lease, one claim
- * inside the other, then remove them all inside the innermost claim. A held one returns
- * before anything is removed, and every claim taken so far is released untouched. A Git
- * failure stops the removals there: the worktrees removed before it still retire, the
- * rest keep their registrations.
+ * inside the other, then remove them all inside the innermost claim. A held one, or one
+ * Git would refuse to remove (`worktreeRemovalBlocker`), returns before anything is removed,
+ * and every claim taken so far is released untouched. A Git failure it did not foresee
+ * stops the removals there: the worktrees removed before it still retire, the rest keep
+ * their registrations.
  */
 async function removeWorktrees(
   repo: RepoPath,
@@ -305,6 +327,11 @@ async function removeWorktrees(
 ): Promise<RemovalOutcome> {
   const env = worktrees[claimed.length];
   if (!env) {
+    const refused = await firstRemovalRefusal(
+      repo,
+      claimed.map(entry => entry.env)
+    );
+    if (refused) return refused;
     for (const entry of claimed) {
       try {
         await removeCheckout(repo, entry.env);
@@ -334,17 +361,46 @@ async function removeWorktrees(
   return removal.result;
 }
 
-async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
-  const exists = await stat(env.working_path).then(
+/** Whether a checkout is on disk; an error other than its absence propagates. */
+function checkoutExists(path: string): Promise<boolean> {
+  return stat(path).then(
     () => true,
     (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
       throw error;
     }
   );
-  if (exists) await removeWorktree(repo, toWorktreePath(env.working_path));
-  // An absent checkout Git still registers may be on storage that is only unmounted; it
-  // keeps the project rather than being pruned.
+}
+
+/**
+ * The first of `worktrees` that cannot be removed, as a failed outcome, or null. Asking each
+ * checkout before the first removal keeps every checkout when one would refuse.
+ */
+async function firstRemovalRefusal(
+  repo: RepoPath,
+  worktrees: readonly IsolationEnvironmentRow[]
+): Promise<RemovalOutcome> {
+  for (const env of worktrees) {
+    try {
+      await assertRemovable(repo, env);
+    } catch (error) {
+      return { kind: 'failed', envId: env.id, error };
+    }
+  }
+  return null;
+}
+
+/** Refuse a checkout `worktreeRemovalBlocker` says cannot be removed, forced or not. */
+async function assertRemovable(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
+  const blocker = await worktreeRemovalBlocker(repo, toWorktreePath(env.working_path));
+  if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
+}
+
+async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
+  await assertRemovable(repo, env);
+  if (await checkoutExists(env.working_path))
+    await removeWorktree(repo, toWorktreePath(env.working_path));
+  // Verification: the removal took the registration with it.
   if (await isWorktreeRegistered(repo, env.working_path)) {
     throw new Error('Checkout is still registered with Git');
   }

@@ -100,6 +100,8 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   plugin: [],
   project: [],
   'project add': ['folder', 'base-branch'],
+  'project remove': ['force'],
+  'project set': ['base-branch', 'clear-base-branch'],
   provider: [],
   script: ['out', 'check'],
   serve: ['port', 'download-only', 'no-wake'],
