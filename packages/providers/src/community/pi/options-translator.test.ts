@@ -134,6 +134,19 @@ describe('resolvePiTools', () => {
     expect(result.content).toEqual([{ type: 'text', text: `${Object.values(env).join('\n')}\n` }]);
   });
 
+  // An AI node withholds the install's home from its agent by blanking it in request env.
+  test("Pi's bash tool gets the request's blank ARCHON_HOME over the host's", async () => {
+    expect(process.env.ARCHON_HOME).toBeTruthy();
+    const bash = resolvePiTools(tmpdir(), undefined, { ARCHON_HOME: '' }).tools?.find(
+      t => t.name === 'bash'
+    );
+    if (!bash) throw new Error('expected an env-aware bash tool');
+    const result = await bash.execute('call-1', {
+      command: 'printf "[%s]" "${ARCHON_HOME-unset}"',
+    });
+    expect(result.content).toEqual([{ type: 'text', text: '[]' }]);
+  });
+
   test('env passthrough does not affect unknown tool reporting', () => {
     const result = resolvePiTools(cwd, { allowed_tools: ['read', 'WebFetch'] }, { FOO: 'bar' });
     expect(result.tools).toHaveLength(1);

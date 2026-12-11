@@ -35,7 +35,7 @@ import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workf
 import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
-import { attentionOperationCommand } from './attention-operations';
+import { operatorOperationCommand } from './operator-operations';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -480,7 +480,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
     occurrence: string | null = `pause-${id}`,
     choose: string[] = []
   ): Promise<number> =>
-    attentionOperationCommand(
+    operatorOperationCommand(
       host,
       'answer',
       {

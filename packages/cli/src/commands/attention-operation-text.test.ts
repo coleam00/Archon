@@ -4,7 +4,7 @@ import type {
   AttentionStart,
 } from '@archon/core/operations/attention-operations';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { ATTENTION_OPERATION_COMMANDS, settlementText, startsText } from './attention-operations';
+import { ATTENTION_OPERATION_TEXT, settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
   kind: 'attention',
@@ -113,7 +113,7 @@ test('a gate reject whose cleanup failed prints each warning after the cancellat
     cancelled: true,
     cleanupWarnings: ['container archon-1 was not removed'],
   } as AnswerAttentionItemResult;
-  expect(await ATTENTION_OPERATION_COMMANDS.answer.text(result, store)).toBe(
+  expect(await ATTENTION_OPERATION_TEXT.answer.text(result, store)).toBe(
     'Answered run-1:p1 (run run-1). The gate has no rework path, so the run is cancelled.\n' +
       'Warning: container archon-1 was not removed'
   );

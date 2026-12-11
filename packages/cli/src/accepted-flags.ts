@@ -7,8 +7,10 @@
  * Pure: no I/O and no command code, so dispatch stays light.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { OperationDeclaration } from '@archon/core/operations/operation';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { type CliFlag, GLOBAL_FLAGS } from './args';
-import { ATTENTION_COMMAND_ROUTES, operationFlags } from './routes/attention-operations';
+import { OPERATION_FLAGS } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -53,18 +55,13 @@ const WORKFLOW_RUN_FLAGS = [
 /** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
 const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
 
-/** The attention operation flags of a command, as its own table declares them. */
-const attentionOperation = (name: keyof typeof ATTENTION_COMMAND_ROUTES): Flags => [
-  ...ATTENTION_COMMAND_ROUTES[name].input,
-  ...operationFlags(name),
-];
-
 /**
- * The non-global flags each command path reads. A path is the words after `archon`; the
- * longest declared prefix of argv's first four positionals is the one that applies, and it
- * lists every flag it reads: nothing is inherited from a shorter path.
+ * The non-global flags each command path reads, besides the operations' (`acceptedFlagsServing`).
+ * A path is the words after `archon`; the longest declared prefix of argv's first four
+ * positionals is the one that applies, and it lists every flag it reads: nothing is inherited
+ * from a shorter path.
  */
-export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
+const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ai: ['scope', 'effort'],
   auth: [],
   chat: [],
@@ -145,8 +142,6 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   version: [],
   workflow: [],
   'workflow abandon': [CHAT, 'item', 'all-runs'],
-  // The ref mode refuses the chat project scope itself, saying why.
-  'workflow answer': [CHAT, ...attentionOperation('answer')],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,
@@ -160,7 +155,6 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
     'protocol',
     'notices',
     'after',
-    ...attentionOperation('get'),
   ],
   'workflow attention label': [CHAT, 'occurrence', 'set', 'unset'],
   'workflow cancel': [CHAT, 'item', 'all-runs'],
@@ -196,8 +190,32 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   // remove and status take no flag of their own; only install reads --interval.
   'workflow wake schedule': [],
   'workflow wake schedule install': ['interval'],
-  'workflow withdraw': [CHAT, ...attentionOperation('withdraw')],
 };
+
+/** Flags by command path. */
+export type AcceptedFlagTable = Readonly<Record<string, readonly string[]>>;
+
+/**
+ * The flags each command path reads, for a CLI that serves these operations: the commands'
+ * own, and on each operation's path its declared input flags and the operation flags. An
+ * operation accepts the chat project scope so that it refuses it itself, saying why. A path
+ * that is both a command mode and an operation reads the flags of both.
+ */
+export function acceptedFlagsServing(
+  declarations: Readonly<Record<string, OperationDeclaration>>
+): AcceptedFlagTable {
+  const accepted: Record<string, readonly string[]> = { ...COMMAND_FLAGS };
+  for (const { cli } of Object.values(declarations)) {
+    const path = cli.command.join(' ');
+    accepted[path] = [
+      ...new Set([...(accepted[path] ?? []), CHAT, ...Object.keys(cli.input), ...OPERATION_FLAGS]),
+    ];
+  }
+  return accepted;
+}
+
+/** The flags each command path of the CLI as it ships reads. */
+export const ACCEPTED_FLAGS: AcceptedFlagTable = acceptedFlagsServing(operatorDeclarations);
 
 /** A declared command path and every flag it accepts, global flags included. */
 export interface AcceptedFlags {
@@ -209,10 +227,13 @@ export interface AcceptedFlags {
  * The accepted flags of the longest declared path argv's positionals begin with, or
  * undefined when the command itself is undeclared: that is refused as an unknown command.
  */
-export function acceptedFlagsFor(positionals: readonly string[]): AcceptedFlags | undefined {
+export function acceptedFlagsFor(
+  positionals: readonly string[],
+  accepted: AcceptedFlagTable = ACCEPTED_FLAGS
+): AcceptedFlags | undefined {
   for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
     const path = positionals.slice(0, depth).join(' ');
-    const flags = Object.hasOwn(ACCEPTED_FLAGS, path) ? ACCEPTED_FLAGS[path] : undefined;
+    const flags = Object.hasOwn(accepted, path) ? accepted[path] : undefined;
     if (flags !== undefined) return { path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };
   }
   return undefined;

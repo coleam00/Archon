@@ -30,6 +30,7 @@ import {
 } from '../lib/project-forge';
 import { startRunPath } from '../lib/rerun';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
@@ -45,7 +46,7 @@ export function ForgePage(): ReactElement {
     skill.getProject(projectId)
   );
   const forge = useProjectForge(projectId);
-  if (forge.data?.kind === 'none') return <Navigate to={`/console/p/${projectId}`} replace />;
+  if (forge.data?.kind === 'none') return <Navigate to={projectPath(projectId)} replace />;
   return (
     <section className="flex h-full flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-6 py-4">

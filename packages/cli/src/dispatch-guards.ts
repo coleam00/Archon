@@ -8,7 +8,7 @@
  * case. Each guard returns the error message to print before exiting 1, or
  * undefined when the invocation is allowed.
  */
-import { acceptedFlagsFor, DID_YOU_MEAN } from './accepted-flags';
+import { acceptedFlagsFor, DID_YOU_MEAN, type AcceptedFlagTable } from './accepted-flags';
 import type { CliFlag } from './args';
 
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
@@ -55,9 +55,10 @@ export function rejectRunFlagsOnContinue(
  */
 export function rejectUndeclaredFlag(
   positionals: readonly string[],
-  values: Readonly<Record<string, unknown>>
+  values: Readonly<Record<string, unknown>>,
+  table?: AcceptedFlagTable
 ): string | undefined {
-  const accepted = acceptedFlagsFor(positionals);
+  const accepted = acceptedFlagsFor(positionals, table);
   if (accepted === undefined) return undefined;
   const stray = Object.keys(values).find(
     flag => values[flag] !== undefined && !accepted.flags.has(flag)
@@ -75,10 +76,12 @@ export function rejectUndeclaredFlag(
  */
 export function rejectFlags(
   positionals: readonly string[],
-  values: Readonly<Record<string, unknown>>
+  values: Readonly<Record<string, unknown>>,
+  table?: AcceptedFlagTable
 ): string | undefined {
   const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
-    rejectRunFlagsOnContinue(continuation, values) ?? rejectUndeclaredFlag(positionals, values)
+    rejectRunFlagsOnContinue(continuation, values) ??
+    rejectUndeclaredFlag(positionals, values, table)
   );
 }

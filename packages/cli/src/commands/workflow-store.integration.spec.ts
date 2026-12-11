@@ -140,7 +140,7 @@ nodes:
     sqlAccesses = 0;
     const {
       workflowRunCommand,
-      attentionOperationCommand,
+      operatorOperationCommand,
       workflowResumeCommand,
       workflowGetCommand,
       workflowRunsCommand,
@@ -169,13 +169,13 @@ nodes:
     if (attention?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
     // An answer prepared for an earlier pause is refused and names the current one.
     const answer = { choose: ['approve'], text: 'Ship it' };
-    await attentionOperationCommand(host, 'answer', { ref: `${paused.id}:stale`, ...answer }, true);
+    await operatorOperationCommand(host, 'answer', { ref: `${paused.id}:stale`, ...answer }, true);
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: false,
       refusal: { code: 'item_moved', movedTo: attention.ref },
     });
     output.length = 0;
-    await attentionOperationCommand(host, 'answer', { ref: attention.ref, ...answer }, true);
+    await operatorOperationCommand(host, 'answer', { ref: attention.ref, ...answer }, true);
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: true,
       answered: 'run',
@@ -287,7 +287,7 @@ nodes:
     }
   );
   try {
-    const { workflowRunCommand, workflowWaitCommand, attentionOperationCommand } = await import(
+    const { workflowRunCommand, workflowWaitCommand, operatorOperationCommand } = await import(
       './workflow'
     );
     const { workflowContinuationCommand } = await import('./workflow-continuations');
@@ -302,7 +302,7 @@ nodes:
     expect(await workflowWaitCommand(host, paused.id, true, project)).toBe(0);
     const gate = runAttention(paused);
     if (gate?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
-    await attentionOperationCommand(
+    await operatorOperationCommand(
       host,
       'answer',
       { ref: gate.ref, choose: ['approve'], text: 'Proceed' },
@@ -504,10 +504,10 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     const paused = await host.deps.store.getWorkflowRun(runId);
     const attention = paused ? runAttention(paused) : null;
     if (attention?.kind !== 'attention') throw new Error('Run not awaiting an answer');
-    const { attentionOperationCommand } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./workflow');
     // An answer records the reject and returns; only the wake continues the run.
     expect(
-      await attentionOperationCommand(
+      await operatorOperationCommand(
         host,
         'answer',
         { ref: attention.ref, choose: ['reject'], text: 'no' },

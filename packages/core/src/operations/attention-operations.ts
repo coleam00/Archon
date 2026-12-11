@@ -1,9 +1,9 @@
 /**
- * The attention operations every surface calls: one input schema, one result schema and
- * one set of typed refusals per operation. The CLI, the HTTP API and the chat tool are
- * translations of this table and own nothing but their transport: the CLI exits 2 for every
- * refusal and prints its code, the server maps each code to an HTTP status, exhaustively by
- * type.
+ * The attention operations: read, answer and withdraw the item a ref names. Each is the
+ * implementation of its declaration in `./operator-declarations` (name, CLI and HTTP
+ * address): its input and result schemas, the attention refusals it can return, and `run`.
+ * The operator table (`./operator-operations`) holds them, and every surface reaches them
+ * through it.
  *
  * Each operation wraps the one implementation in `./attention-items`; none restates it.
  */
@@ -12,7 +12,6 @@ import {
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
-import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
@@ -29,7 +28,13 @@ import {
   type AttentionItemAnswerResult,
   type AttentionItemDeps,
 } from './attention-items';
-import type { RunActor } from './run-authorization';
+import {
+  inputInvalidRefusalSchema,
+  operationOver,
+  refusalSet,
+  type OperationOutcome,
+} from './operation';
+import { operatorDeclarations } from './operator-declarations';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 
 const refSchema = z.string().min(1);
@@ -73,76 +78,42 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('already_answered'), message: z.string() }),
   /** The answer does not fit the item's form. Nothing was recorded. */
   z.object({ code: z.literal('answer_invalid'), message: z.string() }),
-  /** The input does not match the operation's schema; every operation can refuse it. */
-  z.object({ code: z.literal('input_invalid'), message: z.string() }),
+  inputInvalidRefusalSchema,
 ]);
 export type AttentionRefusal = z.infer<typeof attentionRefusalSchema>;
-export type AttentionRefusalCode = AttentionRefusal['code'];
-
-export type AttentionOperationOutcome<Result, Code extends AttentionRefusalCode> =
-  | { ok: true; result: Result }
-  | { ok: false; refusal: Extract<AttentionRefusal, { code: Code }> };
-
-export interface AttentionOperation<
-  Name extends string,
-  Input,
-  Result,
-  Code extends AttentionRefusalCode,
-> {
-  name: Name;
-  input: z.ZodType<Input>;
-  result: z.ZodType<Result>;
-  /**
-   * Every refusal code `run` can return; `run` is checked against it. `input_invalid` comes
-   * before `run`, from `parseAttentionInput`.
-   */
-  refusals: readonly Code[];
-  /** Unexpected failures still throw: a refusal is the caller's to act on, a throw is not. */
-  run(
-    deps: AttentionItemDeps,
-    input: NoInfer<Input>,
-    actor: RunActor,
-    via: RecordSurface
-  ): Promise<AttentionOperationOutcome<NoInfer<Result>, NoInfer<Code>>>;
-}
 
 /**
- * `raw` as `operation`'s input, or the `input_invalid` refusal naming what does not match.
- * Every surface parses through it, so a malformed input is refused the same way everywhere.
+ * The attention refusals by kind: `unknown` when nothing has the ref, `forbidden` when the
+ * caller may not act for the run behind the item, `conflict` when the item's state refuses
+ * the request (it closed, moved, takes no answer, was answered, or its asking run was
+ * deleted), `invalid` when the request itself does not fit the item.
  */
-export function parseAttentionInput<Input>(
-  operation: Pick<AttentionOperation<string, Input, unknown, AttentionRefusalCode>, 'input'>,
-  raw: unknown
-):
-  | { ok: true; input: Input }
-  | { ok: false; refusal: Extract<AttentionRefusal, { code: 'input_invalid' }> } {
-  const parsed = operation.input.safeParse(raw);
-  return parsed.success
-    ? { ok: true, input: parsed.data }
-    : { ok: false, refusal: inputInvalid(parsed.error) };
-}
+export const attentionRefusals = refusalSet({
+  name: 'AttentionRefusal',
+  schema: attentionRefusalSchema,
+  kinds: {
+    unknown_ref: 'unknown',
+    not_permitted: 'forbidden',
+    run_deleted: 'conflict',
+    item_closed: 'conflict',
+    item_moved: 'conflict',
+    takes_no_answer: 'conflict',
+    not_withdrawable: 'conflict',
+    already_answered: 'conflict',
+    answer_invalid: 'invalid',
+    input_invalid: 'invalid',
+  },
+  described: {
+    invalid: 'The request does not fit the item',
+    forbidden: 'The caller may not act for the run behind the item',
+    unknown: 'Nothing has this ref',
+    conflict:
+      'The item closed, moved, takes no answer, was answered differently, or its asking run was deleted',
+  },
+});
 
-/** The `input_invalid` refusal for what an operation's input schema found wrong. */
-export function inputInvalid(
-  error: z.ZodError
-): Extract<AttentionRefusal, { code: 'input_invalid' }> {
-  const message = error.issues
-    .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-    .join('; ');
-  return { code: 'input_invalid', message };
-}
-
-function operation<Name extends string, Input, Result, Code extends AttentionRefusalCode>(
-  definition: AttentionOperation<Name, Input, Result, Code>
-): AttentionOperation<Name, Input, Result, Code> {
-  return definition;
-}
-
-function refuse<Code extends AttentionRefusalCode>(
-  refusal: Extract<AttentionRefusal, { code: Code }>
-): { ok: false; refusal: Extract<AttentionRefusal, { code: Code }> } {
-  return { ok: false, refusal };
-}
+const operation = operationOver<AttentionItemDeps>();
+const { refuse } = attentionRefusals;
 
 /** A close that changed the item: whether it settled its set, and the starts it wrote. */
 async function closed(
@@ -211,11 +182,10 @@ export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
-const get = operation({
-  name: 'get',
+const get = operation(operatorDeclarations.get, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
-  refusals: ['unknown_ref', 'item_closed', 'item_moved'],
+  refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
   run: async (deps, { ref }) => {
     const read = await readAttentionItem(deps, ref);
     switch (read.kind) {
@@ -379,7 +349,12 @@ async function answerOutcome(
   deps: AttentionItemDeps,
   ref: string,
   result: AttentionItemAnswerResult
-): Promise<AttentionOperationOutcome<AnswerAttentionItemResult, (typeof ANSWER_REFUSALS)[number]>> {
+): Promise<
+  OperationOutcome<
+    AnswerAttentionItemResult,
+    Extract<AttentionRefusal, { code: (typeof ANSWER_REFUSALS)[number] }>
+  >
+> {
   const base = { ref, action: 'answer' as const };
   switch (result.kind) {
     case 'ask_answered':
@@ -438,11 +413,10 @@ async function answerOutcome(
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const answer = operation({
-  name: 'answer',
+const answer = operation(operatorDeclarations.answer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
-  refusals: ANSWER_REFUSALS,
+  refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },
   run: async (deps, input, actor, via) => {
     try {
       return await answerOutcome(
@@ -470,19 +444,21 @@ export const withdrawAttentionItemResultSchema = z.object({
 });
 
 /** Withdraw an ask, or the open waits a completed run left: they close unanswered. */
-const withdraw = operation({
-  name: 'withdraw',
+const withdraw = operation(operatorDeclarations.withdraw, {
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
-  refusals: [
-    'unknown_ref',
-    'item_closed',
-    'item_moved',
-    'takes_no_answer',
-    'not_permitted',
-    'run_deleted',
-    'not_withdrawable',
-  ],
+  refusals: {
+    set: attentionRefusals,
+    codes: [
+      'unknown_ref',
+      'item_closed',
+      'item_moved',
+      'takes_no_answer',
+      'not_permitted',
+      'run_deleted',
+      'not_withdrawable',
+    ],
+  },
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);
     const base = { ref, action: 'withdraw' as const };
@@ -517,10 +493,5 @@ const withdraw = operation({
   },
 });
 
-/**
- * The attention operations. A surface reaches each one only through this table, so a new
- * operation fails the type-check of every surface's map until that surface carries it.
- */
-export const attentionOperations = { get, answer, withdraw } as const;
-export type AttentionOperations = typeof attentionOperations;
-export type AttentionOperationName = keyof AttentionOperations;
+/** The attention operations; each is an entry on the operator table. */
+export const attentionOperationEntries = { get, answer, withdraw } as const;

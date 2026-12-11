@@ -47,7 +47,7 @@ import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './d
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
-import { ATTENTION_COMMAND_ROUTES } from './routes/attention-operations';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
 import * as setupModule from './commands/setup';
@@ -561,9 +561,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     } finally {
       await removeTempTree(plain);
     }
-    // A ref in a JSON body does not stand in for --ref: the input is refused before any lookup.
-    const body = join(home, 'answer.json');
-    writeFileSync(body, JSON.stringify({ ref: 'run-id:pause', text: 'done' }));
+    // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
     const refusals: [string[], string][] = [
       [['answer'], 'Usage: archon workflow answer --ref <ref>'],
       [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
@@ -571,7 +569,6 @@ describe('workflow answer flag rejection and command discovery', () => {
         ['answer', 'run-id', '--occurrence', 'o'],
         '--occurrence does not apply to archon workflow answer',
       ],
-      [['answer', '--data-file', body], '--data-file does not apply to archon workflow answer'],
     ];
     for (const [args, refusal] of refusals) {
       const result = await invoke(args);
@@ -652,8 +649,9 @@ describe('workflow answer flag rejection and command discovery', () => {
       ts.forEachChild(node, child => visit(child, inWorkflow));
     };
     visit(source);
-    // The attention operations are dispatched from their own table, ahead of the switch.
-    for (const route of Object.values(ATTENTION_COMMAND_ROUTES)) routes.add(route.argv[1]);
+    // The operator operations are dispatched from their table, ahead of the switch.
+    for (const { cli } of Object.values(operatorOperations))
+      if (cli.command[0] === 'workflow') routes.add(cli.command[1]);
     expect(routes.size).toBeGreaterThan(0);
     expect(available?.sort()).toEqual([...routes].sort());
   });
@@ -840,6 +838,7 @@ describe('workflow run config argument', () => {
           WORKSPACE_PATH: '/workspace',
           HOME: '/root',
           USERPROFILE: '',
+          ARCHON_INSTALL_HOME: '',
         },
       });
     } finally {

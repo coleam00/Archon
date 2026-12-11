@@ -1,4 +1,6 @@
 import type { ExecutionContext } from '@archon/provider-contract';
+import { resolve } from 'node:path';
+import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
@@ -97,16 +99,22 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
  * {@link hostCliEnvironment}'s bag: which engine `archon` reaches from the agent's shell.
  * `ARCHON_AGENT_SHELL` marks the process as an agent's shell, whose shell tool ends a
  * command after minutes, so `archon forge` there waits out only a short rate limit.
+ * `homeEnv` is `agentArchonHomeEnv`'s bag: ARCHON_HOME blank and the install's home under
+ * ARCHON_INSTALL_HOME, so a shell slip on `$ARCHON_HOME` cannot name the install while
+ * `archon` still reaches it. Bash and script nodes keep ARCHON_HOME: they act on the
+ * install by design.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
-  cliEnv: Record<string, string>
+  cliEnv: Record<string, string>,
+  homeEnv: AgentHomeEnv
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
     ARCHON_AGENT_SHELL: '1',
     ...cliEnv,
+    ...homeEnv,
   };
 }
 
@@ -114,9 +122,13 @@ export function buildAiNodeEnvironment(
  * The engine-owned keys through which a node's process reaches the engine that runs the
  * run: `ARCHON_CLI_COMMAND`, and on the host a search path whose first entry is an
  * `archon` shim running that same argv (see `archonCliShimPath`), so `archon` typed in an
- * agent or bash shell cannot resolve to another install later on PATH (#6525). Spread
- * after the configured project env, so a project value shadows neither. `baseEnv` is the
- * env the node already lays over the process env; its search path follows the shim.
+ * agent or bash shell cannot resolve to another install later on PATH (#6525), and the
+ * engine's own `ARCHON_HOME`, so a bash or script node acts on the install the engine runs
+ * on, also when the engine was started from an agent's shell, where ARCHON_HOME is blank
+ * and the home is carried in ARCHON_INSTALL_HOME. An AI node lays `agentArchonHomeEnv`
+ * over this. Spread after the configured project env, so a project value shadows none of
+ * them. `baseEnv` is the env the node already lays over the process env; its search path
+ * follows the shim.
  *
  * A container gets an empty command and no search path: the host executable is not
  * assumed to exist there.
@@ -129,6 +141,7 @@ export function hostCliEnvironment(
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
+    ARCHON_HOME: resolve(getArchonHome()),
     ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }

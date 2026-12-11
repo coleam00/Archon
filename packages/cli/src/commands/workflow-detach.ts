@@ -6,8 +6,6 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   getArchonHome,
   BUNDLED_IS_BINARY,
-  expandTilde,
-  isDocker,
   captureDetachedInstallContext,
   type DetachedInstallContext,
 } from '@archon/paths';
@@ -186,11 +184,9 @@ export function resolveDetachedRunEncryptionEnv(
 ): DetachedInstallContext {
   return {
     ...captureDetachedInstallContext(env),
-    ARCHON_HOME: isDocker(env)
-      ? getArchonHome(env)
-      : env.ARCHON_HOME
-        ? resolve(cwd, expandTilde(env.ARCHON_HOME))
-        : '',
+    // The home the engine resolves, so an owner launched from an agent's shell (ARCHON_HOME
+    // blank, the home in ARCHON_INSTALL_HOME) still runs with the install's ARCHON_HOME.
+    ARCHON_HOME: resolve(cwd, getArchonHome(env)),
   };
 }
 
@@ -283,6 +279,9 @@ export async function spawnDetachedWorkflowRun(
       cwd,
       env: {
         ...process.env,
+        // The engine's home, as workflow-host and spawn-admitted give their owners: an owner
+        // launched from an agent's shell would otherwise inherit its blank ARCHON_HOME.
+        ARCHON_HOME: resolve(getArchonHome()),
         [DETACHED_RUN_OWNER_ENV]: '1',
         [DETACHED_LAUNCH_TOKEN_ENV]: launchToken,
         [DETACHED_RESUME_RECEIPT_ENV]: confirmResume ? '1' : '',

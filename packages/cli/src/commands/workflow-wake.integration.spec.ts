@@ -42,7 +42,7 @@ import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
-import { attentionOperationCommand } from './attention-operations';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
 
 const roots: string[] = [];
@@ -377,7 +377,7 @@ describe('cold CLI continuation host', () => {
     // An answer records the decision and returns; it never continues the run itself.
     const ref = `${id}:${metadata(f).approval.pauseId}`;
     const answered = await command(f, host =>
-      attentionOperationCommand(host, 'answer', { ref, choose: ['approve'], text: 'ship it' }, true)
+      operatorOperationCommand(host, 'answer', { ref, choose: ['approve'], text: 'ship it' }, true)
     );
     expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
     expect(row(f).status).toBe('paused');
@@ -432,7 +432,7 @@ describe('cold CLI continuation host', () => {
       const occurrence = metadata(f).wait.pauseId;
       const answer = (pause: string, chosen: string[], text?: string) =>
         command(f, host =>
-          attentionOperationCommand(
+          operatorOperationCommand(
             host,
             'answer',
             { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
