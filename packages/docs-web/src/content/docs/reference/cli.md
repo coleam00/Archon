@@ -3080,6 +3080,9 @@ archon isolation cleanup 14
 
 # Remove environments covered by a merged PR (retains remote refs for operator inspection)
 archon isolation cleanup --merged
+
+# Also release the records of a project whose checkout is gone
+archon isolation cleanup --merged --release-gone
 ```
 
 Before any evidence counts, merged cleanup asks the forge about the branch and each
@@ -3138,12 +3141,32 @@ explicitly with archon complete <branch> --force` or `has uncommitted changes`, 
 When a project's checkout directory no longer exists, for example a checkout under a
 temporary directory a restart emptied or a disk that is not mounted, `--merged` does not
 check that project's worktree environments. It reports the missing directory once, lists
-each environment with its worktree path, and keeps every record. These environments are not
-failures and do not change the exit status. Archon does not judge whether the project was
-deleted or the disk is only unmounted. To release a record, delete its worktree directory once
-nothing in it is needed, then run `archon isolation list`, which retires a record whose worktree
-is missing unless a run can still claim it; the next cleanup pass does the same. A checkout that exists but cannot be read
-still fails the pass.
+each environment with its worktree path, keeps every record, and names the command that
+releases them. These environments are not failures and do not change the exit status. A
+checkout that exists but cannot be read still fails the pass.
+
+Archon cannot tell a deleted project from an unmounted disk, so releasing these records
+takes an explicit flag:
+
+```bash
+archon isolation cleanup --merged --release-gone
+```
+
+With `--release-gone`, `--merged` releases each worktree record of a project whose checkout
+is gone, through the same checkout lease other removals use, and reports one line per record.
+`Released` deletes what is left of the worktree directory when it lies inside the project's
+Archon worktree base (`~/.archon/workspaces/<owner>/<repo>/worktrees`), reports it already
+gone when nothing is left, and keeps a directory outside that base, such as a worktree
+added by hand elsewhere or a symlink that resolves outside it, naming the path it kept.
+`Skipped` keeps a record in two cases: a live run, a failed run or a waiting start holds
+it, and it stays until that holder ends (abandon a run to end it now); or the platform that
+created it is no longer registered, which abandoning a run does not clear, only registering
+that platform again. `Failed` keeps a record whose directory could not be deleted, and makes the exit
+status 1. Skipped and failed records stay active and are reported again on the next pass;
+a second pass reports nothing for the project only when every record was released. The
+flag changes nothing for a project whose checkout exists, and `--release-gone` without
+`--merged` is refused. The timer `isolation cleanup schedule` installs runs `--merged`
+without it, so unattended passes only report.
 
 Merged cleanup judges merges against `worktree.remote`, or `origin` when that is unset. A
 repository with neither, such as one with no remote, or with only remotes under other names,
@@ -3156,7 +3179,10 @@ run-ownership rules above. These skips are not failures and do not change the ex
 With `--json`, `--merged` prints one document, `{ "codebases": [...] }`. Each entry carries
 `codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
-`environments` (`branchName`, `workingPath`); or `failed` with `error`. The exit status is
+`released: false` and `environments` (`branchName`, `workingPath`), or, with `--release-gone`,
+`released: true` and `releases`, each with `branchName`, `workingPath` and a `kind`:
+`released` with `directory` (`removed`, `already-gone` or `kept-outside-base`), `held` or
+`refused` with `reason`, or `failed` with `error`; or `failed` with `error`. The exit status is
 the same as without `--json`.
 
 Manual `--merged` cleanup reports ordinary retained work as

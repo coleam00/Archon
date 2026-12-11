@@ -4,21 +4,8 @@
  * CLI and command-handler are thin formatting adapters over these functions.
  */
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../platforms/registry';
-import { createLogger } from '@archon/paths';
-import {
-  holderLogFields,
-  retireMissingCheckout,
-  type IsolationEnvironmentRow,
-} from '@archon/isolation/types';
 import * as isolationDb from '../db/isolation-environments';
-import { checkoutExists } from '../services/cleanup/checkout-presence';
-
-// Lazy logger — NEVER at module scope
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('operations');
-  return cachedLog;
-}
+import { reconcileGhosts } from '../services/cleanup/ghosts';
 
 // ---------------------------------------------------------------------------
 // Return types
@@ -44,58 +31,17 @@ export {
   type CleanupOperationResult,
   type MergedCleanupOutcome,
 } from '../services/cleanup/merged-sweep';
+export type { GoneCheckoutRelease } from '../services/cleanup/repository-gone';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Reconcile DB state with filesystem — mark environments as destroyed
- * if their worktree path no longer exists on disk.
- *
- * Retirement goes through the checkout lease, so an env something holds is left active
- * even with its directory gone: marking it destroyed invalidates a run's resume handle.
- * A failed run holds here too: no outcome is judged here, and the per-item sweeps
- * release its hold once they settle one. The env stays visible in `isolation list` with
- * its missing path, which is the operator's signal to act.
- */
-async function reconcileGhosts(envs: readonly IsolationEnvironmentRow[]): Promise<number> {
-  let reconciled = 0;
-  for (const env of envs) {
-    if (env.provider !== 'worktree') continue;
-    const reason = unknownPlatformReason(env.created_by_platform);
-    if (reason) {
-      getLog().warn({ envId: env.id, reason }, 'isolation.cleanup_skipped');
-      continue;
-    }
-    try {
-      if (await checkoutExists(env.working_path)) continue;
-      const removal = await retireMissingCheckout(isolationDb, env);
-      if (removal.kind === 'held') {
-        getLog().info(
-          { envId: env.id, path: env.working_path, ...holderLogFields(removal.holder) },
-          'isolation.ghost_kept_for_holder'
-        );
-      } else {
-        getLog().info({ envId: env.id, path: env.working_path }, 'isolation.ghost_reconciled');
-        reconciled++;
-      }
-    } catch (error) {
-      const err = error as Error;
-      getLog().warn(
-        { err, envId: env.id, path: env.working_path },
-        'isolation.ghost_reconciliation_failed'
-      );
-    }
-  }
-  return reconciled;
-}
-
-interface CodebaseInfo {
-  id: string;
-  repository_url: string | null;
-  default_cwd: string;
-}
+/** A codebase that has active environments, as the listings name it. */
+export type EnvironmentCodebase = Pick<
+  CodebaseEnvironments,
+  'codebaseId' | 'repositoryUrl' | 'defaultCwd'
+>;
 
 /**
  * Extract unique codebases from active-with-codebase results.
@@ -106,14 +52,14 @@ function extractCodebases(
     codebase_repository_url: string | null;
     codebase_default_cwd: string;
   }[]
-): CodebaseInfo[] {
-  const map = new Map<string, CodebaseInfo>();
+): EnvironmentCodebase[] {
+  const map = new Map<string, EnvironmentCodebase>();
   for (const env of allEnvs) {
     if (!map.has(env.codebase_id)) {
       map.set(env.codebase_id, {
-        id: env.codebase_id,
-        repository_url: env.codebase_repository_url,
-        default_cwd: env.codebase_default_cwd,
+        codebaseId: env.codebase_id,
+        repositoryUrl: env.codebase_repository_url,
+        defaultCwd: env.codebase_default_cwd,
       });
     }
   }
@@ -125,13 +71,23 @@ function extractCodebases(
 // ---------------------------------------------------------------------------
 
 /**
+ * The codebases that have an active worktree, read without reconciling anything: the
+ * merged sweep's inventory. The sweep decides first whether a codebase's repository is
+ * there; a gone repository's records are its to report or release, never to retire
+ * unreported. Containers are left out: the merged sweep acts on worktrees only.
+ */
+export async function listWorktreeCodebases(): Promise<EnvironmentCodebase[]> {
+  const active = await isolationDb.listAllActiveWithCodebase();
+  return extractCodebases(active.filter(env => env.provider === 'worktree'));
+}
+
+/**
  * List all active isolation environments, grouped by codebase.
  * Reconciles ghost entries (worktree missing on disk) before returning.
  */
 export async function listEnvironments(): Promise<EnvironmentListData> {
   getRegisteredPlatformPolicies();
-  const allActive = await isolationDb.listAllActiveWithCodebase();
-  const codebases = extractCodebases(allActive);
+  const codebases = extractCodebases(await isolationDb.listAllActiveWithCodebase());
 
   if (codebases.length === 0) {
     return { codebases: [], totalEnvironments: 0, ghostsReconciled: 0 };
@@ -146,18 +102,17 @@ export async function listEnvironments(): Promise<EnvironmentListData> {
   // isn't included in the initial query. A future optimisation could add a
   // single JOIN query returning all fields to eliminate the per-codebase fetches.
   for (const codebase of codebases) {
-    const envs = await isolationDb.listByCodebaseWithAge(codebase.id);
+    const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
     if (envs.length === 0) continue;
 
     const ghosts = await reconcileGhosts(envs);
-    totalGhosts += ghosts;
-    const liveEnvs = ghosts > 0 ? await isolationDb.listByCodebaseWithAge(codebase.id) : envs;
+    totalGhosts += ghosts.size;
+    const liveEnvs =
+      ghosts.size > 0 ? await isolationDb.listByCodebaseWithAge(codebase.codebaseId) : envs;
     if (liveEnvs.length === 0) continue;
 
     result.push({
-      codebaseId: codebase.id,
-      repositoryUrl: codebase.repository_url,
-      defaultCwd: codebase.default_cwd,
+      ...codebase,
       environments: liveEnvs.map(env => {
         const reason = unknownPlatformReason(env.created_by_platform);
         return reason ? { ...env, cleanupSkipReason: reason } : env;

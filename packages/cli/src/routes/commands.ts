@@ -512,8 +512,14 @@ export async function runIsolation({
       if (values.merged) {
         return await isolationCleanupMergedCommand({
           includeClosed: Boolean(values['include-closed']),
+          releaseGone: Boolean(values['release-gone']),
           json: Boolean(json),
         });
+      } else if (values['release-gone']) {
+        return await fail(
+          json,
+          '--release-gone requires --merged\nUsage: archon isolation cleanup --merged --release-gone'
+        );
       } else {
         const days = parseInt(positionals[2] ?? '7', 10);
         return await isolationCleanupCommand(days);

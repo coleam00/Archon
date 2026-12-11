@@ -31,6 +31,11 @@ export const worktreeHelp: HelpGroup = {
           spec: '--include-closed',
           description: 'Also remove worktrees covered by closed PRs',
         },
+        {
+          spec: '--release-gone',
+          description:
+            "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
+        },
       ],
     },
     {
