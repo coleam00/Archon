@@ -99,54 +99,6 @@ command changes no data. It also writes nothing of the CLI's own: unlike other c
 [usage telemetry](/reference/configuration/#telemetry), so it writes no telemetry marker,
 and a compiled binary does not refresh its install manifest.
 
-### `home backup`
-
-Back up the install into a new directory under `--to`, while it runs: a consistent copy of
-the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
-and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
-what a backup holds and leaves out.
-
-```bash
-archon home backup --to ~/archon-backups
-archon home backup --to ~/.archon/backups --inside-home
-echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
-```
-
-`--to` takes an absolute directory, created when missing. The backup goes into
-`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
-once the database copy checked and every file was written. `--json` prints
-`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
-`unclassified` names the entries of the home the backup does not know and did not copy, and
-`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
-with the reason.
-
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
-
-| Code | When |
-|---|---|
-| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
-| `store_absent` | The SQLite database does not exist yet |
-| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
-| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
-| `input_invalid` | `--to` is missing, empty or relative |
-
-### `home backups`
-
-List the backups in a directory, read from their manifests.
-
-```bash
-archon home backups --from ~/archon-backups
-archon home backups --from ~/archon-backups --json
-```
-
-`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
-`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
-oldest first, as its manifest records them; no file contents. The database and each file carry
-`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
-directory that looks like a backup but whose manifest does not read, with the reason, such as an
-unfinished `.partial` directory. Other directories are ignored. A
-directory that does not exist is refused as `destination_missing`.
-
 ```text
 Archon home /home/me/.archon: 18.0 GB; retention frees the files of runs that ended more than 14 days ago.
 SQLite database: 4.4 GB shared by every project, 1,204,331 event rows. The next pass removes 912,440 of them (streamed provider text and heartbeats of runs past the window); every run's row stays.
@@ -242,6 +194,98 @@ A path it cannot read, check or remove is printed with the error to stderr, the 
 belongs to are marked incomplete (`complete: false` in `--json`), and the command exits 1;
 the rest of the report stands. The report walks every file in the home, so a home with
 large worktrees takes a few seconds.
+
+### `home backup`
+
+Back up the install into a new directory under `--to`, while it runs: a consistent copy of
+the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
+and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
+what a backup holds and leaves out.
+
+```bash
+archon home backup --to ~/archon-backups
+archon home backup --to ~/.archon/backups --inside-home
+echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
+```
+
+`--to` takes an absolute directory, created when missing. The backup goes into
+`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
+once the database copy checked and every file was written. `--json` prints
+`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
+`unclassified` names the entries of the home the backup does not know and did not copy, and
+`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
+with the reason.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
+| `store_absent` | The SQLite database does not exist yet |
+| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
+| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
+| `input_invalid` | `--to` is missing, empty or relative |
+
+### `home backups`
+
+List the backups in a directory, read from their manifests.
+
+```bash
+archon home backups --from ~/archon-backups
+archon home backups --from ~/archon-backups --json
+```
+
+`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
+`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
+oldest first, as its manifest records them; no file contents. The database and each file carry
+`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
+directory that looks like a backup but whose manifest does not read, with the reason, such as an
+unfinished `.partial` directory. Other directories are ignored. A
+directory that does not exist is refused as `destination_missing`.
+
+### `home restore`
+
+Put a backup back: the database and the operator-owned files of the home, secret files
+owner-only. Stop `archon serve` and remove the wake job first;
+[Restore the install](/getting-started/updating/#restore-the-install) says what comes back and
+how the rest is rebuilt.
+
+```bash
+archon home restore --backup ~/archon-backups/archon-backup-2026-12-11T07-00-00-000Z
+echo '{"backup":"/srv/archon-backups/archon-backup-2026-12-11T07-00-00-000Z"}' | archon home restore --data-file - --json
+```
+
+`--backup` takes the absolute path of a backup `archon home backups` lists. Restore copies the
+backup's database, checks the copy with `PRAGMA quick_check`, and stages it and the files inside
+the home. With a store in the home, it then sets the install hold and checks again that nothing
+uses the store. It moves the home's database and every operator-owned entry into
+`restores/<time>/replaced/`, moves the staged copies into place, and opens the restored store,
+which brings it to this version's schema. A file the backup holds from outside the home goes back
+to its original path only when nothing is there. `--json` prints
+`{ ok: true, backup, takenAt, fromHome, database, files, external, replaced, restoredStore }`:
+`replaced` is the directory that holds what was replaced, or null when nothing was, and
+`restoredStore` names the install hold and the live runs the restored store records, which
+restore reports and never changes.
+
+Restore has no HTTP route: it replaces the store a running server holds open.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
+Every refusal but `copy_failed` is decided before anything in the home is written, and
+`copy_failed` removes what it staged:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (restore with `pg_restore` or your provider) or the file store; `store` says which |
+| `backup_missing` | There is no directory at `--backup` |
+| `backup_unreadable` | The directory is not named `archon-backup-*`, or its manifest does not read; `reason` says which |
+| `backup_incomplete` | The database or a file the manifest lists is not in the backup; `missing` names them |
+| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found) |
+| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it |
+| `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
+| `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold lift` |
+| `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
+| `store_unreadable` | The home's database does not open read-only, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
+| `input_invalid` | `--backup` is missing, empty or relative |
 
 ### `provider add`
 
