@@ -106,6 +106,7 @@ describe('pauseAnswerChoices', () => {
     kind: 'awaiting_response',
     runId: 'r',
     occurrence: 'p',
+    ref: 'r:p',
     decisions,
   });
   const wait = (
@@ -114,6 +115,7 @@ describe('pauseAnswerChoices', () => {
     kind: 'attention',
     runId: 'r',
     occurrence: 'p',
+    ref: 'r:p',
     form: 'select',
     options: [{ id: 'a' }, { id: 'b' }],
     ...over,

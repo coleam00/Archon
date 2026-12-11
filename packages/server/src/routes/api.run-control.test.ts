@@ -1056,9 +1056,6 @@ describe('authenticated web run-action actor forwarding', () => {
     ['cancel', 'cancelWorkflow'],
     ['resume', 'resumeWorkflow'],
     ['abandon', 'abandonWorkflow'],
-    ['approve', 'approveWorkflow'],
-    ['reject', 'rejectWorkflow'],
-    ['respond', 'respondToWorkflow'],
   ] as const;
 
   for (const identity of ['session', 'proxy'] as const) {
@@ -1112,7 +1109,7 @@ describe('authenticated web run-action actor forwarding', () => {
               'Content-Type': 'application/json',
               'X-Archon-User': `${identity === 'session' ? 'ignored' : 'proxy'}-clicker`,
             },
-            body: JSON.stringify({ comment: 'LGTM', reason: 'Fix tests', decision: 'approve' }),
+            body: JSON.stringify({}),
           });
           expect(response.status).toBe(200);
           if (action === 'cancel')
@@ -1191,11 +1188,13 @@ describe('starter or admin authorization on every HTTP run action', () => {
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
 
-  // `pause` has no HTTP route; its authorization is tested at the operation. `signal` is an
-  // operator operation addressed by ref, refused in the operator conformance suite.
+  // `pause` has no HTTP route; its authorization is tested at the operation. `approve`,
+  // `reject` and `respond` authorize a gate answer, which `/api/attention/answer` carries, and
+  // `signal` an event wait's signal, which `/api/waits/signal` carries.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
+  const noRunRoute: readonly string[] = ['pause', 'approve', 'reject', 'respond', 'signal'];
   const httpRunActions = [
-    ...RUN_ACTIONS.filter(action => action !== 'pause' && action !== 'signal'),
+    ...RUN_ACTIONS.filter(action => !noRunRoute.includes(action)),
     'end-turn',
   ];
   for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
@@ -1219,12 +1218,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
         mockRequestDetachedRunStop.mockClear();
         mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
-        const body =
-          action === 'respond'
-            ? { decision: 'custom', text: 'contents' }
-            : action === 'end-turn'
-              ? { stalls: [STALLED_CALL] }
-              : {};
+        const body = action === 'end-turn' ? { stalls: [STALLED_CALL] } : {};
         const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
           method: 'POST',
           headers: {

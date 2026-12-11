@@ -182,7 +182,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--json',
     description:
-      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)',
+      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)',
     owners: [],
   },
   {
@@ -196,23 +196,14 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--occurrence <id>',
     description:
-      "For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still\npaused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer\nand attention label)",
-    owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
-      { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'attention label' },
-    ],
+      "For 'workflow attention label': refuse the write unless the run is still paused at this\noccurrence (the 'occurrence' that 'workflow wait --json' reports)",
+    owners: [{ command: 'workflow', subcommand: 'attention label' }],
   },
   {
     spec: '--as <name>',
     description:
-      "For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
+      "For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
     owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
       { command: 'workflow', subcommand: 'answer' },
       { command: 'workflow', subcommand: 'rule' },
       { command: 'workflow', subcommand: 'end' },
@@ -223,12 +214,9 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--detach',
     description:
-      "Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)",
+      "Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)",
     owners: [
       { command: 'workflow', subcommand: 'run' },
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
       { command: 'workflow', subcommand: 'resume' },
     ],
   },

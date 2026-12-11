@@ -165,23 +165,6 @@ export function qualifyWorkflowResources(
 }
 
 /**
- * Whether discovered nodes name a resource discovery qualified to a pack: a command or
- * script that resolves only inside that pack.
- */
-export function namesPackagedResource(
-  nodes: readonly WorkflowDefinition['nodes'][number][]
-): boolean {
-  let found = false;
-  for (const node of nodes) {
-    rewriteNodeResources(node, reference => {
-      if (parsePackagedResourceReference(reference) !== null) found = true;
-      return reference;
-    });
-  }
-  return found;
-}
-
-/**
  * Rewrite an installed pack workflow's references to workflows of the same pack from
  * their authored `name:` to their qualified discovery identity: `include:` targets
  * (a fan-out's too), `workflow:` targets, and inputs' `result_of`, `history_of` and

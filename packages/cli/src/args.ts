@@ -47,15 +47,14 @@ const commandArgOptions = {
   type: { type: 'string' },
   data: { type: 'string' },
   'data-file': { type: 'string' },
-  comment: { type: 'string' },
   reason: { type: 'string' },
   text: { type: 'string' },
   occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
-  // `workflow respond|answer --recommended`: answer with the option the wait recommends.
+  // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow approve|reject|respond|answer --as <name>`: the name the answerer declares.
+  // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filters and label writes: `--label k=v`, `--set k=v`, `--unset k`.
   label: { type: 'string', multiple: true },

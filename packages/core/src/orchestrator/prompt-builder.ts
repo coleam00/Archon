@@ -22,7 +22,6 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { childBlockLines } from '@archon/workflows/attention-text';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { isRejectableUnreadableGate } from '../operations/workflow-operations';
 
 type PromptWorkflow = Pick<WorkflowDefinition, 'name' | 'description' | 'deprecated' | 'inputs'> & {
   readonly nodes: readonly unknown[];
@@ -174,10 +173,8 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
       PAUSED_GATE_HEADER +
       `Run \`${runId}\` (**${workflowName}**) is paused, but its approval context is ` +
       'missing or malformed, so the gate cannot be described. Do not resolve it. ' +
-      `Tell the user to inspect it with \`${cmd(`get ${runId}`)}\` before choosing an action` +
-      (isRejectableUnreadableGate(gate.run, attention)
-        ? `; if it should not continue, they can reject it with \`${cmd(`reject ${runId} <reason>`)}\`.`
-        : '.')
+      `Tell the user to inspect it with \`${cmd(`get ${runId}`)}\` before choosing an action; ` +
+      `if it should not continue, they can abandon it with \`${cmd(`abandon ${runId}`)}\`.`
     );
   }
 

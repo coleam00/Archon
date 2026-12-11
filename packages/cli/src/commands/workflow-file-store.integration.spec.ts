@@ -6,30 +6,16 @@ import {
   type ResourceStartDisposition,
 } from '@archon/workflows/schemas/resource-start';
 import { z } from '@hono/zod-openapi';
-import { answeredPauseContinuation, runAttention } from '@archon/workflows/schemas/workflow-run';
+import { runAttention } from '@archon/workflows/schemas/workflow-run';
 import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event';
-import { expect, test, setSystemTime, spyOn } from 'bun:test';
+import { expect, test, setSystemTime } from 'bun:test';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import * as discovery from '@archon/workflows/workflow-discovery';
 import { readdir } from 'node:fs/promises';
-import {
-  existsSync,
-  mkdirSync,
-  realpathSync,
-  writeFileSync,
-  readFileSync,
-  unlinkSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { captureCommand } from '../test-support/command';
-import { setLogLevel } from '@archon/paths';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
 import { type StateCommandOptions, stateCommand } from './state';
 import { triggerCommand } from './trigger';
-import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowAttentionCommand } from './workflow-attention';
 import {
   type Fixture,
@@ -242,7 +228,7 @@ nodes:
     expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
   }, 30000);
 }
-test('a run paused on its gate is approved and resumed by later hosts over the store', async () => {
+test('a run paused on its gate is answered and resumed by later hosts over the store', async () => {
   const f = fixture();
   // The pause, the approval and the resume each build their own file host, so each reads only
   // what the store persisted.
@@ -255,15 +241,25 @@ test('a run paused on its gate is approved and resumed by later hosts over the s
   expect(rows).toHaveLength(1);
   expect(rows[0].status).toBe('paused');
   const id = rows[0].id;
-  const approved = await workflow(f, ['approve', id, 'Ship it'], { json: true });
-  expect(approved.code).toBe(0);
-  expect(JSON.parse(approved.output)).toEqual({
+  const paused = await (
+    await createFileWorkflowStore({ root: join(f.home, 'store') })
+  ).getWorkflowRun(id);
+  const gate = paused && runAttention(paused);
+  if (gate?.kind !== 'awaiting_response') throw new Error('Run not at its gate');
+  const { ref } = gate;
+  const approved = await workflow(f, ['answer'], {
+    ref,
+    choose: ['approve'],
+    text: 'Ship it',
+    json: true,
+  });
+  expect(approved.code, approved.output + approved.error).toBe(0);
+  expect(JSON.parse(approved.output)).toMatchObject({
     ok: true,
+    ref,
+    answered: 'run',
     runId: id,
-    action: 'approve',
-    type: 'approval_gate',
-    workflowName: 'portable',
-    resumable: true,
+    cancelled: false,
   });
   const resumed = await workflow(f, ['resume', id]);
   expect(resumed.code, resumed.output + resumed.error).toBe(0);
@@ -544,228 +540,6 @@ test('state commands use files, retain scope and CAS, and cleanup preserves late
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-/** `answer`, `respond`, `approve` or `reject` on `id`, as its CLI flags map onto the route. */
-function answerValues(
-  action: 'answer' | 'respond' | 'approve' | 'reject',
-  occurrence: string,
-  flags: { json?: boolean; detach?: boolean } = {}
-): { positionals: string[]; values: Record<string, unknown> } {
-  return {
-    positionals: action === 'respond' ? ['retry'] : [],
-    values: { occurrence, ...flags, ...(action === 'answer' ? { choose: ['approve'] } : {}) },
-  };
-}
-
-for (const action of ['answer', 'respond', 'approve', 'reject'] as const) {
-  test(`${action} preserves its JSON answer acknowledgment fields`, async () => {
-    const f = fixture();
-    writeFileSync(
-      join(f.project, '.archon/workflows/portable.yaml'),
-      `name: portable
-description: JSON answer acknowledgment
-worktree:
-  enabled: false
-nodes:
-  - id: review
-    wait:
-      attention: Continue?
-      form: select
-      options:
-        - { id: approve }
-        - { id: reject }
-        - { id: retry }
-`
-    );
-    const started = await workflow(f, ['run', 'portable'], inPlace);
-    expect(started, started.output + started.error).toMatchObject({ code: 0 });
-    const store = await createFileWorkflowStore({ root: join(f.home, 'store') });
-    const {
-      runs: [run],
-    } = await store.listWorkflowRuns();
-    if (!run) throw new Error('Missing paused run');
-    const attention = runAttention(run);
-    if (attention?.kind !== 'attention') throw new Error('Run not awaiting answer');
-    // Reading and answering a run reads no definition, so none of these discovers one.
-    const discovered = spyOn(discovery, 'discoverWorkflowsWithConfig').mockImplementation(() => {
-      throw new Error('discovery trap');
-    });
-    try {
-      for (const read of [['runs'], ['get', run.id]] as const) {
-        const listed = await workflow(f, [...read], { json: true });
-        expect(listed, listed.output + listed.error).toMatchObject({ code: 0 });
-      }
-      const { positionals, values } = answerValues(action, attention.occurrence, { json: true });
-      const result = await workflow(f, [action, run.id, ...positionals], values);
-      expect(result, result.output + result.error).toMatchObject({ code: 0 });
-      expect(discovered).not.toHaveBeenCalled();
-      expect(JSON.parse(result.output)).toEqual({
-        ok: true,
-        runId: run.id,
-        action,
-        workflowName: 'portable',
-        resumable: true,
-        ...(action === 'answer'
-          ? { answer: { decision: 'approve', text: '' } }
-          : action === 'approve'
-            ? { type: 'attention' }
-            : action === 'reject'
-              ? { cancelled: false, maxAttemptsReached: false }
-              : { decision: 'retry' }),
-      });
-    } finally {
-      discovered.mockRestore();
-    }
-  }, 30000);
-
-  test(`${action} accepts an answer at capacity and refuses stale answers in supported modes`, async () => {
-    const f = fixture();
-    writeFileSync(
-      join(f.project, '.archon/workflows/portable.yaml'),
-      `name: portable
-description: answer while resource is full
-worktree:
-  enabled: false
-nodes:
-  - id: review
-    wait:
-      attention: Continue?
-      form: select
-      options:
-        - { id: approve }
-        - { id: reject }
-        - { id: retry }
-  - id: after
-    depends_on: [review]
-    bash: echo finished >> result.txt
-`
-    );
-    setLogLevel('error');
-    registerBuiltinProviders();
-    setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
-    const host = await createFileWorkflowHost(join(f.home, 'store'));
-    await host.records.codebases.createCodebase({
-      name: 'capacity-test',
-      default_cwd: realpathSync(f.project),
-      kind: 'folder',
-    });
-    const user = await host.records.users.findOrCreateUserByPlatformIdentity(
-      'cli',
-      'file-operator'
-    );
-    if (!user) throw new Error('Missing test user');
-    const config = join(f.root, 'trigger.json');
-    writeFileSync(
-      config,
-      JSON.stringify({
-        version: 1,
-        sourceInstanceId: 'answer-test',
-        schedule: { intervalSeconds: 60, runAtLoad: false },
-        binding: {
-          bindingId: 'answer-test',
-          bindingRevision: null,
-          hostId: 'answer-test',
-          runAsUserId: user.id,
-          resource: 'answer-test',
-          capacity: 1,
-          overlap: 'queue',
-          launch: {
-            cwd: f.project,
-            workflowName: 'portable',
-            inputs: {},
-            isolation: { kind: 'in-place' },
-          },
-        },
-      })
-    );
-    const command = async (run: () => Promise<number | void>): Promise<Result> => {
-      const result = await captureCommand({}, run);
-      return { code: result.status, output: result.stdout, error: result.stderr };
-    };
-    const fired = await command(() =>
-      triggerCommand(host, 'fire', [], { binding: config }, { env: {} })
-    );
-    expect(fired, fired.output + fired.error).toMatchObject({ code: 0 });
-    const store = host.deps.store;
-    const {
-      runs: [run],
-    } = await store.listWorkflowRuns();
-    if (!run) throw new Error('Missing resource run');
-    const id = run.id;
-    expect(run.status).toBe('paused');
-    const attention = runAttention(run);
-    if (attention?.kind !== 'attention') throw new Error('Run not awaiting answer');
-    const answer = (occurrence: string, flags: { json?: boolean; detach?: boolean } = {}) => {
-      const { positionals, values } = answerValues(action, occurrence, flags);
-      return command(() => routeWorkflow(host, [action, id, ...positionals], values, f.project));
-    };
-    const unchangedRun = await store.getWorkflowRun(id);
-    const unchangedEvents = await store.listWorkflowEvents(id);
-    for (const flags of [
-      {},
-      { json: true },
-      ...(action === 'answer' ? [] : [{ detach: true }, { detach: true, json: true }]),
-    ]) {
-      const refused = await answer('stale', flags);
-      expect(refused, refused.output + refused.error).toMatchObject({ code: 1 });
-      if (flags.json) expect(JSON.parse(refused.output)).toMatchObject({ ok: false });
-      expect(refused.output + refused.error).toContain(
-        `awaiting occurrence '${attention.occurrence}'`
-      );
-      expect(await store.getWorkflowRun(id)).toEqual(unchangedRun);
-      expect(await store.listWorkflowEvents(id)).toEqual(unchangedEvents);
-    }
-    const blocker = randomUUID();
-    expect(
-      await store.admitResourceStart({
-        resource: 'answer-test',
-        capacity: 1,
-        hostId: 'answer-test',
-        overlap: 'queue',
-        launch: {
-          version: 2,
-          run: {
-            id: blocker,
-            workflow_name: 'holder',
-            codebase_id: 'holder',
-            user_message: '',
-            metadata: {},
-          },
-          execution: {
-            cwd: join(f.root, 'holder'),
-            conversationId: blocker,
-            isolation: { kind: 'in-place' },
-          },
-        },
-      })
-    ).toMatchObject({ status: 'admitted' });
-    await store.claimPendingWorkflowRun(blocker);
-    const answered = await answer(attention.occurrence);
-    expect(answered, answered.output + answered.error).toMatchObject({ code: 0 });
-    expect(answered.output).toContain('answer was recorded');
-    expect(answered.output).toContain('waiting for capacity');
-    expect(answered.output).toContain(blocker);
-    expect(answered.output).toContain('continues when a slot frees');
-    expect(answered.output + answered.error).not.toContain('failed to resume');
-    expect(answered.output + answered.error).not.toContain('workflow resume');
-    expect(answered.output + answered.error).not.toContain('resume_failed');
-    expect(answered.output + answered.error).not.toContain('"level":50');
-    const waiting = await store.getWorkflowRun(id);
-    expect(waiting?.status).toBe('paused');
-    expect(waiting?.metadata.capacity_wait).toMatchObject({ since: expect.any(String) });
-    expect(waiting && answeredPauseContinuation(waiting)).toBeDefined();
-    await store.completeWorkflowRun(blocker, { duration_ms: 1 });
-    const woken = await command(() => workflowContinuationCommand(host, [], { json: true }));
-    expect(woken, woken.output + woken.error).toMatchObject({ code: 0 });
-    expect(JSON.parse(woken.output)).toMatchObject({
-      outcomes: [{ runId: id, kind: 'accepted', status: 'completed' }],
-    });
-    expect(readFileSync(join(f.project, 'result.txt'), 'utf8')).toBe('finished\n');
-    expect(
-      (await store.listWorkflowEvents(id)).filter(event => event.event_type === 'wait_answered')
-    ).toHaveLength(1);
-  }, 30_000);
-}
-
 test('independent questions survive separate hosts over the store and apply second first', async () => {
   const f = fixture();
   for (const [name, yaml] of Object.entries(multiAttentionWorkflows))
@@ -794,11 +568,11 @@ test('independent questions survive separate hosts over the store and apply seco
   }
   const answer = async (item: typeof first, choose: string) => {
     if (item.kind !== 'attention') throw new Error('Expected attention');
-    const answered = await workflow(f, ['answer', item.run.id], {
-      occurrence: item.run.occurrence,
-      choose: [choose],
-    });
+    const answered = await workflow(f, ['answer'], { ref: item.ref, choose: [choose] });
     expect(answered, answered.output + answered.error).toMatchObject({ code: 0 });
+    // An answer only records; the resume continues the sub-run.
+    const resumed = await workflow(f, ['resume', item.run.id]);
+    expect(resumed, resumed.output + resumed.error).toMatchObject({ code: 0 });
   };
   await answer(second, 'defer');
   expect(await queue()).toEqual([first]);

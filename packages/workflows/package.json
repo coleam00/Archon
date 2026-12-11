@@ -90,8 +90,6 @@
     "./command-validation": "./src/command-validation.ts",
     "./fixture-layout": "./src/fixture-layout.ts",
     "./defaults": "./src/defaults/bundled-defaults.ts",
-    "./workflow-origin": "./src/workflow-discovery/origin.ts",
-    "./workflow-save": "./src/workflow-discovery/save.ts",
     "./validator": "./src/validator.ts",
     "./validation-config": "./src/validation-config.ts",
     "./skip-cause": "./src/skip-cause.ts",

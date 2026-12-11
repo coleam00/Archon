@@ -34,15 +34,11 @@ import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
-import {
-  heldRun,
-  runIdOfRef,
-  runItemRef,
-  toAttentionQueueItems,
-  type AttentionQueueItemSources,
-} from './run-queue-items';
+import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
+import { runIdOfRef, runItemRef } from './schemas/run-item-ref';
 
-export { eventWaitRef, runIdOfRef, signalWaitCommand } from './run-queue-items';
+export { eventWaitRef, signalWaitCommand } from './run-queue-items';
+export { runIdOfRef } from './schemas/run-item-ref';
 
 export {
   fanOutPositionSchema,

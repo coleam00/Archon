@@ -55,8 +55,11 @@ describe('run action authorization precedes effects and state validation', () =>
         });
         const calls = {
           approve: () =>
-            operations.approveWorkflow(run.id, 'secret comment', actor, { via: 'cli' }),
-          reject: () => operations.rejectWorkflow(run.id, 'secret comment', actor, { via: 'cli' }),
+            operations.respondToWorkflow(run.id, 'approve', 'secret comment', actor, {
+              via: 'cli',
+            }),
+          reject: () =>
+            operations.respondToWorkflow(run.id, 'reject', 'secret comment', actor, { via: 'cli' }),
           respond: () =>
             operations.respondToWorkflow(run.id, 'custom', 'secret comment', actor, { via: 'cli' }),
           resume: () => operations.resumeWorkflow(run.id, actor),
@@ -178,8 +181,10 @@ describe('starter, admin and operator can act through core', () => {
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          approve: () => operations.approveWorkflow(run.id, undefined, actor, { via: 'cli' }),
-          reject: () => operations.rejectWorkflow(run.id, undefined, actor, { via: 'cli' }),
+          approve: () =>
+            operations.respondToWorkflow(run.id, 'approve', undefined, actor, { via: 'cli' }),
+          reject: () =>
+            operations.respondToWorkflow(run.id, 'reject', undefined, actor, { via: 'cli' }),
           respond: () =>
             operations.respondToWorkflow(run.id, 'custom', undefined, actor, { via: 'cli' }),
           cancel: () => operations.cancelWorkflow(run.id, actor),
