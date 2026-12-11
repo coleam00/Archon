@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -19,9 +20,11 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { getLogLevel, projectKeyForCodebase, setLogLevel, setLogSink } from '@archon/paths';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
+import { createCodebase } from '../db/codebases';
+import { closeDatabase, getSqliteDbPath, resetDatabase } from '../db/connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { recordWakePass } from '../workflows/wake-last-pass';
 import type { BackupHomeResult, HomeBackupDeps } from './home-backup';
@@ -45,6 +48,7 @@ const SAVED_ENV = [
 const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
 let home: string;
 let backups: string;
+let codebaseId: string;
 let tick = 0;
 
 function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps {
@@ -67,10 +71,17 @@ async function restored(path: string): Promise<RestoreHomeResult> {
   return outcome.result;
 }
 
-/** A run in the store, ended unless `live`; the connection is closed again. */
-async function addRun(live = false): Promise<string> {
+/** The key of the test's one project, folder project `restore` at the home. */
+const projectKey = () => projectKeyForCodebase({ name: 'restore', default_cwd: home }, home);
+
+/** A run in the store, ended unless `live`, on item `item` of project `restore` when given. */
+async function addRun(live = false, item?: string): Promise<string> {
   const store = createWorkflowStore();
-  const run = await store.createWorkflowRun({ workflow_name: 'restore-test', user_message: '' });
+  const run = await store.createWorkflowRun({
+    workflow_name: 'restore-test',
+    user_message: '',
+    ...(item === undefined ? {} : { codebase_id: codebaseId, item_key: item }),
+  });
   if (!live) {
     await store.claimPendingWorkflowRun(run.id);
     await store.completeWorkflowRun(run.id, { duration_ms: 1 });
@@ -135,8 +146,8 @@ beforeEach(async () => {
   await writeFile(join(home, 'credential-key'), KEY_SECRET, { mode: 0o644 });
   await mkdir(join(home, 'bindings', 'acme'), { recursive: true });
   await writeFile(join(home, 'bindings', 'acme', 'widgets.json'), '{}\n');
-  // The home's store, created and migrated as any command creates it.
-  await getDatabase().query('SELECT 1');
+  // The home's store, created and migrated as any command creates it, with one project.
+  codebaseId = (await createCodebase({ name: 'restore', default_cwd: home })).id;
   await closeDatabase();
 });
 
@@ -151,26 +162,60 @@ afterEach(async () => {
 
 describe('restore', () => {
   test('puts the database and the operator files back into an emptied home, secrets owner-only', async () => {
-    const ended = await addRun();
+    const ended = await addRun(false, 'widgets');
     const { path } = await backedUp();
     await rm(home, { recursive: true });
 
-    const result = await restored(path);
+    // Every log line at every level, to prove none carries a secret.
+    const lines: string[] = [];
+    const level = getLogLevel();
+    setLogLevel('trace');
+    setLogSink(line => lines.push(line));
+    let result: RestoreHomeResult;
+    try {
+      result = await restored(path);
+    } finally {
+      setLogSink(undefined);
+      setLogLevel(level);
+    }
     expect(await readFile(join(home, 'config.yaml'), 'utf8')).toBe('defaultAssistant: claude\n');
     expect(await readFile(join(home, 'bindings', 'acme', 'widgets.json'), 'utf8')).toBe('{}\n');
     expect(await readFile(join(home, 'credential-key'), 'utf8')).toBe(KEY_SECRET);
+    expect(await readFile(join(home, '.env'), 'utf8')).toBe(`ANTHROPIC_API_KEY=${ENV_SECRET}\n`);
     if (posix)
       for (const secret of ['.env', 'credential-key', 'archon.db'])
         expect((await lstat(join(home, secret))).mode & 0o777).toBe(0o600);
     expect(await runIds()).toEqual([ended]);
+    const item = await createWorkflowStore().getItemRuns(projectKey(), 'widgets');
+    expect(item?.runs.map(run => ('id' in run ? run.id : undefined))).toEqual([ended]);
     // Nothing was there to replace, so nothing is kept.
     expect(result.replaced).toBeNull();
     expect(existsSync(join(home, 'restores'))).toBe(false);
     expect(result.restoredStore).toEqual({ hold: null, runs: { live: [], paused: 0 } });
-    const reported = JSON.stringify(result);
-    expect(reported).not.toContain(ENV_SECRET);
-    expect(reported).not.toContain(KEY_SECRET);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const reported of [JSON.stringify(result), ...lines]) {
+      expect(reported).not.toContain(ENV_SECRET);
+      expect(reported).not.toContain(KEY_SECRET);
+    }
   });
+
+  test.skipIf(!posix)(
+    'gives each file and directory back the mode it had in the home',
+    async () => {
+      await chmod(join(home, 'bindings'), 0o700);
+      await chmod(join(home, 'bindings', 'acme', 'widgets.json'), 0o640);
+      await chmod(join(home, 'config.yaml'), 0o604);
+      const { path } = await backedUp();
+      await rm(home, { recursive: true });
+
+      await restored(path);
+      const mode = async (relativePath: string) =>
+        (await lstat(join(home, relativePath))).mode & 0o777;
+      expect(await mode('bindings')).toBe(0o700);
+      expect(await mode(join('bindings', 'acme', 'widgets.json'))).toBe(0o640);
+      expect(await mode('config.yaml')).toBe(0o604);
+    }
+  );
 
   test('keeps what it replaces in restores/<stamp>/replaced, and leaves no entry the backup lacks', async () => {
     const ended = await addRun();
@@ -236,6 +281,31 @@ describe('restore refuses, with nothing in the home changed', () => {
     });
   });
 
+  test('while a hand start waits on a project hold in its own process, naming it', async () => {
+    const { path } = await backedUp();
+    const waiting = await addRun(true, 'widgets');
+    await createWorkflowStore().setHold({
+      target: { scope: 'project', projectKey: projectKey() },
+      setBy: 'someone',
+      reason: null,
+    });
+    expect(await refusedUnchanged(path)).toMatchObject({
+      code: 'runs_live',
+      runs: [{ runId: waiting, state: 'waiting' }],
+    });
+  });
+
+  test('while a connection no record names has the store open', async () => {
+    const { path } = await backedUp();
+    const other = new Database(getSqliteDbPath());
+    try {
+      other.query('SELECT 1').get();
+      expect(await refusedUnchanged(path)).toMatchObject({ code: 'store_in_use' });
+    } finally {
+      other.close();
+    }
+  });
+
   test('while a server runs for the home', async () => {
     const { path } = await backedUp();
     writeServerRecord({
@@ -275,10 +345,27 @@ describe('restore refuses, with nothing in the home changed', () => {
     expect(await refusedUnchanged(path)).toMatchObject({ code: 'store_unreadable' });
   });
 
-  test("when the backup's database copy does not check", async () => {
+  test("when the backup's database copies but does not check", async () => {
     const { path } = await backedUp();
-    await writeFile(join(path, 'archon.db'), 'not a database');
-    expect(await refusedUnchanged(path)).toMatchObject({ code: 'copy_failed' });
+    // A STRICT INT column holding text: the file opens and copies, and quick_check names it.
+    const damaged = join(path, 'archon.db');
+    await rm(damaged);
+    const db = new Database(damaged);
+    db.run('CREATE TABLE t (x TEXT) STRICT');
+    db.run("INSERT INTO t VALUES ('abc')");
+    db.close();
+    const bytes = await readFile(damaged);
+    Buffer.from('(x INT) ').copy(bytes, bytes.indexOf('(x TEXT)'));
+    await writeFile(damaged, bytes);
+    // The manifest records this file, so only the check can refuse it.
+    const manifestPath = join(path, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest.database.bytes = bytes.length;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    expect(await refusedUnchanged(path)).toMatchObject({
+      code: 'copy_failed',
+      verdict: expect.stringContaining('non-INT value in t.x'),
+    });
   });
 
   test('when the backup is incomplete or its manifest does not read', async () => {
@@ -287,6 +374,12 @@ describe('restore refuses, with nothing in the home changed', () => {
     expect(await refusedUnchanged(path)).toMatchObject({
       code: 'backup_incomplete',
       missing: ['credential-key'],
+    });
+    // A file cut short is not what the manifest records either.
+    await writeFile(join(path, 'files', 'config.yaml'), '');
+    expect(await refusedUnchanged(path)).toMatchObject({
+      code: 'backup_incomplete',
+      missing: ['config.yaml', 'credential-key'],
     });
     await writeFile(join(path, 'manifest.json'), '{}');
     expect(await refusedUnchanged(path)).toMatchObject({ code: 'backup_unreadable' });
@@ -298,4 +391,42 @@ describe('restore refuses, with nothing in the home changed', () => {
     expect(refusal).toMatchObject({ code: 'store_not_copyable', store: 'postgresql' });
     expect(refusal.message).toContain('pg_restore');
   });
+});
+
+test('refuses a run that became live while the backup was staged, checked again under the install hold', async () => {
+  const run = await addRun();
+  const { path } = await backedUp();
+  // `now` is read once by the first checks and next for the work directory's stamp, after they
+  // passed and before the hold is set: the run goes live there, from another connection.
+  let reads = 0;
+  const install = deps().install;
+  const liveAfterChecks: HomeBackupDeps = {
+    install: {
+      ...install,
+      now: () => {
+        reads += 1;
+        if (reads === 2) {
+          const other = new Database(getSqliteDbPath());
+          other.run("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = ?", [run]);
+          other.close();
+        }
+        return install.now();
+      },
+    },
+  };
+  const outcome = await invokeOperation(
+    restore,
+    liveAfterChecks,
+    { backup: path },
+    { kind: 'operator' },
+    'test'
+  );
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(outcome).toMatchObject({
+    ok: false,
+    refusal: { code: 'runs_live', runs: [{ runId: run, state: 'live' }] },
+  });
+  expect(existsSync(join(home, 'restores'))).toBe(false);
+  // The hold restore set to claim the install is lifted again.
+  expect((await createWorkflowStore().listHolds()).holds).toEqual([]);
 });
