@@ -247,7 +247,7 @@ Removes the codebase registration and cleans up associated worktrees. If active 
 
 If managed-workspace removal fails after the registration is deleted, the response is `500` and names the retained path. Resolve the filesystem error and remove that directory manually.
 
-Run `archon isolation cleanup 0` to remove eligible containers, then retry the DELETE request. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
+Run `archon isolation cleanup --days 0` to remove eligible containers, then retry the DELETE request. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
 ### List Environments
 
@@ -256,6 +256,21 @@ curl http://localhost:3090/api/codebases/{id}/environments
 ```
 
 Returns the active isolation environments (worktrees and containers) associated with a codebase.
+
+## Worktrees
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/isolation/environments` | List every project's active worktrees and the container environments, after retiring the record of a worktree whose directory is gone and nothing holds. 200 with `{ projects, totalEnvironments, ghostsReconciled, containers }`, the result `archon isolation list --json` prints |
+| POST | `/api/isolation/cleanup/stale` | Remove eligible worktrees inactive for `days` or more and containers created that long ago, from `{ days }` (a whole number, `0` or more), across every project. 200 with `{ days, reconciliation, worktrees, containers }`, the result `archon isolation cleanup --days <n> --json` prints, also when some removals failed |
+| POST | `/api/isolation/cleanup/merged` | Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote, from `{ includeClosed?, releaseGone? }`, both false by default, across every project. 200 with `{ projects, totals }`, the result `archon isolation cleanup --merged --json` prints, also when a project failed; a project whose checkout is gone is released only with `releaseGone: true` |
+
+These are the operations `archon isolation list`, `isolation cleanup --days <n>` and
+`isolation cleanup --merged` call ([fields](/reference/cli/#isolation-cleanup)). They refuse only
+a query or body their schema does not take, with 400 and
+`{ error, refusal: { code: "input_invalid", message } }`. What could not be cleaned is
+reported in the result. A file-store install answers 500: only the database store keeps
+isolation records.
 
 ---
 

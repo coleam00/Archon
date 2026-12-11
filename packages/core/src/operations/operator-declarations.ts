@@ -15,6 +15,9 @@ import type { OperationDeclaration } from './operation';
 const REF_SCOPE =
   'a ref: a ref names one item across the install, and project scope on refs comes in a later change.';
 
+/** Why `--chat-project-id` does not apply to an operation over every project. */
+const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';
+
 export const operatorDeclarations = {
   get: {
     name: 'get',
@@ -67,6 +70,63 @@ export const operatorDeclarations = {
       summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
       names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
       failure: 'Failed to withdraw the attention item',
+    },
+  },
+  environments: {
+    name: 'environments',
+    cli: {
+      command: ['isolation', 'list'],
+      input: {},
+      usage: 'Usage: archon isolation list [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'get',
+      path: '/api/isolation/environments',
+      summary: "List every project's active worktrees and the container environments",
+      names: {
+        input: 'ListIsolationEnvironmentsQuery',
+        result: 'ListIsolationEnvironmentsResponse',
+      },
+      failure: 'Failed to list isolation environments',
+    },
+  },
+  cleanupStale: {
+    name: 'cleanupStale',
+    cli: {
+      command: ['isolation', 'cleanup'],
+      input: { days: 'number' },
+      selectedBy: 'days',
+      usage: 'Usage: archon isolation cleanup --days <n> | --data-file <path|-> [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/isolation/cleanup/stale',
+      summary:
+        'Remove eligible worktrees inactive for a number of days, and containers created that long ago',
+      names: { input: 'CleanupStaleEnvironmentsBody', result: 'CleanupStaleEnvironmentsResponse' },
+      failure: 'Failed to clean up stale environments',
+    },
+  },
+  cleanupMerged: {
+    name: 'cleanupMerged',
+    cli: {
+      // The installed cleanup timer runs exactly `isolation cleanup --merged`.
+      command: ['isolation', 'cleanup'],
+      modeFlag: 'merged',
+      input: { includeClosed: 'boolean', releaseGone: 'boolean' },
+      usage:
+        'Usage: archon isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/isolation/cleanup/merged',
+      summary:
+        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
+      names: { input: 'CleanupMergedWorktreesBody', result: 'CleanupMergedWorktreesResponse' },
+      failure: 'Failed to clean up merged worktrees',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;

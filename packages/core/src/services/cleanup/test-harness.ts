@@ -37,7 +37,7 @@ import type * as ConfigLoader from '../../config/config-loader';
 import type * as RunRetention from './run-retention';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as CheckoutPresence from './checkout-presence';
-import type { CleanupOperationResult } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 
 export const ageBasedPolicies = ['test', 'github', 'slack', 'cli', 'web', 'new-forge'].map(id => ({
   id,

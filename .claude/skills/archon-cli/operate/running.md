@@ -203,7 +203,7 @@ files nothing; `archon-discoveries` decides and files them (see `queues.md`).
 archon workflow runs --item <key>                           # find prior runs, including on ended items
 archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
 archon complete fix/issue-42                                # remove worktree + local branch; keeps the remote branch
-archon isolation cleanup                                    # prune inactive worktrees (default 7 days)
+archon isolation cleanup --days 7                           # prune worktrees inactive 7+ days
 archon isolation cleanup --merged                           # prune merged ones, and ended runs' fully pushed ones
 ```
 

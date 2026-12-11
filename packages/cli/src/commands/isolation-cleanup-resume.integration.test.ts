@@ -32,7 +32,8 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 
 const { captureCommand, captureWorkflowCommand } = await import('../test-support/command');
 const { workflowRunCommand } = await import('./workflow-run-owned');
-const { isolationCleanupCommand } = await import('./isolation');
+const { sweepStaleCleanup } = await import('@archon/core/operations/isolation-operations');
+type StaleSweep = Awaited<ReturnType<typeof sweepStaleCleanup>>;
 const { resumeWorkflowRun } = await import('@archon/core/db/workflows');
 
 const trackTempRoot = trackTempRoots();
@@ -107,7 +108,20 @@ function readState(home: string): { runStatus?: string; envStatus?: string } {
   }
 }
 
-test('a stale checkout with uncommitted edits is skipped and the command succeeds', async () => {
+/** The stale cleanup by one day, as the operation runs it, in `home`. */
+async function staleSweep(home: string): Promise<StaleSweep> {
+  let sweep: StaleSweep | undefined;
+  const run = await captureCommand({ ARCHON_HOME: home }, async () => {
+    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
+    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
+    setPlatformPolicies(defaultPlatformPolicies);
+    sweep = await sweepStaleCleanup(1);
+  });
+  if (sweep === undefined) throw new Error(`The stale cleanup failed: ${run.output}`);
+  return sweep;
+}
+
+test('a stale checkout with uncommitted edits is skipped', async () => {
   const { repo, home } = fixture();
   await captureWorkflowCommand(home, host =>
     workflowRunCommand(host, repo, 'fail', '', { branchName: 'edited-branch' })
@@ -116,16 +130,13 @@ test('a stale checkout with uncommitted edits is skipped and the command succeed
   const edited = join(workingPath, '.archon', 'config.yaml');
   writeFileSync(edited, 'edited\n');
 
-  const cleanup = await captureCommand({ ARCHON_HOME: home }, async () => {
-    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
-    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
-    setPlatformPolicies(defaultPlatformPolicies);
-    return isolationCleanupCommand(1);
-  });
+  const sweep = await staleSweep(home);
 
-  expect(cleanup.status).toBe(0);
-  expect(cleanup.stdout).toContain('Status: Skipped — has uncommitted changes');
-  expect(cleanup.stdout).toContain('Cleanup complete: 0 cleaned, 1 skipped, 0 failed');
+  expect(sweep.worktrees).toMatchObject({ cleaned: 0, skipped: 1, failed: 0 });
+  expect(sweep.worktrees.environments[0]).toMatchObject({
+    outcome: 'skipped',
+    reason: 'has uncommitted changes',
+  });
   expect(readFileSync(edited, 'utf8')).toBe('edited\n');
   expect(readState(home).envStatus).toBe('active');
 }, 30_000);
@@ -138,18 +149,16 @@ test('a failed run resumed after the stale read and before the claim keeps its c
   const { runId, workingPath } = ageEverything(home);
   expect(existsSync(workingPath)).toBe(true);
 
-  const cleanup = await captureCommand({ ARCHON_HOME: home }, async () => {
-    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
-    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
-    setPlatformPolicies(defaultPlatformPolicies);
-    beforeClaim = async () => {
-      await resumeWorkflowRun(runId);
-    };
-    return isolationCleanupCommand(1);
-  });
+  beforeClaim = async () => {
+    await resumeWorkflowRun(runId);
+  };
+  const sweep = await staleSweep(home);
 
   expect(beforeClaim).toBeUndefined();
-  expect(cleanup.stdout).toContain(`Status: Skipped — run ${runId.slice(0, 8)} is running`);
+  expect(sweep.worktrees.environments[0]).toMatchObject({
+    outcome: 'skipped',
+    reason: expect.stringContaining(`run ${runId.slice(0, 8)} is running`),
+  });
   expect(existsSync(workingPath)).toBe(true);
   expect(readState(home)).toEqual({ runStatus: 'running', envStatus: 'active' });
 }, 30_000);

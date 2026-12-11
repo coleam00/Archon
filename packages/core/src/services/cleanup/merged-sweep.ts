@@ -15,26 +15,14 @@ import {
   checkOnRemoteRemoval,
   checkRemoval,
   sweepRemoteTips,
-  type ReleasedFailedRun,
   type RemoteTipsReader,
 } from './run-lock';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
 import { reconcileGhosts } from './ghosts';
-import { releaseGoneCheckouts, type GoneCheckoutRelease } from './repository-gone';
+import { releaseGoneCheckouts } from './repository-gone';
 import { getLog } from './log';
-
-/**
- * Result from cleanup operations with detailed information
- */
-export interface CleanupOperationResult {
-  errors: { branchName: string; error: string }[];
-  removed: string[];
-  warnings: { branchName: string; message: string }[];
-  skipped: { branchName: string; reason: string }[];
-  /** Removed environments that a failed run no longer locked. */
-  releasedFailedRuns: ({ branchName: string } & ReleasedFailedRun)[];
-}
+import type { CleanupOperationResult, MergedCleanupOutcome, ReleasedFailedRun } from './reports';
 
 function recordCleanupRemoval(
   result: CleanupOperationResult,
@@ -62,19 +50,6 @@ function recordCleanupRemoval(
     }
   }
 }
-
-/**
- * One codebase's merged cleanup: swept, or, because its checkout is gone, not checked
- * (`released: false`) or released on the operator's `releaseGone` (`released: true`).
- */
-export type MergedCleanupOutcome =
-  | { kind: 'swept'; result: CleanupOperationResult }
-  | {
-      kind: 'repository-gone';
-      released: false;
-      environments: { branchName: string; workingPath: string }[];
-    }
-  | { kind: 'repository-gone'; released: true; releases: GoneCheckoutRelease[] };
 
 /** What every environment in one merged sweep is judged against. */
 interface MergedSweep {

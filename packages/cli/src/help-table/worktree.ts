@@ -5,15 +5,15 @@ export const worktreeHelp: HelpGroup = {
     {
       command: 'isolation',
       subcommand: 'list',
-      spec: 'isolation list',
+      spec: 'isolation list [--json]',
       description: 'List all active worktrees/environments',
     },
     {
       command: 'isolation',
       subcommand: 'cleanup',
-      spec: 'isolation cleanup [days]',
+      spec: 'isolation cleanup --days <n> [--json]',
       description:
-        'Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)',
+        'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago',
     },
     {
       command: 'isolation',

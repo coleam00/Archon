@@ -49,11 +49,9 @@
       "@archon/paths"
     ],
     "packages/cli/src/commands/isolation.test.ts": [
-      "../routes/route-loader",
       "@archon/core",
       "@archon/core/db/codebases",
       "@archon/core/db/isolation-environments",
-      "@archon/core/services/cleanup-service",
       "@archon/git",
       "@archon/isolation",
       "@archon/paths"
@@ -1414,12 +1412,6 @@
       "watch",
       "writeFile"
     ],
-    "packages/cli/src/routes/route-loader.ts": [
-      "closeDb",
-      "markDatabaseRouteLoaded",
-      "registerProviders",
-      "usesDatabaseStore"
-    ],
     "packages/cli/src/utils/stdout.ts": ["writeJsonLine", "writeStderr"],
     "packages/core/src/config/config-loader.ts": [
       "clearConfigCache",
@@ -1687,7 +1679,6 @@
       "isEffortRung",
       "isPerUserGitHubEnabled",
       "isolationEnvDb",
-      "isolationOperations",
       "listConnectableVendors",
       "listUserProviderKeys",
       "loadConfig",
@@ -1739,8 +1730,6 @@
     "packages/core/src/services/cleanup-service.ts": [
       "SESSION_RETENTION_DAYS",
       "STALE_THRESHOLD_DAYS",
-      "cleanupContainerEnvironments",
-      "getWorktreeStatusBreakdown",
       "onConversationClosed",
       "runScheduledCleanup",
       "startCleanupScheduler",

@@ -9,7 +9,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, GLOBAL_FLAGS } from './args';
+import { type CliFlag, declaredFlags, GLOBAL_FLAGS } from './args';
 import { OPERATION_FLAGS } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
@@ -73,7 +73,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   hold: ['project', 'item', 'reason'],
   home: [],
   isolation: [],
-  'isolation cleanup': ['merged', 'include-closed', 'release-gone'],
   // remove and status take no flag of their own; only install reads --interval.
   'isolation cleanup schedule': [],
   'isolation cleanup schedule install': ['interval'],
@@ -197,19 +196,19 @@ export type AcceptedFlagTable = Readonly<Record<string, readonly string[]>>;
 
 /**
  * The flags each command path reads, for a CLI that serves these operations: the commands'
- * own, and on each operation's path its declared input flags and the operation flags. An
- * operation accepts the chat project scope so that it refuses it itself, saying why. A path
- * that is both a command mode and an operation reads the flags of both.
+ * own, and on each operation's path its declared input and mode flags and the operation
+ * flags. An operation accepts the chat project scope so that it refuses it itself, saying
+ * why. A path that is both a command mode and an operation, or two operations, reads the
+ * flags of all of them; the operation selected refuses a flag only another one reads.
  */
 export function acceptedFlagsServing(
   declarations: Readonly<Record<string, OperationDeclaration>>
 ): AcceptedFlagTable {
   const accepted: Record<string, readonly string[]> = { ...COMMAND_FLAGS };
-  for (const { cli } of Object.values(declarations)) {
-    const path = cli.command.join(' ');
-    accepted[path] = [
-      ...new Set([...(accepted[path] ?? []), CHAT, ...Object.keys(cli.input), ...OPERATION_FLAGS]),
-    ];
+  for (const operation of Object.values(declarations)) {
+    const path = operation.cli.command.join(' ');
+    const flags = declaredFlags(operation).map(([flag]) => flag);
+    accepted[path] = [...new Set([...(accepted[path] ?? []), CHAT, ...flags, ...OPERATION_FLAGS])];
   }
   return accepted;
 }

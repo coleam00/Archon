@@ -77,7 +77,7 @@ const { NO_MERGE_REMOTE_REASON } = await import('./merge-verdict');
 /** The merged sweep on a checkout that exists: what it swept. */
 async function sweepMerged(
   ...args: Parameters<typeof cleanupMergedWorktrees>
-): Promise<import('./merged-sweep').CleanupOperationResult> {
+): Promise<import('./reports').CleanupOperationResult> {
   const outcome = await cleanupMergedWorktrees(...args);
   if (outcome.kind !== 'swept') throw new Error(`Expected a swept outcome, got ${outcome.kind}`);
   return outcome.result;

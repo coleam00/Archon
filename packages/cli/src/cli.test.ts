@@ -48,6 +48,10 @@ import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { acceptedFlagsFor } from './accepted-flags';
+import { operationArgvRefusal, operationOf } from './routes/operator-operations';
+import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
 import * as setupModule from './commands/setup';
@@ -974,6 +978,73 @@ describe('flags a command does not read (#7443)', () => {
       await removeTempTree(root);
     }
   });
+});
+
+describe('isolation list and cleanup as operator operations', () => {
+  /** What the CLI makes of `archon <argv>`, as `runCli` parses, checks and routes it. */
+  function route(argv: string[]) {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      options: cliArgOptions,
+      allowPositionals: true,
+      strict: true,
+    });
+    const operation = operationOf(operatorDeclarations, positionals[0], positionals[1], values);
+    return {
+      accepted: rejectFlags(positionals, values) === undefined,
+      operation,
+      refusal:
+        operation === undefined
+          ? undefined
+          : operationArgvRefusal(operatorDeclarations[operation].cli, positionals, values),
+    };
+  }
+
+  // A timer installed by 0.19 carries this argv; reinstalling it is not required.
+  const INSTALLED_TIMER_ARGV = ['isolation', 'cleanup', '--merged'];
+
+  it('runs the merged cleanup from the argv an installed cleanup timer carries', () => {
+    expect(acceptedFlagsFor(INSTALLED_TIMER_ARGV.slice(0, 2))).toBeDefined();
+    expect(route(INSTALLED_TIMER_ARGV)).toEqual({
+      accepted: true,
+      operation: 'cleanupMerged',
+      refusal: undefined,
+    });
+    expect(isolationCleanupScheduleConfig().programArguments.slice(-3)).toEqual(
+      INSTALLED_TIMER_ARGV
+    );
+  });
+
+  it('selects each cleanup by its flags, and the timer commands select none', () => {
+    expect(route(['isolation', 'cleanup', '--days', '3']).operation).toBe('cleanupStale');
+    expect(route(['isolation', 'list']).operation).toBe('environments');
+    expect(route(['isolation', 'cleanup', '--merged', '--include-closed']).refusal).toBeUndefined();
+    expect(
+      route(['isolation', 'cleanup', 'schedule', 'install', '--interval', '60']).operation
+    ).toBeUndefined();
+    expect(route(['isolation', 'cleanup', '--merged', '--days', '3']).refusal).toContain('--days');
+    expect(route(['isolation', 'cleanup', '--days', '3', '--release-gone']).refusal).toContain(
+      '--release-gone'
+    );
+  });
+
+  it.each([[[]], [['7']], [['--release-gone']]])(
+    'refuses isolation cleanup %j with the usage of both cleanups',
+    async args => {
+      const root = mkdtempSync(join(tmpdir(), 'archon-isolation-cleanup-usage-'));
+      try {
+        const result = await captureCli(['isolation', 'cleanup', ...args, '--json'], {
+          ARCHON_HOME: root,
+        });
+        expect(result.status).toBe(1);
+        const { error } = JSON.parse(result.stdout) as { error: string };
+        expect(error).toContain(operatorDeclarations.cleanupStale.cli.usage);
+        expect(error).toContain(operatorDeclarations.cleanupMerged.cli.usage);
+      } finally {
+        await removeTempTree(root);
+      }
+    }
+  );
 });
 
 describe('workflow read argument refusals', () => {

@@ -10,7 +10,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { echoOperations } from '@archon/core/operations/operation.test-fixture';
+import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
+import { inputFlag } from '../args';
 import type { CliOperations } from '../routes/operator-operations';
 import { captureCli } from '../test-support/command';
 import { runOperationCommand } from './operator-operations';
@@ -89,4 +90,75 @@ test('a flag it does not read, a positional, or no input at all is a usage error
     error: echoOperations.echo.cli.usage,
   });
   expect(none.status).toBe(1);
+});
+
+/** The two `tally` operations on one command, served as the operator table is. */
+const tallyCli: CliOperations<typeof tallyOperations> = {
+  declarations: tallyOperations,
+  run: (route, name) =>
+    runOperationCommand(
+      tallyOperations,
+      { store: route.host.deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+async function tally(...args: string[]) {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-tally-cli-')));
+  const file = join(home, 'input.json');
+  const withFile = args.map(arg => (arg === '<file>' ? file : arg));
+  const data = args.indexOf('<file>');
+  if (data !== -1) await writeFile(file, args[data + 1] ?? '');
+  const argv = data === -1 ? withFile : withFile.filter((_, index) => index !== data + 1);
+  const run = await captureCli(
+    ['test', 'tally', ...argv, '--json', '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    tallyCli
+  );
+  return { status: run.status, printed: JSON.parse(run.stdout) as Record<string, unknown> };
+}
+
+test('a number flag carries a number, and one that is not is input_invalid', async () => {
+  expect(await tally('--at-most', '3')).toEqual({ status: 0, printed: { ok: true, atMost: 3 } });
+  expect(await tally('--at-most', 'x')).toMatchObject({
+    status: 2,
+    printed: { ok: false, refusal: { code: 'input_invalid' } },
+  });
+});
+
+test('a mode flag selects its operation, which runs on no input when all of it is optional', async () => {
+  expect(await tally('--every')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: false },
+  });
+  // A camelCase input key is its flag in kebab case.
+  expect(await tally('--every', '--include-hidden')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: true },
+  });
+  const flag: 'include-hidden' = inputFlag('includeHidden');
+  expect(flag).toBe('include-hidden');
+});
+
+test('a mode flag wins over --data-file, which alone selects the other operation', async () => {
+  expect(await tally('--every', '--data-file', '<file>', '{"includeHidden":true}')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: true },
+  });
+  expect(await tally('--data-file', '<file>', '{"atMost":2}')).toEqual({
+    status: 0,
+    printed: { ok: true, atMost: 2 },
+  });
+});
+
+test("a flag only the command's other operation reads is refused with the usage", async () => {
+  const mixed = await tally('--every', '--at-most', '3');
+  expect(mixed.status).toBe(1);
+  expect(String(mixed.printed.error)).toContain('--at-most does not apply');
+  const stray = await tally('--at-most', '3', '--include-hidden');
+  expect(stray.status).toBe(1);
+  expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
 });

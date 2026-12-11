@@ -11,6 +11,7 @@ import {
   parseOperationInput,
   runOperation,
   type AnyOperation,
+  type CliAddress,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -28,7 +29,9 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { inputFlag } from '../args';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -57,22 +60,35 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
 };
 
-const OPERATOR_TEXT: OperationTexts<OperatorOperations> = ATTENTION_OPERATION_TEXT;
+const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
+  ...ATTENTION_OPERATION_TEXT,
+  ...ISOLATION_OPERATION_TEXT,
+};
 
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 
 class UsageError extends Error {}
 
+/** A number flag's value as a number, or as given when it is not one. */
+function numberOf(value: unknown): unknown {
+  if (typeof value !== 'string' || value.trim() === '') return value;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
+}
+
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
- * validates it, not this.
+ * validates it, not this: a number flag that is not a number is passed on as given, for the
+ * schema to refuse.
  */
-async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
-  const given = input.filter(key => flags[key] !== undefined);
-  const fromFlags =
-    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+async function readInput(cli: CliAddress, flags: OperationFlags): Promise<unknown> {
+  const given = Object.entries(cli.input).flatMap(([key, kind]): [string, unknown][] => {
+    const value = flags[inputFlag(key)];
+    return value === undefined ? [] : [[key, kind === 'number' ? numberOf(value) : value]];
+  });
+  const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -107,8 +123,12 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(Object.keys(operation.cli.input), flags);
-    if (raw === undefined) throw new UsageError(operation.cli.usage);
+    raw = await readInput(operation.cli, flags);
+    // No input given: an operation whose input is all optional runs on `{}`.
+    if (raw === undefined) {
+      if (!operation.input.safeParse({}).success) throw new UsageError(operation.cli.usage);
+      raw = {};
+    }
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });

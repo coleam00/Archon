@@ -11,7 +11,7 @@ import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, GLOBAL_FLAGS } from '../args';
+import { type CliFlag, declaredFlags, GLOBAL_FLAGS, inputFlag } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -41,30 +41,45 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
 export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
 
-function selects(
+function onCommand(
   cli: CliAddress,
   command: string | undefined,
-  subcommand: string | undefined,
-  flags: Flags
+  subcommand: string | undefined
 ): boolean {
+  return cli.command[0] === command && cli.command[1] === subcommand;
+}
+
+/**
+ * Whether these flags select `cli`'s operation on its command, by the rule the address
+ * states: its mode flag alone; else its `selectedBy` flag or `--data-file`; else always.
+ */
+function selects(cli: CliAddress, flags: Flags): boolean {
+  if (cli.modeFlag !== undefined) return flags[cli.modeFlag] === true;
   return (
-    cli.command[0] === command &&
-    cli.command[1] === subcommand &&
-    (cli.selectedBy === undefined ||
-      flags[cli.selectedBy] !== undefined ||
-      flags['data-file'] !== undefined)
+    cli.selectedBy === undefined ||
+    flags[inputFlag(cli.selectedBy)] !== undefined ||
+    flags['data-file'] !== undefined
   );
 }
 
-/** The declared operation that `<command> <subcommand>` with these flags runs, if any. */
+/**
+ * The declared operation that `<command> <subcommand>` with these flags runs, if any. An
+ * operation whose mode flag is given wins over one `--data-file` would select, so
+ * `isolation cleanup --merged --data-file <f>` runs the merged cleanup.
+ */
 export function operationOf<T extends Declarations>(
   declarations: T,
   command: string | undefined,
   subcommand: string | undefined,
   flags: Flags
 ): (keyof T & string) | undefined {
-  const names: (keyof T & string)[] = Object.keys(declarations);
-  return names.find(name => selects(declarations[name].cli, command, subcommand, flags));
+  const names = (Object.keys(declarations) as (keyof T & string)[]).filter(name =>
+    onCommand(declarations[name].cli, command, subcommand)
+  );
+  const byMode = names.find(
+    name => declarations[name].cli.modeFlag !== undefined && selects(declarations[name].cli, flags)
+  );
+  return byMode ?? names.find(name => selects(declarations[name].cli, flags));
 }
 
 /**
@@ -83,7 +98,7 @@ export function operationArgvRefusal(
   if (given.includes(CHAT_PROJECT_ID_ARG))
     return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
   const accepted: readonly string[] = [
-    ...Object.keys(cli.input),
+    ...declaredFlags({ cli }).map(([flag]) => flag),
     ...OPERATION_FLAGS,
     ...GLOBAL_FLAGS,
   ];

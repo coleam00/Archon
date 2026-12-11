@@ -669,8 +669,9 @@ Commands:
                              script imports, for an editor or tsc over a pack's scripts
   script preload             Write the preload file that provides the archon:script module, to run or
                              test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list             List all active worktrees/environments
-  isolation cleanup [days]   Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)
+  isolation list [--json]    List all active worktrees/environments
+  isolation cleanup --days <n> [--json]
+                             Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--json] Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup

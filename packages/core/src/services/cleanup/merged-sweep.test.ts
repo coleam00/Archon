@@ -3,7 +3,8 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { GitFailure } from '@archon/git';
 import type * as Isolation from '@archon/isolation';
 import { runScheduledCleanup } from '../cleanup-service';
-import { cleanupMergedWorktrees, type CleanupOperationResult } from './merged-sweep';
+import { cleanupMergedWorktrees } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
 import {
   NO_PR,
