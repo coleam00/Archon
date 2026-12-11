@@ -65,9 +65,7 @@ mock.module('../../db/connection', () => ({
 const isolationDb = await import('../../db/isolation-environments');
 const envUsersDb = await import('../../db/isolation-env-users');
 const { claimPendingWorkflowRun } = await import('../../db/workflows');
-const { cleanupStaleWorktrees, onConversationClosed, runScheduledCleanup } = await import(
-  '../cleanup-service'
-);
+const { onConversationClosed, runScheduledCleanup } = await import('../cleanup-service');
 const { cleanupMergedWorktrees } = await import('./merged-sweep');
 const { NO_MERGE_REMOTE_REASON } = await import('./merge-verdict');
 /** The merged sweep on a checkout that exists: what it swept. */
@@ -1055,39 +1053,7 @@ test('both sweeps keep a worktree in a repository with no remote, reporting why'
   expect(existsSync(env.working_path)).toBe(true);
 });
 
-describe('the age sweep keeps work that exists nowhere else', () => {
-  const age = (id: string): Promise<unknown> =>
-    db.query(
-      `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
-      [id]
-    );
-
-  test('a stale environment with no run keeps a commit on no remote', async () => {
-    await writeFile(join(env.working_path, 'work'), 'work');
-    await git(env.working_path, 'add', 'work');
-    await git(env.working_path, 'commit', '-qm', 'work');
-    await age(env.id);
-
-    const result = await cleanupStaleWorktrees(codebaseId, repo);
-
-    expect(result.removed).toEqual([]);
-    expect(result.skipped).toEqual([
-      {
-        branchName: env.branch_name,
-        reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
-      },
-    ]);
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await status()).toBe('active');
-  });
-
-  test('a stale environment with no run and nothing unpushed is still removed', async () => {
-    await age(env.id);
-    const result = await cleanupStaleWorktrees(codebaseId, repo);
-    expect(result.removed).toEqual([env.branch_name]);
-    expect(await status()).toBe('destroyed');
-  });
-
+describe('the scheduled sweep keeps work that exists nowhere else', () => {
   test('a missing checkout keeps the branch it created while it holds a commit on no remote', async () => {
     await writeFile(join(env.working_path, 'work'), 'work');
     await git(env.working_path, 'add', 'work');
@@ -2353,30 +2319,6 @@ describe('a checkout someone holds is never removed', () => {
     );
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
-  });
-
-  test('chat /worktree remove keeps a checkout a run started on after the pre-check', async () => {
-    const { handleWorktreeCommand } = await import('../../handlers/commands/worktree');
-    const conversationId = randomUUID();
-    await db.query(
-      `INSERT INTO remote_agent_conversations
-        (id, platform_type, platform_conversation_id, codebase_id, isolation_env_id, cwd)
-       VALUES ($1, 'web', $1, $2, $3, $4)`,
-      [conversationId, codebaseId, env.id, env.working_path]
-    );
-    const { getConversationById } = await import('../../db/conversations');
-    const conversation = await getConversationById(conversationId);
-    if (!conversation) throw new Error('expected the seeded conversation');
-    const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
-    try {
-      const result = await handleWorktreeCommand(conversation, ['remove']);
-      expect(result.success).toBe(false);
-    } finally {
-      racing.mockRestore();
-    }
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await status()).toBe('active');
-    expect(await claimLeftover()).toBeUndefined();
   });
 
   test('listing keeps the record of a vanished checkout a run started on after the pre-check', async () => {

@@ -54,36 +54,27 @@ describe('checkLoopCompletion', () => {
     throw new Error('until_bash must not run');
   };
 
-  it('reports field before signal and skips until_bash once a cheaper channel completed', async () => {
+  it('reports the field first and skips until_bash once the field completed', async () => {
     const result = await checkLoopCompletion(
-      { until: 'DONE', until_bash: 'exit 0', until_field: 'done' },
-      { outputs: ['DONE'], payload: { done: true }, runUntilBash: noBash }
+      { until_bash: 'exit 0', until_field: 'done' },
+      { payload: { done: true }, runUntilBash: noBash }
     );
 
     expect(result).toEqual({
       kind: 'checked',
       checks: [
         { channel: 'until_field', field: 'done', completed: true },
-        { channel: 'until', signal: 'DONE', completed: true },
         { channel: 'until_bash', completed: false },
       ],
     });
   });
 
-  it('detects the signal in any haystack and leaves an undeclared signal unevaluated', async () => {
-    const signaled = await checkLoopCompletion(
-      { until: 'DONE' },
-      { outputs: ['working', 'DONE'], runUntilBash: noBash }
-    );
+  it('evaluates only the declared channels', async () => {
     const bashOnly = await checkLoopCompletion<never>(
       { until_bash: 'exit 1' },
-      { outputs: [''], runUntilBash: () => Promise.resolve(false) }
+      { runUntilBash: () => Promise.resolve(false) }
     );
 
-    expect(signaled).toEqual({
-      kind: 'checked',
-      checks: [{ channel: 'until', signal: 'DONE', completed: true }],
-    });
     expect(bashOnly).toEqual({
       kind: 'checked',
       checks: [{ channel: 'until_bash', completed: false }],
@@ -92,8 +83,8 @@ describe('checkLoopCompletion', () => {
 
   it("passes the caller's until_bash failure through", async () => {
     const result = await checkLoopCompletion(
-      { until: 'DONE', until_bash: 'sleep 1' },
-      { outputs: ['working'], runUntilBash: () => Promise.resolve({ failed: 'cancelled' }) }
+      { until_bash: 'sleep 1' },
+      { runUntilBash: () => Promise.resolve({ failed: 'cancelled' }) }
     );
 
     expect(result).toEqual({ kind: 'failed', failure: 'cancelled' });

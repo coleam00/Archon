@@ -481,8 +481,7 @@ Archon refuses the turn instead of passing the missing path to the AI provider. 
 
 **Fix — follow the message:**
 
-1. **`/setproject <name>`** clears the stale override and rebinds the conversation to a project. This always works and is the suggestion you will always be offered.
-2. **`/worktree remove`** is offered *only* when the conversation is still bound to an isolation environment. It detaches and returns you to the project root. When the environment reference has already been cleared, this command reports `This conversation is not using a worktree.`, which is why it is not suggested in that state.
+**`/setproject <name>`** clears the stale override and rebinds the conversation to a project. It is the one command the message offers.
 
 The refusal writes nothing and changes no state, so a transient cause (a mount blip, a directory mid-move) costs one refused message and nothing else — the next turn re-evaluates from scratch. Operators can find these events in the logs under `orchestrator.conversation_cwd_missing`, which records the conversation id, the path, and the isolation environment id.
 

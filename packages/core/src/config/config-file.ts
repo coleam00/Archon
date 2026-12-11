@@ -14,7 +14,7 @@ import type { z } from '@hono/zod-openapi';
 // The leaf module, not the package root: admission reads config through here on every
 // attempt and must not load the isolation providers.
 import { validateWorktreeConfig } from '@archon/isolation/worktree-config';
-import { deprecatedQuotaPolicyWarning } from '@archon/workflows/schemas/run-config';
+import { retiredQuotaPolicyError } from '@archon/workflows/schemas/run-config';
 import { configSchemas as piConfigSchemas } from '@archon/providers/pi/config';
 import { createLogger } from '@archon/paths';
 import { type ConfigFileScope, configFileSchemas, globalConfigFileSchema } from './config-schema';
@@ -34,12 +34,8 @@ export { ConfigParseError, InvalidConfigError };
 export interface ConfigWarning {
   /** Dotted key path, such as `concurrency.maxConversationz`. */
   key: string;
-  /**
-   * `unknown`: no reader knows it. `other-scope`: only the other config file reads it.
-   * `deprecated`: read, but has no effect; `detail` says what replaced it.
-   */
-  kind: 'unknown' | 'other-scope' | 'deprecated';
-  detail?: string;
+  /** `unknown`: no reader knows it. `other-scope`: only the other config file reads it. */
+  kind: 'unknown' | 'other-scope';
 }
 
 export interface ConfigFileRead<C> {
@@ -146,6 +142,8 @@ export function validateConfigMapping(
 ): ConfigFileRead<GlobalConfig | RepoConfig> {
   const shape = objectShape(configFileSchemas[scope]) ?? {};
   const input = withoutEmptyBlocks(raw, shape);
+  const retired = retiredQuotaPolicyError(input.workflows);
+  if (retired) throw new InvalidConfigError('Invalid workflows config', configPath, retired);
   const result = configFileSchemas[scope].safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0]?.path[0];
@@ -167,8 +165,6 @@ export function validateConfigMapping(
 
   const other = configFileSchemas[scope === 'global' ? 'repo' : 'global'];
   const warnings = unreadKeys(configFileSchemas[scope], other, input, '');
-  const quota = config.workflows && deprecatedQuotaPolicyWarning(config.workflows);
-  if (quota) warnings.push({ key: 'workflows', kind: 'deprecated', detail: quota });
   return { config, warnings };
 }
 
@@ -385,7 +381,6 @@ export async function readStoreSetting(configPath: string): Promise<GlobalConfig
 /** Describe a warning for an operator: the key path and why it does nothing. */
 export function describeConfigWarning(warning: ConfigWarning, scope: ConfigFileScope): string {
   if (warning.kind === 'unknown') return `unknown key '${warning.key}' is ignored`;
-  if (warning.kind === 'deprecated') return warning.detail ?? `'${warning.key}' is deprecated`;
   return scope === 'global'
     ? `'${warning.key}' is read only from a repository's .archon/config.yaml, not here`
     : `'${warning.key}' is read only from ~/.archon/config.yaml, not here`;

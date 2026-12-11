@@ -11,7 +11,6 @@ import { readRunState } from './commit';
 import {
   ResumeCheckoutReleasedError,
   WorkflowEventCursorError,
-  WorkflowRunDeleteRefusedError,
   type WorkflowEventCursor,
 } from '../store';
 const roots = trackTempRoots();
@@ -250,87 +249,47 @@ test('feed rejects a syntactically valid cursor beyond the committed head', asyn
   ).rejects.toBeInstanceOf(WorkflowEventCursorError);
 });
 
-test('a finished run with a sub-run that has not ended is not deleted until it ends', async () => {
-  const { store, run: parent } = await fixture();
-  const child = await store.createWorkflowRun({
-    workflow_name: 'child',
-    user_message: '',
-    parent_run_id: parent.id,
-  });
-  await store.claimPendingWorkflowRun(child.id);
-  await store.cancelWorkflowRun(parent.id);
-  const refused = await store.deleteWorkflowRun(parent.id).catch((error: unknown) => error);
-  expect(refused).toBeInstanceOf(WorkflowRunDeleteRefusedError);
-  expect((refused as Error).message).toContain(`${child.id} (running)`);
-  expect((await store.getWorkflowRun(child.id))?.parent_run_id).toBe(parent.id);
-  await store.completeWorkflowRun(child.id, { duration_ms: 1 });
-  await store.deleteWorkflowRun(parent.id);
-  expect(await store.getWorkflowRun(parent.id)).toBeNull();
-  expect((await store.getWorkflowRun(child.id))?.parent_run_id).toBeNull();
-});
-
-test('explicit deletion retains feed payloads across reopen and index rebuild', async () => {
-  const { root, store, run } = await fixture();
+test('cleanup reserves the run ID for the store lifetime', async () => {
+  const { root, store } = await fixture();
+  const input = { id: 'reserved-run', workflow_name: 'reserved', user_message: '' };
+  const run = await store.createWorkflowRun(input);
   const head = await store.getWorkflowEventHead();
+  await store.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
   await store.cancelWorkflowRun(run.id);
   const committed = await store.listWorkflowEvents(run.id);
-  await store.deleteWorkflowRun(run.id);
+  const remove = async (target: typeof store) => {
+    await Bun.sleep(2);
+    await target.deleteOldWorkflowRuns(0);
+  };
+  await remove(store);
+  const archivePath = join(root, 'archived-runs', run.id, 'log.jsonl');
+  const archive = await readFile(archivePath);
+  const deletedHead = await store.getWorkflowEventHead();
+  await expect(store.createWorkflowRun(input)).rejects.toThrow('Duplicate run');
+  expect(await store.getWorkflowEventHead()).toBe(deletedHead);
   expect(await store.getWorkflowRun(run.id)).toBeNull();
-  expect(await store.listWorkflowEvents(run.id)).toEqual([]);
+  expect(
+    (await store.readWorkflowEventsAfter(head, { limit: 10 })).events.map(row => row.event)
+  ).toEqual(committed);
+
   await unlink(join(root, 'feed-index.json'));
   const reopened = await createFileWorkflowStore({ root });
-  expect(
-    (await reopened.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-  ).toEqual(committed);
-});
-
-test.each(['explicit', 'cleanup'] as const)(
-  '%s deletion reserves the run ID for the store lifetime',
-  async deletion => {
-    const { root, store } = await fixture();
-    const input = { id: 'reserved-run', workflow_name: 'reserved', user_message: '' };
-    const run = await store.createWorkflowRun(input);
-    const head = await store.getWorkflowEventHead();
-    await store.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
-    await store.cancelWorkflowRun(run.id);
-    const committed = await store.listWorkflowEvents(run.id);
-    const remove = async (target: typeof store) => {
-      if (deletion === 'explicit') await target.deleteWorkflowRun(run.id);
-      else {
-        await Bun.sleep(2);
-        await target.deleteOldWorkflowRuns(0);
-      }
-    };
-    await remove(store);
-    const archivePath = join(root, 'archived-runs', run.id, 'log.jsonl');
-    const archive = await readFile(archivePath);
-    const deletedHead = await store.getWorkflowEventHead();
-    await expect(store.createWorkflowRun(input)).rejects.toThrow('Duplicate run');
-    expect(await store.getWorkflowEventHead()).toBe(deletedHead);
-    expect(await store.getWorkflowRun(run.id)).toBeNull();
-    expect(
-      (await store.readWorkflowEventsAfter(head, { limit: 10 })).events.map(row => row.event)
-    ).toEqual(committed);
-
-    await unlink(join(root, 'feed-index.json'));
-    const reopened = await createFileWorkflowStore({ root });
-    await expect(reopened.createWorkflowRun(input)).rejects.toThrow('Duplicate run');
-    await expect(
-      reopened.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' })
-    ).rejects.toThrow('Run missing');
-    await remove(reopened);
-    expect(await readFile(archivePath)).toEqual(archive);
-    let cursor = head;
-    for (const event of committed) {
-      const page = await reopened.readWorkflowEventsAfter(cursor, { limit: 1 });
-      expect(page.events.map(row => row.event)).toEqual([event]);
-      cursor = page.next;
-    }
-    expect((await reopened.readWorkflowEventsAfter(cursor, { limit: 1 })).events).toEqual([]);
-    const fresh = await reopened.createWorkflowRun({ ...input, id: 'fresh-reserved-run' });
-    expect(fresh.id).toBe('fresh-reserved-run');
+  await expect(reopened.createWorkflowRun(input)).rejects.toThrow('Duplicate run');
+  await expect(
+    reopened.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' })
+  ).rejects.toThrow('Run missing');
+  await remove(reopened);
+  expect(await readFile(archivePath)).toEqual(archive);
+  let cursor = head;
+  for (const event of committed) {
+    const page = await reopened.readWorkflowEventsAfter(cursor, { limit: 1 });
+    expect(page.events.map(row => row.event)).toEqual([event]);
+    cursor = page.next;
   }
-);
+  expect((await reopened.readWorkflowEventsAfter(cursor, { limit: 1 })).events).toEqual([]);
+  const fresh = await reopened.createWorkflowRun({ ...input, id: 'fresh-reserved-run' });
+  expect(fresh.id).toBe('fresh-reserved-run');
+});
 
 const deletionCrashSteps = ['intent', 'archive', 'delete', 'index', 'head'] as const;
 test.each([...deletionCrashSteps])(

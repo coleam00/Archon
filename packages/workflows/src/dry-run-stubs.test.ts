@@ -107,7 +107,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         {
           id: 'group',
           loop_group: {
-            until: 'TODO',
+            until_bash: 'true',
             max_iterations: 2,
             nodes: [
               { id: 'draft', prompt: 'draft' },
@@ -571,7 +571,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
 
   test('owns prototype-named keys and coalesces compatible loop-body keys', async () => {
     const body = () => ({
-      until: 'TODO',
+      until_bash: 'true',
       max_iterations: 1,
       nodes: [{ id: 'shared', prompt: 'work' }],
     });
@@ -648,7 +648,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
 
   test('rejects only genuinely incompatible nodes sharing one raw stub key', () => {
     const body = (only: string) => ({
-      until: 'TODO',
+      until_bash: 'true',
       max_iterations: 1,
       nodes: [
         {
@@ -822,7 +822,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'default-loop-stubs',
       nodes: [
-        { id: 'signal', loop: { prompt: 'work', until: 'DONE', max_iterations: 2 } },
         {
           id: 'field',
           loop: { prompt: 'work', until_field: 'done', max_iterations: 2 },
@@ -831,7 +830,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             properties: { done: { type: 'boolean' } },
             required: ['done'],
           },
-          depends_on: ['signal'],
         },
         { id: 'code', bash: 'printf live', depends_on: ['field'] },
       ],
@@ -844,11 +842,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       execCode: true,
     });
 
-    expect(scaffold).toEqual({ signal: 'DONE', field: { done: true }, code: 'TODO' });
+    expect(scaffold).toEqual({ field: { done: true }, code: 'TODO' });
     expect(result.outcome).toBe('completed');
-    expect(result.trace.find(entry => entry.nodeId === 'signal')?.reason).toContain(
-      'completion signal'
-    );
     expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
       "'done' is true"
     );
@@ -869,7 +864,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             {
               id: 'result',
               ...(kind === 'loop'
-                ? { loop: { prompt: 'Result', until: 'DONE', max_iterations: 1 } }
+                ? { loop: { prompt: 'Result', until_bash: 'true', max_iterations: 1 } }
                 : kind === 'exec'
                   ? { bash: 'echo unused' }
                   : { prompt: 'Result' }),
@@ -891,7 +886,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         expect(result.trace[0]?.output).toBe('DONE');
         expect(result.summary).toBe('DONE');
         if (kind === 'loop') {
-          expect(result.trace[0]?.reason).toContain('completion signal');
+          expect(result.trace[0]?.reason).toContain('assumed complete');
         }
       }
     }

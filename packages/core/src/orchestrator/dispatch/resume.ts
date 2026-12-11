@@ -225,16 +225,16 @@ async function reportRefusedResume(
 
 /**
  * A resume refusal as chat shows it: an hourglass when the run resumes once other work ends,
- * a warning otherwise. `workflowName` names the run once its record was read.
+ * a warning otherwise.
  */
-export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: string): string {
+function chatResumeRefusalText(refusal: ResumeRefusal, workflowName: string): string {
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
     case 'held':
-      return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
+      return `⏳ **${workflowName}** cannot resume yet. ${refusal.message}`;
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

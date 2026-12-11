@@ -68,7 +68,7 @@ export function registerStructuredOutputTests() {
                 sessionId: 's',
                 tokens: usage,
                 cost: 0.1,
-                text: '<promise>COMPLETE</promise>',
+                text: 'Done.',
               };
             } else {
               yield {
@@ -78,7 +78,7 @@ export function registerStructuredOutputTests() {
                 ...(unknown ? { tokensUnknown: true } : { tokens: usage }),
                 ...(reask
                   ? { structuredOutput: calls === 1 ? {} : { done: true } }
-                  : { text: calls === 3 ? '<promise>COMPLETE</promise>' : 'Keep working.' }),
+                  : { text: calls === 3 ? 'Done.' : 'Keep working.' }),
               };
             }
           });
@@ -104,7 +104,13 @@ export function registerStructuredOutputTests() {
                     prompt: 'Work.',
                     fresh_context: false,
                     max_iterations: 3,
-                    ...(reask ? { until_field: 'done' } : { until: 'COMPLETE' }),
+                    ...(reask
+                      ? { until_field: 'done' }
+                      : {
+                          // The cwd counts iterations; the stream run completes on the
+                          // first, the iterations run on the third.
+                          until_bash: `echo >> iterations; test $(wc -l < iterations) -ge ${mode === 'stream' ? 1 : 3}`,
+                        }),
                   },
                 };
           }
@@ -292,7 +298,7 @@ export function registerStructuredOutputTests() {
               kind: 'loop',
               loop: {
                 prompt: 'Work.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 fresh_context: false,
                 max_iterations: 3,
                 interactive: true,
@@ -307,7 +313,7 @@ export function registerStructuredOutputTests() {
             sessionId: 's',
             cost: 0.1,
             tokensUnknown: true,
-            text: '<promise>COMPLETE</promise>',
+            text: 'Done.',
           };
         });
         const store = createMockStore();
@@ -327,7 +333,7 @@ export function registerStructuredOutputTests() {
             sessionId: 's',
             cost: 0.2,
             tokens: { input: 170, output: 20, cacheRead: 30, cacheWrite: 40 },
-            text: '<promise>COMPLETE</promise>',
+            text: 'Done.',
           };
         });
         const resumedStore = createMockStore();

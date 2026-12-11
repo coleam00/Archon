@@ -339,7 +339,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } }],
               },
@@ -368,7 +368,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       ({
         id,
         kind: 'loop_group',
-        loop_group: { until: 'DONE', max_iterations: 2, nodes },
+        loop_group: { until_bash: 'false', max_iterations: 2, nodes },
       }) as DagNode;
 
     await executeDagWorkflow(
@@ -416,7 +416,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'prep', kind: 'exec', runtime: 'sh', script: 'echo ready' },

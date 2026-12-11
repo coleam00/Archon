@@ -1,5 +1,5 @@
 import { spellWorkflowCommand } from '../deps';
-import { describeUnmetCompletion, detectCompletionSignal } from '../executor-shared';
+import { describeUnmetCompletion } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ApprovalContext, LoopGroupNode, LoopNode } from '../schemas';
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
@@ -35,7 +35,6 @@ function msgContext(
 export const GATE_EXCERPT_MAX = 500;
 
 type LoopCompletionResults = {
-  until: { signal: string; completed: boolean };
   until_bash: { completed: boolean };
   until_field: { field: string; completed: boolean };
 };
@@ -46,8 +45,6 @@ export type LoopCompletionCheck = {
 
 export function describeLoopCompletionCheck(check: LoopCompletionCheck): string {
   switch (check.channel) {
-    case 'until':
-      return `\`until\` signal (\`${check.signal}\`)`;
     case 'until_bash':
       return '`until_bash`';
     case 'until_field':
@@ -124,12 +121,6 @@ export async function signaledCompletion(
 
 /** What one iteration offers the completion channels to read. */
 export interface CompletionProbe<F> {
-  /**
-   * Haystacks for the `until` signal. Separate haystacks (a loop's prose and its
-   * structured text) keep a signal on the final prose line detectable even when
-   * grammar-constrained output also supplies a payload.
-   */
-  outputs: readonly string[];
   /** The iteration's structured payload, read by `until_field`. */
   payload?: unknown;
   /** Runs the `until_bash` script; a failure ends the node with the caller's record. */
@@ -141,9 +132,8 @@ export type CompletionResult<F> =
   | { kind: 'failed'; failure: F };
 
 /**
- * The schema's completion channels in evaluation order. Field checks precede signals for
- * gate attribution; bash runs last (the schema lists it after `until`) so a cheaper
- * completed channel can suppress its potentially side-effecting subprocess.
+ * The schema's completion channels in evaluation order. The field check runs first so a
+ * completed field suppresses `until_bash`, a potentially side-effecting subprocess.
  */
 const EVALUATION_ORDER = [
   ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field === 'until_field'),
@@ -152,9 +142,8 @@ const EVALUATION_ORDER = [
 
 /**
  * Evaluate every declared completion channel for one iteration. A skipped `until_bash`
- * reports not completed. An undeclared channel is not evaluated: an undefined `until`
- * must never reach detectCompletionSignal, whose regexes would be built from the empty
- * string and match anything (#2563). `until_field` is declared on `loop` alone.
+ * reports not completed. An undeclared channel is not evaluated. `until_field` is
+ * declared on `loop` alone.
  */
 export async function checkLoopCompletion<F>(
   control: Partial<Record<LoopCompletionChannel, string>>,
@@ -177,13 +166,6 @@ export async function checkLoopCompletion<F>(
         });
         break;
       }
-      case 'until':
-        checks.push({
-          channel,
-          signal: declared,
-          completed: probe.outputs.some(output => detectCompletionSignal(output, declared)),
-        });
-        break;
       case 'until_bash': {
         let completed = false;
         if (!checks.some(check => check.completed)) {
@@ -248,7 +230,7 @@ export async function exhaustLoop(
   }
   const message = `${label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
   getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit, signal: control.until },
+    { nodeId: node.id, maxIterations: iterationLimit },
     `${log}.max_iterations_reached`
   );
   await safeSendMessage(ctx.platform, ctx.conversationId, message, msgContext(ctx, node));

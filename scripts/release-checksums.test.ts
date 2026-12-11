@@ -2,7 +2,11 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serverReleaseAsset } from '../packages/paths/src/server-launch';
-import { pluginReleaseAsset, providerManifestSchema } from '../packages/plugin-manifest/src/index';
+import {
+  pluginCompanionAsset,
+  pluginReleaseAsset,
+  providerManifestSchema,
+} from '../packages/plugin-manifest/src/index';
 import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/registration';
 
 // `* text=auto` checks this workflow out with CRLF on Windows CI. Normalizing here lets every
@@ -12,22 +16,24 @@ const workflow = readFileSync(
   'utf8'
 ).replace(/\r\n/g, '\n');
 
-// build-binaries.sh names each maintained provider plugin from its manifest's executable.
-const providerExecutables = MAINTAINED_PROVIDER_IDS.map(
-  id =>
-    providerManifestSchema.parse(
-      JSON.parse(
-        readFileSync(
-          resolve(import.meta.dir, `../plugins/provider-${id}/archon-plugin.json`),
-          'utf8'
-        )
-      )
-    ).executable
+// build-binaries.sh names each maintained provider plugin and its companion files from its
+// manifest.
+const providerManifests = MAINTAINED_PROVIDER_IDS.map(id =>
+  providerManifestSchema.parse(
+    JSON.parse(
+      readFileSync(resolve(import.meta.dir, `../plugins/provider-${id}/archon-plugin.json`), 'utf8')
+    )
+  )
 );
 
 function providerPluginAssets(target: string): string[] {
-  return providerExecutables.map(executable => pluginReleaseAsset(executable, target));
+  return providerManifests.map(manifest => pluginReleaseAsset(manifest.executable, target));
 }
+
+/** One asset per companion file, whatever the target. */
+const providerCompanionAssets = providerManifests.flatMap(manifest =>
+  (manifest.companions ?? []).map(file => pluginCompanionAsset(manifest.executable, file))
+);
 
 test('release checksums include each release artifact once', () => {
   const targets = [...workflow.matchAll(/^ +target: (\S+)$/gm)].map(match => match[1]);
@@ -49,6 +55,7 @@ test('release checksums include each release artifact once', () => {
     ...binaries,
     ...targets.map(serverReleaseAsset),
     ...targets.flatMap(providerPluginAssets),
+    ...providerCompanionAssets,
     webDist,
   ];
   const operands = checksumOperands.split(/\s+/).map(operand => new Bun.Glob(operand));
@@ -82,8 +89,29 @@ test('build job uploads the server and provider plugin assets for every release 
     .split(/\s*\n\s*/)
     .map(pattern => new Bun.Glob(pattern));
   for (const target of targets) {
-    for (const asset of [serverReleaseAsset(target), ...providerPluginAssets(target)]) {
+    for (const asset of [
+      serverReleaseAsset(target),
+      ...providerPluginAssets(target),
+      ...providerCompanionAssets,
+    ]) {
       expect(paths.some(pattern => pattern.match(`dist/${asset}`))).toBe(true);
     }
+  }
+});
+
+test('the release publishes every asset `archon provider add` downloads', () => {
+  const targets = [...workflow.matchAll(/^ +target: (\S+)$/gm)].map(match => match[1]);
+  const releaseFiles = workflow.match(
+    /- name: Create Release\n[\s\S]*?\n {10}files: \|\n((?: {12}[^\n]+\n)+)/
+  )?.[1];
+  if (targets.length === 0 || releaseFiles === undefined) {
+    throw new Error('Missing release build matrix or Create Release files');
+  }
+  const patterns = releaseFiles
+    .trim()
+    .split(/\s*\n\s*/)
+    .map(pattern => new Bun.Glob(pattern));
+  for (const asset of [...targets.flatMap(providerPluginAssets), ...providerCompanionAssets]) {
+    expect(patterns.some(pattern => pattern.match(`dist/${asset}`))).toBe(true);
   }
 });

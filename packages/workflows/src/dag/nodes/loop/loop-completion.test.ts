@@ -281,60 +281,10 @@ describe('loop node completion channels', () => {
     expect(await readFile(file, 'utf8')).toBe(value + value);
   });
 
-  it('does not complete a loop with no until when the model emits a sentinel-shaped string', async () => {
-    // The whole point of making `until` optional: with no signal declared there is
-    // no prose path, so a model that happens to emit `<promise>COMPLETE</promise>`
-    // while reasoning about its criteria cannot end the loop early. Only until_bash
-    // can, and it does so on its second call.
-    const counterFile = join(testDir, 'stray-sentinel-counter');
-    const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
-
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield {
-        type: 'agent_message_chunk',
-        text: 'The exit criterion is <promise>COMPLETE</promise>, which I have not met.',
-      };
-      yield { type: 'result', sessionId: `s-${String(calls)}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-stray-sentinel');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-stray-sentinel',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Keep working.',
-                max_iterations: 5,
-                until_bash: `n=$(cat ${counterRef} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counterRef}; test $n -ge 2`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Two iterations, not one — the sentinel was inert.
-    expect(calls).toBe(2);
-  });
-
   for (const mode of ['stream', 'batch'] as const) {
     it(`marks the relayed loop text with the step its provider events use (${mode})`, async () => {
       mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'Working. <promise>COMPLETE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'Working.' };
         yield { type: 'result', sessionId: 's-relay' };
       });
       const store = createMockStore();
@@ -356,7 +306,7 @@ describe('loop node completion channels', () => {
                   fresh_context: false,
                   prompt: 'Keep working.',
                   max_iterations: 2,
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                 },
               },
             ],
@@ -377,62 +327,6 @@ describe('loop node completion channels', () => {
       expect(marked).toEqual([['Working.', { stepName: 'my-loop' }]]);
     });
   }
-
-  it('skips until_bash on an iteration whose until signal already fired', async () => {
-    // Parity with executeLoopGroupNode's identical short-circuit (see the
-    // loop_group "EDGE G" test). The variants disagreed until #2563: `loop:` ran
-    // until_bash even after the signal completed the iteration, so a side-effecting
-    // check fired one extra time for no possible change in outcome.
-    const sentinel = join(testDir, 'loop-untilbash-ran');
-    const sentinelRef = `"${sentinel.replace(/\\/g, '/')}"`;
-
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: 'all done\n<promise>DONE</promise>' };
-      yield { type: 'result', sessionId: `s-${String(calls)}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-shortcircuit');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-shortcircuit',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Do work, emit DONE.',
-                until: 'DONE',
-                max_iterations: 3,
-                // Creates the sentinel and exits 0. If the short-circuit works it
-                // never runs, so the file is never created.
-                until_bash: `touch ${sentinelRef}`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(calls).toBe(1);
-    let sentinelExists = true;
-    try {
-      await readFile(sentinel, 'utf8');
-    } catch {
-      sentinelExists = false;
-    }
-    expect(sentinelExists).toBe(false);
-  });
 
   // ─── Structured completion channel: until_field (#2563 Part B) ────────────
 
@@ -580,7 +474,7 @@ describe('loop node completion channels', () => {
       iterations += 1;
       yield {
         type: 'agent_message_chunk',
-        text: iterations === 1 ? 'Still working.' : 'Done. <promise>COMPLETE</promise>',
+        text: iterations === 1 ? 'Still working.' : 'Done.',
       };
       yield { type: 'result', sessionId: `loop-tools-sess-${String(iterations)}` };
     });
@@ -593,8 +487,9 @@ describe('loop node completion channels', () => {
       allowed_tools: [],
       loop: {
         fresh_context: false,
-        prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-        until: 'COMPLETE',
+        prompt: 'Do a task.',
+        // Completes once the previous iteration's output exists: on iteration 2.
+        until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
         max_iterations: 4,
       },
     }) as DagNode;
@@ -1473,7 +1368,6 @@ describe('loop node completion channels', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'judge',
-                until: 'APPROVED',
                 max_iterations: 5,
                 until_field: 'done',
                 interactive: true,
@@ -1496,102 +1390,6 @@ describe('loop node completion channels', () => {
     // Declared-but-absent optional resolves to empty (shell-quoted by the
     // bash-escaped substitution path), not a failed consumer.
     expect(result).toContain("note=['']");
-  });
-
-  it('still honours an until signal on the final prose line when output_format is set', async () => {
-    // Detection checks prose and serialized output separately. Concatenating them
-    // would hide a final standalone signal line behind the serialized payload.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: 'All tasks are finished.\nALLDONE' };
-      yield {
-        type: 'result',
-        sessionId: `s-${String(calls)}`,
-        structuredOutput: { done: false, note: 'still working' },
-      };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-inline-sentinel');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-inline-sentinel',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                until: 'ALLDONE',
-                max_iterations: 4,
-                until_field: 'done',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // `done` stays false, so only the prose sentinel can have ended this.
-    expect(calls).toBe(1);
-  });
-
-  it('still honours an until signal emitted inside the structured payload', async () => {
-    // A loop declaring BOTH until: and output_format. On a grammar-constrained
-    // provider the prose is empty, so detection reads the serialized payload too —
-    // otherwise the declared signal channel could never fire, silently.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield {
-        type: 'result',
-        sessionId: `s-${String(calls)}`,
-        structuredOutput: { done: false, note: '<promise>ALLDONE</promise>' },
-      };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-signal-in-payload');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-signal-in-payload',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                until: 'ALLDONE',
-                max_iterations: 4,
-                until_field: 'done',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // `done` stays false, so only the signal can have ended it.
-    expect(calls).toBe(1);
   });
 
   // ─── on_exhausted: complete ──────────────────────────────────────────────

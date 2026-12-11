@@ -202,7 +202,7 @@ test('missing default fails with the remedy; explicit provider scopes remain sup
   expect((await loadConfig(project)).assistant).toBeUndefined();
   for (const body of [
     '  - id: ai\n    prompt: hello\n',
-    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n        - id: ai\n          prompt: hello\n',
+    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n        - id: ai\n          prompt: hello\n',
     '  - id: gate\n    approval:\n      message: Review\n      on_reject:\n        prompt: revise\n        max_attempts: 1\n',
   ]) {
     await workflow(body);
@@ -300,7 +300,7 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   await writeFile(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
   await writeFile(
     join(tree, 'grouped/grouped.yaml'),
-    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n${bunNode('inner', '        ')}` +
+    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n${bunNode('inner', '        ')}` +
       '  - id: py\n    script: print(1)\n    runtime: uv\n'
   );
   const receipt = receiptPath(plugins, 'acme/kit');
@@ -317,10 +317,12 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   );
   const bin = join(root, 'bin');
   await mkdir(bin);
-  const stub = (runtime: string) =>
-    writeFile(join(bin, runtime), '#!/bin/sh\nexit 0\n').then(() =>
-      chmod(join(bin, runtime), 0o755)
-    );
+  // Windows finds a command by its extension, POSIX by its mode bit.
+  const stub = async (runtime: string) => {
+    const file = join(bin, process.platform === 'win32' ? `${runtime}.exe` : runtime);
+    await writeFile(file, '#!/bin/sh\nexit 0\n');
+    await chmod(file, 0o755);
+  };
   const withPath = async (path: string) => {
     await writeFile(
       join(project, '.archon/config.yaml'),

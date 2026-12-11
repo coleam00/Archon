@@ -300,8 +300,7 @@ archon isolation cleanup [days] (default: 7)
 
 ## `isolation cleanup --merged` Flow
 
-1. `isolationCleanupMergedCommand` calls `cleanupMergedWorktrees` for each codebase, the same
-   sweep chat `/worktree cleanup merged` calls. When the codebase's checkout directory does not
+1. `isolationCleanupMergedCommand` calls `cleanupMergedWorktrees` for each codebase. When the codebase's checkout directory does not
    exist, it returns `repository-gone` with the codebase's worktree environments and does not
    sweep them; otherwise it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch

@@ -23,8 +23,8 @@ describe('runAttentionLines', () => {
     });
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting for a response at gate 'review': Ship it?",
-      'ship: `/workflow respond run-1 ship [text]`',
-      'Send back (rework): `/workflow respond run-1 rework [text]`',
+      'ship: `archon workflow respond run-1 ship [text]`',
+      'Send back (rework): `archon workflow respond run-1 rework [text]`',
     ]);
     const cli = runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n');
     expect(cli).toContain('`archon workflow respond run-1 ship [text]`');
@@ -82,7 +82,7 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       'Paused by an operator (cli) at 2026-12-01T10:01:00.000Z',
-      'Resume: `/workflow resume run-1`',
+      'Resume: `archon workflow resume run-1`',
     ]);
   });
 
@@ -114,8 +114,8 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
-      'Retry sooner: `/workflow resume run-1`',
-      'Stop it: `/workflow abandon run-1`',
+      'Retry sooner: `archon workflow resume run-1`',
+      'Stop it: `archon workflow abandon run-1`',
     ]);
   });
 
@@ -124,7 +124,7 @@ describe('runAttentionLines', () => {
       runAttentionLines(CHAT, gateRun({ type: 'child_workflow', childRunId: 'child-1' }))
     ).toEqual([
       "Waiting on sub-run child-1 at 'review'; continues when that run finishes",
-      'Show the sub-run: `/workflow get child-1`',
+      'Show the sub-run: `archon workflow get child-1`',
     ]);
   });
 

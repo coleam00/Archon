@@ -380,7 +380,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         kind: 'loop',
         loop: {
           prompt: 'Work.',
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -393,7 +392,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         id: 'shell',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -827,13 +825,13 @@ describe('executeDagWorkflow -- env var injection', () => {
 
     it("a loop node's iterations carry the loop's run and node", async () => {
       mockSendQueryDag.mockImplementationOnce(async function* () {
-        yield { type: 'result', sessionId: 's', text: '<promise>COMPLETE</promise>' };
+        yield { type: 'result', sessionId: 's', text: 'Done.' };
       });
       const { env, execution } = await runIdentityEnv(
         {
           id: 'iterate',
           kind: 'loop',
-          loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 2, fresh_context: false },
+          loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 2, fresh_context: false },
         },
         shadowingEnv
       );

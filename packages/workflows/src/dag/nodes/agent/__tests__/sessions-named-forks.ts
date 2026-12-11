@@ -216,7 +216,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
   it('checkpoints a plain loop source and forks it for a named consumer', async () => {
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
       if (resumeSessionId === undefined) {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'DONE' };
         yield { type: 'result', sessionId: 'loop-session' };
         return;
       }
@@ -228,7 +228,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       {
         id: 'loop-source',
         kind: 'loop',
-        loop: { prompt: 'iterate', until: 'DONE', max_iterations: 1, fresh_context: false },
+        loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
       },
       {
         id: 'consumer',
@@ -534,7 +534,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
 export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupAddressableTests>) {
   it('fails a required loop source before completion when its session checkpoint cannot be saved', async () => {
     mockSendQueryDag.mockImplementation(async function* (): ReturnType<typeof mockSendQueryDag> {
-      yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'DONE' };
       yield { type: 'result', sessionId: 'loop-session' };
     });
     const store = createMockStore();
@@ -547,7 +547,7 @@ export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupA
         {
           id: 'loop-source',
           kind: 'loop',
-          loop: { prompt: 'iterate', until: 'DONE', max_iterations: 1, fresh_context: false },
+          loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
         },
         {
           id: 'consumer',

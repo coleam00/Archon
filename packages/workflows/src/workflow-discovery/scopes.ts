@@ -146,7 +146,7 @@ export function parseBundledWorkflow(
       error: { filename, error: error.message, errorType: 'validation_error' },
     };
   }
-  const { warnings = [], ...settings } = declared;
+  const { warnings = [], groups: _layout, ...settings } = declared;
   const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
     pack: { key: owner.pack, source: 'bundled', ...settings },
     schemas,
@@ -400,7 +400,7 @@ async function addSourcePack(
   if (pack === null) return;
   getLog().debug({ pack: pack.name, packDir: pack.dir }, 'source_pack_folder_found');
   const packaged: DirLoadResult = { workflows: new Map(), errors: [] };
-  await addPackToScope(context, packaged, new Set(), {
+  const files = await addPackToScope(context, packaged, new Set(), {
     name: pack.name,
     path: pack.dir,
     source: 'project',
@@ -408,6 +408,16 @@ async function addSourcePack(
       ? { published: await publishedIdentity(context, pack.owner, pack.name) }
       : {}),
   });
+  // As `plugin add` and an installed pack do, a declared entrypoint the pack layout does
+  // not load is an error, so local validation fails where installing would.
+  for (const [entry, path] of Object.entries(pack.entrypoints)) {
+    if (files.some(file => `${file.folder}/${file.filename}` === path)) continue;
+    packaged.errors.push({
+      filename: path,
+      error: `Entrypoint '${entry}' in ${PLUGIN_MANIFEST_FILE} names ${path}, which did not load as a workflow of pack '${pack.name}'.`,
+      errorType: 'validation_error',
+    });
+  }
   mergeScopeResults(into, packaged);
 }
 

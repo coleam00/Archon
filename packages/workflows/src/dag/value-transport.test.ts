@@ -1073,7 +1073,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               kind: 'loop',
               loop: {
                 prompt: 'Previous: [$LOOP_PREV_OUTPUT]',
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
               },
@@ -1105,7 +1105,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 3,
                 fresh_context: true,
                 interactive: true,
@@ -1161,7 +1161,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
                 nodes: [

@@ -103,7 +103,7 @@ describe('CLIAdapter', () => {
     });
 
     it('spells chat commands in the chat grammar that archon chat accepts', () => {
-      expect(adapter.formatWorkflowChatCommand('cancel [id]')).toBe('/workflow cancel [id]');
+      expect(adapter.formatWorkflowChatCommand('list')).toBe('/workflow list');
     });
   });
 });

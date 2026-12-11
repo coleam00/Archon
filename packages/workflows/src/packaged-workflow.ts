@@ -9,7 +9,7 @@ import {
   isWorkflowNode,
 } from './schemas';
 import { workflowSourceSchema } from './schemas/workflow';
-import { isValidCommandName } from './command-validation';
+import { isValidCommandName, MAX_DISCOVERY_DEPTH } from './command-validation';
 import { resolveWorkflowName } from './router';
 
 export const PACK_SHARED_DIRECTORY = '.shared';
@@ -34,6 +34,7 @@ const RESOURCE_SEPARATOR = '::';
 export interface WorkflowResourceOwner {
   source: WorkflowSource;
   pack: string;
+  /** The workflow folder relative to the pack: `<workflow>` or `<group>/<workflow>`. */
   workflow: string;
 }
 
@@ -50,20 +51,35 @@ export function isValidWorkflowFolderSegment(segment: string): boolean {
   );
 }
 
+/**
+ * Whether `folder` can name a workflow folder of a pack: a pack-relative path of
+ * `<workflow>` or, grouped at most `MAX_DISCOVERY_DEPTH` deep, `<group>/<workflow>`.
+ */
+export function isValidWorkflowFolder(folder: string): boolean {
+  const segments = folder.split('/');
+  return segments.length <= MAX_DISCOVERY_DEPTH + 1 && segments.every(isValidWorkflowFolderSegment);
+}
+
+/**
+ * `__archon_pack__<source>:<pack>:<workflow>::<name>`. A grouped workflow folder's segments
+ * are joined by `:` there, never `/`, so a reference stays a valid command and script name
+ * wherever one is checked.
+ */
 export function formatPackagedResourceReference(
   owner: WorkflowResourceOwner,
   name: string
 ): string {
   if (
     !isValidWorkflowFolderSegment(owner.pack) ||
-    !isValidWorkflowFolderSegment(owner.workflow) ||
+    !isValidWorkflowFolder(owner.workflow) ||
     !isValidCommandName(name)
   ) {
     throw new Error(
       `Invalid packaged resource reference: ${owner.source}:${owner.pack}:${owner.workflow}::${name}`
     );
   }
-  return `${PACKAGED_RESOURCE_PREFIX}${owner.source}${OWNER_SEPARATOR}${owner.pack}${OWNER_SEPARATOR}${owner.workflow}${RESOURCE_SEPARATOR}${name}`;
+  const workflow = owner.workflow.split('/').join(OWNER_SEPARATOR);
+  return `${PACKAGED_RESOURCE_PREFIX}${owner.source}${OWNER_SEPARATOR}${owner.pack}${OWNER_SEPARATOR}${workflow}${RESOURCE_SEPARATOR}${name}`;
 }
 
 export function parsePackagedResourceReference(
@@ -73,17 +89,16 @@ export function parsePackagedResourceReference(
   const resourceMarker = reference.indexOf(RESOURCE_SEPARATOR, PACKAGED_RESOURCE_PREFIX.length);
   if (resourceMarker < 0) return null;
 
-  const ownerParts = reference
+  const [source, pack = '', ...folder] = reference
     .slice(PACKAGED_RESOURCE_PREFIX.length, resourceMarker)
     .split(OWNER_SEPARATOR);
-  if (ownerParts.length !== 3) return null;
-  const [source, pack, workflow] = ownerParts;
+  const workflow = folder.join('/');
   const name = reference.slice(resourceMarker + RESOURCE_SEPARATOR.length);
   const parsedSource = workflowSourceSchema.safeParse(source);
   if (
     !parsedSource.success ||
     !isValidWorkflowFolderSegment(pack) ||
-    !isValidWorkflowFolderSegment(workflow) ||
+    !isValidWorkflowFolder(workflow) ||
     !isValidCommandName(name)
   ) {
     return null;

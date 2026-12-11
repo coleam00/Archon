@@ -12,7 +12,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { notOriginAnchor } from './workflow-origin-anchor';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { WorkflowStatusReadError, readWorkflowRunStatus } from './workflow-run-status';
@@ -309,31 +308,6 @@ export async function isRunTranscriptConversation(conversationId: string): Promi
     [conversationId]
   );
   return result.rows.length > 0;
-}
-
-/**
- * Find the most recent workflow run for a worker platform conversation ID.
- * Joins with conversations table to resolve platform_conversation_id → DB id.
- */
-export async function getWorkflowRunByWorkerPlatformId(
-  platformConversationId: string
-): Promise<WorkflowRun | null> {
-  try {
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT r.*, CAST(r.origin AS TEXT) AS origin FROM remote_agent_workflow_runs r
-       JOIN remote_agent_conversations c ON r.conversation_id = c.id
-       WHERE c.platform_conversation_id = $1 AND ${notOriginAnchor('c.id')}
-       ORDER BY r.started_at DESC LIMIT 1`,
-      [platformConversationId]
-    );
-    const row = result.rows[0];
-    return row ? normalizeWorkflowRun(row) : null;
-  } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_run_get_by_worker_platform_id_failed');
-    throw new Error(`Failed to get workflow run by worker platform ID: ${err.message}`);
-  }
 }
 
 export async function listConversationDetachBlockers(

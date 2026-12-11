@@ -24,7 +24,7 @@ function peer(id: string, variant: (typeof failingVariants)[number], failed = fa
       id,
       loop: {
         max_iterations: 1,
-        until: 'DONE',
+        until_bash: 'true',
         interactive: true,
         gate_message: 'Decide',
         prompt: failed ? 'Fail' : 'Work',
@@ -34,7 +34,7 @@ function peer(id: string, variant: (typeof failingVariants)[number], failed = fa
     id,
     loop_group: {
       max_iterations: 1,
-      until: 'DONE',
+      until_bash: `test "$${id}-work.output" = DONE`,
       ...(variant === 'interactive group' ? { interactive: true, gate_message: 'Decide' } : {}),
       nodes: [
         {
@@ -103,7 +103,7 @@ for (const failing of failingVariants)
                 id: 'cycle',
                 loop_group: {
                   max_iterations: 1,
-                  until: 'DONE',
+                  until_bash: 'true',
                   nodes: [
                     ...(pauseFirst ? peers : [...peers].reverse()),
                     {
@@ -174,6 +174,7 @@ for (const failing of failingVariants)
             cwd: root,
             userMessage: '',
             pauseAtGates: true,
+            execCode: true,
             stubs: {
               pause: 'DONE',
               'pause-work': 'DONE',
@@ -232,7 +233,7 @@ for (const variant of variants) {
               id: 'cycle',
               loop_group: {
                 max_iterations: 1,
-                until: 'DONE',
+                until_bash: 'true',
                 nodes: [peer('one', variant), peer('two', variant)],
               },
             }),
@@ -280,7 +281,7 @@ test('a loop gate suppressed by peer failure persists partial deferred spend', a
               id: 'cycle',
               loop_group: {
                 max_iterations: 1,
-                until: 'DONE',
+                until_bash: 'true',
                 nodes: [
                   peer('pause', 'interactive loop'),
                   peer('broken', 'interactive loop', true),
