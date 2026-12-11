@@ -233,7 +233,7 @@ async function runParsedCommand(
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
   // the matching slice instead of the full index.
   if (values.help) {
-    await printUsageFor(positionals);
+    await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 0;
   }
@@ -243,7 +243,7 @@ async function runParsedCommand(
   const refusal = rejectFlags(positionals, values, operations.declarations);
   if (refusal) {
     await fail(json, refusal);
-    if (!json) await printUsageFor(positionals);
+    if (!json) await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 1;
   }

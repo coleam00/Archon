@@ -25,7 +25,7 @@ export const operatorDeclarations = {
           kind: 'string',
           value: '<ref>',
           description:
-            'Read the open item the queue lists under that ref; refused (exit 2) once it closed or moved',
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
         },
       },
       selectedBy: 'ref',

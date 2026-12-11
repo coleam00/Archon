@@ -19,7 +19,8 @@ import { metricsHelp } from './help-table/metrics';
 import { operatorHelp } from './help-table/operator';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
+import { type CommandMode, modeOf } from './accepted-flags';
+import { flagNameOf, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
 import { trackerHelp } from './help-table/tracker';
 import type { ExampleHelp, FlagHelp, FlagOwner, HelpEntry, HelpGroup } from './help-table/types';
@@ -114,25 +115,38 @@ function selectEntries(command: string | undefined, subcommand: string | undefin
 }
 
 /**
- * Render help for CLI positionals. A multi-word subcommand such as
- * `attention label` spans its words; otherwise the second positional is it.
+ * Render help for CLI positionals and the flags given with them. A multi-word subcommand
+ * such as `attention label` spans its words; otherwise the second positional is it. When the
+ * flags select an operator operation of that command (`modeOf`, as dispatch decides), the
+ * help shows only that operation's flags; otherwise it shows every mode of the command.
  */
-export function renderHelpFor(positionals: readonly string[]): string {
+export function renderHelpFor(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>> = {}
+): string {
   const [command, ...rest] = positionals;
   const words = `${rest.join(' ')} `;
   const spanned = helpEntries.find(
     e =>
       e.command === command && e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
   );
-  return renderHelp(command, spanned?.subcommand ?? rest[0]);
+  const subcommand = spanned?.subcommand ?? rest[0];
+  const mode = modeOf(positionals, values);
+  const operation =
+    mode?.kind === 'operation' && mode.path === `${command} ${subcommand}` ? mode : undefined;
+  return renderHelp(command, subcommand, operation);
 }
 
 /**
  * Render the help slice for `command`/`subcommand`. With no arguments the
  * output is the global index. With a (command, subcommand) tuple, only that
- * slice is shown.
+ * slice is shown, and with the operation that runs it, only that operation's flags.
  */
-export function renderHelp(command?: string, subcommand?: string): string {
+export function renderHelp(
+  command?: string,
+  subcommand?: string,
+  operation?: Extract<CommandMode, { kind: 'operation' }>
+): string {
   const entries = selectEntries(command, subcommand);
   const sections: string[] = [];
   sections.push('Archon CLI - Run AI workflows from the command line');
@@ -142,7 +156,14 @@ export function renderHelp(command?: string, subcommand?: string): string {
   sections.push('');
   sections.push('Commands:');
   sections.push(entries.map(e => formatSpecLine(e.spec, e.description)).join('\n'));
-  const flags = command === undefined ? orderedFlags : selectFlagsFor(entries);
+  const flags =
+    command === undefined
+      ? orderedFlags
+      : selectFlagsFor(entries).filter(
+          f =>
+            operation === undefined ||
+            (f.spec.startsWith('--') && operation.flags.has(flagNameOf(f.spec)))
+        );
   if (flags.length > 0) {
     sections.push('');
     sections.push('Options:');

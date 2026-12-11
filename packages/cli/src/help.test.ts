@@ -8,6 +8,7 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
@@ -44,8 +45,8 @@ function templateData(template: string): unknown {
  * `scopedFlags` entry drops its line from this slice; deleting the whole block
  * suppresses the section and fails the marker assertion below.
  */
-function scopedHelpOptions(argv: string[]): string {
-  const output = renderHelpFor(argv);
+function scopedHelpOptions(argv: string[], values: Record<string, unknown> = {}): string {
+  const output = renderHelpFor(argv, values);
   const marker = '\nOptions:\n';
   const start = output.indexOf(marker);
   expect(start, `no Options block in 'archon ${argv.join(' ')} --help'`).toBeGreaterThanOrEqual(0);
@@ -137,24 +138,35 @@ describe('help shows only flags the command accepts', () => {
     }
   });
 
-  it("an operation's scoped help lists every flag it accepts, and an operation-only command no more", () => {
+  it("an operation's help lists exactly the flags its mode accepts, and its command's overview lists them too", () => {
     const globals: readonly string[] = GLOBAL_FLAGS;
-    for (const { cli } of Object.values(operatorDeclarations)) {
+    const shownIn = (options: string): string[] =>
+      options
+        .split('\n')
+        .filter(line => line.startsWith('  --'))
+        .map(line => flagNameOf(line.trim()))
+        .sort();
+    for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
       const argv = [...cli.command];
-      const shown = new Set(
-        scopedHelpOptions(argv)
-          .split('\n')
-          .filter(line => line.startsWith('  --'))
-          .map(line => flagNameOf(line.trim()))
-      );
-      // `--data-file` selects the operation even where the command has another mode.
-      const operation = modeOf(argv, { 'data-file': true });
+      // The flag that selects the operation, or `--data-file`, which selects every operation.
+      const selector = { [cli.selectedBy ?? 'data-file']: 'x' };
+      const operation = modeOf(argv, selector);
       expect(operation?.kind, argv.join(' ')).toBe('operation');
-      const accepted = [...(operation?.flags ?? [])].filter(flag => !globals.includes(flag));
-      for (const flag of accepted) expect([...shown], argv.join(' ')).toContain(flag);
-      if (modeOf(argv, {})?.kind === 'operation')
-        expect([...shown].sort(), argv.join(' ')).toEqual(accepted.sort());
+      const accepted = [...(operation?.flags ?? [])].filter(flag => !globals.includes(flag)).sort();
+      // Selected, it shows no flag of the command's other modes.
+      expect(shownIn(scopedHelpOptions(argv, selector)), argv.join(' ')).toEqual(accepted);
+      // The overview shows every mode of the command, this operation's flags among them.
+      const overview = shownIn(scopedHelpOptions(argv));
+      for (const flag of accepted) expect(overview, argv.join(' ')).toContain(flag);
     }
+  });
+
+  it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
+    expect(invocationsOf('trigger schedule <install|remove|status> --config <file>', [])).toEqual([
+      ['trigger', 'schedule', 'install'],
+      ['trigger', 'schedule', 'remove'],
+      ['trigger', 'schedule', 'status'],
+    ]);
   });
 });
 
@@ -785,8 +797,8 @@ Options:
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --occurrence <id>          For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still
-                             paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer
-                             and attention label)
+                             paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by
+                             answer <run-id> and attention label; answer --ref refuses it)
   --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
