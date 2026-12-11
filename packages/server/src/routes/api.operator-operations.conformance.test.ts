@@ -33,6 +33,11 @@ const REFUSAL_STATUS = {
   no_owner_answered: 409,
   not_stopped: 409,
   some_refused: 409,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
 };
 
 /**
