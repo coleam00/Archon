@@ -9,7 +9,20 @@
  * into place only once the copy checked and every file is written, so a directory listed as a
  * backup is a complete one.
  */
-import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { getArchonHome, isPathInside, type ArchonStoreKind } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
@@ -120,6 +133,17 @@ function notPermitted() {
   });
 }
 
+/**
+ * One item a backup wrote under `files/`: a file with its size, a directory, or a link inside a
+ * copied directory, kept as a link. `path` is relative to `files/`.
+ */
+const payloadItemSchema = z.looseObject({
+  path: z.string(),
+  type: z.enum(['file', 'dir', 'link']),
+  bytes: z.number(),
+});
+type PayloadItem = z.infer<typeof payloadItemSchema>;
+
 const storedFileSchema = z.looseObject({
   name: z.string(),
   stored: z.string(),
@@ -128,6 +152,8 @@ const storedFileSchema = z.looseObject({
   secret: z.boolean(),
   /** Where a file from outside the home came from. */
   originalPath: z.string().optional(),
+  /** Every item written for this entry: the inventory `listBackups` checks a backup against. */
+  items: z.array(payloadItemSchema),
 });
 
 /**
@@ -169,39 +195,70 @@ export const backupHomeResultSchema = z.object({
 });
 export type BackupHomeResult = z.infer<typeof backupHomeResultSchema>;
 
-/** The total size of the regular files at `path`. */
-async function sizeOf(path: string): Promise<number> {
-  const info = await stat(path);
-  if (!info.isDirectory()) return info.size;
-  const entries = await readdir(path, { recursive: true, withFileTypes: true });
-  const sizes = await Promise.all(
-    entries
-      .filter(entry => entry.isFile())
-      .map(async entry => (await stat(join(entry.parentPath, entry.name))).size)
-  );
-  return sizes.reduce((total, size) => total + size, 0);
-}
-
 /**
- * Copy one source into the backup's `files/`, secret files owner-only. Links are followed, so
- * the backup holds the files themselves, independent of what a link pointed at.
+ * Copy `src` to `stored` under `filesDir`, and return every item written. A link to a file is
+ * copied as the file, so the backup holds it independently of where the link pointed. A link
+ * to a directory is followed only for a top-level entry (`follow`), the same path the
+ * destination check resolves; inside a copied directory it is kept as a link, so the copy
+ * never walks into a tree that check did not see.
  */
-async function copySource(source: HomeBackupSource, filesDir: string): Promise<number> {
-  const dest = join(filesDir, source.stored);
-  await mkdir(dirname(dest), { recursive: true, mode: OWNER_ONLY_DIR });
-  if ('contents' in source) {
-    await writeFile(dest, source.contents, { mode: OWNER_ONLY_FILE });
-    return await sizeOf(dest);
+async function copyTree(
+  src: string,
+  filesDir: string,
+  stored: string,
+  follow: boolean,
+  secret: boolean
+): Promise<PayloadItem[]> {
+  const dest = join(filesDir, stored);
+  const linked = (await lstat(src)).isSymbolicLink();
+  const target = linked && !follow ? await stat(src).catch(() => undefined) : await stat(src);
+  if (target === undefined || (linked && !follow && target.isDirectory())) {
+    await symlink(await readlink(src), dest);
+    return [{ path: stored, type: 'link', bytes: 0 }];
   }
-  await cp(source.path, dest, { recursive: true, dereference: true, preserveTimestamps: true });
-  if (source.secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
-  return await sizeOf(dest);
+  if (target.isDirectory()) {
+    await mkdir(dest, { mode: OWNER_ONLY_DIR });
+    const children = (await readdir(src)).sort();
+    const items: PayloadItem[] = [{ path: stored, type: 'dir', bytes: 0 }];
+    for (const child of children)
+      items.push(
+        ...(await copyTree(join(src, child), filesDir, join(stored, child), false, secret))
+      );
+    return items;
+  }
+  await copyFile(src, dest);
+  if (secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
+  return [{ path: stored, type: 'file', bytes: target.size }];
 }
 
-/** What the manifest records of a copied source: names and sizes, never contents. */
-function storedFile(source: HomeBackupSource, bytes: number): HomeBackupManifest['files'][number] {
+/** Copy one source into the backup's `files/`, and record it for the manifest. */
+async function copySource(
+  source: HomeBackupSource,
+  filesDir: string
+): Promise<HomeBackupManifest['files'][number]> {
   const { name, stored, kind, secret, originalPath } = source;
-  return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}) };
+  await mkdir(dirname(join(filesDir, stored)), { recursive: true, mode: OWNER_ONLY_DIR });
+  let items: PayloadItem[];
+  if ('contents' in source) {
+    await writeFile(join(filesDir, stored), source.contents, { mode: OWNER_ONLY_FILE });
+    items = [{ path: stored, type: 'file', bytes: Buffer.byteLength(source.contents) }];
+  } else items = await copyTree(source.path, filesDir, stored, true, secret);
+  const bytes = items.reduce((total, item) => total + item.bytes, 0);
+  return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}), items };
+}
+
+/** Whether `path` is still the item the inventory recorded. */
+async function holds(path: string, item: PayloadItem): Promise<boolean> {
+  const info = await lstat(path).catch(() => undefined);
+  if (info === undefined) return false;
+  switch (item.type) {
+    case 'file':
+      return info.isFile() && info.size === item.bytes;
+    case 'dir':
+      return info.isDirectory();
+    case 'link':
+      return info.isSymbolicLink();
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -303,20 +360,17 @@ const backup = operation(operatorDeclarations.backup, {
       const filesDir = join(partial, FILES_DIR);
       // A home entry is optional; the App key the install uses must be copied.
       for (const source of sources)
-        if (await exists(source.path))
-          files.push(storedFile(source, await copySource(source, filesDir)));
+        if (await exists(source.path)) files.push(await copySource(source, filesDir));
       const appKey = appKeyBackupSource(home);
       if (appKey !== undefined) {
-        let bytes: number;
         try {
-          bytes = await copySource(appKey, filesDir);
+          files.push(await copySource(appKey, filesDir));
         } catch (error) {
           // The key's path may be a key pasted into the wrong variable, so only its env key and
           // the errno code are named.
           const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
           throw new Error(`Failed to copy the file ${appKey.name} names (${code}).`);
         }
-        files.push(storedFile(appKey, bytes));
       }
       const skipped = present.flatMap(entry => {
         const classified = classifyHomeEntry(entry);
@@ -409,10 +463,19 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
       unusable: { name, reason: `its ${MANIFEST_FILE} does not read as a backup manifest` },
     };
   const manifest = parsed.data;
-  // The manifest says what the backup holds; a payload it lists that is gone makes it unusable.
-  for (const stored of [DATABASE_FILE, ...manifest.files.map(file => join(FILES_DIR, file.stored))])
-    if (!(await exists(join(path, stored))))
-      return { unusable: { name, reason: `${stored}, which its manifest lists, is missing` } };
+  // The manifest's inventory says what the backup holds; anything it lists that is gone or
+  // changed makes it unusable. The database copy must be the file the copy wrote.
+  const inventory: PayloadItem[] = [
+    { path: DATABASE_FILE, type: 'file', bytes: manifest.database.bytes },
+    ...manifest.files.flatMap(file =>
+      file.items.map(item => ({ ...item, path: join(FILES_DIR, item.path) }))
+    ),
+  ];
+  for (const item of inventory)
+    if (!(await holds(join(path, item.path), item)))
+      return {
+        unusable: { name, reason: `${item.path}, which its manifest lists, is missing or changed` },
+      };
   return {
     backup: {
       name,

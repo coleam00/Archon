@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { classifyHomeEntry } from '@archon/paths/home-backup';
@@ -140,11 +150,19 @@ describe('backup', () => {
     let during: { before: number; after: number };
     const logs = captureLogLines();
     const consoleLines: unknown[] = [];
-    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
-      spyOn(console, method).mockImplementation((...args: unknown[]) => {
-        consoleLines.push(args);
-      })
-    );
+    const spies = [
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+        spyOn(console, method).mockImplementation((...args: unknown[]) => {
+          consoleLines.push(args);
+        })
+      ),
+      ...[process.stdout, process.stderr].map(stream =>
+        spyOn(stream, 'write').mockImplementation((chunk: unknown) => {
+          consoleLines.push(String(chunk));
+          return true;
+        })
+      ),
+    ];
     try {
       await writer.started;
       const before = writer.committed();
@@ -255,7 +273,9 @@ describe('backup', () => {
   test('holds the App key a link names as a file of its own, leaving the original as it was', async () => {
     openStore().close();
     const keys = await scratch('keys');
-    await writeFile(join(keys, 'app.pem'), 'pem', { mode: 0o644 });
+    await writeFile(join(keys, 'app.pem'), 'pem');
+    // Set, not asked of writeFile, so the fixture's mode does not depend on the umask.
+    if (posix) await chmod(join(keys, 'app.pem'), 0o644);
     await symlink(join(keys, 'app.pem'), join(keys, 'current.pem'));
     process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(keys, 'current.pem');
     const result = await backedUp(await scratch('dest'));
@@ -324,6 +344,15 @@ describe('backup', () => {
       refusal: { code: 'destination_inside_home' },
     });
     expect(existsSync(to)).toBe(false);
+  });
+
+  test('keeps a directory link inside a copied entry as a link, so a destination it names is not copied into itself', async () => {
+    openStore().close();
+    const shared = await scratch('shared');
+    await symlink(shared, join(home, 'bindings', 'shared'), 'junction');
+    const result = await backedUp(join(shared, 'backups'));
+    expect(lstatSync(join(result.path, 'files', 'bindings', 'shared')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(result.path, 'files', 'bindings', 'acme', 'widgets.json'))).toBe(true);
   });
 
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {
@@ -414,11 +443,14 @@ describe('listBackups', () => {
     await mkdir(join(to, 'unrelated'));
     // Readable manifests whose payload is gone: the database, and a file the manifest lists.
     for (const [name, gone] of [
+      ['archon-backup-no-binding', join('files', 'bindings', 'acme', 'widgets.json')],
       ['archon-backup-no-database', 'archon.db'],
       ['archon-backup-no-env', join('files', '.env')],
+      ['archon-backup-database-a-directory', 'archon.db'],
     ]) {
       await cp(first.path, join(to, name), { recursive: true });
       await rm(join(to, name, gone));
+      if (name === 'archon-backup-database-a-directory') await mkdir(join(to, name, gone));
     }
     const sourceHome = realpathSync(home);
     // Listed from another install, so what it reports comes from the manifests.
@@ -439,6 +471,8 @@ describe('listBackups', () => {
     expect(unusable.map(entry => entry.name)).toEqual([
       '.archon-backup-2026-12-11T00-00-09-000Z.partial',
       'archon-backup-broken',
+      'archon-backup-database-a-directory',
+      'archon-backup-no-binding',
       'archon-backup-no-database',
       'archon-backup-no-env',
     ]);

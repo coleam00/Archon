@@ -159,11 +159,12 @@ tool:
   install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
   environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
   and either is stored under `files/external/` unless the key file lives in
-  the home. Links are followed, so the backup holds the files themselves.
+  the home. A link to a file is copied as the file, so the backup holds it
+  independently; a link to a directory inside a copied entry is kept as a link.
   Secret files keep owner-only permissions, and the backup directory is
   readable by you alone.
 - `manifest.json`: when the backup was taken, by which install and version,
-  each file by name and size, what was left out and why, and any entry of the
+  each file it wrote by path and size, what was left out and why, and any entry of the
   home the backup does not know (`unclassified`). It never holds a file's
   contents.
 
@@ -183,7 +184,8 @@ result and the manifest, so nothing is skipped silently.
   cannot be copied consistently while runs write to it.
 - `archon home backups` lists each backup with its time, install, version and
   files, and names any directory that looks like a backup but is not a complete
-  one under `unusable`, such as one missing a file its manifest lists.
+  one under `unusable`, such as one missing a file its manifest lists, or
+  holding one whose size changed.
 
 `archon update` takes its pre-upgrade backup the same way, into
 `<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`
