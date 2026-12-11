@@ -118,7 +118,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
-      retryable: refusedStartRetryable(row.intent),
+      retryable: refusedStartRetryable(row.intent, refusal.data),
     });
   }
   return starts;

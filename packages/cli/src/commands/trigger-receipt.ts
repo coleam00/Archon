@@ -84,7 +84,10 @@ export async function awaitOthersPreparation(
 /** The retry offer of each binding of the receipt refused with its start recorded. */
 function retryOffers(receiptId: string, bindings: readonly StartBindingInspection[]): string[] {
   return bindings
-    .filter(binding => binding.status === 'rejected' && refusedStartRetryable(binding.intent))
+    .filter(
+      binding =>
+        binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal)
+    )
     .map(
       binding =>
         `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId)}.`

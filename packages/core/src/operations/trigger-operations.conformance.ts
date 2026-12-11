@@ -138,6 +138,8 @@ export function triggerConformance(host: ConformanceHost): void {
         limit: LIMIT,
         checkoutPr: PR,
         runAsUserId: 'operator',
+        // The recorded pool, not one named after the workflow: admission counts capacity by it.
+        resource: 'pool',
       });
       // The refused receipt keeps its refusal.
       expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');

@@ -83,10 +83,10 @@ export async function retryRefusedStart(
     return { kind: 'unknown_receipt', message: `Receipt ${receiptId} is not recorded.` };
   const binding = refusedBinding(receipt, bindingId);
   if ('kind' in binding) return binding;
-  if (!refusedStartRetryable(binding.intent))
+  if (!refusedStartRetryable(binding.intent, binding.refusal))
     return {
       kind: 'not_retryable',
-      message: `Binding ${binding.bindingId} of receipt ${receipt.id} recorded no start: it was refused while its inputs were mapped (or by an older Archon), so there is nothing to start again. Fix what the refusal names, then fire the binding again or let its source deliver the event again.`,
+      message: `Binding ${binding.bindingId} of receipt ${receipt.id} recorded no start: it was refused while its inputs were mapped (or by an older Archon), so there is nothing to start again, and mapping the same facts again refuses again. Fix what the refusal names, then start the stage by hand, fire the binding again, or let its cause happen again.`,
     };
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
@@ -143,10 +143,10 @@ export async function retryRefusedStart(
     );
   const start = withCheckoutFrom(intent, checkout?.handoff);
   // Refused after its inputs mapped (at the hand-off or in preparation), the start keeps the
-  // inputs frozen then: a later answer on the item is no part of it. Refused while mapping
-  // (`inputs_unmapped`, `link_refused`), or by an Archon that recorded no inputs, it is mapped
-  // again from its recorded cause, as the binding would. A start whose inputs mapped to
-  // nothing records none either; mapping it again gives nothing again.
+  // inputs frozen then: a later answer on the item is no part of it. Refused for a link its
+  // linked item did not hold yet (`link_refused`), or by an Archon that recorded no inputs, it
+  // is mapped again from its recorded cause, as the binding would. A start whose inputs mapped
+  // to nothing records none either; mapping it again gives nothing again.
   if (intent.eventInputs !== undefined) return retried(matched(retry, start), false);
   const rebuilt = await rebuildStart(
     file,

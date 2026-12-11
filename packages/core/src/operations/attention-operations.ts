@@ -258,7 +258,8 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
-    retryable: binding.status === 'rejected' && refusedStartRetryable(binding.intent),
+    retryable:
+      binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
   }));
 }
 

@@ -291,7 +291,7 @@ describe('a start refused before launch', () => {
   });
 
   test('a linked start whose inputs do not map is listed on the item it was for', async () => {
-    const { fixture, cli, attention } = await noProviderFixture(track, 'unmapped-linked');
+    const { fixture, cli, attempt, attention } = await noProviderFixture(track, 'unmapped-linked');
     fixture.bind(
       'judge-order',
       {
@@ -311,7 +311,7 @@ describe('a start refused before launch', () => {
     await cli(route.link, [
       ...['workflow', 'link', '--item', 'm1', '--kind', 'part_of', '--to', 'order-1'],
     ]);
-    await cli(route.run, runOn('stage-a', 'm1', 'm1'));
+    const ended = await cli(route.run, runOn('stage-a', 'm1', 'm1'));
     const member = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-a');
     const onOrder = (await attention()).find(entry => entry.kind === 'refused_start');
     expect(onOrder).toMatchObject({
@@ -320,8 +320,17 @@ describe('a start refused before launch', () => {
         workflow: 'stage-ai',
         reason: 'inputs_unmapped',
         causedBy: { runId: member?.id, workflow: 'stage-a' },
+        // Refused while its inputs were mapped: no start was recorded, so none is offered.
+        retryable: false,
       },
     });
+    const [, receiptId] = String(onOrder?.ref).split(':');
+    for (const text of [ended, await cli(route.attention, ['workflow', 'attention', '--all'])])
+      expect(text).not.toContain(`archon trigger retry --receipt ${receiptId ?? ''}`);
+    // The retry agrees with the offer: mapping the same frozen result again refuses again.
+    const retried = await attempt(route.retry, ['trigger', 'retry', '--receipt', receiptId ?? '']);
+    expect(retried.exitCode).toBe(2);
+    expect(retried.stderr).toContain('recorded no start');
     const order = itemReadSchema.parse(
       JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
     );

@@ -107,14 +107,32 @@ export function formOfSource(
 }
 
 /**
- * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
- * would have made (`intent`), whatever its source. A start refused while its inputs were
- * being mapped from an event records none, since nothing stores that event's content. The
- * one rule: attention and the refused-starts listing offer the retry by it, and the retry
- * refuses by it; for a start a run caused, the retry also checks its trigger file.
+ * Whether a refusal with this reason was made after the start was recorded. A refusal made
+ * while the binding's inputs were mapped (`inputs_unmapped`) recorded none: its binding keeps
+ * only the template it would have started, to name its workflow and place it, and mapping
+ * the same frozen run facts again refuses again. Read alone by a stop, which keeps no intent.
  */
-export function refusedStartRetryable<T>(intent: T | null | undefined): intent is T {
-  return intent !== null && intent !== undefined;
+export function refusalRecordsStart(reason: string): boolean {
+  return reason !== 'inputs_unmapped';
+}
+
+/**
+ * Whether `archon trigger retry` can start a refused binding again: it recorded the start it
+ * would have made (`intent`), whatever its source, and was not refused while its inputs were
+ * mapped (`refusalRecordsStart`). A source's refusal while mapping its event records no intent
+ * at all, since nothing stores that event's content. The one rule: every surface offers the
+ * retry by it, and the retry refuses by it; for a start a run caused, the retry also checks
+ * its trigger file.
+ */
+export function refusedStartRetryable<T>(
+  intent: T | null | undefined,
+  refusal: { reason: string } | null | undefined
+): intent is T {
+  return (
+    intent !== null &&
+    intent !== undefined &&
+    (refusal === null || refusal === undefined || refusalRecordsStart(refusal.reason))
+  );
 }
 
 /**

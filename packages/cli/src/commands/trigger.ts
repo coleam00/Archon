@@ -146,7 +146,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
               refusal: refusal ?? null,
               // The command that starts it again, offered as attention offers it.
               retry:
-                status === 'rejected' && refusedStartRetryable(intent)
+                status === 'rejected' && refusedStartRetryable(intent, refusal)
                   ? retryCommand(receipt.id, bindingId)
                   : null,
             })),

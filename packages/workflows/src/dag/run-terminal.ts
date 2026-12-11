@@ -240,7 +240,10 @@ async function reportUnstartedStages(
     if (accepted.outcome === 'matched') continue;
     // The retry is offered only on a refused binding that recorded its start.
     const retries = (accepted.evaluatedBindings ?? [])
-      .filter(binding => binding.status === 'rejected' && refusedStartRetryable(binding.intent))
+      .filter(
+        binding =>
+          binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
+      )
       .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
     await safeSendMessage(
       ctx.platform,

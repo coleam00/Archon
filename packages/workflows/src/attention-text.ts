@@ -19,6 +19,7 @@ import {
   type CheckoutHeld,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
+import { refusalRecordsStart } from './schemas/resource-start';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
 import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
@@ -144,7 +145,8 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
-    retryLine(start.receiptId, start.bindingId),
+    // Every stopped refusal recorded its start unless it was made while mapping its inputs.
+    ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
 }
@@ -557,7 +559,7 @@ function refusedStartItemLines(
   lines.push(
     item.start.retryable
       ? retryLine(receiptId, bindingId)
-      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then fire the binding again or let its source deliver the event again'
+      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
