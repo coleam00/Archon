@@ -10,6 +10,7 @@ import {
   isWSL,
   getWSLDistroName,
   getArchonHome,
+  agentArchonHomeEnv,
   getArchonWorkspacesPath,
   isPathInside,
   isInsideArchonWorkspaces,
@@ -132,6 +133,35 @@ describe('home-paths', () => {
       delete process.env.ARCHON_HOME;
       delete process.env.ARCHON_DOCKER;
       expect(getArchonHome()).toBe(join(homedir(), '.archon'));
+    });
+
+    test("reads the install's home from ARCHON_INSTALL_HOME only when ARCHON_HOME is empty", () => {
+      expect(getArchonHome({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/inst' })).toBe('/inst');
+      expect(getArchonHome({ ARCHON_INSTALL_HOME: '/inst' })).toBe('/inst');
+      // A scratch home an agent exports still wins.
+      expect(getArchonHome({ ARCHON_HOME: '/scratch', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        '/scratch'
+      );
+      expect(getArchonHome({ ARCHON_DOCKER: 'true', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        '/.archon'
+      );
+    });
+  });
+
+  describe('agentArchonHomeEnv', () => {
+    test("blanks ARCHON_HOME and carries the install's resolved home", () => {
+      expect(agentArchonHomeEnv({ ARCHON_HOME: '/custom' })).toEqual({
+        ARCHON_HOME: '',
+        ARCHON_INSTALL_HOME: '/custom',
+      });
+      expect(agentArchonHomeEnv({ ARCHON_HOME: 'rel' }).ARCHON_INSTALL_HOME).toBe(
+        join(process.cwd(), 'rel')
+      );
+      // A nested engine running on the carrier carries the same home on.
+      expect(agentArchonHomeEnv({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/custom' })).toEqual({
+        ARCHON_HOME: '',
+        ARCHON_INSTALL_HOME: '/custom',
+      });
     });
   });
 

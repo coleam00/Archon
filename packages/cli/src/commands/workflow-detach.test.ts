@@ -2123,6 +2123,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
     expect(
       resolveDetachedRunEncryptionEnv(
@@ -2136,6 +2137,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
     expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' }, '/parent')).toEqual(
       {
@@ -2145,6 +2147,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
         WORKSPACE_PATH: '',
         HOME: '',
         USERPROFILE: '',
+        ARCHON_INSTALL_HOME: '',
       }
     );
     const dockerHandoff = resolveDetachedRunEncryptionEnv(
@@ -2158,6 +2161,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
     expect(isDocker(dockerHandoff)).toBe(true);
     expect(getArchonHome(dockerHandoff)).toBe('/.archon');

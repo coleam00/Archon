@@ -1,4 +1,5 @@
 import type { ExecutionContext } from '@archon/provider-contract';
+import type { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
@@ -97,16 +98,22 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
  * {@link hostCliEnvironment}'s bag: which engine `archon` reaches from the agent's shell.
  * `ARCHON_AGENT_SHELL` marks the process as an agent's shell, whose shell tool ends a
  * command after minutes, so `archon forge` there waits out only a short rate limit.
+ * `homeEnv` is `agentArchonHomeEnv`'s bag: ARCHON_HOME blank and the install's home under
+ * ARCHON_INSTALL_HOME, so a shell slip on `$ARCHON_HOME` cannot name the install while
+ * `archon` still reaches it. Bash and script nodes keep ARCHON_HOME: they act on the
+ * install by design.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
-  cliEnv: Record<string, string>
+  cliEnv: Record<string, string>,
+  homeEnv: ReturnType<typeof agentArchonHomeEnv>
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
     ARCHON_AGENT_SHELL: '1',
     ...cliEnv,
+    ...homeEnv,
   };
 }
 

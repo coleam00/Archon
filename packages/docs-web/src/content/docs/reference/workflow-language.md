@@ -2270,7 +2270,11 @@ On Claude, Codex and Pi the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
 so the write records the run and the AI node's path. On the host the shell's PATH also starts
 with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
-argv there. Configured project env cannot override these keys. Any process that sets a run's `WORKFLOW_ID` and matching
+argv there. The agent's shell gets `ARCHON_HOME` empty, so a slip such as
+`rm -rf "$ARCHON_HOME"` after a skipped `export` cannot name the install; the install's home
+is in `ARCHON_INSTALL_HOME`, which `archon` reads when `ARCHON_HOME` is empty, so `archon`
+there (shim or argv) still acts on the run's install, and a scratch `ARCHON_HOME` the agent
+exports still wins. Bash and script nodes keep `ARCHON_HOME`. Configured project env cannot override these keys. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.
 
 The ledger prevents lost state updates; it does not make an external review/comment and

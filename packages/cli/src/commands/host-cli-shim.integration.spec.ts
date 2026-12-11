@@ -9,8 +9,10 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 const track = trackTempRoots();
 const agentShellCli = join(import.meta.dir, 'fixtures', 'workflow-cli-with-agent-shell.ts');
 
+// The run's home is not ~/.archon, so this also proves an agent, whose ARCHON_HOME is blank,
+// reaches that home through the carried ARCHON_INSTALL_HOME, by the shim and by the raw argv.
 test.skipIf(process.platform === 'win32')(
-  "agent and bash nodes reach the run's engine, not an archon earlier on PATH",
+  "agent and bash nodes reach the run's engine and home, not an archon earlier on PATH",
   async () => {
     const root = track(await mkdtemp(join(tmpdir(), 'host-cli-shim-')));
     const project = join(root, 'project');
@@ -34,12 +36,15 @@ worktree:
   enabled: false
 nodes:
   - id: bash-archon
-    bash: archon version > bash-version.txt
+    bash: archon version > bash-version.txt && printf %s "$ARCHON_HOME" > bash-home.txt
   - id: agent-archon
     depends_on: [bash-archon]
     prompt: Run archon version.
 `
     );
+    const rawArchon = archonCliInvocation()
+      .map(part => `'${part.replaceAll("'", "'\\''")}'`)
+      .join(' ');
     const env = {
       ...process.env,
       PATH: wrongBin + delimiter + (process.env.PATH ?? ''),
@@ -50,7 +55,12 @@ nodes:
       ARCHON_CLI_COMMAND: '',
       ARCHON_TELEMETRY_DISABLED: '1',
       ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
-      ARCHON_TEST_AGENT_COMMAND: 'archon version > agent-version.txt',
+      ARCHON_TEST_AGENT_COMMAND: [
+        'archon version > agent-version.txt',
+        'printf "%s|%s" "${ARCHON_HOME-unset}" "$ARCHON_INSTALL_HOME" > agent-home.txt',
+        'archon home status > agent-shim-status.txt',
+        `${rawArchon} home status > agent-raw-status.txt`,
+      ].join(' && '),
       CLAUDE_BIN_PATH: claude,
     };
     const output = async (argv: string[]): Promise<{ code: number; out: string }> => {
@@ -76,6 +86,11 @@ nodes:
     expect(engine.out).toContain('Archon CLI');
     expect(await readFile(join(project, 'bash-version.txt'), 'utf8')).toBe(engine.out);
     expect(await readFile(join(project, 'agent-version.txt'), 'utf8')).toBe(engine.out);
+    expect(await readFile(join(project, 'bash-home.txt'), 'utf8')).toBe(home);
+    expect(await readFile(join(project, 'agent-home.txt'), 'utf8')).toBe(`|${home}`);
+    for (const status of ['agent-shim-status.txt', 'agent-raw-status.txt']) {
+      expect(await readFile(join(project, status), 'utf8')).toContain(`Archon home ${home}:`);
+    }
   },
   60_000
 );

@@ -5,6 +5,7 @@ import type { InteractionAdmission } from '../interaction-admission';
 import { newNodeInvocation, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
 import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
+import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
@@ -376,9 +377,11 @@ export function aiNodeEnvironment(
   ctx: RunLayersContext,
   execution: NodeExecutionRecord
 ): Record<string, string> {
+  const projectEnv = ctx.config.envVars ?? {};
   return buildAiNodeEnvironment(
     execution,
-    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {})
+    hostCliEnvironment(ctx.execContext, projectEnv),
+    agentArchonHomeEnv({ ...process.env, ...projectEnv })
   );
 }
 

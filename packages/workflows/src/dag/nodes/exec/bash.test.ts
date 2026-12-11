@@ -749,6 +749,60 @@ describe('executeDagWorkflow -- env var injection', () => {
     expect(shell?.data?.node_output).toBe('0|abc123');
   });
 
+  // The test preload gives this process a scratch ARCHON_HOME, a non-default home.
+  it("moves the install's ARCHON_HOME to ARCHON_INSTALL_HOME for every agent provider, not for a shell", async () => {
+    const mockDeps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-home-test',
+          nodes: [
+            {
+              id: 'pi',
+              kind: 'agent',
+              provider: 'pi',
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'claude',
+              kind: 'agent',
+              provider: 'claude',
+              depends_on: ['pi'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'codex',
+              kind: 'agent',
+              provider: 'codex',
+              depends_on: ['claude'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            { id: 'shell', kind: 'exec', runtime: 'sh', script: 'printf %s "$ARCHON_HOME"' },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+      })
+    );
+
+    for (const provider of ['pi', 'claude', 'codex']) {
+      expect(mockGetAgentProviderDag).toHaveBeenCalledWith(provider);
+    }
+    expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+    for (const call of mockSendQueryDag.mock.calls) {
+      expect((call[3] as SendQueryOptions).env).toMatchObject({
+        ARCHON_HOME: '',
+        ARCHON_INSTALL_HOME: process.env.ARCHON_HOME,
+      });
+    }
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe(process.env.ARCHON_HOME);
+  });
+
   describe('run identity', () => {
     const cliCommand = JSON.stringify(['/opt/archon/bin/archon']);
     let savedCliCommand: string | undefined;
@@ -768,6 +822,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       WORKFLOW_ID: 'project-run',
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
+      ARCHON_HOME: '/project-home',
     };
 
     async function runIdentityEnv(
@@ -803,6 +858,8 @@ describe('executeDagWorkflow -- env var injection', () => {
       ).toEqual([
         'ARCHON_AGENT_SHELL',
         'ARCHON_CLI_COMMAND',
+        'ARCHON_HOME',
+        'ARCHON_INSTALL_HOME',
         'ARCHON_NODE_EXECUTION',
         'WORKFLOW_ID',
       ]);
@@ -823,6 +880,8 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe('');
+      expect(env.ARCHON_INSTALL_HOME).toBe('/project-home');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 
@@ -841,6 +900,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe('');
       expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
     });
