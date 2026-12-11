@@ -25,13 +25,11 @@ import {
   mockCreateWorkflowEvent,
   mockDeactivateSession,
   mockDeleteCodebase,
-  mockDetachConversationProject,
   mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
-  mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
@@ -50,6 +48,7 @@ import {
   mockTransitionSession,
   mockUpdateCodebase,
   mockUpdateConversation,
+  conversationsModuleMock,
   mockBindConversationCheckout,
   mockSelectConversationProject,
   mockUpdateSession,
@@ -64,7 +63,6 @@ import {
 } from '@archon/workflows/test-utils';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { ProjectSelection } from '../schemas/conversation';
 import { toBranchName } from '@archon/git';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
 import type * as Git from '@archon/git';
@@ -169,21 +167,7 @@ mock.module('@archon/paths', () => ({
   captureCodebaseRegistered: mock(() => undefined),
 }));
 
-mock.module('../db/conversations', () => ({
-  getOrCreateConversation: mockGetOrCreateConversation,
-  getConversationByPlatformId: mockGetConversationByPlatformId,
-  // The fixture conversation holds no checkout, so its binding under any selection is none.
-  getConversationCheckoutFor: async (conversationId: string, selection: ProjectSelection) => ({
-    conversationId,
-    selection,
-    isolationEnvId: null,
-  }),
-  selectConversationProject: mockSelectConversationProject,
-  detachConversationProject: mockDetachConversationProject,
-  updateConversation: mockUpdateConversation,
-  bindConversationCheckout: mockBindConversationCheckout,
-  touchConversation: mock(() => Promise.resolve()),
-}));
+mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebases: mockListCodebases,

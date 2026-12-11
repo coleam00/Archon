@@ -2,6 +2,7 @@
 import { mock } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type * as ConversationDb from '../db/conversations';
+import type { ProjectSelection } from '../schemas/conversation';
 import type * as CodebaseDb from '../db/codebases';
 import type * as SessionDb from '../db/sessions';
 import type * as WorkflowDb from '../db/workflows';
@@ -216,3 +217,22 @@ export const mockListUserProviderKeys = mock(async (userId: string) =>
 export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );
+
+/**
+ * The conversations module as the harness registers it. The fixture conversation holds no
+ * checkout, so its binding under any selection is none.
+ */
+export const conversationsModuleMock = {
+  getOrCreateConversation: mockGetOrCreateConversation,
+  getConversationByPlatformId: mockGetConversationByPlatformId,
+  getConversationCheckoutFor: async (conversationId: string, selection: ProjectSelection) => ({
+    conversationId,
+    selection,
+    isolationEnvId: null,
+  }),
+  selectConversationProject: mockSelectConversationProject,
+  detachConversationProject: mockDetachConversationProject,
+  updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
+  touchConversation: mock(() => Promise.resolve()),
+};
