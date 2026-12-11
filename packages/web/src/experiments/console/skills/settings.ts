@@ -42,6 +42,19 @@ export function getUpdateCheck(): Promise<UpdateCheckResponse> {
   return requestJson('/api/update-check', 'get');
 }
 
+/** The Codex-only fields to send: each set value, and `null` for one the form cleared from `stored`. */
+function codexFields(
+  form: AssistantConfigForm,
+  stored: AssistantConfigForm
+): Record<string, string | null> {
+  const fields: Record<string, string | null> = {};
+  for (const field of ['modelReasoningEffort', 'webSearchMode'] as const) {
+    if (form[field] !== '') fields[field] = form[field];
+    else if (stored[field] !== '') fields[field] = null;
+  }
+  return fields;
+}
+
 /**
  * Pure form → PATCH-body transform. Omits a provider's `model` when blank (so we
  * never overwrite a saved model with `''`) and drops a provider entirely when it
@@ -63,12 +76,7 @@ export function buildAssistantUpdate(
     const entry: Record<string, unknown> = {};
     const model = rawModel.trim();
     if (model !== '') entry.model = model;
-    if (providerId === 'codex') {
-      for (const field of ['modelReasoningEffort', 'webSearchMode'] as const) {
-        if (form[field] !== '') entry[field] = form[field];
-        else if (stored[field] !== '') entry[field] = null;
-      }
-    }
+    if (providerId === 'codex') Object.assign(entry, codexFields(form, stored));
     if (Object.keys(entry).length > 0) assistants[providerId] = entry;
   }
 
