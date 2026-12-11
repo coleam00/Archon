@@ -1,6 +1,6 @@
 /**
- * What each operator operation is, as plain data: its name, its CLI address and its HTTP
- * address. The operator table (`./operator-operations`) joins every declaration here to its
+ * What each operator operation is, as plain data: its name, its CLI address (with the help of
+ * its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
  * implementation, and the type of that join checks the declaration against the
  * implementation's input, so the two cannot drift.
  *
@@ -20,7 +20,14 @@ export const operatorDeclarations = {
     name: 'get',
     cli: {
       command: ['workflow', 'attention'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
+        },
+      },
       selectedBy: 'ref',
       usage:
         'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
@@ -38,7 +45,28 @@ export const operatorDeclarations = {
     name: 'answer',
     cli: {
       command: ['workflow', 'answer'],
-      input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The pause or ask to answer, by the ref the attention queue lists',
+        },
+        choose: {
+          kind: 'strings',
+          value: '<id>',
+          description:
+            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
+        },
+        recommended: {
+          kind: 'boolean',
+          description: 'In place of --choose: the option the wait or ask recommends',
+        },
+        text: {
+          kind: 'string',
+          value: '<text>',
+          description: 'Free text recorded with the answer',
+        },
+      },
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
@@ -56,7 +84,13 @@ export const operatorDeclarations = {
     name: 'withdraw',
     cli: {
       command: ['workflow', 'withdraw'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The ask, or wait:<run-id> for the open waits of a completed run',
+        },
+      },
       usage:
         'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
@@ -73,7 +107,14 @@ export const operatorDeclarations = {
     name: 'wait-signal',
     cli: {
       command: ['workflow', 'signal'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
+        },
+      },
       usage:
         'Usage: archon workflow signal --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
@@ -90,7 +131,17 @@ export const operatorDeclarations = {
     name: 'backup',
     cli: {
       command: ['home', 'backup'],
-      input: { to: 'string', 'inside-home': 'boolean' },
+      input: {
+        to: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory the new backup directory is made in',
+        },
+        'inside-home': {
+          kind: 'boolean',
+          description: 'Allow <dir> inside the home, which deleting the home would delete too',
+        },
+      },
       usage:
         'Usage: archon home backup --to <absolute dir> [--inside-home] [--json]\n' +
         '       archon home backup --data-file <path|-> [--json]',
@@ -107,7 +158,13 @@ export const operatorDeclarations = {
     name: 'listBackups',
     cli: {
       command: ['home', 'backups'],
-      input: { from: 'string' },
+      input: {
+        from: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory whose backups to list',
+        },
+      },
       usage:
         'Usage: archon home backups --from <absolute dir> [--json]\n' +
         '       archon home backups --data-file <path|-> [--json]',
