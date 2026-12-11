@@ -56,7 +56,7 @@ export {
   countCommitsNotReachedBy,
   hasUncommittedChanges,
   hasUncommittedChangesStrict,
-  hasIndexHidingChanges,
+  readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
@@ -67,6 +67,7 @@ export {
   readUncommittedWork,
   recordUntrackedCopies,
 } from './copy-record';
+export type { IndexHiding } from './branch';
 export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
