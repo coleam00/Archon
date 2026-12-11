@@ -201,7 +201,7 @@ const mockListEnvironments = mock<typeof IsolationOperations.listEnvironments>((
     ghostsReconciled: 0,
   })
 );
-const mockListEnvironmentCodebases = mock<typeof IsolationOperations.listEnvironmentCodebases>(() =>
+const mockListEnvironmentCodebases = mock<typeof IsolationOperations.listWorktreeCodebases>(() =>
   Promise.resolve([
     {
       codebaseId: 'cb-1',
@@ -232,7 +232,7 @@ function swept(
 
 mock.module('@archon/core/operations/isolation-operations', () => ({
   listEnvironments: mockListEnvironments,
-  listEnvironmentCodebases: mockListEnvironmentCodebases,
+  listWorktreeCodebases: mockListEnvironmentCodebases,
   cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 

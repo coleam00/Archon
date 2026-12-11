@@ -1525,6 +1525,18 @@ test('merged cleanup reports a gone checkout and leaves its worktrees and record
   expect((await isolationDb.getById(outsideEnv.id))?.status).toBe('active');
 });
 
+test('merged cleanup retires a worktree whose directory is gone from a repository that exists', async () => {
+  // The fixture's repository has no merge remote (only `upstream`), so merge judgment
+  // would keep the record for lack of one.
+  await git(repo, 'worktree', 'remove', env.working_path);
+
+  const result = await sweepMerged(codebaseId, repo);
+
+  expect(result.skipped).toEqual([]);
+  expect(result.errors).toEqual([]);
+  expect(await status()).toBe('destroyed');
+});
+
 describe('releasing the worktrees of a gone repository', () => {
   const previousHome = process.env.ARCHON_HOME;
   let worktreeBase: string;

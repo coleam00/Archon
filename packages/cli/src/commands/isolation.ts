@@ -33,7 +33,7 @@ import {
 } from '@archon/core/services/cleanup/run-lock';
 import {
   listEnvironments,
-  listEnvironmentCodebases,
+  listWorktreeCodebases,
   cleanupMergedWorktrees,
   type EnvironmentCodebase,
   type CleanupOperationResult,
@@ -437,7 +437,7 @@ export async function isolationCleanupMergedCommand(
 
   // Read-only: the sweep, not the listing's ghost reconciliation, owns a record whose
   // repository is gone.
-  const codebases = await listEnvironmentCodebases();
+  const codebases = await listWorktreeCodebases();
 
   if (codebases.length === 0 && !json) {
     console.log('No codebases with active environments found.');

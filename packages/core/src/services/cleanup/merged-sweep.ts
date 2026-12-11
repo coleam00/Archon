@@ -20,6 +20,7 @@ import {
 } from './run-lock';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
+import { reconcileGhosts } from './ghosts';
 import { releaseGoneCheckouts, type GoneCheckoutRelease } from './repository-gone';
 import { getLog } from './log';
 
@@ -106,30 +107,34 @@ export async function cleanupMergedWorktrees(
   options: { includeClosed?: boolean; releaseGone?: boolean } = {}
 ): Promise<MergedCleanupOutcome> {
   getRegisteredPlatformPolicies();
-  const environments = (await isolationEnvDb.listByCodebase(codebaseId)).filter(
+  const listed = (await isolationEnvDb.listByCodebase(codebaseId)).filter(
     env => env.provider === 'worktree'
   );
   if (!(await checkoutExists(mainRepoPath))) {
     getLog().warn(
-      { codebaseId, repoPath: mainRepoPath, environments: environments.length },
+      { codebaseId, repoPath: mainRepoPath, environments: listed.length },
       'isolation.merged_cleanup_repository_gone'
     );
     if (options.releaseGone) {
       return {
         kind: 'repository-gone',
         released: true,
-        releases: await releaseGoneCheckouts(codebaseId, mainRepoPath, environments),
+        releases: await releaseGoneCheckouts(codebaseId, mainRepoPath, listed),
       };
     }
     return {
       kind: 'repository-gone',
       released: false,
-      environments: environments.map(env => ({
+      environments: listed.map(env => ({
         branchName: env.branch_name,
         workingPath: env.working_path,
       })),
     };
   }
+  // The repository is there, so a worktree whose own directory is missing is a ghost: one
+  // nothing holds is retired through the lease here, before merge judgment could keep it.
+  const ghosts = await reconcileGhosts(listed);
+  const environments = listed.filter(env => !ghosts.has(env.id));
   const result: CleanupOperationResult = {
     errors: [],
     removed: [],

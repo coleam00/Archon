@@ -300,9 +300,11 @@ archon isolation cleanup [days] (default: 7)
 
 ## `isolation cleanup --merged` Flow
 
-1. `isolationCleanupMergedCommand` reads the codebases with active environments through
-   `listEnvironmentCodebases`, which reconciles nothing (unlike `listEnvironments`, which
-   `isolation list` uses), and calls `cleanupMergedWorktrees` for each codebase. When the codebase's checkout directory does not
+1. `isolationCleanupMergedCommand` reads the codebases with an active worktree through
+   `listWorktreeCodebases`, which reconciles nothing (unlike `listEnvironments`, which
+   `isolation list` uses), and calls `cleanupMergedWorktrees` for each codebase. When the
+   codebase's checkout directory exists, `reconcileGhosts` first retires each unheld
+   worktree whose own directory is missing. When the checkout directory does not
    exist, it returns `repository-gone` and does not sweep: without `--release-gone` it lists
    the codebase's worktree environments and keeps them (`released: false`); with it,
    `releaseGoneCheckouts` releases each record through the checkout lease and deletes its
