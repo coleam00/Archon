@@ -72,18 +72,18 @@ export async function runWorkflowTypes({
  * The loading every gated workflow subcommand shares, unknown subcommands included. Its flags
  * were checked before dispatch (`rejectFlags`).
  */
-export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute> {
-  const { subcommand } = ctx;
+export async function prepareWorkflowRoute(
+  ctx: CliRouteContext,
+  // The host captures GitHub App auth when built, so a command that can execute a workflow
+  // sets it up first: a bad App fails before any run row exists; queries work without it.
+  executes = ctx.subcommand === 'run' || isContinueSubcommand(ctx.subcommand)
+): Promise<WorkflowRoute> {
   const commands = await loadRoute(() => import('../commands/workflow'), {
     database: await usesDatabaseStore(),
   });
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  // The host's deps capture GitHub App auth when built, so commands that can
-  // execute a workflow initialize it first. A misconfigured App fails here,
-  // before any run row exists; query commands stay usable without it.
-  const executesWorkflow = subcommand === 'run' || isContinueSubcommand(subcommand);
   const host = await createCliWorkflowHost(
-    executesWorkflow ? { forgeTrustedEnv: ctx.forgeTrustedEnv } : undefined
+    executes ? { forgeTrustedEnv: ctx.forgeTrustedEnv } : undefined
   );
   return { ...ctx, commands, host };
 }

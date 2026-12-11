@@ -15,6 +15,9 @@ import type { OperationDeclaration } from './operation';
 const REF_SCOPE =
   'a ref: a ref names one item across the install, and project scope on refs comes in a later change.';
 
+/** Why `--chat-project-id` does not apply to a hold operation. */
+const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
+
 export const operatorDeclarations = {
   get: {
     name: 'get',
@@ -68,6 +71,73 @@ export const operatorDeclarations = {
       summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
       names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
       failure: 'Failed to withdraw the attention item',
+    },
+  },
+  'hold-set': {
+    name: 'hold-set',
+    cli: {
+      command: ['hold', 'set'],
+      input: { project: 'string', item: 'string', reason: 'string' },
+      usage:
+        'Usage: archon hold set [--project <id|name|key> [--item <key>]] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/set',
+      summary: 'Hold new runs on the install, a project or an item',
+      names: { input: 'SetHoldBody', result: 'SetHoldResponse' },
+      failure: 'Failed to set the hold',
+    },
+  },
+  'hold-allow': {
+    name: 'hold-allow',
+    cli: {
+      command: ['hold', 'allow'],
+      input: { project: 'string', item: 'string', reason: 'string' },
+      usage:
+        'Usage: archon hold allow --project <id|name|key> [--item <key>] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/allow',
+      summary: 'Allow a project or an item through every broader hold that keeps it',
+      names: { input: 'AllowHoldBody', result: 'AllowHoldResponse' },
+      failure: 'Failed to allow through the hold',
+    },
+  },
+  'hold-lift': {
+    name: 'hold-lift',
+    cli: {
+      command: ['hold', 'lift'],
+      input: { project: 'string', item: 'string' },
+      usage:
+        'Usage: archon hold lift [--project <id|name|key> [--item <key>]] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/lift',
+      summary: 'Lift the hold, or the allows, set on the install, a project or an item',
+      names: { input: 'LiftHoldBody', result: 'LiftHoldResponse' },
+      failure: 'Failed to lift the hold',
+    },
+  },
+  'hold-list': {
+    name: 'hold-list',
+    cli: {
+      command: ['hold', 'list'],
+      input: {},
+      usage: 'Usage: archon hold list [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'get',
+      path: '/api/holds',
+      summary: 'Every hold on the install, a project or an item, and every allow through one',
+      names: { input: 'ListHoldsQuery', result: 'Holds' },
+      failure: 'Failed to read the holds',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;

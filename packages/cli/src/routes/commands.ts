@@ -299,34 +299,6 @@ export async function runTrigger({
   return status ?? 0;
 }
 
-export async function runHold({
-  subcommand,
-  values,
-  forgeTrustedEnv,
-  effectiveCwd,
-}: CliRouteContext): Promise<number> {
-  const { holdCommand } = await loadRoute(() => import('../commands/hold'), {
-    database: await usesDatabaseStore(),
-  });
-  const { spawnAdmitted } = await import('../commands/trigger');
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  // Lifting prepares the held starts and admits them, as `trigger drain` does.
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
-  return await holdCommand(
-    host,
-    subcommand,
-    {
-      json: values.json === true,
-      project: text('project'),
-      item: text('item'),
-      reason: text('reason'),
-      cwd: effectiveCwd,
-    },
-    (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
-  );
-}
-
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');

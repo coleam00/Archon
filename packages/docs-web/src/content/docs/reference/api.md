@@ -532,7 +532,10 @@ These routes record the decision and return. The server's continuation scheduler
 | GET | `/api/attention/item` | Read the open item the queue `ref` query parameter names, exactly as the list shows it, for any caller. 200 with `{ item }`; a refusal otherwise, as below |
 | POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The only way to answer an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues`, `cancelled` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
 | POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`, as for an answer; a refusal otherwise, as below |
-| GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`. Read-only; set and lift holds with `archon hold` |
+| GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`, for any caller |
+| POST | `/api/holds/set` | Hold new runs on the install, a project or an item, from `{ project?, item?, reason? }`: no `project` is the install; `item` needs `project`. 200 with `{ hold, alreadySet }`; a hold already set is kept as it was. A refusal otherwise, as below |
+| POST | `/api/holds/allow` | Allow a project, or an item in it, through every broader hold that keeps it, from `{ project, item?, reason? }`. 200 with `{ allows, alreadySet, stillHeld, waitingHosts }`; a refusal otherwise, as below |
+| POST | `/api/holds/lift` | Lift the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item? }`. 200 with `{ lifted: "hold", hold, allows, stillHeld, waitingHosts }` or `{ lifted: "allow", allows, stillHeld, waitingHosts }`; a refusal otherwise, as below |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
 | GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. 400 for an unknown project, a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
 | POST | `/api/items/rulings` | Record a ruling on the item named by `key` in `project`, from `{ project, key, text, as? }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 201 with the ruling; 403 unless the caller is the operator or an admin; `as` declares the operator's name and is ignored for an identified user |
@@ -545,6 +548,24 @@ the attention operations `archon workflow attention --ref`, `workflow answer --r
 the same `refusal` the CLI prints ([codes](/reference/cli/#answering-by-ref)): 404 for
 `unknown_ref`; 403 for `not_permitted`; 409 for `item_closed`, `item_moved`, `takes_no_answer`, `run_deleted`, `not_withdrawable` and
 `already_answered`; 400 for `answer_invalid` and `input_invalid` (a query or body the operation's schema refuses, a key it does not take included, answered as a refusal like any other). A caller whose user record cannot be looked up is not refused: the request fails with 503, as on every route that needs the caller.
+
+The `/api/holds` routes are the hold operations `archon hold list`, `hold set`, `hold allow` and
+`hold lift` call, with the same results ([fields](/reference/cli/#hold)). `project` takes a codebase
+id, a codebase name or a project key. Only the operator or an admin may set, allow or lift; anyone
+may list. A hold is recorded as set by the caller's user id, or for the operator by `"api"`. A lift
+or an allow records the store's facts and starts nothing itself: `stillHeld` is each waiting start
+it took a hold from that another hold still keeps, and `waitingHosts` each host with a start no
+hold keeps. The server drains its own trigger host on its next background tick; another host's start waits for
+that host's drain. A refusal answers `{ error, refusal: { code, message } }`: 404 for
+`unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
+broader hold: lift the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
+on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambiguous` (a name two
+projects share) and `input_invalid` (an item key over 200 characters included). A caller whose
+user record cannot be looked up gets 503.
+
+Every POST route of these operator operations, the attention ones included, reads its body as a
+JSON document, whatever the `content-type` header says, and answers 415 when it is not one, before
+the operation runs.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:

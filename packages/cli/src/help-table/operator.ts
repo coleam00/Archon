@@ -34,21 +34,65 @@ export const operatorHelp: HelpGroup = {
     },
     {
       command: 'hold',
-      spec: 'hold <set|allow|lift|list>',
+      subcommand: 'set',
+      spec: 'hold set',
       description:
-        'Hold new runs on the install, a --project or an --item, allow one through a broader\nhold, or lift either and start what it kept; running runs continue',
+        'Hold new runs on the install, a --project or an --item in it; running runs continue',
       scopedFlags: [
         {
           spec: '--project <id|name|key>',
-          description: 'The registered project to hold, allow or lift',
+          description: 'The registered project (omit for the install)',
         },
         {
           spec: '--item <key>',
-          description:
-            "The item (and the items part_of it) to hold, allow or lift, in --project or the working\ndirectory's project",
+          description: 'With --project: the item, and the items part_of it',
         },
-        { spec: '--reason <text>', description: "Why, recorded with a 'set' or 'allow'" },
+        { spec: '--reason <text>', description: 'Why, recorded with the hold' },
+        {
+          spec: '--data-file <path|->',
+          description: 'Instead of the flags: { project?, item?, reason? } as JSON',
+        },
       ],
+    },
+    {
+      command: 'hold',
+      subcommand: 'allow',
+      spec: 'hold allow',
+      description:
+        'Allow a --project, or an --item in it, through every broader hold that keeps it,\nand start what that opens',
+      scopedFlags: [
+        { spec: '--project <id|name|key>', description: 'The registered project (required)' },
+        { spec: '--item <key>', description: 'The item in --project, and the items part_of it' },
+        { spec: '--reason <text>', description: 'Why, recorded with the allow' },
+        {
+          spec: '--data-file <path|->',
+          description: 'Instead of the flags: { project, item?, reason? } as JSON',
+        },
+      ],
+    },
+    {
+      command: 'hold',
+      subcommand: 'lift',
+      spec: 'hold lift',
+      description:
+        'Lift the hold, or the allows, on the install, a --project or an --item in it,\nand start what it kept',
+      scopedFlags: [
+        {
+          spec: '--project <id|name|key>',
+          description: 'The registered project (omit for the install)',
+        },
+        { spec: '--item <key>', description: 'With --project: the item' },
+        {
+          spec: '--data-file <path|->',
+          description: 'Instead of the flags: { project?, item? } as JSON',
+        },
+      ],
+    },
+    {
+      command: 'hold',
+      subcommand: 'list',
+      spec: 'hold list',
+      description: 'List every hold and every allow through one',
     },
     {
       command: 'pack',

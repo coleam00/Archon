@@ -52,7 +52,10 @@ import {
 } from '@archon/core/workflows/source-plugins';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
-import { createServerResourceStartHost } from './services/resource-start-hosting';
+import {
+  createServerResourceStartHost,
+  resourceStartTick,
+} from './services/resource-start-hosting';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -274,10 +277,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
           resolveDestination: run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
         }
       : undefined,
-    onTick: () => {
-      resourceStarts.requestDrain();
-      resourceStarts.observeWaits?.();
-    },
+    onTick: resourceStarts.onTick,
   });
   if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
@@ -495,7 +495,8 @@ async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
-  observeWaits: (() => void) | undefined;
+  /** The continuation tick's resource-start work (`resourceStartTick`). */
+  onTick: () => void;
 }> {
   const workflowHost = createSqlWorkflowHost();
   const webhookSourcesConfigPath = process.env.ARCHON_WEBHOOK_SOURCES;
@@ -536,7 +537,12 @@ async function createResourceStarts(): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, triggerHost, requestDrain, observeWaits };
+  return {
+    webhookSources,
+    triggerHost,
+    requestDrain,
+    onTick: resourceStartTick(host, observeWaits),
+  };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

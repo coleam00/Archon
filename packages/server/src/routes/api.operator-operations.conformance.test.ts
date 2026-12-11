@@ -18,6 +18,18 @@ const ATTENTION_STATUS = {
   input_invalid: 400,
 };
 
+/** The status of each hold refusal, as the API reference publishes it. */
+const HOLD_STATUS = {
+  unknown_project: 404,
+  project_ambiguous: 400,
+  not_permitted: 403,
+  allowed: 409,
+  held: 409,
+  not_held: 409,
+  nothing_to_lift: 409,
+  input_invalid: 400,
+};
+
 runOperatorConformance('HTTP', ({ deps }) =>
-  httpSurface(operatorOperations, deps, ATTENTION_STATUS)
+  httpSurface(operatorOperations, deps, { ...ATTENTION_STATUS, ...HOLD_STATUS })
 );

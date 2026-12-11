@@ -1007,14 +1007,14 @@ To hold only part of the install, name a project or an item. An item hold also h
 
 ```bash
 archon hold set --project archon --reason "App-mode switch"
-archon hold set --item WO-12
+archon hold set --project archon --item WO-12
 archon hold allow --project sasha    # let sasha through the install hold
 archon hold list
 ```
 
 An allow is an exception to the broader holds that keep its scope when it is set, and it ends when the hold it excepts is lifted: hold the install again later and the project is held again. See the [CLI reference](/reference/cli/#hold) for the rule that decides which holds keep a start.
 
-A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only `archon hold lift` removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
+A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only a lift (`archon hold lift`, or `POST /api/holds/lift`) removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
 
 - **Timers, `trigger fire`, webhooks and polls.** The receipt is recorded as usual, but its binding is not prepared. It stays pending, so no source is captured and no request is admitted, queued or skipped.
 - **Run-ended and asks-settled hand-offs.** A run that ends while the hold is set finishes normally and writes the start it owes; that start stays pending like a fired one. The same holds for a settlement of asks.
@@ -1026,9 +1026,9 @@ Runs already running or paused are not touched: they finish, pause at their gate
 
 To update Archon, you do not need to wait for running runs to end: a run that ends after the update leaves its next start to the installed version ([after an update](#start-a-stage-when-a-run-on-an-item-ends)). A waiting start a run's end or settled asks caused also follows its trigger file when you register it again ([check bindings after an update](#check-bindings-after-an-update)).
 
-`archon hold list`, `archon workflow status`, `archon workflow attention`, `archon trigger list`, the `trigger fire` output and `archon workflow runs --item <key>` say which holds are set, who set them, when and why, and which starts they keep; with `--json` they carry `holds` and the held starts ([CLI reference](/reference/cli/#hold)). `GET /api/holds` returns the holds and allows.
+`archon hold list`, `archon workflow status`, `archon workflow attention`, `archon trigger list`, the `trigger fire` output and `archon workflow runs --item <key>` say which holds are set, who set them, when and why, and which starts they keep; with `--json` they carry `holds` and the held starts ([CLI reference](/reference/cli/#hold)). Over HTTP, `POST /api/holds/set`, `/api/holds/allow` and `/api/holds/lift` set, allow and lift, and `GET /api/holds` returns the holds and allows ([API reference](/reference/api/#attention-queue)), with the same results and refusals as the CLI.
 
-`archon hold lift` drains each host this install serves; a start another hold still keeps stays held, and the lift names that hold ([who drains](#start-a-stage-when-a-run-on-an-item-ends)). Held starts on a host no trigger file on this install names stay held for that host's own drain; the lift names those hosts. Held bindings are prepared in the order they arrived, with the workflow source and run configuration as they are at the lift, and then admitted, queued or skipped by their `overlap` as at any other time. An `overlap: skip` start is therefore skipped only if capacity, its item or its checkout blocks it after the lift, never because of the hold. Requests that were already queued go first, so the held starts do not jump them. Each start is admitted at most once. A frequent timer on an `overlap: queue` binding builds up one start per tick during a long hold; withdraw the ones you do not want with `archon trigger withdraw` after they queue. Every process on the install must run a version that knows the holds it uses: an older one does not read the install hold, and one that predates project and item holds admits past them.
+`archon hold lift` drains each host this install serves; a start another hold still keeps stays held, and the lift names that hold ([who drains](#start-a-stage-when-a-run-on-an-item-ends)). Held starts on a host no trigger file on this install names stay held for that host's own drain; the lift names those hosts. A lift over HTTP starts nothing itself: the server drains its own trigger host on its next background tick. Held bindings are prepared in the order they arrived, with the workflow source and run configuration as they are at the lift, and then admitted, queued or skipped by their `overlap` as at any other time. An `overlap: skip` start is therefore skipped only if capacity, its item or its checkout blocks it after the lift, never because of the hold. Requests that were already queued go first, so the held starts do not jump them. Each start is admitted at most once. A frequent timer on an `overlap: queue` binding builds up one start per tick during a long hold; withdraw the ones you do not want with `archon trigger withdraw` after they queue. Every process on the install must run a version that knows the holds it uses: an older one does not read the install hold, and one that predates project and item holds admits past them.
 
 ## Configure GitHub event starts
 

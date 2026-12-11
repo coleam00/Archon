@@ -76,17 +76,23 @@ test('its typed refusal and an input its schema refuses exit 2 with the refusal'
   expect(invalid.status).toBe(2);
 });
 
-test('a flag it does not read, a positional, or no input at all is a usage error', async () => {
+test('a flag it does not read or a positional is a usage error', async () => {
   const stray = await echo('--value', 'x', '--ref', 'r', '--json');
   expect(JSON.parse(stray.stdout).error).toContain('--ref does not apply');
   expect(stray.status).toBe(1);
   const positional = await echo('extra', '--value', 'x', '--json');
   expect(JSON.parse(positional.stdout).error).toContain("'extra' does not apply");
   expect(positional.status).toBe(1);
+});
+
+test('no input is the empty input, which its schema refuses; as text the usage follows', async () => {
   const none = await echo('--json');
-  expect(JSON.parse(none.stdout)).toEqual({
+  expect(JSON.parse(none.stdout)).toMatchObject({
     ok: false,
-    error: echoOperations.echo.cli.usage,
+    refusal: { code: 'input_invalid' },
   });
-  expect(none.status).toBe(1);
+  expect(none.status).toBe(2);
+  const text = await echo();
+  expect(text.stderr).toContain(echoOperations.echo.cli.usage);
+  expect(text.status).toBe(2);
 });

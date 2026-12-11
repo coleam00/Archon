@@ -3887,26 +3887,32 @@ Items need the database store and a registered project. With `store: files`, or 
 Hold new work on the install, one project or one item, let a project or item through a broader hold, and lift either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts until someone lifts it. Nothing lifts it on a timer.
 
 ```bash
-archon hold set                          # no new run starts on the install
-archon hold set --project archon         # none in one project
-archon hold set --item WO-12             # none on an item, or on any item part_of it
-archon hold allow --project sasha        # sasha starts despite the install hold
-archon hold lift [--project <p>|--item <k>]  # remove what that scope has set
-archon hold list                         # every hold and allow
+archon hold set                                   # no new run starts on the install
+archon hold set --project archon                  # none in one project
+archon hold set --project archon --item WO-12     # none on an item, or on any item part_of it
+archon hold allow --project sasha                 # sasha starts despite the install hold
+archon hold lift [--project <p> [--item <k>]]     # remove what that scope has set
+archon hold list                                  # every hold and allow
 ```
+
+Each is an operator operation: the CLI, `POST /api/holds/set`, `/allow`, `/lift` and `GET /api/holds` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The registered project to hold, allow or lift. Without it and without `--item`, the command acts on the install |
-| `--item <key>` | The item, in `--project` or the project of the working directory. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#workflow-priority) is inherited. An item nothing has named yet is written, so a work order can be held before its members have runs |
+| `--project <id\|name\|key>` | The registered project to hold, allow or lift, by its codebase id, its name, or its project key (the key a hold names it by). Without it, `set`, `lift` and `list` act on the install; `allow` requires it, since nothing is broader than the install |
+| `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#workflow-priority) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
-| `--json` | `set` prints `{ hold, alreadySet }`; `allow` prints `{ allows, alreadySet }`; `lift` prints `{ lifted, hold, allows, drainedHosts, failures, elsewhere, stillHeld }`; `list` prints `{ holds, allows }`. A refusal prints `{ ok: false, error, message }` and exits 1 |
+| `--data-file <path\|->` | Instead of the flags: `{ project?, item?, reason? }` as JSON, from a file or stdin |
+| `--as <name>` | The name a `set` or `allow` records as who set it |
+| `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts }`; `lift` gives `{ lifted: "hold", hold, allows, stillHeld, waitingHosts }` or `{ lifted: "allow", allows, stillHeld, waitingHosts }`; `list` gives `{ holds, allows }` |
 
-Each hold is `{ id, target, setBy, setAt, reason }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`, and `setBy` is your CLI identity (`ARCHON_USER_ID`, else `$USER`). The install hold's `id` is `install`. Setting a hold again keeps the first one and says who set it.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; name one by id), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
+
+Each hold is `{ id, target, setBy, setAt, reason }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. Setting a hold again keeps the first one and says who set it.
 
 **Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are lifted or excepted.
 
-**Allows.** `hold allow --project <p>` or `--item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: lifting that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` or `--item` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); lift it first.
+**Allows.** `hold allow --project <p>` or `--item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: lifting that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); lift it first.
 
 While a hold keeps a start:
 
@@ -3916,9 +3922,9 @@ While a hold keeps a start:
 
 Runs already running or paused are not touched: they finish, pause, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed run starts its work again, so its resume is held: `workflow resume`, the API and chat refuse it (`held`, HTTP 409, with the `holds` that keep it), and it stays `failed` until no hold keeps it. A due scheduled retry of a failed run waits the same way: `workflow wake` reports it `not-accepted` and tries again on later passes. A failed `workflow:` child resumes under a hold, through its parent or by its own id.
 
-`hold lift` removes what the scope has set: its hold, with the allows that except it, or its allows. Lifting a hold then drains every host this install serves (the hosts its trigger files name), as [`trigger drain`](#trigger) does: each held binding no other hold keeps is prepared in arrival order (its workflow source and run configuration are captured now, not when it fired) and then admitted, queued or skipped by its binding's `overlap`, so an `overlap: skip` start is skipped only for capacity, its item or its checkout, never for a hold. Each start is admitted at most once. `stillHeld` lists the starts the lifted hold kept that another hold still keeps, each with its `holds`. Waiting hand starts start on their next poll, and a server hosting triggers picks the rest up on its next pass. Held work on a host no trigger file on this install names is another machine's: the lift leaves it for that host's own drain and lists the host under `elsewhere`. A host whose drain fails is named on stderr with the `trigger drain --host` command to retry, and the command exits 1; the hold is lifted either way. Lifting an allow opens nothing, so it drains nothing.
+`hold lift` removes what the scope has set: its hold, with the allows that except it, or its allows. `stillHeld` lists each waiting start the lift (or an allow) took a hold from that another hold still keeps, each with its `holds`, and `waitingHosts` each host that has a start no hold keeps. When a lift or an allow leaves a start waiting, the CLI then drains every host this install serves (the hosts its trigger files name), as [`trigger drain`](#trigger) does: each held binding no other hold keeps is prepared in arrival order (its workflow source and run configuration are captured now, not when it fired) and then admitted, queued or skipped by its binding's `overlap`, so an `overlap: skip` start is skipped only for capacity, its item or its checkout, never for a hold. Each start is admitted at most once. Waiting hand starts start on their next poll, and a server hosting triggers picks the rest up on its next pass. A waiting host no trigger file on this install names is another machine's: the text names it, and that host's own drain starts its work. A host whose drain fails is named on stderr with the `trigger drain --host` command to retry; the lift stands and the command exits 0. Over HTTP the lift starts nothing itself: the server drains its own trigger host on its next background tick.
 
-Holds are read wherever an operator looks: `hold list`, [`workflow status`](#workflow-status), the [item read](#workflow-runs) (`holds`), [`workflow attention`](#workflow-attention) (`holds` and `allows` beside its items), `trigger list` and `trigger fire` (`holds`), and `GET /api/holds`.
+Holds are read wherever an operator looks: `hold list`, [`workflow status`](#workflow-status), the [item read](#workflow-runs) (`holds`), [`workflow attention`](#workflow-attention) (`holds` and `allows` beside its items), `trigger list` and `trigger fire` (`holds`), and `GET /api/holds`, the HTTP form of `hold list`.
 
 Holds need the database store; with `store: files` setting one is refused. A binary older than the install hold does not read it and admits as before. A binary older than project and item holds honours the install hold but not the others, and admits past them, so every process on the install must run a version that knows them.
 
