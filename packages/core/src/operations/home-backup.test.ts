@@ -24,6 +24,7 @@ import {
   homeBackupManifestSchema,
   homeBackupOperationEntries,
   pruneScheduledBackups,
+  takeBackup,
   type BackupHomeResult,
   type HomeBackupDeps,
   type ListBackupsResult,
@@ -627,7 +628,7 @@ const SCHEDULE = 'home-backup-test';
 /** A backup into `to` that `schedule` took of the home whose store id is `storeId`. */
 async function scheduledBackup(to: string, schedule: string, storeId: string): Promise<string> {
   await writeFile(join(home, 'store-id'), `${storeId}\n`);
-  const outcome = await run({ to, schedule });
+  const outcome = await takeBackup(deps(), { to }, schedule);
   if (!outcome.ok) throw new Error(`backup refused: ${outcome.refusal.message}`);
   return outcome.result.path;
 }
@@ -649,6 +650,16 @@ describe('scheduled backups', () => {
       [undefined, STORE],
     ]);
     expect(byHand.path).not.toBe(path);
+  });
+
+  test('a backup taken through the operation cannot be marked as a schedule one', async () => {
+    openStore().close();
+    const to = await scratch('dest');
+    expect(await run({ to, schedule: SCHEDULE })).toMatchObject({
+      ok: false,
+      refusal: { code: 'input_invalid' },
+    });
+    expect(await readdir(to)).toEqual([]);
   });
 
   test('retention removes only the oldest backups this schedule took of this store', async () => {

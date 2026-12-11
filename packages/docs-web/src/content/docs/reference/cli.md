@@ -172,13 +172,17 @@ is not refused: the job reports `store_absent` as its result until it does.
 
 The job runs `archon home backup-schedule run`, at load (so `install` takes a first backup
 at once) and then every interval, from the Archon home. That command is the job's own: it
-runs only when the scheduler started it from the installed definition, which carries a
-launch key (`ARCHON_SCHEDULE_KEY`) as the [wake job](#wake-timers) does, and by
-hand it refuses and does nothing; take a backup by hand with `home backup`. Each run:
+runs only when a definition of this job started it, which sets a launch key
+(`ARCHON_SCHEDULE_KEY`) naming the job, as the [wake job](#wake-timers)'s does. By hand it
+refuses and does nothing; take a backup by hand with `home backup`. The job checks the key
+without reading its definition, so it runs whatever user home the scheduler gives it. Each
+run:
 
-1. takes a backup into `--to` through the backup operation, so its checks and refusals are
-   exactly those of `home backup`, and records the schedule's id and the home's store id in
-   its manifest. A home with no `store-id` gets one first;
+1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
+   are exactly those of `home backup`, and records the schedule's id and the home's store id
+   in its manifest. Only the job can record a schedule's id: `home backup` and
+   `POST /api/home/backups` refuse a `schedule` key. A home with no `store-id` gets one
+   first;
 2. only when that backup checked, removes the oldest backups this schedule took of this home
    beyond `--keep`, counting the new one among those kept, so the new backup is never
    removed;
@@ -192,10 +196,12 @@ a link. A home recreated empty at the same path keeps the schedule's id, because
 definition lives outside the home, but gets a new store id, so the schedule does not remove
 the backups of the home it replaced. A failed backup removes nothing.
 
-`status` prints the interval and the job's last result: when it ran, and either the backup
-it wrote and the backups it removed, or why it failed (the refusal's code and message, or
-the error). `status --json` prints `installed` and, for an installed job, the fields
-[`isolation cleanup schedule status`](#isolation-cleanup-schedule) prints, `lastResult`
+`status` prints the interval, the destination and the count, read from the installed
+definition, and the job's last result: when it ran, and either the backup it wrote and the
+backups it removed, or why it failed (the refusal's code and message, or the error).
+`status --json` prints `installed` and, for an installed job, the fields
+[`isolation cleanup schedule status`](#isolation-cleanup-schedule) prints,
+`settings: { to, keep, insideHome }` from the definition, `lastResult`
 (`at`, `ok`, `to`, `keep`, `backup: { path, takenAt }`, `refusal: { code, message }`,
 `error`, `retention: { removed, failed }`), or `lastResultUnreadable` with the reason when
 the record does not read. `ok` is true only when the backup checked and every backup

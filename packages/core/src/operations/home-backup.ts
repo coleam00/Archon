@@ -196,11 +196,6 @@ export const backupHomeInputSchema = z.strictObject({
   to: absolutePath,
   /** Allow a destination inside the home, which deleting the home would delete too. */
   'inside-home': z.literal(true).optional(),
-  /**
-   * The schedule taking this backup, recorded in its manifest: that schedule's retention may
-   * remove it (`pruneScheduledBackups`). The backup schedule's job passes it; no flag does.
-   */
-  schedule: z.string().min(1).optional(),
 });
 type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
@@ -422,6 +417,77 @@ function uncopiedEntries(
   return { skipped, unclassified };
 }
 
+/**
+ * Back up the install's database and operator-owned files into a new directory under
+ * `input.to`: what the backup operation does once the caller may. `schedule`, when given, is
+ * recorded in the manifest, and only that schedule's retention (`pruneScheduledBackups`) may
+ * remove the backup. It is not part of the operation's input, so a backup taken by hand, over
+ * HTTP or from a data file can never be marked as a schedule's; the schedule's job passes it.
+ */
+export async function takeBackup(deps: HomeBackupDeps, input: BackupHomeInput, schedule?: string) {
+  // Every refusal but a failed copy is decided before anything is written.
+  const targetRefused = backupTargetRefusal(await deps.install.storeKind(), input);
+  if (targetRefused) return targetRefused;
+  const database = getSqliteDbPath();
+  if (!(await exists(database)))
+    return refuse({
+      code: 'store_absent',
+      message: `There is no database at ${database} yet, so there is nothing to back up.`,
+    });
+  const home = getArchonHome();
+  const sources = homeBackupSources(home);
+
+  const takenAt = deps.install.now().toISOString();
+  const name = `${BACKUP_PREFIX}${takenAt.replace(/[:.]/g, '-')}`;
+  const partial = join(input.to, `.${name}.partial`);
+  const final = join(input.to, name);
+  await mkdir(input.to, { recursive: true, mode: OWNER_ONLY_DIR });
+  await mkdir(partial, { mode: OWNER_ONLY_DIR });
+  try {
+    const copyRefused = await copyDatabase(database, partial);
+    if (copyRefused) return copyRefused;
+    const present = (await readdir(home)).sort();
+    const { files, notHeld } = await copyFiles(home, sources, join(partial, FILES_DIR));
+    const { skipped, unclassified } = uncopiedEntries(present, files);
+    const databaseBytes = (await stat(join(partial, DATABASE_FILE))).size;
+    const storeId = readStoreId(home);
+    const manifest: HomeBackupManifest = {
+      schemaVersion: 1,
+      takenAt,
+      ...(schedule === undefined ? {} : { schedule }),
+      install: { home: archonHomeIdentity(home), ...(storeId === null ? {} : { storeId }) },
+      engine: { version: deps.install.engineVersion },
+      database: { file: DATABASE_FILE, bytes: databaseBytes, quickCheck: 'ok' },
+      files,
+      skipped,
+      unclassified,
+      notHeld,
+    };
+    await writeFile(join(partial, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, {
+      mode: OWNER_ONLY_FILE,
+    });
+    await rename(partial, final);
+    return {
+      ok: true as const,
+      result: {
+        path: final,
+        takenAt,
+        database: { quickCheck: 'ok' as const, bytes: databaseBytes },
+        files: files.map(({ name: fileName, secret, bytes }) => ({
+          name: fileName,
+          secret,
+          bytes,
+        })),
+        unclassified,
+        notHeld,
+      },
+    };
+  } finally {
+    // Gone once renamed; a failed or unchecked copy leaves nothing that could pass for a backup.
+    await rm(partial, { recursive: true, force: true });
+  }
+}
+
 /** Back up the install's database and operator-owned files into a new directory under `to`. */
 const backup = operation(operatorDeclarations.backup, {
   input: backupHomeInputSchema,
@@ -437,68 +503,8 @@ const backup = operation(operatorDeclarations.backup, {
     ],
   },
   run: async (deps, input, actor) => {
-    // Every refusal but a failed copy is decided before anything is written.
     if (!(await permitted(deps, actor))) return notPermitted();
-    const targetRefused = backupTargetRefusal(await deps.install.storeKind(), input);
-    if (targetRefused) return targetRefused;
-    const database = getSqliteDbPath();
-    if (!(await exists(database)))
-      return refuse({
-        code: 'store_absent',
-        message: `There is no database at ${database} yet, so there is nothing to back up.`,
-      });
-    const home = getArchonHome();
-    const sources = homeBackupSources(home);
-
-    const takenAt = deps.install.now().toISOString();
-    const name = `${BACKUP_PREFIX}${takenAt.replace(/[:.]/g, '-')}`;
-    const partial = join(input.to, `.${name}.partial`);
-    const final = join(input.to, name);
-    await mkdir(input.to, { recursive: true, mode: OWNER_ONLY_DIR });
-    await mkdir(partial, { mode: OWNER_ONLY_DIR });
-    try {
-      const copyRefused = await copyDatabase(database, partial);
-      if (copyRefused) return copyRefused;
-      const present = (await readdir(home)).sort();
-      const { files, notHeld } = await copyFiles(home, sources, join(partial, FILES_DIR));
-      const { skipped, unclassified } = uncopiedEntries(present, files);
-      const databaseBytes = (await stat(join(partial, DATABASE_FILE))).size;
-      const storeId = readStoreId(home);
-      const manifest: HomeBackupManifest = {
-        schemaVersion: 1,
-        takenAt,
-        ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
-        install: { home: archonHomeIdentity(home), ...(storeId === null ? {} : { storeId }) },
-        engine: { version: deps.install.engineVersion },
-        database: { file: DATABASE_FILE, bytes: databaseBytes, quickCheck: 'ok' },
-        files,
-        skipped,
-        unclassified,
-        notHeld,
-      };
-      await writeFile(join(partial, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, {
-        mode: OWNER_ONLY_FILE,
-      });
-      await rename(partial, final);
-      return {
-        ok: true,
-        result: {
-          path: final,
-          takenAt,
-          database: { quickCheck: 'ok' as const, bytes: databaseBytes },
-          files: files.map(({ name: fileName, secret, bytes }) => ({
-            name: fileName,
-            secret,
-            bytes,
-          })),
-          unclassified,
-          notHeld,
-        },
-      };
-    } finally {
-      // Gone once renamed; a failed or unchecked copy leaves nothing that could pass for a backup.
-      await rm(partial, { recursive: true, force: true });
-    }
+    return takeBackup(deps, input);
   },
 });
 
