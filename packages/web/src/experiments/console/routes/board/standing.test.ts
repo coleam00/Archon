@@ -187,11 +187,17 @@ test('a queued item reads as preparing only while nothing else of it waits to st
     'queued'
   );
   // A pending run that observes the item moves it nowhere either: the step still reads as
-  // being prepared.
+  // being prepared, not as the observer's own wait.
   const watched = read({
     runs: [
       { id: 'r1', status: 'completed', observes: false },
-      { id: 'o1', status: 'pending', observes: true, heldBehind: null, awaitingExecution: null },
+      {
+        id: 'o1',
+        status: 'pending',
+        observes: true,
+        heldBehind: null,
+        awaitingExecution: { hostId: 'mini' },
+      },
     ],
   });
   expect(stateChip(watched)).toBe('preparing');
