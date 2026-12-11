@@ -251,6 +251,11 @@ export function capacitySetLines(result: SetCapacityResponse): string[] {
  * Set a resource's limit in the install config, through the same operation as `archon
  * capacity set`; the server drains its host, and `onSet` reads the capacity again. What the
  * set did, or why it was refused, shows beside the field.
+ *
+ * Only what the operator typed is state: until they type, the field shows `limit` as it is
+ * now, so a read that lands after mount shows the limit in force, and a later read never
+ * replaces what they typed. Set is off while the field equals the limit in force, so a click
+ * without an edit writes nothing.
  */
 export function CapacitySetter({
   resource,
@@ -261,7 +266,8 @@ export function CapacitySetter({
   limit: number;
   onSet: () => void;
 }): ReactElement {
-  const [value, setValue] = useState(String(limit));
+  const [typed, setTyped] = useState<string | null>(null);
+  const value = typed ?? String(limit);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ lines: string[]; refused: boolean } | null>(null);
   const submit = async (): Promise<void> => {
@@ -290,13 +296,13 @@ export function CapacitySetter({
           step={1}
           value={value}
           onChange={event => {
-            setValue(event.target.value);
+            setTyped(event.target.value);
           }}
         />
         <button
           type="button"
           className="rounded border border-border px-2 text-console-12"
-          disabled={busy}
+          disabled={busy || Number(value) === limit}
           onClick={() => void submit()}
         >
           Set

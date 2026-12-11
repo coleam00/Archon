@@ -18,6 +18,8 @@ let listed: ListCapacityResponse;
 let answer: () => Response;
 let posted: unknown[];
 let capacityReads: number;
+/** When set, `GET /api/capacity` answers only once it resolves. */
+let capacityLoaded: Promise<void> | null;
 
 beforeEach(() => {
   invalidate(K.capacity);
@@ -40,11 +42,13 @@ beforeEach(() => {
   };
   posted = [];
   capacityReads = 0;
+  capacityLoaded = null;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const path = String(input);
       if (path === '/api/capacity') {
         capacityReads += 1;
+        await capacityLoaded;
         return Response.json(listed);
       }
       if (path === '/api/capacity/set' && init?.method?.toUpperCase() === 'POST') {
@@ -140,6 +144,38 @@ test('Set writes the limit through the capacity operation, says what it did, and
   expect(checks.querySelector('[data-limit]')?.textContent).toBe('4');
   expect(checks.querySelector('[data-held]')?.textContent).toBe('2');
   expect(checks.textContent).toContain('Saved: checks runs 4 at once (was 1).');
+  await unmount();
+});
+
+test('a limit that loads after mount fills the untouched field, and Set without an edit writes nothing', async () => {
+  set(K.packGraph('p1', 'small'), {
+    ...smallGraph,
+    capacity: [{ resource: 'checks', stages: ['check'], declared: 1 }],
+  });
+  listed = {
+    resources: [
+      { resource: 'checks', limit: 2, source: 'install_config', holders: [holder], queued: [] },
+    ],
+  };
+  let load = (): void => undefined;
+  capacityLoaded = new Promise(resolve => {
+    load = resolve;
+  });
+  const { container, unmount } = await page();
+  const field = (): HTMLInputElement | null => row(container, 'checks').querySelector('input');
+  expect(field()?.value).toBe('1');
+  await act(async () => {
+    load();
+  });
+  await settle();
+  const checks = row(container, 'checks');
+  expect(checks.querySelector('[data-limit]')?.textContent).toBe('2');
+  expect(field()?.value).toBe('2');
+  const button = checks.querySelector('button');
+  expect(button?.disabled).toBe(true);
+  await act(async () => button?.click());
+  await settle();
+  expect(posted).toEqual([]);
   await unmount();
 });
 
