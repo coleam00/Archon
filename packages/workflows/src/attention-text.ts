@@ -38,11 +38,11 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * (`pause-answer.ts`), or that one lost its process and how to resume it. It stays one size
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
- * parent: that read walks the whole tree, which a 500-item fan-out exceeds. Spelled for the CLI
+ * parent: that read walks the whole tree, which a 500-item fan-out exceeds. It names no stored
+ * field: a parent an older build paused keeps its children elsewhere. Spelled for the CLI
  * on every surface: `attention` is a CLI verb (and an HTTP route), with no chat command.
  */
 export function childBlockLines(block: {
-  runId: string;
   nodeId: string;
   childRunIds: readonly string[];
 }): string[] {
@@ -54,8 +54,7 @@ export function childBlockLines(block: {
       ]
     : [
         `Waiting on ${String(block.childRunIds.length)} sub-runs at '${block.nodeId}'; this run continues by itself when they finish.`,
-        `Each that needs someone is its own attention item, listed as a sub-run of this run: \`${command('attention')}\`; ` +
-          `their ids: \`${command(`get ${block.runId} --json`)}\` (.metadata.wait.childRunIds)`,
+        `Each that needs someone, or whose process stopped, is its own attention item, listed as a sub-run of this run: \`${command('attention')}\``,
       ];
 }
 

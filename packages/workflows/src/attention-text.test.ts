@@ -121,9 +121,11 @@ describe('runAttentionLines', () => {
     const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
     expect(lines).toEqual([
       "Waiting on 500 sub-runs at 'review'; this run continues by itself when they finish.",
-      'Each that needs someone is its own attention item, listed as a sub-run of this run: `archon workflow attention`; their ids: `archon workflow get run-1 --json` (.metadata.wait.childRunIds)',
+      'Each that needs someone, or whose process stopped, is its own attention item, listed as a sub-run of this run: `archon workflow attention`',
     ]);
     expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
+    // It names no stored field: this parent, paused by an older build, has no `metadata.wait`.
+    expect(lines.join('\n')).not.toContain('metadata');
   });
 
   test('a terminal run needs nothing', () => {

@@ -143,8 +143,10 @@ async function suspendOnHeldChildren(
     `fan_out node '${node.id}' is waiting on ${String(held.length)} unfinished sub-run(s) of ` +
     `'${node.workflow}': ${held.map(([i, id]) => `item ${String(i)}: run ${id}`).join(', ')}` +
     (unspawnedItems > 0 ? `; ${String(unspawnedItems)} item(s) not started yet` : '') +
-    `. Each that needs someone is its own attention item, which \`${spellWorkflowCommand(ctx.platform, 'attention <sub-run-id>')}\` reads; ` +
-    'this run continues by itself when they finish.';
+    `. Each that needs someone is its own attention item, which \`${spellWorkflowCommand(ctx.platform, 'attention <sub-run-id>')}\` reads. ` +
+    // A held sub-run may still be marked running; it is never ended on a guess.
+    `One still running whose process stopped continues with \`${spellWorkflowCommand(ctx.platform, 'resume <sub-run-id>')}\`. ` +
+    'This run continues by itself when they finish.';
   const suspended = finishNodeExecution(
     execution,
     { status: 'suspended', point: 'fan_out' },

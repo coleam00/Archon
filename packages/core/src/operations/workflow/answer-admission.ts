@@ -43,7 +43,7 @@ export class ChildRunRedirectError extends Error {
     super(
       [
         `Run ${parentRunId} has no decision of its own.`,
-        ...childBlockLines({ runId: parentRunId, nodeId, childRunIds }),
+        ...childBlockLines({ nodeId, childRunIds }),
       ].join('\n')
     );
     this.name = 'ChildRunRedirectError';

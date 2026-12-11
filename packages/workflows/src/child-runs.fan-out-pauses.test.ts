@@ -331,9 +331,10 @@ ${fanOut}
     // b was answered and its continuation is driving it when the parent is continued.
     await store.updateWorkflowRun(b.id, { status: 'running' });
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
+    const platform = makePlatform();
     const result = await executeWorkflow(
       deps,
-      makePlatform(),
+      platform,
       'conv-plat',
       cwd,
       await discover('fan-ask-live-parent'),
@@ -354,6 +355,16 @@ ${fanOut}
       kind: 'children',
       childRunIds: [a.id, b.id],
     });
+    // The notice names the running child and how to continue it if its process stopped; it
+    // never ends it.
+    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => (call as unknown[])[1] as string)
+      .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
+    expect(notice).toContain(`item 1: run ${b.id}`);
+    expect(notice).toContain(
+      'One still running whose process stopped continues with `archon workflow resume <sub-run-id>`'
+    );
+    expect(notice).not.toMatch(/approve|reject|respond|run id/);
   });
 
   it('continuing a fan-out does not re-drive a child that already failed (#4044 D3)', async () => {
