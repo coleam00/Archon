@@ -1298,8 +1298,8 @@ describe('validateCommandsCommand script runtime lookup', () => {
     mock.restore();
   });
 
-  async function checkScriptIssues(): Promise<validator.ValidationIssue[]> {
-    expect(await validateCommandsCommand(cwd, undefined, true)).toBe(0);
+  async function checkScriptIssues(name?: string): Promise<validator.ValidationIssue[]> {
+    expect(await validateCommandsCommand(cwd, name, true)).toBe(0);
     const output = JSON.parse(String(writeSpy.mock.calls[0]?.[0]));
     const check = output.scripts.find(
       (s: validator.ScriptValidationResult) => s.scriptName === 'check'
@@ -1315,11 +1315,12 @@ describe('validateCommandsCommand script runtime lookup', () => {
 
   // Windows finds a command by its extension, not a mode bit, and resolves a relative PATH
   // entry against this process's directory (see script-runtime.test.ts).
-  test.skipIf(process.platform === 'win32')(
-    "a runtime on the project env's PATH is found",
-    async () => {
+  // An empty name, as a wrapper may forward it, validates all commands and scripts too.
+  test.skipIf(process.platform === 'win32').each([undefined, ''])(
+    "a runtime on the project env's PATH is found (name %p)",
+    async name => {
       await writeBunStub(bin);
-      expect(await checkScriptIssues()).toEqual([]);
+      expect(await checkScriptIssues(name)).toEqual([]);
       // The project's merged config, read without creating a missing global config.
       expect(mockLoadConfig).toHaveBeenCalledWith(cwd, { readOnly: true });
     }

@@ -728,8 +728,9 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<number> {
-  // Only the all-commands path validates scripts, so only it needs the run's env.
-  const config = await buildValidationConfig(cwd, name === undefined);
+  // Only the all-commands path (no name, or an empty one) validates scripts, so only it needs
+  // the run's env. Both tests below are the same truthiness check on `name`.
+  const config = await buildValidationConfig(cwd, !name);
 
   if (name) {
     const result = await validateCommand(name, cwd, config);
