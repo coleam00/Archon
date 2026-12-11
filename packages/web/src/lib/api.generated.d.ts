@@ -1480,7 +1480,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
-          /** @description `true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree with uncommitted or untracked work still keep the project. Without it such a request is refused with 409 and nothing is removed. */
+          /** @description `true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git would refuse to remove (locked, holding an initialized submodule, or holding uncommitted or untracked work) still keep the project. Without it such a request is refused with 409 and nothing is removed. */
           force?: 'true' | 'false';
         };
         header?: never;
@@ -6640,11 +6640,14 @@ export interface components {
           base_branch?: string | null;
           folder?: boolean;
         };
-    UpdateCodebaseBody: {
-      name?: string;
-      /** @description The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. */
-      base_branch?: string | null;
-    };
+    UpdateCodebaseBody:
+      | {
+          name: string;
+        }
+      | {
+          /** @description The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. */
+          base_branch: string | null;
+        };
     DeleteCodebaseResponse: {
       success: boolean;
     };

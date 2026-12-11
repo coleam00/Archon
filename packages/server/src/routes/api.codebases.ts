@@ -410,13 +410,13 @@ export function registerCodebaseRoutes(
   // PATCH /api/codebases/:id - Rename a project or set its base branch
   registerOpenApiRoute(updateCodebaseRoute, async c => {
     const id = c.req.param('id') ?? '';
-    const { name, base_branch } = getValidatedBody(c, updateCodebaseBodySchema);
+    const body = getValidatedBody(c, updateCodebaseBodySchema);
     try {
-      if (name !== undefined)
-        return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, name)), 200);
+      if ('name' in body)
+        return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, body.name)), 200);
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      const updated = await setProjectBaseBranch(codebaseDb, codebase, base_branch ?? null);
+      const updated = await setProjectBaseBranch(codebaseDb, codebase, body.base_branch);
       return c.json(toApiCodebase(updated), 200);
     } catch (error) {
       if (error instanceof codebaseDb.CodebaseNotFoundError) {

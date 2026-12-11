@@ -8,9 +8,9 @@ import { rm, stat } from 'fs/promises';
 import { isAbsolute, normalize } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   removeWorktree,
+  worktreeRemovalBlocker,
   toRepoPath,
   toWorktreePath,
   type RepoPath,
@@ -131,8 +131,8 @@ export class ProjectWorkspaceRetainedError extends Error {
  * `active_worktrees`: active worktree environments remained when the row was to be deleted.
  * `registration_changed`: a worktree's registration changed, or is being removed, while
  *   the deletion claimed it.
- * `worktree_cleanup_failed`: a worktree holds uncommitted or untracked work (found before
- *   anything is removed) or could not be removed; that worktree's record is kept.
+ * `worktree_cleanup_failed`: Git would refuse to remove a worktree (found before anything is
+ *   removed) or did refuse it; that worktree's record is kept.
  *
  * The project registration is gone:
  * `workspace_retained`: the managed clone stayed on disk.
@@ -181,10 +181,10 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * (ActiveContainerEnvironmentsError); while a run, a waiting start, or open asks or
  * waits hold any of its worktrees, a run without a worktree works in the managed clone
  * this would delete, or any run of the project is not terminal (ProjectCheckoutsHeldError);
- * or while one of its worktrees holds uncommitted or untracked work Git would refuse to
- * remove (ProjectWorktreeCleanupError). Then removes every worktree, deletes the row, and
- * removes the managed clone. `force` skips the holder reads and nothing else: a worktree
- * with uncommitted work still keeps the project.
+ * or while Git would refuse to remove one of its worktrees: it is locked, holds initialized
+ * submodules, or holds uncommitted or untracked work (ProjectWorktreeCleanupError). Then
+ * removes every worktree, deletes the row, and removes the managed clone. `force` skips the
+ * holder reads and nothing else: a worktree Git would refuse to remove still keeps the project.
  *
  * Every worktree's removal claim is taken, and its holders read inside it, before the
  * first worktree is removed, so a holder that appears on any of them after the early read
@@ -312,10 +312,10 @@ type RemovalOutcome =
 /**
  * Claim `worktrees[claimed.length]` and the rest through the checkout lease, one claim
  * inside the other, then remove them all inside the innermost claim. A held one, or one
- * with uncommitted or untracked work, returns before anything is removed, and every claim
- * taken so far is released untouched. A Git failure that probe did not foresee stops the
- * removals there: the worktrees removed before it still retire, the rest keep their
- * registrations.
+ * Git would refuse to remove (`worktreeRemovalBlocker`), returns before anything is removed,
+ * and every claim taken so far is released untouched. A Git failure it did not foresee
+ * stops the removals there: the worktrees removed before it still retire, the rest keep
+ * their registrations.
  */
 async function removeWorktrees(
   repo: RepoPath,
@@ -326,12 +326,15 @@ async function removeWorktrees(
 ): Promise<RemovalOutcome> {
   const env = worktrees[claimed.length];
   if (!env) {
-    // Git refuses to remove a worktree with uncommitted or untracked work, forced or not;
-    // finding one before the first removal keeps every checkout when one would refuse.
+    // Git refuses some removals, forced or not (removeWorktree never forces). Asking each
+    // checkout before the first removal keeps every checkout when one would refuse.
     for (const entry of claimed) {
       try {
-        if (await holdsUncommittedWork(entry.env.working_path))
-          throw new Error('Checkout has uncommitted or untracked changes');
+        const path = entry.env.working_path;
+        const blocker = (await checkoutExists(path))
+          ? await worktreeRemovalBlocker(toWorktreePath(path))
+          : null;
+        if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
       } catch (error) {
         return { kind: 'failed', envId: entry.env.id, error };
       }
@@ -374,11 +377,6 @@ function checkoutExists(path: string): Promise<boolean> {
       throw error;
     }
   );
-}
-
-/** Whether a checkout that is there holds work `git worktree remove` would refuse to drop. */
-async function holdsUncommittedWork(path: string): Promise<boolean> {
-  return (await checkoutExists(path)) && (await hasUncommittedChangesStrict(toWorktreePath(path)));
 }
 
 async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {

@@ -21,7 +21,7 @@ import {
   findRepoRoot as realFindRepoRoot,
   isWorktreeRegistered as realIsWorktreeRegistered,
   removeWorktree as realRemoveWorktree,
-  hasUncommittedChangesStrict as realHasUncommittedChanges,
+  worktreeRemovalBlocker as realWorktreeRemovalBlocker,
   ConfiguredBaseBranchNotFoundError,
 } from '@archon/git';
 import { readCheckoutHolders as realReadCheckoutHolders } from '@archon/core/db/isolation-env-users';
@@ -62,7 +62,7 @@ const canonicalForReal = canonicalPath;
 const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
 const BaseBranchNotFoundError = ConfiguredBaseBranchNotFoundError;
-const readRealUncommittedWork = realHasUncommittedChanges;
+const readRealRemovalBlocker = realWorktreeRemovalBlocker;
 const checkRealRegistration = realIsWorktreeRegistered;
 const removeRealDirectory = realRm;
 const readHoldersForReal = realReadCheckoutHolders;
@@ -161,8 +161,8 @@ function useRealLease(): void {
   );
 }
 const mockIsWorktreeRegistered = mock<typeof realIsWorktreeRegistered>(async () => false);
-// The fake checkouts most tests name are no repositories; real-Git tests read the real status.
-const mockHasUncommittedChanges = mock<typeof realHasUncommittedChanges>(async () => false);
+// The fake checkouts most tests name are no repositories; real-Git tests ask the real Git.
+const mockWorktreeRemovalBlocker = mock<typeof realWorktreeRemovalBlocker>(async () => null);
 
 const mockInspectBaseBranch = mock(
   async (): Promise<ProjectBaseBranchInspection> => ({
@@ -263,7 +263,7 @@ mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mockRemoveWorktree,
   isWorktreeRegistered: mockIsWorktreeRegistered,
-  hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  worktreeRemovalBlocker: mockWorktreeRemovalBlocker,
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
   findRepoRoot: mockFindRepoRoot,
@@ -1031,8 +1031,8 @@ describe('DELETE /api/codebases/:id', () => {
     }));
     mockIsWorktreeRegistered.mockReset();
     mockIsWorktreeRegistered.mockResolvedValue(false);
-    mockHasUncommittedChanges.mockReset();
-    mockHasUncommittedChanges.mockResolvedValue(false);
+    mockWorktreeRemovalBlocker.mockReset();
+    mockWorktreeRemovalBlocker.mockResolvedValue(null);
     mockStat.mockReset();
     mockStat.mockImplementation(realStat);
     mockRm.mockReset();
@@ -1162,7 +1162,7 @@ describe('DELETE /api/codebases/:id', () => {
         current = { ...current, working_path: replacement };
       });
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      mockHasUncommittedChanges.mockImplementation(readRealUncommittedWork);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       mockMarkDestroyed.mockImplementationOnce(async observed => {
         expect(observed.working_path).toBe(original);
         if (current.working_path !== observed.working_path)
@@ -1208,7 +1208,7 @@ describe('DELETE /api/codebases/:id', () => {
       mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: repo });
       mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: checkout }]);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      mockHasUncommittedChanges.mockImplementation(readRealUncommittedWork);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
         method: 'DELETE',
       });
@@ -1282,7 +1282,7 @@ describe('DELETE /api/codebases/:id', () => {
           ...(await realEnvironmentStore.listByCodebase(id)),
         ]);
         mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-        mockHasUncommittedChanges.mockImplementation(readRealUncommittedWork);
+        mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
         mockRemoveWorktree.mockImplementation(removeRealWorktree);
         mockDeleteCodebase.mockImplementationOnce(realCodebaseStore.deleteCodebase);
         useRealLease();
@@ -1336,6 +1336,7 @@ describe('DELETE /api/codebases/:id', () => {
     act: (project: {
       db: SqliteAdapter;
       id: string;
+      root: string;
       repo: string;
       checkouts: string[];
       envIds: string[];
@@ -1380,6 +1381,12 @@ describe('DELETE /api/codebases/:id', () => {
           working_path: checkout,
           branch_name: toBranchName(name),
         });
+        // Deletion takes worktrees newest first; each name is strictly older than the one
+        // before it, so the order `names` gives is the order deletion meets them.
+        await db.query(
+          'UPDATE remote_agent_isolation_environments SET created_at = $1 WHERE id = $2',
+          [`2026-01-01 00:00:${String(59 - index).padStart(2, '0')}`, env.id]
+        );
         checkouts.push(checkout);
         envIds.push(env.id);
       }
@@ -1403,13 +1410,14 @@ describe('DELETE /api/codebases/:id', () => {
         ...(await realEnvironmentStore.listByCodebase(id)),
       ]);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      mockHasUncommittedChanges.mockImplementation(readRealUncommittedWork);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       mockRemoveWorktree.mockImplementation(removeRealWorktree);
       mockDeleteCodebase.mockImplementation(realCodebaseStore.deleteCodebase);
       useRealLease();
       await act({
         db,
         id: project.id,
+        root,
         repo,
         checkouts,
         envIds,
@@ -1483,21 +1491,69 @@ describe('DELETE /api/codebases/:id', () => {
     });
   }
 
-  for (const force of [false, true]) {
-    test(`${force ? 'a forced' : 'an unforced'} deletion removes no worktree while one holds uncommitted work`, async () => {
-      await withRealProject(['clean', 'dirty'], async ({ id, checkouts, envIds, remove }) => {
-        const [clean, dirty] = checkouts as [string, string];
-        await writeFile(join(dirty, 'work.txt'), 'unsaved');
-        const response = await remove(force ? '?force=true' : '');
-        expect(response.status).toBe(500);
-        expect(mockRemoveWorktree).not.toHaveBeenCalled();
-        expect((await stat(clean)).isDirectory()).toBe(true);
-        expect((await stat(join(dirty, 'work.txt'))).isFile()).toBe(true);
-        const envs = await Promise.all(envIds.map(env => realEnvironmentStore.getById(env)));
-        expect(envs.map(env => env?.status)).toEqual(['active', 'active']);
-        expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();
+  /** Ways a worktree can stand where Git refuses `worktree remove`, forced or not. */
+  const removalBlockers: [string, (checkout: string, root: string) => Promise<void>][] = [
+    ['holds uncommitted work', checkout => writeFile(join(checkout, 'work.txt'), 'unsaved')],
+    [
+      'holds an initialized submodule',
+      async (checkout, root) => {
+        const sub = join(root, 'sub');
+        const run = (...args: string[]) =>
+          expect(
+            Bun.spawnSync([
+              'git',
+              '-c',
+              'user.name=Test',
+              '-c',
+              'user.email=t@example.com',
+              ...args,
+            ]).exitCode
+          ).toBe(0);
+        run('init', '-q', sub);
+        run('-C', sub, 'commit', '-q', '--allow-empty', '-m', 'sub');
+        run(
+          '-C',
+          checkout,
+          '-c',
+          'protocol.file.allow=always',
+          'submodule',
+          'add',
+          '-q',
+          sub,
+          'mod'
+        );
+        run('-C', checkout, 'commit', '-q', '-m', 'add submodule');
+      },
+    ],
+    [
+      'is locked',
+      async checkout => {
+        expect(Bun.spawnSync(['git', '-C', checkout, 'worktree', 'lock', checkout]).exitCode).toBe(
+          0
+        );
+      },
+    ],
+  ];
+  for (const [blocker, block] of removalBlockers) {
+    for (const force of [false, true]) {
+      test(`${force ? 'a forced' : 'an unforced'} deletion removes no worktree while a later one ${blocker}`, async () => {
+        await withRealProject(
+          ['clean', 'blocked'],
+          async ({ id, root, checkouts, envIds, remove }) => {
+            const [clean, blocked] = checkouts as [string, string];
+            await block(blocked, root);
+            const response = await remove(force ? '?force=true' : '');
+            expect(response.status).toBe(500);
+            expect(mockRemoveWorktree).not.toHaveBeenCalled();
+            expect((await stat(clean)).isDirectory()).toBe(true);
+            expect((await stat(blocked)).isDirectory()).toBe(true);
+            const envs = await Promise.all(envIds.map(env => realEnvironmentStore.getById(env)));
+            expect(envs.map(env => env?.status)).toEqual(['active', 'active']);
+            expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();
+          }
+        );
       });
-    });
+    }
   }
 
   test('refuses while a run of the project works in place in a checkout Archon does not manage', async () => {
@@ -1595,7 +1651,7 @@ describe('DELETE /api/codebases/:id', () => {
       mockListByCodebase.mockResolvedValue([{ ...MOCK_ENV, working_path: checkout }]);
       mockRemoveWorktree.mockImplementation(removeRealWorktree);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      mockHasUncommittedChanges.mockImplementation(readRealUncommittedWork);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       const app = makeApp();
       expect(
         (await app.request('/api/codebases/codebase-uuid-1', { method: 'DELETE' })).status

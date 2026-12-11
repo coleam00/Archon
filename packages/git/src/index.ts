@@ -25,6 +25,8 @@ export {
   findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
+  worktreeRemovalBlocker,
+  type WorktreeRemovalBlocker,
   unlockWorktree,
   readWorktreeLock,
   refreshWorktreeIndex,
