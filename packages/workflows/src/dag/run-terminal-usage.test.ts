@@ -1785,6 +1785,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       asks?: boolean;
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
+      nodes?: DagNode[];
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
@@ -1794,7 +1795,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
         cwd: testDir,
         workflow: {
           name: 'leaves-asks',
-          nodes: [resultNode],
+          nodes: options.nodes ?? [resultNode],
           returns: 'decide',
           ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
         },
@@ -2061,6 +2062,31 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       read: [],
       recorded: undefined,
     });
+  });
+
+  it('opens no ask when the run fails after its returns node ran', async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+    const store = createMockStore();
+    const later: DagNode = {
+      id: 'later',
+      kind: 'exec',
+      runtime: 'sh',
+      script: 'exit 1',
+      depends_on: ['decide'],
+    };
+    // On an item, so the run is one whose asks would be opened if it completed.
+    await run(store, {
+      nodes: [resultNode, later],
+      workflowRun: makeWorkflowRun('asks-run', { item_id: 'item-1' }),
+    });
+    const completedNodes = store.createWorkflowEvent.mock.calls
+      .map(([event]) => event)
+      .filter(event => event.event_type === 'node_completed')
+      .map(event => event.step_name);
+    expect(completedNodes).toEqual(['decide']);
+    // Asks are opened only from the completing write, so a run never completed opens none.
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
   it('fails the run naming the field when an ask does not hold together, and opens none', async () => {
