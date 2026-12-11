@@ -10,7 +10,11 @@ import {
   type TestSet,
 } from './package-test-groups';
 import { junitDestination, parseTestArguments } from './package-test-requests';
-import { runReportedGroup, writeCombinedReport } from './package-test-reports';
+import {
+  describeGroupOutcome,
+  runReportedGroup,
+  writeCombinedReport,
+} from './package-test-reports';
 
 /**
  * Runs the repository's tests, from the repository root.
@@ -303,6 +307,14 @@ async function runRequested(requested: string[]): Promise<number> {
     } else {
       const result = await runReportedGroup(args, runOwner);
       reports.push(result.report);
+      // A package owner's own runner (package-tests.ts) has printed these lines for each of its
+      // groups; printing them here too would repeat every failure.
+      if (owner.cwd === REPO_ROOT) {
+        const group = parseTestArguments(args).positionals[0]?.value ?? 'Test process';
+        for (const line of describeGroupOutcome(result.outcome, owner.label, group)) {
+          console.log(line);
+        }
+      }
       code = result.code;
     }
     if (code !== 0) break;
