@@ -85,6 +85,15 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
  */
 export type CliFlagKind = 'string' | 'boolean' | 'strings';
 
+/**
+ * One input flag as an operation declares it: the kind its value parses as and the help row
+ * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
+ * a switch has none.
+ */
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = K extends 'boolean'
+  ? { kind: K; description: string }
+  : { kind: K; value: string; description: string };
+
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
@@ -114,10 +123,12 @@ export interface CliAddress<Input = FlaggedInput> {
   command: readonly [string, string];
   /**
    * The flags that carry the input, each named as the input key it fills, with the kind its
-   * value's type allows. The CLI's argument parser accepts them from here; they, `--data-file`,
-   * `--as` and the global flags are all the command takes.
+   * value's type allows and its help. The CLI parses, accepts and prints help for them from
+   * here; they, `--data-file`, `--as` and the global flags are all the operation takes.
    */
-  input: { readonly [K in InputKey<Input>]?: CliFlagOf<NonNullable<InputValue<Input, K>>> };
+  input: {
+    readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
+  };
   /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.

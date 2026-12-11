@@ -93,11 +93,6 @@ export const workflowHelp: HelpGroup = {
       description:
         'List, count or stream the attention queue, or read the item one run stands for\n(defaults to the current project)',
       scopedFlags: [
-        {
-          spec: '--ref <ref>',
-          description:
-            'Read the open item the queue lists under that ref; refused (exit 2) once it closed or moved',
-        },
         { spec: '--project <id|name|key>', description: 'Scope to another project' },
         { spec: '--all', description: 'The whole install' },
         { spec: '--label <k=v>', description: 'Exact label match; repeat to require several' },
@@ -225,16 +220,6 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow cancel --run <run-id> | --project <project> --item <key>',
       description:
         "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
-      scopedFlags: [
-        {
-          spec: '--all',
-          description: 'With --item: cancel each pending or running run of the item',
-        },
-        {
-          spec: '--data-file <path|->',
-          description: 'Instead of the flags: { run } or { project, item, all? } as JSON',
-        },
-      ],
     },
     {
       command: 'workflow',
@@ -255,18 +240,6 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'answer',
       spec: 'workflow answer --ref <ref>',
       description: 'Answer a paused gate or attention wait, or an ask, by its ref',
-      scopedFlags: [
-        {
-          spec: '--choose <id>',
-          description:
-            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
-        },
-        {
-          spec: '--recommended',
-          description: 'In place of --choose: the option the wait or ask recommends',
-        },
-        { spec: '--text <text>', description: 'Free text recorded with the answer' },
-      ],
     },
     {
       command: 'workflow',
@@ -274,9 +247,6 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow withdraw --ref <ref>',
       description:
         'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
-      scopedFlags: [
-        { spec: '--data-file <path|->', description: 'Instead of --ref: { ref } as JSON' },
-      ],
     },
     {
       command: 'workflow',

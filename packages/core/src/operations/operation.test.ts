@@ -12,7 +12,11 @@ const operation = operationOver<object>();
 const declaration = (name: string) =>
   ({
     name,
-    cli: { command: ['test', 'echo'], input: { value: 'string' }, usage: '' },
+    cli: {
+      command: ['test', 'echo'],
+      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
+      usage: '',
+    },
     http: {
       method: 'post',
       path: '/api/test/echo',
@@ -69,7 +73,11 @@ test('a union input takes a flag from any of its variants, and no flag from none
       ...declaration('both'),
       cli: {
         ...declaration('both').cli,
-        input: { value: 'string', other: 'string', every: 'boolean' },
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          other: { kind: 'string', value: '<other>', description: 'Another value' },
+          every: { kind: 'boolean', description: 'Every one' },
+        },
       },
     },
     { input: unionInput, result, refusals, run }
@@ -77,8 +85,14 @@ test('a union input takes a flag from any of its variants, and no flag from none
   const stray = operation(
     {
       ...declaration('stray'),
-      // @ts-expect-error `stray` is a key of neither variant.
-      cli: { ...declaration('stray').cli, input: { value: 'string', stray: 'string' } },
+      cli: {
+        ...declaration('stray').cli,
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          // @ts-expect-error `stray` is a key of neither variant.
+          stray: { kind: 'string', value: '<stray>', description: 'In no variant' },
+        },
+      },
     },
     { input: unionInput, result, refusals, run }
   );
