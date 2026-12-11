@@ -37,7 +37,12 @@ const OPERATOR: RunActor = { kind: 'operator' };
 const ENV_SECRET = 'env-secret-value-4417';
 const KEY_SECRET = 'credential-secret-value-9021';
 
-const SAVED_ENV = ['ARCHON_HOME', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_PRIVATE_KEY_PATH'] as const;
+const SAVED_ENV = [
+  'ARCHON_HOME',
+  'ARCHON_WEBHOOK_SOURCES',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_PRIVATE_KEY_PATH',
+] as const;
 const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
 let home: string;
 let tick = 0;
@@ -107,6 +112,47 @@ self.onmessage = ({ data: { path, shared } }) => {
   };
 }
 
+/**
+ * Everything the process emits while `run` runs: the bytes written to stdout and to stderr, each
+ * stream's chunks joined, string or byte, and the logger's and the console's lines. Resolves to
+ * the text a secret must not appear in.
+ */
+async function emittedDuring<T>(run: () => Promise<T>): Promise<{ value: T; emitted: string[] }> {
+  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  const consoleArgs: unknown[] = [];
+  const logs = captureLogLines();
+  const spies = [
+    ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+      spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        consoleArgs.push(args);
+      })
+    ),
+    ...(['stdout', 'stderr'] as const).map(name =>
+      spyOn(process[name], 'write').mockImplementation((chunk: unknown) => {
+        streams[name].push(
+          typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array)
+        );
+        return true;
+      })
+    ),
+  ];
+  try {
+    const value = await run();
+    return {
+      value,
+      emitted: [
+        Buffer.concat(streams.stdout).toString('utf8'),
+        Buffer.concat(streams.stderr).toString('utf8'),
+        JSON.stringify(logs.lines),
+        JSON.stringify(consoleArgs),
+      ],
+    };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    logs.restore();
+  }
+}
+
 /** A SQLite store in WAL mode, as a running install keeps it, with one committed row. */
 function openStore(): Database {
   const db = new Database(join(home, 'archon.db'));
@@ -120,6 +166,7 @@ beforeEach(async () => {
   tick = 0;
   home = await scratch('home');
   process.env.ARCHON_HOME = home;
+  delete process.env.ARCHON_WEBHOOK_SOURCES;
   delete process.env.GITHUB_APP_PRIVATE_KEY;
   delete process.env.GITHUB_APP_PRIVATE_KEY_PATH;
   await writeFile(join(home, 'config.yaml'), 'defaultAssistant: claude\n');
@@ -148,29 +195,13 @@ describe('backup', () => {
     const writer = startWriter(join(home, 'archon.db'));
     let result: BackupHomeResult;
     let during: { before: number; after: number };
-    const logs = captureLogLines();
-    const consoleLines: unknown[] = [];
-    const spies = [
-      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
-        spyOn(console, method).mockImplementation((...args: unknown[]) => {
-          consoleLines.push(args);
-        })
-      ),
-      ...[process.stdout, process.stderr].map(stream =>
-        spyOn(stream, 'write').mockImplementation((chunk: unknown) => {
-          consoleLines.push(String(chunk));
-          return true;
-        })
-      ),
-    ];
+    let emitted: string[];
     try {
       await writer.started;
       const before = writer.committed();
-      result = await backedUp(to);
+      ({ value: result, emitted } = await emittedDuring(() => backedUp(to)));
       during = { before, after: writer.committed() };
     } finally {
-      for (const spy of spies) spy.mockRestore();
-      logs.restore();
       await writer.stop();
     }
 
@@ -222,12 +253,7 @@ describe('backup', () => {
     expect(manifest.skipped.map(entry => entry.name)).toEqual(
       expect.arrayContaining(['archon.db-wal', 'logs'])
     );
-    for (const text of [
-      manifestText,
-      JSON.stringify(result),
-      JSON.stringify(logs.lines),
-      JSON.stringify(consoleLines),
-    ]) {
+    for (const text of [manifestText, JSON.stringify(result), ...emitted]) {
       expect(text).not.toContain(ENV_SECRET);
       expect(text).not.toContain(KEY_SECRET);
     }
@@ -296,7 +322,9 @@ describe('backup', () => {
     openStore().close();
     process.env.GITHUB_APP_PRIVATE_KEY = 'inline-pem';
     process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(home, 'stale.pem');
-    const result = await backedUp(await scratch('dest'));
+    const to = await scratch('dest');
+    const { value: result, emitted } = await emittedDuring(() => backedUp(to));
+    for (const text of emitted) expect(text).not.toContain('inline-pem');
     const stored = join(result.path, 'files', 'external', 'GITHUB_APP_PRIVATE_KEY');
     expect(await readFile(stored, 'utf8')).toBe('inline-pem');
     if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
@@ -346,13 +374,81 @@ describe('backup', () => {
     expect(existsSync(to)).toBe(false);
   });
 
-  test('keeps a directory link inside a copied entry as a link, so a destination it names is not copied into itself', async () => {
+  test('leaves out a directory link inside a copied entry, so a destination it names is not copied into itself', async () => {
     openStore().close();
     const shared = await scratch('shared');
     await symlink(shared, join(home, 'bindings', 'shared'), 'junction');
     const result = await backedUp(join(shared, 'backups'));
-    expect(lstatSync(join(result.path, 'files', 'bindings', 'shared')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(result.path, 'files', 'bindings', 'shared'))).toBe(false);
     expect(existsSync(join(result.path, 'files', 'bindings', 'acme', 'widgets.json'))).toBe(true);
+  });
+
+  test('holds an App key below a linked directory as its own file, and list trusts only what the backup holds', async () => {
+    openStore().close();
+    const keys = await scratch('keys');
+    await writeFile(join(keys, 'key.pem'), 'pem');
+    // Set, not asked of writeFile, so the fixture's mode does not depend on the umask.
+    if (posix) await chmod(join(keys, 'key.pem'), 0o644);
+    await symlink(keys, join(home, 'bindings', 'keys'), 'junction');
+    process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(home, 'bindings', 'keys', 'key.pem');
+    const to = await scratch('dest');
+    const result = await backedUp(to);
+    if (posix) expect(statSync(join(keys, 'key.pem')).mode & 0o777).toBe(0o644);
+    const stored = join(result.path, 'files', 'bindings', 'keys');
+    expect(lstatSync(stored).isSymbolicLink()).toBe(false);
+    await rm(join(keys, 'key.pem'));
+    expect(await readFile(join(stored, 'key.pem'), 'utf8')).toBe('pem');
+    expect(await list(to)).toMatchObject({ ok: true, result: { unusable: [] } });
+
+    // The same backup with its key reached through a link out of it is not complete.
+    await writeFile(join(keys, 'key.pem'), 'pem');
+    await rm(stored, { recursive: true });
+    await symlink(keys, stored, 'junction');
+    expect(await list(to)).toMatchObject({
+      ok: true,
+      result: { backups: [], unusable: [{ name: basename(result.path) }] },
+    });
+  });
+
+  test('holds the event-sources file ARCHON_WEBHOOK_SOURCES names, in the home or outside it', async () => {
+    openStore().close();
+    await writeFile(join(home, 'event-sources.json'), '{"home":true}');
+    process.env.ARCHON_WEBHOOK_SOURCES = join(home, 'event-sources.json');
+    const to = await scratch('dest');
+    const inHome = await backedUp(to);
+    expect(await readFile(join(inHome.path, 'files', 'event-sources.json'), 'utf8')).toBe(
+      '{"home":true}'
+    );
+    expect(inHome.unclassified).toEqual(['stray-dir']);
+
+    const host = await scratch('host');
+    await writeFile(join(host, 'sources.json'), '{"host":true}');
+    process.env.ARCHON_WEBHOOK_SOURCES = join(host, 'sources.json');
+    const outside = await backedUp(to);
+    const stored = join(
+      outside.path,
+      'files',
+      'external',
+      'ARCHON_WEBHOOK_SOURCES',
+      'sources.json'
+    );
+    expect(await readFile(stored, 'utf8')).toBe('{"host":true}');
+    if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
+
+    const listed = await list(to);
+    if (!listed.ok) throw new Error(listed.refusal.message);
+    expect(listed.result.unusable).toEqual([]);
+    expect(
+      listed.result.backups.map(backup =>
+        backup.files.some(file => file.name === 'ARCHON_WEBHOOK_SOURCES')
+      )
+    ).toEqual([true, true]);
+    // List checks the file like any other item the manifest lists.
+    await rm(stored);
+    const again = await list(to);
+    expect(again.ok && again.result.unusable.map(entry => entry.name)).toEqual([
+      basename(outside.path),
+    ]);
   });
 
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {

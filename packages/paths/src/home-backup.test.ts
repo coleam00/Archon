@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  appKeyBackupSource,
+  envFileBackupSources,
   classifyHomeEntry,
   HOME_ENTRIES,
   homeBackupSources,
@@ -50,7 +50,7 @@ describe('the home backup classification', () => {
 
   test('an App key file is stored at its place in the home, or under external/ with its path', () => {
     const appKey = (path: string) =>
-      appKeyBackupSource(home, { GITHUB_APP_PRIVATE_KEY_PATH: path });
+      envFileBackupSources(home, { GITHUB_APP_PRIVATE_KEY_PATH: path })[0];
     expect(appKey(join(home, 'github-app', 'key.pem'))).toEqual({
       name: 'GITHUB_APP_PRIVATE_KEY_PATH',
       path: join(home, 'github-app', 'key.pem'),
@@ -68,18 +68,37 @@ describe('the home backup classification', () => {
 
   test('an inline App key wins over a key file, as at runtime, and is held by value', () => {
     expect(
-      appKeyBackupSource(home, {
+      envFileBackupSources(home, {
         GITHUB_APP_PRIVATE_KEY: 'inline-pem',
         GITHUB_APP_PRIVATE_KEY_PATH: join(tmpdir(), 'stale.pem'),
       })
-    ).toEqual({
-      name: 'GITHUB_APP_PRIVATE_KEY',
+    ).toEqual([
+      {
+        name: 'GITHUB_APP_PRIVATE_KEY',
+        kind: 'file',
+        secret: true,
+        stored: join('external', 'GITHUB_APP_PRIVATE_KEY'),
+        contents: 'inline-pem',
+      },
+    ]);
+    expect(envFileBackupSources(home, { GITHUB_APP_PRIVATE_KEY: ' ' })).toEqual([]);
+    expect(envFileBackupSources(home, {})).toEqual([]);
+  });
+
+  test('the event-sources file ARCHON_WEBHOOK_SOURCES names is held, in the home or outside it', () => {
+    const sources = (path: string) =>
+      envFileBackupSources(home, { ARCHON_WEBHOOK_SOURCES: path })[0];
+    expect(sources(join(home, 'event-sources.json'))).toEqual({
+      name: 'ARCHON_WEBHOOK_SOURCES',
+      path: join(home, 'event-sources.json'),
       kind: 'file',
       secret: true,
-      stored: join('external', 'GITHUB_APP_PRIVATE_KEY'),
-      contents: 'inline-pem',
+      stored: 'event-sources.json',
     });
-    expect(appKeyBackupSource(home, { GITHUB_APP_PRIVATE_KEY: ' ' })).toBeUndefined();
-    expect(appKeyBackupSource(home, {})).toBeUndefined();
+    const outside = join(tmpdir(), 'host', 'sources.json');
+    expect(sources(outside)).toMatchObject({
+      stored: join('external', 'ARCHON_WEBHOOK_SOURCES', 'sources.json'),
+      originalPath: outside,
+    });
   });
 });

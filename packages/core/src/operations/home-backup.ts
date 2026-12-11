@@ -16,18 +16,17 @@ import {
   mkdir,
   readdir,
   readFile,
-  readlink,
+  realpath,
   rename,
   rm,
   stat,
-  symlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { getArchonHome, isPathInside, type ArchonStoreKind } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import {
-  appKeyBackupSource,
+  envFileBackupSources,
   classifyHomeEntry,
   homeBackupSources,
   type HomeBackupSource,
@@ -134,12 +133,12 @@ function notPermitted() {
 }
 
 /**
- * One item a backup wrote under `files/`: a file with its size, a directory, or a link inside a
- * copied directory, kept as a link. `path` is relative to `files/`.
+ * One item a backup wrote under `files/`: a file with its size, or a directory. A backup holds
+ * no links, so every item is inside the backup itself. `path` is relative to `files/`.
  */
 const payloadItemSchema = z.looseObject({
   path: z.string(),
-  type: z.enum(['file', 'dir', 'link']),
+  type: z.enum(['file', 'dir']),
   bytes: z.number(),
 });
 type PayloadItem = z.infer<typeof payloadItemSchema>;
@@ -196,11 +195,11 @@ export const backupHomeResultSchema = z.object({
 export type BackupHomeResult = z.infer<typeof backupHomeResultSchema>;
 
 /**
- * Copy `src` to `stored` under `filesDir`, and return every item written. A link to a file is
- * copied as the file, so the backup holds it independently of where the link pointed. A link
- * to a directory is followed only for a top-level entry (`follow`), the same path the
- * destination check resolves; inside a copied directory it is kept as a link, so the copy
- * never walks into a tree that check did not see.
+ * Copy `src` to `stored` under `filesDir`, and return every item written. The backup holds no
+ * links: a link to a file is copied as the file, so the backup holds it independently of where
+ * the link pointed. A link to a directory is followed only for a top-level entry (`follow`),
+ * the same path the destination check resolves; inside a copied directory it is left out, as is
+ * a link to nothing, so the copy never walks into a tree that check did not see.
  */
 async function copyTree(
   src: string,
@@ -212,10 +211,7 @@ async function copyTree(
   const dest = join(filesDir, stored);
   const linked = (await lstat(src)).isSymbolicLink();
   const target = linked && !follow ? await stat(src).catch(() => undefined) : await stat(src);
-  if (target === undefined || (linked && !follow && target.isDirectory())) {
-    await symlink(await readlink(src), dest);
-    return [{ path: stored, type: 'link', bytes: 0 }];
-  }
+  if (target === undefined || (linked && !follow && target.isDirectory())) return [];
   if (target.isDirectory()) {
     await mkdir(dest, { mode: OWNER_ONLY_DIR });
     const children = (await readdir(src)).sort();
@@ -247,18 +243,16 @@ async function copySource(
   return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}), items };
 }
 
-/** Whether `path` is still the item the inventory recorded. */
-async function holds(path: string, item: PayloadItem): Promise<boolean> {
-  const info = await lstat(path).catch(() => undefined);
-  if (info === undefined) return false;
-  switch (item.type) {
-    case 'file':
-      return info.isFile() && info.size === item.bytes;
-    case 'dir':
-      return info.isDirectory();
-    case 'link':
-      return info.isSymbolicLink();
-  }
+/**
+ * Whether `path` is still the item the inventory recorded, held by the backup at `root` itself:
+ * an item reached through a link is not.
+ */
+async function holds(root: string, path: string, item: PayloadItem): Promise<boolean> {
+  const real = await realpath(path).catch(() => undefined);
+  if (real === undefined || real !== resolve(await realpath(root), relative(root, path)))
+    return false;
+  const info = await lstat(path);
+  return item.type === 'dir' ? info.isDirectory() : info.isFile() && info.size === item.bytes;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -358,26 +352,28 @@ const backup = operation(operatorDeclarations.backup, {
       const present = (await readdir(home)).sort();
       const files: HomeBackupManifest['files'] = [];
       const filesDir = join(partial, FILES_DIR);
-      // A home entry is optional; the App key the install uses must be copied.
+      // A home entry is optional; a file the install's environment names must be copied.
       for (const source of sources)
         if (await exists(source.path)) files.push(await copySource(source, filesDir));
-      const appKey = appKeyBackupSource(home);
-      if (appKey !== undefined) {
+      const envFiles = envFileBackupSources(home);
+      for (const source of envFiles) {
         try {
-          files.push(await copySource(appKey, filesDir));
+          files.push(await copySource(source, filesDir));
         } catch (error) {
-          // The key's path may be a key pasted into the wrong variable, so only its env key and
-          // the errno code are named.
+          // The value may be a key pasted into the wrong variable, so only its env key and the
+          // errno code are named.
           const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
-          throw new Error(`Failed to copy the file ${appKey.name} names (${code}).`);
+          throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
         }
       }
       const skipped = present.flatMap(entry => {
         const classified = classifyHomeEntry(entry);
         return classified.backup === 'skip' ? [{ name: entry, reason: classified.reason }] : [];
       });
+      // A top-level file the environment names, such as `event-sources.json`, is held.
+      const heldByEnv = new Set(envFiles.map(source => source.stored));
       const unclassified = present.filter(
-        entry => classifyHomeEntry(entry).backup === 'unclassified'
+        entry => classifyHomeEntry(entry).backup === 'unclassified' && !heldByEnv.has(entry)
       );
       const databaseBytes = (await stat(join(partial, DATABASE_FILE))).size;
       const manifest: HomeBackupManifest = {
@@ -472,7 +468,7 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
     ),
   ];
   for (const item of inventory)
-    if (!(await holds(join(path, item.path), item)))
+    if (!(await holds(path, join(path, item.path), item)))
       return {
         unusable: { name, reason: `${item.path}, which its manifest lists, is missing or changed` },
       };

@@ -159,8 +159,10 @@ tool:
   install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
   environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
   and either is stored under `files/external/` unless the key file lives in
-  the home. A link to a file is copied as the file, so the backup holds it
-  independently; a link to a directory inside a copied entry is kept as a link.
+  the home. The event-sources file `ARCHON_WEBHOOK_SOURCES` names is held the
+  same way, in the home or outside it. A backup holds no links: a link to a
+  file is copied as the file, so the backup holds it independently, and a link
+  to a directory inside a copied entry is left out.
   Secret files keep owner-only permissions, and the backup directory is
   readable by you alone.
 - `manifest.json`: when the backup was taken, by which install and version,

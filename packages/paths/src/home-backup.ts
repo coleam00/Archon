@@ -107,30 +107,40 @@ export function homeBackupSources(home: string = getArchonHome()): HomeFileSourc
 }
 
 /**
- * The GitHub App private key the install uses, as a backup holds it, by the runtime's own
- * precedence (`githubAppPrivateKeySource`): an inline key, which may be set only in the
- * process environment, is stored as `external/GITHUB_APP_PRIVATE_KEY`; a key file is stored at
- * its place in the home, or under `external/GITHUB_APP_PRIVATE_KEY_PATH/` from elsewhere.
- * Undefined when the install sets no App key.
+ * The files the install's environment names, as a backup holds them. The runtime reads both
+ * from the process environment, which the install's `.env` feeds, so a setting made only in
+ * the environment is held too:
+ * - the GitHub App private key, by the runtime's own precedence (`githubAppPrivateKeySource`):
+ *   an inline key is stored by value as `external/GITHUB_APP_PRIVATE_KEY`; a key file as below;
+ * - the event-sources file `ARCHON_WEBHOOK_SOURCES` names.
+ * A named file is stored at its place in the home, or under `external/<env key>/` from
+ * elsewhere, with `originalPath`. Both may hold secrets (a webhook secret among the sources).
  */
-export function appKeyBackupSource(
+export function envFileBackupSources(
   home: string = getArchonHome(),
   env: NodeJS.ProcessEnv = process.env
-): HomeBackupSource | undefined {
-  const source = githubAppPrivateKeySource(env);
-  if (source === undefined) return undefined;
-  if (source.kind === 'inline') {
+): HomeBackupSource[] {
+  const sources: HomeBackupSource[] = [];
+  const appKey = githubAppPrivateKeySource(env);
+  if (appKey?.kind === 'inline') {
     const name = 'GITHUB_APP_PRIVATE_KEY';
-    return {
+    sources.push({
       name,
       kind: 'file',
       secret: true,
       stored: join('external', name),
-      contents: source.value,
-    };
-  }
-  const name = 'GITHUB_APP_PRIVATE_KEY_PATH';
-  const path = resolve(source.path);
+      contents: appKey.value,
+    });
+  } else if (appKey?.kind === 'path')
+    sources.push(envNamedFile(home, 'GITHUB_APP_PRIVATE_KEY_PATH', appKey.path));
+  const webhookSources = env.ARCHON_WEBHOOK_SOURCES;
+  if (webhookSources?.trim())
+    sources.push(envNamedFile(home, 'ARCHON_WEBHOOK_SOURCES', webhookSources));
+  return sources;
+}
+
+function envNamedFile(home: string, name: string, value: string): HomeFileSource {
+  const path = resolve(value);
   const inHome = isPathInside(home, path);
   return {
     name,

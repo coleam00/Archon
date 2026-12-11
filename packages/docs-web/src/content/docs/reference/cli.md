@@ -142,7 +142,7 @@ archon home backups --from ~/archon-backups --json
 first; no file contents. `unusable` names each directory that looks like a backup but is not
 a complete one, with the reason: an unfinished `.partial` directory, or an `archon-backup-*`
 directory without a readable manifest, or one where the database copy or an item its manifest
-lists is missing or no longer matches (a file of another size, a directory in place of a file). Other directories are ignored. A
+lists is missing or no longer matches (a file of another size, a directory in place of a file, or an item reached through a link out of the backup). Other directories are ignored. A
 directory that does not exist is refused as `destination_missing`.
 
 ```text
