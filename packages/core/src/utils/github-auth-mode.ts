@@ -1,18 +1,12 @@
 import {
   carriesRunGitHubIdentity,
   GH_DOTCOM_TOKEN_KEYS as GITHUB_PAT_KEYS,
+  GITHUB_APP_CREDENTIAL_KEYS,
+  GITHUB_APP_PRIVATE_KEY_KEYS,
+  readGitHubAppEnv,
 } from '@archon/paths/github-token-env';
 
-export const GITHUB_APP_PRIVATE_KEY_KEYS = [
-  'GITHUB_APP_PRIVATE_KEY',
-  'GITHUB_APP_PRIVATE_KEY_PATH',
-] as const;
-export const GITHUB_APP_CREDENTIAL_KEYS = [
-  'GITHUB_APP_ID',
-  ...GITHUB_APP_PRIVATE_KEY_KEYS,
-] as const;
-
-export { GITHUB_PAT_KEYS };
+export { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_APP_PRIVATE_KEY_KEYS, GITHUB_PAT_KEYS };
 
 export type GitHubPatKey = (typeof GITHUB_PAT_KEYS)[number];
 
@@ -29,16 +23,17 @@ export function findGitHubPatKey(env: NodeJS.ProcessEnv): GitHubPatKey | undefin
 
 /** Runtime activation uses raw env truthiness; setup checks nonblank values before skipping collection. */
 export function selectGitHubAuthMode(env: NodeJS.ProcessEnv): GitHubAuthModeDecision {
+  const app = readGitHubAppEnv(env);
   const hasGitHubApp = Boolean(
-    env.GITHUB_APP_ID &&
-      GITHUB_APP_PRIVATE_KEY_KEYS.some(key => Boolean(env[key])) &&
+    app.GITHUB_APP_ID &&
+      GITHUB_APP_PRIVATE_KEY_KEYS.some(key => Boolean(app[key])) &&
       env.WEBHOOK_SECRET
   );
   // A run's token (inside a node, or handed to a CLI the engine spawns) is the run's
   // identity, not install configuration, so it neither selects PAT mode nor conflicts.
   const patKey = carriesRunGitHubIdentity(env) ? undefined : findGitHubPatKey(env);
 
-  const hasAppCredential = GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(env[key]));
+  const hasAppCredential = GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(app[key]));
   if (hasAppCredential && patKey) {
     return {
       kind: 'conflict',

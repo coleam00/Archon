@@ -11,10 +11,12 @@
  * key-source precedence and normalization.
  */
 import { readFileSync } from 'node:fs';
+import { readGitHubAppEnv } from '@archon/paths/github-token-env';
 import { AppPrivateKeyError } from './errors';
 
 export function loadAppPrivateKey(env: NodeJS.ProcessEnv = process.env): string {
-  const inline = env.GITHUB_APP_PRIVATE_KEY;
+  const app = readGitHubAppEnv(env);
+  const inline = app.GITHUB_APP_PRIVATE_KEY;
   if (inline?.trim()) {
     // Allow `KEY="...\n..."` style .env values where newlines are escape-
     // encoded. Both `\\n` (two-char escape from a quoted .env value) and
@@ -23,7 +25,7 @@ export function loadAppPrivateKey(env: NodeJS.ProcessEnv = process.env): string 
     assertLooksLikePem(normalized);
     return normalized;
   }
-  const path = env.GITHUB_APP_PRIVATE_KEY_PATH;
+  const path = app.GITHUB_APP_PRIVATE_KEY_PATH;
   if (path?.trim()) {
     try {
       const raw = readFileSync(path, 'utf8');
