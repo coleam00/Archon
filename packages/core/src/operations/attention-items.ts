@@ -119,6 +119,8 @@ export type AttentionItemAnswerResult =
       cancelled: boolean;
       /** True when a continuation host continues the run from this answer by itself. */
       continues: boolean;
+      /** What the cancellation of a rejected gate could not clean up, when anything. */
+      cleanupWarnings?: string[];
     };
 
 /**
@@ -320,11 +322,13 @@ async function answerHeldItem(
   if (decision === undefined || rest.length > 0)
     return { kind: 'refused', reason: 'gate_takes_one_decision' };
   const result = await deps.operations.respondToWorkflow(id, decision, answer.text, actor, origin);
+  const cleanupWarnings = 'cleanupWarnings' in result ? result.cleanupWarnings : undefined;
   return {
     kind: 'answered',
     item,
     cancelled: 'cancelled' in result && result.cancelled === true,
     continues,
+    ...(cleanupWarnings !== undefined && cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
   };
 }
 

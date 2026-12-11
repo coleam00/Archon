@@ -19,7 +19,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { workflowApproveCommand, workflowResumeCommand } from './workflow-control';
+import { workflowResumeCommand } from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
 import type { WorkflowRunOptions } from './workflow-shared';
 import { captureWorkflowCommand } from '../test-support/command';
@@ -518,26 +518,6 @@ describe('a run its killed process left running', () => {
 });
 
 describe('origin-free continuations stay headless', () => {
-  test('workflow approve continues an origin-free run without a conversation', async () => {
-    const fixture = makeFixture();
-    const seeded = await seedRun(fixture, 'approve-origin-free', [
-      '  - id: review',
-      '    approval:',
-      '      message: Approve?',
-      '  - id: after',
-      '    depends_on: [review]',
-      '    bash: echo after',
-    ]);
-    expect(seeded.status).toBe('paused');
-
-    const approved = await captureWorkflowCommand(fixture.archonHome, async host => {
-      expect(await workflowApproveCommand(host, seeded.id, undefined, false, fixture.repo)).toBe(0);
-    });
-    expect(approved.status).toBe(0);
-    expect(readRun(fixture, 'approve-origin-free').status).toBe('completed');
-    expectNoConversation(fixture);
-  }, 120_000);
-
   // The owner resumes its own durable wait under the destination it already resolved.
   test('a durable wait resumed by its owner keeps an origin-free run headless', async () => {
     const fixture = makeFixture();

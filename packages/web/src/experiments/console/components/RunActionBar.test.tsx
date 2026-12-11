@@ -45,6 +45,7 @@ test('the Resume action on a waiting card dispatches one resume request and no g
       nodeId: 'hold',
       message: 'Rotate then resume',
       occurrence: 'legacy:hold',
+      ref: 'needs-resume:legacy:hold',
       form: 'message',
       options: [],
     },

@@ -90,6 +90,7 @@ describe('workflowWaitCommand', () => {
         runId: 'child-9',
         respondTo: { runId: 'child-9', nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: 'child-9:legacy:review',
         message: 'Approve?',
         decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
@@ -114,6 +115,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         nodeId: 'rerun-ci',
         occurrence: 'legacy:rerun-ci',
+        ref: `${FULL_ID}:legacy:rerun-ci`,
         message: 'Re-run CI, then resume.',
         form: 'message',
         options: [],
@@ -136,6 +138,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         nodeId: 'pick',
         occurrence: 'pause-7',
+        ref: `${FULL_ID}:pause-7`,
         message: 'Which checks?',
         form: 'multi_select',
         options: [{ id: 'lint' }, { id: 'test', label: 'Tests' }],
@@ -164,6 +167,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         nodeId: 'ask',
         occurrence: 'pause-8',
+        ref: `${FULL_ID}:pause-8`,
         message: 'Merge it?',
         form: 'select',
         options: [
@@ -362,6 +366,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         respondTo: { runId: FULL_ID, nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: `${FULL_ID}:legacy:review`,
         message: 'Approve?',
       },
     });
@@ -379,6 +384,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         respondTo: { runId: FULL_ID, nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: `${FULL_ID}:legacy:review`,
         message: 'Approve?',
       },
     });

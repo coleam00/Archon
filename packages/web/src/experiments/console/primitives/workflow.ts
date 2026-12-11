@@ -18,7 +18,9 @@ export type WorkflowSource = components['schemas']['WorkflowSource'];
  * rendering. A run supplies values for these; an omitted name takes `default`, and a
  * `required` one with no value is refused before the run starts (#2554).
  */
-type WorkflowInputSpec = NonNullable<components['schemas']['WorkflowDefinition']['inputs']>[string];
+type WorkflowInputSpec = NonNullable<
+  components['schemas']['WorkflowListDefinition']['inputs']
+>[string];
 
 export interface WorkflowInput {
   name: string;
@@ -28,8 +30,8 @@ export interface WorkflowInput {
 }
 
 export interface Workflow {
-  name: components['schemas']['WorkflowDefinition']['name'];
-  description: components['schemas']['WorkflowDefinition']['description'] | null;
+  name: components['schemas']['WorkflowListDefinition']['name'];
+  description: components['schemas']['WorkflowListDefinition']['description'] | null;
   /**
    * Where the workflow came from. Known values carry `WorkflowSource` literals;
    * the `(string & {})` widening surfaces an unrecognised value verbatim rather
@@ -47,8 +49,10 @@ export interface Workflow {
   inputs: WorkflowInput[];
 }
 
-type RawWorkflowShape = Pick<components['schemas']['WorkflowDefinition'], 'name'> &
-  Partial<Pick<components['schemas']['WorkflowDefinition'], 'description' | 'inputs' | 'returns'>>;
+type RawWorkflowShape = Pick<components['schemas']['WorkflowListDefinition'], 'name'> &
+  Partial<
+    Pick<components['schemas']['WorkflowListDefinition'], 'description' | 'inputs' | 'returns'>
+  >;
 type RawWorkflowEntry = Pick<components['schemas']['WorkflowListEntry'], 'parseWarnings'> & {
   workflow: RawWorkflowShape;
   source: Workflow['source'];

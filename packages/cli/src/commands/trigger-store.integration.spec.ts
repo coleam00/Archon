@@ -1706,8 +1706,9 @@ test('a triggered run pauses at a gate and an attention wait and continues after
       metadata: { approval: { nodeId: 'review' } },
     });
 
-    const answerAndContinue = async (answer: string): Promise<void> => {
-      await host.operations.approveWorkflow(runId, answer, { kind: 'operator' }, { via: 'cli' });
+    const operator = { kind: 'operator' } as const;
+    const answerAndContinue = async (answer: () => Promise<unknown>): Promise<void> => {
+      await answer();
       const run = await host.deps.store.getWorkflowRun(runId);
       if (!run) throw new Error('The run disappeared');
       const admission = await host.engine.resume({
@@ -1720,13 +1721,19 @@ test('a triggered run pauses at a gate and an attention wait and continues after
       await admission.settled;
     };
 
-    await answerAndContinue('approved');
+    await answerAndContinue(() =>
+      host.operations.respondToWorkflow(runId, 'approve', 'approved', operator, { via: 'cli' })
+    );
     expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
       status: 'paused',
       metadata: { wait: { kind: 'attention', nodeId: 'ask' } },
     });
 
-    await answerAndContinue('nothing else');
+    await answerAndContinue(() =>
+      host.operations.answerWorkflow(runId, { choose: [], text: 'nothing else' }, operator, {
+        via: 'cli',
+      })
+    );
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('completed');
     expect(await readFile(join(project, 'after-count'), 'utf8')).toBe('after\n');
   } finally {

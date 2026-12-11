@@ -16,10 +16,6 @@ import { workflowEventEmitCommand } from './workflow';
 import {
   workflowAbandonCommand,
   workflowCancelCommand,
-  workflowRespondCommand,
-  workflowAnswerCommand,
-  workflowApproveCommand,
-  workflowRejectCommand,
   workflowResumeCommand,
 } from './workflow-control';
 import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './workflow-query';
@@ -132,23 +128,10 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
           () => workflowGetCommand(host, FULL_ID, json, undefined, '/repo'),
           () => workflowWaitCommand(host, FULL_ID, json, '/repo'),
           () => workflowArtifactsCommand(host, [FULL_ID], { json, cwd: '/repo' }),
-          () =>
-            workflowAnswerCommand(
-              host,
-              FULL_ID,
-              'occurrence',
-              { choose: [] },
-              'answer',
-              json,
-              '/repo'
-            ),
           () => workflowAbandonCommand(host, FULL_ID, json, '/repo'),
           () => workflowCancelCommand(host, FULL_ID, json, '/repo'),
           ...[false, true].flatMap(detach => [
             () => workflowResumeCommand(host, FULL_ID, json, '/repo', detach),
-            () => workflowApproveCommand(host, FULL_ID, undefined, json, '/repo', detach),
-            () => workflowRejectCommand(host, FULL_ID, undefined, json, '/repo', detach),
-            () => workflowRespondCommand(host, FULL_ID, 'revise', undefined, json, '/repo', detach),
           ]),
         ]),
         ...[false, true].flatMap(follow => [
@@ -402,70 +385,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.runId).toBe(FULL_ID);
-  });
-
-  it('approves by short prefix and reports the resolved full id', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(
-      CODEBASE
-    );
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
-      { id: FULL_ID },
-    ]);
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      origin: { conversationId: 'conv' },
-      id: FULL_ID,
-      workflow_name: 'implement',
-      status: 'paused',
-      working_path: '/tmp/wt',
-      codebase_id: 'cb',
-      conversation_id: 'conv',
-      user_message: 'go',
-      metadata: { approval: { nodeId: 'gate', message: 'ok?' } },
-    });
-
-    await workflowApproveCommand(createTestWorkflowHost(), '0b1ee8da', 'lgtm', true, '/repo');
-
-    expect(workflowDb.getWorkflowRun).toHaveBeenCalledWith(FULL_ID);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({ ok: true, runId: FULL_ID, action: 'approve' });
-  });
-
-  it('rejects by short prefix and reports the resolved full id', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(
-      CODEBASE
-    );
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
-      { id: FULL_ID },
-    ]);
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      origin: { conversationId: 'conv' },
-      id: FULL_ID,
-      workflow_name: 'implement',
-      status: 'paused',
-      working_path: '/tmp/wt',
-      codebase_id: 'cb',
-      conversation_id: 'conv',
-      user_message: 'go',
-      metadata: { approval: { nodeId: 'gate', message: 'ok?' } },
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-
-    await workflowRejectCommand(createTestWorkflowHost(), '0b1ee8da', 'nope', true, '/repo');
-
-    expect(workflowDb.getWorkflowRun).toHaveBeenCalledWith(FULL_ID);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({
-      ok: true,
-      runId: FULL_ID,
-      action: 'reject',
-      cancelled: true,
-    });
   });
 
   it('emits an event using the resolved full run id', async () => {

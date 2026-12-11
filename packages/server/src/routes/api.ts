@@ -58,12 +58,11 @@ import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.
 import { registerOperatorOperationRoutes } from './api.operator-operations';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
-import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './api.workflows';
+import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
@@ -105,8 +104,6 @@ export function registerApiRoutes(
   commit?: AppCommit,
   host: {
     observing?: readonly ObservingSource[];
-    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-    wakes?: boolean;
     /**
      * Drain this server's resource-start host, for an operation that opens room for queued
      * starts (`capacity set`). Without one (a server
@@ -115,11 +112,7 @@ export function registerApiRoutes(
     drainQueuedStarts?: () => Promise<QueuedStartDrain>;
   } = {}
 ): ApiRoutes {
-  const {
-    observing = [],
-    wakes = true,
-    drainQueuedStarts = async () => ({ hostIds: [], failures: [] }),
-  } = host;
+  const { observing = [], drainQueuedStarts = async () => ({ hostIds: [], failures: [] }) } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -197,7 +190,6 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());
@@ -247,7 +239,6 @@ export function registerApiRoutes(
         workflowSource === undefined ? {} : { workflowSource }
       ),
   });
-  registerWorkflowDefinitionRoutes(app);
   registerArtifactRoutes(app);
   registerConfigRoutes(app);
   registerProviderRoutes(app);

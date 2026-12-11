@@ -25,7 +25,7 @@ import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
 import { operatorOperationCommand } from './operator-operations';
-import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
+import { workflowResumeCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
@@ -341,41 +341,6 @@ test.each([undefined, 'approved', 'rejected'] as const)(
 );
 
 test.each(['apply', 'discard'] as const)(
-  'a fresh container run waits at write-back with its volume kept, and %s after a restart settles it once',
-  async decision => {
-    await fixture(async f => {
-      const { run, wait } = await f.launchToWriteBack();
-      expect(run.status).toBe('paused');
-      expect(run.metadata.approval).toBeUndefined();
-      expect(run.metadata.pending_writeback).toEqual({ envId: f.envId });
-      expect(wait).toMatchObject({ owner: 'node', nodeId: '__writeback__', form: 'select' });
-      expect(f.execute).toHaveBeenCalledTimes(2);
-      expect(f.suspend).toHaveBeenCalledTimes(1);
-      // The overlay volume is the only copy of the changes until the answer settles them.
-      expect(f.destroy).not.toHaveBeenCalled();
-      expect(f.apply).not.toHaveBeenCalled();
-      expect(f.discard).not.toHaveBeenCalled();
-
-      const host = await f.restarted();
-      await workflowAnswerCommand(host, run.id, wait.pauseId, { choose: [decision] }, undefined);
-      const done = await host.deps.store.getWorkflowRun(run.id);
-      expect(done?.status).toBe('completed');
-      expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
-      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
-      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
-      expect(f.execute).toHaveBeenCalledTimes(2);
-      expect(f.destroy).toHaveBeenCalledTimes(1);
-      // A second answer cannot apply or discard again.
-      await expect(
-        workflowAnswerCommand(host, run.id, wait.pauseId, { choose: ['apply'] }, undefined)
-      ).rejects.toThrow();
-      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
-      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
-    });
-  }
-);
-
-test.each(['apply', 'discard'] as const)(
   'a remote %s answer is recorded with the volume kept, and a CLI resume settles it once',
   async decision => {
     await fixture(async f => {
@@ -455,9 +420,11 @@ test('a failed apply after an answered write-back wait fails the run and keeps t
     const { run, wait } = await f.launchToWriteBack();
     f.apply.mockRejectedValueOnce(new Error('cp: No space left on device'));
     const host = await f.restarted();
-    await expect(
-      workflowAnswerCommand(host, run.id, wait.pauseId, { choose: ['apply'] }, undefined)
-    ).rejects.toThrow();
+    const ref = `${run.id}:${wait.pauseId}`;
+    expect(
+      await operatorOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true, process.env)
+    ).toBe(0);
+    await expect(workflowResumeCommand(host, run.id)).rejects.toThrow();
     const failed = await host.deps.store.getWorkflowRun(run.id);
     expect(failed?.status).toBe('failed');
     expect(failed?.metadata.pending_writeback).toEqual({ envId: f.envId });

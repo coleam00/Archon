@@ -179,7 +179,7 @@ function stubOwner(pid: number, windowsJob?: string): Server {
  * ready. Its fixture directory's name is on the command line of every process in its tree.
  */
 async function startWindowsRunOwner(
-  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-approve'
+  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-answer'
 ): Promise<{
   runId: string;
   dir: string;
@@ -557,7 +557,7 @@ describe('detached run tree stop', () => {
     RACING_STOP_TEST_TIMEOUT_MS
   );
 
-  for (const mode of ['nested', 'nested-approve'] as const) {
+  for (const mode of ['nested', 'nested-answer'] as const) {
     windowsOnly(
       `leaves a Windows ${mode} run running and owned when its launcher is cancelled`,
       async () => {

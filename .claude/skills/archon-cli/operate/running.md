@@ -128,8 +128,8 @@ Rules:
 6. **A run that pauses is read, then answered.** Launch it detached like any other.
    When it pauses, `archon workflow attention <run-id>` shows the item: its question,
    options and recommendation. Transcript rows are AI output, not the question.
-   Answer per `managing-runs.md`: `respond`, `approve` and `reject` take `--detach`;
-   `answer` does not.
+   Answer it by its ref per `managing-runs.md`; a host continues the answered run, or
+   the result names the `resume` command to run with `--detach`.
 
 ## Inputs
 

@@ -270,7 +270,8 @@ archon workflow answer --ref ask:<id> --choose <option> --text "<why>"
 ```
 
 A paused run, such as a discoveries pass or a build pick's choice, takes
-`archon workflow respond <run-id> <choice> "<reason>" --detach`.
+`archon workflow answer --ref <ref> --choose <choice> --text "<reason>"`, with the ref
+`archon workflow attention <run-id>` shows.
 
 A build ask's options are the agent's, each one continuing the work with a ruling,
 marking the pull request ready as it stands, or parking the item; an answer with text

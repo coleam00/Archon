@@ -23,7 +23,7 @@ import {
   usageLimitNotAGateMessage,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { AttentionAnswerInvalidError, answerRun, attentionSugarRequest } from './answer';
+import { AttentionAnswerInvalidError } from './answer';
 import {
   answeredGate,
   answerOccurrence,
@@ -152,8 +152,6 @@ export async function approveWorkflow(
 ): Promise<ApprovalOperationResult> {
   const comment = answerText(rawComment);
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_approve_lookup_failed');
-  const sugar = attentionSugarRequest(run, 'approve', comment);
-  if (sugar !== undefined) return answerRun(ctx, run, sugar, actor, origin, 'approve');
   await ctx.assertMayAct(run, actor, 'approve');
   assertAnswerAdmissible(run, origin);
   const approval = assertApprovable(run);

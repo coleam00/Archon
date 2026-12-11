@@ -7,7 +7,6 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'util';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import { cliArgOptions } from '../args';
-import type { runDetachedControlCommand } from '../commands/workflow-detach';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
 
@@ -459,13 +458,8 @@ export async function escapeRunJobIfRequested(
   );
 }
 
-const detachedWorkflowActions = {
-  run: true,
-  resume: true,
-  approve: true,
-  reject: true,
-  respond: true,
-} satisfies Record<'run' | Parameters<typeof runDetachedControlCommand>[1], true>;
+/** The workflow subcommands whose `--detach` launches a run owner: `run` and `resume`. */
+const DETACHED_WORKFLOW_ACTIONS: readonly string[] = ['run', 'resume'];
 
 /** Whether `args` launch a detached run owner (`--detach`). */
 export function isDetachedLaunch(args: readonly string[]): boolean {
@@ -479,7 +473,7 @@ export function isDetachedLaunch(args: readonly string[]): boolean {
   return (
     positionals[0] === 'workflow' &&
     positionals[1] !== undefined &&
-    Object.hasOwn(detachedWorkflowActions, positionals[1]) &&
+    DETACHED_WORKFLOW_ACTIONS.includes(positionals[1]) &&
     values.detach === true
   );
 }

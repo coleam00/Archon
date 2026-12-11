@@ -35,7 +35,7 @@ import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workf
 import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
-import { runWorkflowRespond } from '../routes/workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -474,61 +474,57 @@ test('--recommended answers as the declared answerer, and the notices watch says
     );
     return id;
   };
-  // `respond <id> [decision] --recommended --text Agreed. --as triage-agent --json`.
+  // `answer --ref <id>:<occurrence> [--choose ...] --recommended --text Agreed. --as triage-agent --json`.
   const answer = (
     id: string,
     occurrence: string | null = `pause-${id}`,
-    decision: string[] = []
+    choose: string[] = []
   ): Promise<number> =>
-    runWorkflowRespond({
-      commands: workflowCommands,
+    operatorOperationCommand(
       host,
-      positionals: ['workflow', 'respond', id, ...decision],
-      values: {
+      'answer',
+      {
+        ref: occurrence === null ? id : `${id}:${occurrence}`,
         recommended: true,
-        ...(occurrence === null ? {} : { occurrence }),
+        ...(choose.length > 0 ? { choose } : {}),
         text: 'Agreed.',
         as: 'triage-agent',
-        json: true,
       },
-      command: 'workflow',
-      subcommand: 'respond',
-      cwd: dir,
-      effectiveCwd: dir,
-      json: true,
-      detachedRunConfig: undefined,
-      inheritedEnv: process.env,
-      forgeTrustedEnv: process.env,
-    });
+      true,
+      process.env
+    );
 
   const unadvised = await paused(false);
   const refused = await captured(() => answer(unadvised));
   expect(refused).toMatchObject({
-    code: 1,
+    code: 2,
     json: {
       ok: false,
-      error: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      refusal: {
+        code: 'answer_invalid',
+        message: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      },
     },
   });
   await store.cancelWorkflowRun(unadvised);
 
-  // Accepting a recommendation names the occurrence it was read on, and takes no decision.
+  // Accepting a recommendation names the pause it was read on by its ref, and takes no decision.
   const accepted = await paused(true);
   for (const refused of [
     () => answer(accepted, null),
     () => answer(accepted, 'an-earlier-pause'),
     () => answer(accepted, `pause-${accepted}`, ['hold']),
   ])
-    expect(await captured(refused)).toMatchObject({ code: 1, json: { ok: false } });
+    expect(await captured(refused)).toMatchObject({ code: 2, json: { ok: false } });
   expect((await captured(() => answer(accepted, 'an-earlier-pause'))).json).toMatchObject({
-    error: expect.stringContaining(`It is now awaiting occurrence 'pause-${accepted}'`),
+    refusal: { code: 'item_moved', movedTo: `${accepted}:pause-${accepted}` },
   });
   expect(
     (await store.listWorkflowEvents(accepted)).some(event => event.event_type === 'wait_answered')
   ).toBe(false);
   expect(await captured(() => answer(accepted))).toMatchObject({
     code: 0,
-    json: { ok: true, answer: { decision: 'merge', text: 'Agreed.' } },
+    json: { ok: true, answered: 'run', runId: accepted },
   });
   const answerEvent = async (id: string): Promise<unknown> =>
     (await store.listWorkflowEvents(id)).find(event => event.event_type === 'wait_answered')?.data;

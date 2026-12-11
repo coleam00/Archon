@@ -15,6 +15,8 @@ const pausedRun = {
   workflowName: id,
   nodeId: id,
   pauseId: id.optional(),
+  /** The ref the `answer` run action decides the pause by. */
+  ref: id,
   /**
    * How to answer the pause outside chat, one CLI command line each: its ref and every
    * choice it accepts. Display only; a host before this field sends none.
@@ -23,10 +25,11 @@ const pausedRun = {
 };
 
 /**
- * A run that needs attention, or the close of one a route was told about. `gate` is
- * answered with the `respond` run action and one of its decisions; `attention` with the
- * `answer` run action, or `resume` when it has no `pauseId` (a wait paused before answers
- * existed). `answerLines` says how to answer either from the CLI. `stalled` is a
+ * A run that needs attention, or the close of one a route was told about. `gate` and
+ * `attention` are both answered with the `answer` run action by `ref`: a gate with one of
+ * its decisions, a wait with what its form accepts. A wait with no `pauseId` (paused before
+ * answers existed) takes `resume` instead. `answerLines` says how to answer either from the
+ * CLI. `stalled` is a
  * run still running whose open tool calls report no progress. It takes no answer, gets no
  * follow-up, and is sent only to a plugin that declares `stallNotices`.
  */
