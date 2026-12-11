@@ -564,6 +564,16 @@ async function recordedJob(
   return recorded && backend.recorded.read(recorded.toString('utf8'));
 }
 
+/**
+ * Whether a keyed definition of `target`'s job started this process: its launch key names that
+ * job's label (`ScheduledJob.key`). A hand-started copy of the job's command has no key. Reads no
+ * definition file, so it does not depend on where this process's environment, which the
+ * scheduler sets, would look for the job's files.
+ */
+export function launchedFor(target: NativeScheduleTarget): boolean {
+  return scheduleLaunchKey()?.startsWith(`${scheduleLabel(target.id)}:`) === true;
+}
+
 /** The launch key the installed definition of `target` carries; undefined when it has none. */
 export async function installedScheduleKey(
   target: NativeScheduleTarget,

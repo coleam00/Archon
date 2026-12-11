@@ -1,7 +1,8 @@
 /**
  * `archon home backup-schedule`: the OS timer that backs up the install on an interval and keeps
- * only the newest backups it took. Each run is the backup operation, so a scheduled backup is
- * checked and refused exactly as `archon home backup` is; retention (`pruneScheduledBackups`)
+ * only the newest backups it took. Each run takes its backup through the code the backup
+ * operation runs (`takeBackup`), so a scheduled backup is checked and refused exactly as
+ * `archon home backup` is; retention (`pruneScheduledBackups`)
  * runs only after that backup checked. The job's output goes to a log nobody reads, so each run
  * records its result beside the job's other files, and `status` reports it.
  *
@@ -10,6 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
 import { getArchonHome } from '@archon/paths';
 import { envPath } from '@archon/paths/env-path';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
@@ -19,9 +21,8 @@ import {
   backupHomeInputSchema,
   backupTargetRefusal,
   pruneScheduledBackups,
+  takeBackup,
 } from '@archon/core/operations/home-backup';
-import { invokeOperation } from '@archon/core/operations/operation';
-import { operatorOperations } from '@archon/core/operations/operator-operations';
 import {
   homeBackupScheduleRecordPath,
   readHomeBackupScheduleRecord,
@@ -29,11 +30,10 @@ import {
   type HomeBackupScheduleRecord,
 } from '@archon/core/operations/home-backup-schedule-record';
 import {
-  inspectNativeSchedule,
-  installedScheduleKey,
+  inspectInstalledSchedule,
   installNativeSchedule,
+  launchedFor,
   removeNativeSchedule,
-  scheduleLaunchKey,
   shellQuote,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
@@ -41,7 +41,7 @@ import {
 } from '../triggers/native-schedule';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds } from '../utils/command-flags';
-import { writeJsonLine } from '../utils/stdout';
+import { writeStdout } from '../utils/stdout';
 import { cliInstallDeps } from './operator-operations';
 import {
   describeScheduleHealth,
@@ -144,12 +144,11 @@ async function backUpAndPrune(
     // Every scheduled backup names the home's store, which retention matches; a CLI-only
     // install gets its id here, as it would on its first server start.
     const storeId = ensureStoreId();
-    const outcome = await invokeOperation(
-      operatorOperations.backup,
+    // As the operator, whom the CLI acts as: the operation would permit it.
+    const outcome = await takeBackup(
       await cliInstallDeps(),
-      { to, ...(insideHome ? { 'inside-home': true } : {}), schedule: target.id },
-      { kind: 'operator' },
-      'cli'
+      { to, ...(insideHome ? { 'inside-home': true as const } : {}) },
+      target.id
     );
     if (!outcome.ok) {
       const { code, message } = outcome.refusal;
@@ -170,17 +169,15 @@ async function backUpAndPrune(
 }
 
 /**
- * The job's entry. Only a process the installed definition started runs: its launch key is
- * that definition's. A hand-run copy of the command would prune by settings nobody installed.
+ * The job's entry. Only a process a definition of this job started runs: its launch key names
+ * the job. A hand-run copy of the command, which has none, would prune by settings nobody
+ * installed. The key is checked without reading the definition, because the scheduler starts
+ * the job with an environment of its own, which may place the definition elsewhere than the
+ * shell that installed it.
  */
-export async function runHomeBackupSchedule(
-  values: Values,
-  scheduler: NativeScheduleOptions = {}
-): Promise<number> {
-  const launched = scheduleLaunchKey();
+export async function runHomeBackupSchedule(values: Values): Promise<number> {
   const target = homeBackupScheduleTarget();
-  const installed = await installedScheduleKey(target, scheduler);
-  if (launched === undefined || launched !== installed) {
+  if (!launchedFor(target)) {
     console.error(
       'home backup-schedule run is run by the installed schedule; take a backup by hand with archon home backup.'
     );
@@ -188,7 +185,7 @@ export async function runHomeBackupSchedule(
   }
   const record = await backUpAndPrune(target, parseHomeBackupSettings(values));
   await writeHomeBackupScheduleRecord(homeBackupScheduleRecordPath(target), record);
-  await writeJsonLine(record);
+  await writeStdout(`${JSON.stringify(record)}\n`);
   return record.ok ? 0 : 1;
 }
 
@@ -250,16 +247,47 @@ function lastResultText(record: HomeBackupScheduleRecord): string {
   );
 }
 
+/**
+ * The settings the installed job runs with, read from its argv, which `homeBackupScheduleConfig`
+ * rendered: the definition is their one store. Undefined for a definition it did not render.
+ */
+function installedSettings(
+  programArguments: readonly string[] | undefined
+): HomeBackupSettings | undefined {
+  const args = programArguments ?? [];
+  const run = args.findIndex(
+    (arg, index) => arg === 'backup-schedule' && args[index + 1] === 'run'
+  );
+  if (run === -1) return undefined;
+  try {
+    const { values } = parseArgs({
+      args: args.slice(run + 2),
+      options: {
+        to: { type: 'string' },
+        keep: { type: 'string' },
+        'inside-home': { type: 'boolean' },
+      },
+      strict: true,
+    });
+    return parseHomeBackupSettings(values);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function homeBackupScheduleStatus(
   scheduler: NativeScheduleOptions = {}
 ): Promise<ScheduleOutcome> {
   const target = homeBackupScheduleTarget();
-  const installed = await inspectNativeSchedule(target, scheduler);
-  if (!installed) return { ok: true, result: { installed: false }, text: NOT_INSTALLED };
+  const inspected = await inspectInstalledSchedule(target, scheduler);
+  if (!inspected) return { ok: true, result: { installed: false }, text: NOT_INSTALLED };
+  const { status: installed } = inspected;
+  const settings = installedSettings(inspected.job?.programArguments);
   const read = await readHomeBackupScheduleRecord(homeBackupScheduleRecordPath(target));
   const result = {
     installed: true,
     ...installed,
+    ...(settings ? { settings } : {}),
     ...(read.kind === 'read' ? { lastResult: read.record } : {}),
     ...(read.kind === 'unreadable' ? { lastResultUnreadable: read.reason } : {}),
   };
@@ -269,28 +297,39 @@ export async function homeBackupScheduleStatus(
       : read.kind === 'unreadable'
         ? `Its last-result record does not read: ${read.reason}`
         : 'It has not run yet.';
-  const repair = `Remove it, then install it again: ${REMOVE_COMMAND}, then archon home backup-schedule install with the same --to and --keep.`;
+  const reinstall =
+    settings && installed.intervalSeconds !== null
+      ? homeBackupScheduleConfig(settings, installed.intervalSeconds).installCommand
+      : 'archon home backup-schedule install with the same --to and --keep';
+  const repair = `Remove it, then install it again: ${REMOVE_COMMAND}, then ${reinstall}.`;
   const unhealthy = describeScheduleHealth('home backup schedule', installed, repair);
   if (unhealthy !== undefined) return { ok: true, result, text: `${unhealthy} ${last}` };
   const every =
-    installed.intervalSeconds === null ? '' : ` (every ${String(installed.intervalSeconds)}s)`;
+    installed.intervalSeconds === null ? '' : ` every ${String(installed.intervalSeconds)}s`;
+  const what = settings
+    ? `, backing up${every} to ${settings.to}${settings.insideHome ? ' (inside the home, on purpose)' : ''} and keeping its newest ${String(settings.keep)}`
+    : every && `, running${every}`;
   return {
     ok: true,
     result,
-    text: `The home backup schedule is installed${every}: ${installed.path}. ${last} Output: ${installed.log}`,
+    text: `The home backup schedule is installed${what}: ${installed.path}. ${last} Output: ${installed.log}`,
   };
 }
 
-export async function homeBackupScheduleCommand(args: string[], values: Values): Promise<number> {
+export async function homeBackupScheduleCommand(
+  args: string[],
+  values: Values,
+  scheduler: NativeScheduleOptions = {}
+): Promise<number> {
   if (args[0] === 'run' && args.length === 1) return runHomeBackupSchedule(values);
   return runScheduleCommand(
     `home backup-schedule ${args[0] ?? ''}`.trim(),
     values.json === true,
     async () => {
       const operation = parseScheduleOperation(args, USAGE);
-      if (operation === 'install') return installHomeBackupSchedule(values);
-      if (operation === 'remove') return removeHomeBackupSchedule();
-      return homeBackupScheduleStatus();
+      if (operation === 'install') return installHomeBackupSchedule(values, scheduler);
+      if (operation === 'remove') return removeHomeBackupSchedule(scheduler);
+      return homeBackupScheduleStatus(scheduler);
     }
   );
 }

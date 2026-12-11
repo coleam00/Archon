@@ -110,7 +110,7 @@ describe('run', () => {
     await installHomeBackupSchedule(settings(), scheduler);
     for (const launched of ['', 'com.archon.trigger.other:0']) {
       process.env[SCHEDULE_KEY_ENV] = launched;
-      expect(await runHomeBackupSchedule({ to, keep: '3' }, scheduler)).toBe(1);
+      expect(await runHomeBackupSchedule({ to, keep: '3' })).toBe(1);
     }
     expect(existsSync(to)).toBe(false);
     expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
@@ -128,7 +128,11 @@ describe('status', () => {
       const outcome = await homeBackupScheduleStatus(scheduler);
       return outcome.ok ? outcome.text : outcome.refusal.message;
     };
+    expect(await text()).toContain(`backing up every 86400s to ${to} and keeping its newest 3`);
     expect(await text()).toContain('It has not run yet.');
+    expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
+      result: { settings: { to, keep: 3, insideHome: false } },
+    });
 
     await writeHomeBackupScheduleRecord(record(target), {
       at,
