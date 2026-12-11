@@ -58,7 +58,7 @@ import {
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
-import { readHoldCover } from './holds';
+import { type HoldCover, readHoldCover, readHoldsNow } from './holds';
 import { drainAdmits } from './run-room';
 import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
@@ -441,9 +441,11 @@ export function storedWorkflowName(launch: unknown): string | null {
 
 /**
  * Every resource slot, or the named ones that exist, as admission reads them
- * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and its queued
- * starts in drain order. Read outside a transaction, so it takes no writer lock and releases
- * nothing; a holder whose run ended is skipped, not removed.
+ * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and the queued
+ * starts a drain considers, in drain order. A start a hold keeps is left out, as
+ * `resourceStartOccupancy` leaves it out of the drain. Read in one read transaction
+ * (`readHoldsNow`), so it takes no writer lock and releases nothing; a holder whose run ended
+ * is skipped, not removed.
  */
 export async function listResourceSlots({
   resources,
@@ -451,54 +453,80 @@ export async function listResourceSlots({
   resources?: readonly string[];
 } = {}): Promise<ResourceSlotInspection[]> {
   if (resources?.length === 0) return [];
-  const db = getDatabase();
-  const read: Query = (sql, params) => db.query(sql, params);
-  const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
-  const named =
-    resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
-  const slots = await db.query<{ resource_key: string; capacity: number | string }>(
-    `SELECT resource_key, capacity FROM remote_agent_resource_slots
-      WHERE resource_key NOT LIKE $1${named}`,
-    params
-  );
   const installed = await loadResourceCapacities();
-  const inspected: ResourceSlotInspection[] = [];
-  for (const slot of [...slots.rows].sort((a, b) =>
-    compareCodeUnits(a.resource_key, b.resource_key)
-  )) {
-    const resource = slot.resource_key;
-    const holderIds = (await liveResourceSlotHolders(read, resource, { readOnly: true }))
-      .filter(holder => holder.kind === 'run')
-      .map(holder => holder.id);
-    const names = new Map<string, string>();
-    if (holderIds.length > 0) {
-      const runParams: unknown[] = [];
-      const runs = await db.query<{ id: string; workflow_name: string }>(
-        `SELECT id, workflow_name FROM remote_agent_workflow_runs
-          WHERE id IN (${sqlInList(runParams, holderIds)})`,
-        runParams
-      );
-      for (const run of runs.rows) names.set(String(run.id), run.workflow_name);
-    }
-    const queued = await db.query<{ id: string; host_id: string; launch: unknown }>(
-      `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-       SELECT r.id, r.host_id, r.launch FROM remote_agent_resource_start_requests r
-        WHERE r.resource_key = $1 AND r.status = 'queued'
-        ORDER BY ${queueOrderSql('r')}`,
-      [resource]
+  return readHoldsNow(async query => {
+    const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
+    const named =
+      resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
+    const slots = await query<{ resource_key: string; capacity: number | string }>(
+      `SELECT resource_key, capacity FROM remote_agent_resource_slots
+        WHERE resource_key NOT LIKE $1${named}`,
+      params
     );
-    inspected.push({
-      resource,
-      ...admissionCapacity(installed.get(resource), Number(slot.capacity)),
-      holders: holderIds.map(runId => ({ runId, workflowName: names.get(runId) ?? null })),
-      queued: queued.rows.map(row => ({
-        requestId: String(row.id),
-        hostId: row.host_id,
-        workflowName: storedWorkflowName(row.launch),
-      })),
-    });
+    const cover = await readHoldCover(query);
+    const inspected: ResourceSlotInspection[] = [];
+    for (const slot of [...slots.rows].sort((a, b) =>
+      compareCodeUnits(a.resource_key, b.resource_key)
+    )) {
+      const resource = slot.resource_key;
+      const holderIds = (await liveResourceSlotHolders(query, resource, { readOnly: true }))
+        .filter(holder => holder.kind === 'run')
+        .map(holder => holder.id);
+      const names = new Map<string, string>();
+      if (holderIds.length > 0) {
+        const runParams: unknown[] = [];
+        const runs = await query<{ id: string; workflow_name: string }>(
+          `SELECT id, workflow_name FROM remote_agent_workflow_runs
+            WHERE id IN (${sqlInList(runParams, holderIds)})`,
+          runParams
+        );
+        for (const run of runs.rows) names.set(String(run.id), run.workflow_name);
+      }
+      const queued = await query<Record<string, unknown>>(
+        `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+         SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
+           FROM remote_agent_resource_start_requests r
+          WHERE r.resource_key = $1 AND r.status = 'queued'
+          ORDER BY ${queueOrderSql('r')}`,
+        [resource]
+      );
+      const queue: ResourceSlotInspection['queued'] = [];
+      for (const row of queued.rows) {
+        if (await keptByHold(cover, row, resource)) continue;
+        queue.push({
+          requestId: String(row.id),
+          hostId: String(row.host_id),
+          workflowName: storedWorkflowName(row.launch),
+        });
+      }
+      inspected.push({
+        resource,
+        ...admissionCapacity(installed.get(resource), Number(slot.capacity)),
+        holders: holderIds.map(runId => ({ runId, workflowName: names.get(runId) ?? null })),
+        queued: queue,
+      });
+    }
+    return inspected;
+  });
+}
+
+/**
+ * Whether a hold keeps a queued start out of the drain. A row that does not parse is not
+ * kept: the drain stops at it (`queueError`), so it stays listed where it blocks.
+ */
+async function keptByHold(cover: HoldCover, row: unknown, resource: string): Promise<boolean> {
+  let start: ReturnType<typeof parseQueuedResourceStart>;
+  try {
+    start = parseQueuedResourceStart(row, resource);
+  } catch (error) {
+    if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
+    return false;
   }
-  return inspected;
+  const holds = await cover.keeping({
+    codebaseId: start.launch.run.codebase_id,
+    itemId: start.itemId,
+  });
+  return holds.length > 0;
 }
 
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
