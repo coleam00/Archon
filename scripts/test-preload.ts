@@ -13,6 +13,7 @@ import {
 } from '@archon/paths/network-guard';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
+import { openTestExitRecord, TEST_EXIT_RECORD_ENV } from './test-exit-record';
 
 // Tests never send telemetry. A test that covers telemetry re-enables it in its own
 // child env.
@@ -81,6 +82,24 @@ if (getArchonHome() !== testArchonHome) {
   throw new Error(
     `test preload: getArchonHome() resolves to ${getArchonHome()}, not the scratch home ${testArchonHome}`
   );
+}
+
+// The package runner reads this record to tell a test process ended from outside, or by a
+// `process.exit` call, from a failure Bun reported (test-exit-record.ts). Cleared to '' so a
+// child or nested `bun test` never writes into it; '' because a Bun child's .env loading
+// would restore a deleted key. `process.exit` and `process.exitCode` behave as before.
+const recordExit = openTestExitRecord(process.env);
+process.env[TEST_EXIT_RECORD_ENV] = '';
+if (recordExit !== undefined) {
+  recordExit({ kind: 'started' });
+  const exit = process.exit.bind(process);
+  process.exit = (code?: number | string | null): never => {
+    recordExit({ kind: 'exit-called', code: String(code), stack: new Error().stack ?? '' });
+    return exit(code);
+  };
+  // Registered before any other hook and synchronous: after a test file fails to load, Bun
+  // starts the `afterAll` hooks but exits without awaiting an async one.
+  afterAll(() => recordExit({ kind: 'finished' }));
 }
 
 // Bun.spawn without `env` gives a child the environment this process started with, not
