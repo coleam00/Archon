@@ -162,15 +162,22 @@ jobs:
           # `answer` records the choice; `resume` carries it out and removes the
           # container and its volume. Each outcome runs in its own scratch folder.
           smoke_outcome() {
-            local choice="$1" scratch run_id waited occ final marker leaked_c leaked_v
+            local choice="$1" scratch runs run_id waited occ final marker leaked_c volumes leaked_v
             scratch="$(mktemp -d)"
             mkdir -p "$scratch/.archon/workflows"
             cp .archon/workflows/test-workflows/e2e-container-smoke.yaml "$scratch/.archon/workflows/"
             echo "[$choice] scratch folder project: $scratch"
 
-            # Registers the scratch folder project on first use; the detached ack names the run.
-            run_id="$(bun run cli workflow run e2e-container-smoke --folder --container --cwd "$scratch" --detach --json "container smoke ($choice)" | jq -er '.runId')"
-            waited="$(bun run cli workflow wait "$run_id" --json --timeout 300)"
+            # Registers the scratch folder project on first use. Foreground on purpose:
+            # it returns only after the run's owner has released it at the pause, so
+            # the single `resume` below cannot collide with a still-held execution
+            # lease (a detached owner can still hold it when `wait` reports the pause).
+            bun run cli workflow run e2e-container-smoke --folder --container --cwd "$scratch" "container smoke ($choice)"
+            # The scratch folder is its own project, so its one run is the run just started.
+            runs="$(bun run cli workflow runs --cwd "$scratch" --json)"
+            run_id="$(printf '%s' "$runs" | jq -er 'if (.runs | length) == 1 then .runs[0].id else error("expected exactly one run in the scratch project") end')" \
+              || { echo "FAIL [$choice]: scratch project does not hold exactly one run: $runs"; exit 1; }
+            waited="$(bun run cli workflow wait "$run_id" --json --timeout 60)"
             echo "$waited"
             # The run wrote a marker, so it must pause at the write-back wait offering $choice.
             printf '%s' "$waited" | jq -e --arg c "$choice" \
@@ -205,7 +212,9 @@ jobs:
             echo "PASS [$choice]: no managed containers left"
 
             # No archon-* volumes left (match by name prefix — volumes are unlabeled).
-            leaked_v="$(docker volume ls --format '{{.Name}}' | grep '^archon-' || true)"
+            # List first, so a failed listing fails the step instead of reading as "none left".
+            volumes="$(docker volume ls --format '{{.Name}}')"
+            leaked_v="$(printf '%s\n' "$volumes" | grep '^archon-' || true)"
             if [ -n "$leaked_v" ]; then
               echo "FAIL [$choice]: archon volumes leaked:"; echo "$leaked_v"; exit 1
             fi
