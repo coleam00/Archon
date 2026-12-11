@@ -61,14 +61,8 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
   };
   const dispatchAction = async (raw: unknown): Promise<Response> => {
     const { sender, ...action } = chatRunActionSchema.parse(raw);
-    // Answer and resume controls appear only on attention notices.
-    const notice = action.action === 'answer' || action.action === 'resume';
-    const actionId =
-      action.action === 'cancel'
-        ? `cancel:${action.runId}`
-        : notice
-          ? 'attention:choose:0'
-          : 'respond:0';
+    // Answer and resume are driven through an attention notice's control.
+    const actionId = action.action === 'cancel' ? `cancel:${action.runId}` : 'attention:choose:0';
     const handler = slack.actions.find(entry => entry.pattern.test(actionId));
     if (!handler) throw new Error('missing Slack action handler');
     actionResult = undefined;
@@ -82,12 +76,7 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
       action: {
         type: 'button',
         action_id: actionId,
-        value:
-          action.action === 'cancel'
-            ? undefined
-            : notice
-              ? JSON.stringify(action)
-              : JSON.stringify({ runId: action.runId, ...action.response }),
+        value: action.action === 'cancel' ? undefined : JSON.stringify(action),
       } as ButtonAction,
     });
     if (!actionResult) throw new Error('Slack did not dispatch run action');

@@ -181,16 +181,6 @@ export async function workflowAbandonCommand(
 ): ReturnType<ControlModule['workflowAbandonCommand']> {
   return (await import('./workflow-control')).workflowAbandonCommand(...args);
 }
-export async function workflowAnswerCommand(
-  ...args: Parameters<ControlModule['workflowAnswerCommand']>
-): ReturnType<ControlModule['workflowAnswerCommand']> {
-  return (await import('./workflow-control')).workflowAnswerCommand(...args);
-}
-export async function workflowApproveCommand(
-  ...args: Parameters<ControlModule['workflowApproveCommand']>
-): ReturnType<ControlModule['workflowApproveCommand']> {
-  return (await import('./workflow-control')).workflowApproveCommand(...args);
-}
 export async function workflowCancelCommand(
   ...args: Parameters<ControlModule['workflowCancelCommand']>
 ): ReturnType<ControlModule['workflowCancelCommand']> {
@@ -200,16 +190,6 @@ export async function workflowPauseCommand(
   ...args: Parameters<ControlModule['workflowPauseCommand']>
 ): ReturnType<ControlModule['workflowPauseCommand']> {
   return (await import('./workflow-control')).workflowPauseCommand(...args);
-}
-export async function workflowRejectCommand(
-  ...args: Parameters<ControlModule['workflowRejectCommand']>
-): ReturnType<ControlModule['workflowRejectCommand']> {
-  return (await import('./workflow-control')).workflowRejectCommand(...args);
-}
-export async function workflowRespondCommand(
-  ...args: Parameters<ControlModule['workflowRespondCommand']>
-): ReturnType<ControlModule['workflowRespondCommand']> {
-  return (await import('./workflow-control')).workflowRespondCommand(...args);
 }
 export async function workflowResumeCommand(
   ...args: Parameters<ControlModule['workflowResumeCommand']>

@@ -22,7 +22,8 @@ function decisionLabel(id: string, label: string | undefined): string {
 }
 
 /**
- * Inline approval surface for a paused run.
+ * Inline approval surface for a paused run. Every decision is an answer to the gate's
+ * attention item, by its ref (`/api/attention/answer`).
  *
  * Renders whichever decisions the gate actually declared (#2707 step 2) —
  * `approve`/`reject` for an ordinary gate, or any author-declared vocabulary for
@@ -37,7 +38,7 @@ function decisionLabel(id: string, label: string | undefined): string {
  *     the textarea has content. `reject` behaves exactly as it always has — it is simply
  *     one entry in the declared vocabulary now, not a hardcoded second button.
  */
-export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement {
+export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement | null {
   const attention = run.attention;
   if (attention?.kind === 'blocked_on_children') {
     return (
@@ -46,15 +47,18 @@ export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement {
       </p>
     );
   }
-  return (
-    <GateResponsePanel
-      key={JSON.stringify([run.id, run.approval?.nodeId, run.approval?.pauseId])}
-      run={run}
-    />
-  );
+  // A gate is answered by the ref its attention carries; one that is resolved or
+  // unreadable takes no answer.
+  if (attention?.kind !== 'awaiting_response') return null;
+  return <GateResponsePanel key={attention.ref} run={run} gate={attention} />;
 }
 
-function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
+type GateAttention = Extract<NonNullable<Run['attention']>, { kind: 'awaiting_response' }>;
+
+function GateResponsePanel({
+  run,
+  gate,
+}: ApprovalPanelProps & { gate: GateAttention }): ReactElement {
   const [comment, setComment] = useState('');
   const [text, setText] = useState('');
   const [mode, setMode] = useState<Mode>(null);
@@ -62,7 +66,7 @@ function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
   const [error, setError] = useState<string | null>(null);
   // Signal-bearing interactive-loop gate (#2074): a bare approve finalizes the
   // node from the already-computed output (no re-run); a comment runs another
-  // iteration. Same respond call either way — the backend derives
+  // iteration. Same answer either way — the backend derives
   // finalize-vs-iterate from comment presence.
   const signalBearing = run.approval?.completionSignaled === true;
 
@@ -86,13 +90,10 @@ function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
     setBusy(true);
     setError(null);
     try {
-      await skill.respondRun(
-        run.id,
-        decisionId,
-        trimmed.length > 0 ? trimmed : undefined,
-        run.approval?.pauseId === undefined
-          ? undefined
-          : { nodeId: run.approval.nodeId, pauseId: run.approval.pauseId }
+      await skill.answerAttentionItem(
+        gate.ref,
+        [decisionId],
+        trimmed.length > 0 ? trimmed : undefined
       );
       invalidate('runs');
       invalidate(`run:${run.id}`);

@@ -335,130 +335,6 @@ export async function runWorkflowCancel(route: WorkflowRoute): Promise<number> {
   );
 }
 
-/** A gate response's free text: the flag, else the trailing positionals; empty means none. */
-function responseText(flag: unknown, trailing: string[]): string | undefined {
-  // Explicit empty→undefined conversion (not `|| undefined`): "no comment" must
-  // reach approveWorkflow as undefined so a signal-bearing interactive-loop gate
-  // finalizes instead of re-running (#2074, loop_feedback_given).
-  const raw = (flag as string | undefined) || trailing.join(' ');
-  return raw.length > 0 ? raw : undefined;
-}
-
-export async function runWorkflowApprove(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const approveRunId = positionals[2];
-  if (!approveRunId) {
-    return await fail(json, 'Usage: archon workflow approve <run-id> [comment]');
-  }
-  // Accept comment as positional args (everything after run ID) or --comment flag.
-  return await route.commands.workflowApproveCommand(
-    route.host,
-    approveRunId,
-    responseText(values.comment, positionals.slice(3)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowReject(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const rejectRunId = positionals[2];
-  if (!rejectRunId) {
-    return await fail(json, 'Usage: archon workflow reject <run-id> [reason]');
-  }
-  return await route.commands.workflowRejectCommand(
-    route.host,
-    rejectRunId,
-    responseText(values.reason, positionals.slice(3)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowRespond(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const respondRunId = positionals[2];
-  // `--recommended` stands in for the decision. It accepts a recommendation the answerer
-  // read, so it must name the occurrence it read it on: without one it would accept the
-  // recommendation of whichever wait the run has moved to since.
-  if (values.recommended === true) {
-    const occurrence = values.occurrence as string | undefined;
-    if (!respondRunId || occurrence === undefined || positionals[3] !== undefined)
-      return await fail(
-        json,
-        'Usage: archon workflow respond <run-id> --recommended --occurrence <id> [--text <text>] [--as <name>] [--json]\n' +
-          '  --recommended takes the place of <decision>, so it takes no positional decision or text.'
-      );
-    if (values.detach === true)
-      return await fail(json, 'workflow respond --recommended takes no --detach');
-    return await route.commands.workflowAnswerCommand(
-      route.host,
-      respondRunId,
-      occurrence,
-      { recommended: true },
-      values.text as string | undefined,
-      json,
-      effectiveCwd,
-      values.as as string | undefined
-    );
-  }
-  const decision = positionals[3];
-  if (!respondRunId || !decision) {
-    return await fail(
-      json,
-      'Usage: archon workflow respond <run-id> <decision> [text]\n' +
-        "  'approve' and 'reject' are sugar for the equivalent dedicated commands; " +
-        'any other decision must be one the gate actually declared.'
-    );
-  }
-  return await route.commands.workflowRespondCommand(
-    route.host,
-    respondRunId,
-    decision,
-    responseText(values.text, positionals.slice(4)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const answerRunId = positionals[2];
-  const answerOccurrence = values.occurrence as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  if (
-    !answerRunId ||
-    answerOccurrence === undefined ||
-    positionals[3] !== undefined ||
-    (recommended && choose.length > 0)
-  ) {
-    return await fail(
-      json,
-      'Usage: archon workflow answer <run-id> --occurrence <id> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]'
-    );
-  }
-  return await route.commands.workflowAnswerCommand(
-    route.host,
-    answerRunId,
-    answerOccurrence,
-    recommended ? { recommended: true } : { choose },
-    values.text as string | undefined,
-    json,
-    effectiveCwd,
-    values.as as string | undefined
-  );
-}
-
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
   if (positionals[2] === 'label') return await runWorkflowAttentionLabel(route);
@@ -798,6 +674,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, withdraw, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, answer, withdraw, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

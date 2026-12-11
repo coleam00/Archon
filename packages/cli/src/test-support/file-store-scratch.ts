@@ -22,16 +22,13 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowCommands from '../commands/workflow';
 import {
   runWorkflowAbandon,
-  runWorkflowAnswer,
-  runWorkflowApprove,
   runWorkflowCleanup,
   runWorkflowGet,
-  runWorkflowReject,
-  runWorkflowRespond,
   runWorkflowResume,
   runWorkflowRuns,
   type WorkflowRoute,
 } from '../routes/workflow';
+import { runAttentionOperation } from '../routes/attention-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { captureCommand, captureWorkflowCommand } from './command';
@@ -169,10 +166,8 @@ export const routes = {
   resume: runWorkflowResume,
   abandon: runWorkflowAbandon,
   cleanup: runWorkflowCleanup,
-  answer: runWorkflowAnswer,
-  respond: runWorkflowRespond,
-  approve: runWorkflowApprove,
-  reject: runWorkflowReject,
+  // `workflow answer` is the attention operation's, by ref.
+  answer: (route: WorkflowRoute) => runAttentionOperation(route, 'answer'),
 } as const;
 /**
  * `archon workflow <positionals> <values>` through its route, as cli.ts dispatches it once

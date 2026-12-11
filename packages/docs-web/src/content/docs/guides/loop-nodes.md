@@ -1145,12 +1145,12 @@ iteration`, followed by an excerpt of the output and the `gate_message`.
   with the paused iteration's text output. A structured payload from that iteration is
   not kept on this path, so `$loop.output.<field>` is empty.
 
-The rule is the same on every surface: `archon workflow approve <id> [comment]`, the
-HTTP endpoint (omit `comment` to finalize), and the console. A chat message that asks
-the agent to approve passes your words as the comment, so it iterates;
-see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
+The rule is the same on every surface: `archon workflow answer --ref <ref> --choose approve
+[--text <comment>]`, `POST /api/attention/answer` (omit `text` to finalize), and the
+console. A chat message that asks the agent to approve passes your words as the text, so it
+iterates; see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
 `.metadata.approval.completionSignaled` from `archon workflow get <id> --json` before it
-decides. `--json` records the decision without resuming; `archon serve`,
+decides. The answer records the decision without resuming; `archon serve`,
 `archon workflow wake`, or `archon workflow resume` then continues the run.
 
 A paused interactive loop resumes from the prompt template captured at the gate, so

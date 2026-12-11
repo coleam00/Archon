@@ -6,7 +6,7 @@
  */
 import { describe, expect, spyOn, test } from 'bun:test';
 import { renderQuestion } from '@archon/adapters/item-tracker/item-tracker-render';
-import { assertResponseAccepted } from '@archon/core/operations/workflow-operations';
+import { assertAnswerable, attentionAnswerFor } from '@archon/core/operations/workflow-operations';
 import { formatPausedGateSection } from '@archon/core/orchestrator/prompt-builder';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import * as owner from '@archon/workflows/pause-answer';
@@ -24,6 +24,20 @@ import {
 } from '@archon/workflows/test-utils';
 import { attentionItemLines, type AttentionItemDetail } from './workflow-attention-text';
 import { formatWaitOutcome } from './workflow-inspect';
+
+/**
+ * Throws unless the engine accepts `choice` at `run`'s pause: an attention wait validates it
+ * against its form, and a gate accepts only the decisions run-attention reports for it.
+ */
+function assertEngineAccepts(run: WorkflowRun, choice: string): void {
+  const attention = runAttention(run);
+  if (attention?.kind === 'awaiting_response') {
+    if (!attention.decisions.some(decision => decision.id === choice))
+      throw new Error(`The gate does not accept '${choice}'`);
+    return;
+  }
+  attentionAnswerFor(run, assertAnswerable(run), { choose: [choice], text: 'because' });
+}
 
 function pause(run: WorkflowRun) {
   const attention = runAttention(run);
@@ -66,7 +80,7 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
         for (const { answer } of printedAnswers(text)) {
           if (answer.startsWith('--')) continue;
           expect(() => {
-            assertResponseAccepted(run, answer, 'because');
+            assertEngineAccepts(run, answer);
           }).not.toThrow();
         }
       }

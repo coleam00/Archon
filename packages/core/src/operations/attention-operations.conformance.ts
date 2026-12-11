@@ -303,7 +303,7 @@ export function runAttentionConformance(
       expect(await call('get', { ref })).toEqual(refused('item_closed'));
     });
 
-    test('an answer no host continues names the command that does', async () => {
+    test('an attention wait records an answer by ref; one no host continues names the command that does', async () => {
       // A container run: no continuation host can restart its container.
       const runId = await runningRun('build');
       await host.store.updateWorkflowRun(runId, {
@@ -337,6 +337,10 @@ export function runAttentionConformance(
           cancelled: false,
           resumeCommand: `archon workflow resume ${runId}`,
         },
+      });
+      // The wait records the answer in its form, for the next node to read.
+      expect((await host.store.getWorkflowRun(runId))?.metadata.wait).toMatchObject({
+        answer: { decision: 'apply' },
       });
     });
 

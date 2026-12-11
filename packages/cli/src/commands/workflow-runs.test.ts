@@ -940,6 +940,7 @@ describe('workflowRunsCommand', () => {
         runId: 'run-gate',
         respondTo: { runId: 'run-gate', nodeId: 'approve' },
         occurrence: 'legacy:approve',
+        ref: 'run-gate:legacy:approve',
         message: 'Ship it?',
         decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
@@ -948,6 +949,7 @@ describe('workflowRunsCommand', () => {
         runId: 'run-wait',
         nodeId: 'plan',
         occurrence: 'legacy:plan',
+        ref: 'run-wait:legacy:plan',
         message: 'Check the plan',
         form: 'message',
         options: [],

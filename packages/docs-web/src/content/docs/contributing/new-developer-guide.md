@@ -512,8 +512,7 @@ Each conversation gets its own isolated copy of the repo:
 │   Switch projects                   "/setproject <name>"                │
 │   List available workflows          "/workflow list"                    │
 │   Reload workflow definitions       "/workflow reload"                  │
-│   Approve paused workflow           archon workflow approve <id>        │
-│   Reject paused workflow            archon workflow reject <id>         │
+│   Answer paused workflow            archon workflow answer --ref <ref>  │
 │   Cancel stuck workflow             archon workflow cancel <id>         │
 │   Start fresh                       "/reset"                            │
 │   Get help                          "/help"                             │

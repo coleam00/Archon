@@ -501,9 +501,7 @@ describe('workflow model arguments', () => {
 
   it('rejects run-only flags on every continuation', () => {
     // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    for (const subcommand of ['resume', 'approve', 'reject', 'respond', 'answer']) {
-      expect(isContinueSubcommand(subcommand)).toBe(true);
-    }
+    expect(isContinueSubcommand('resume')).toBe(true);
     for (const [values, flag] of [
       [{ model: 'large=opus' }, '--model'],
       [{ input: ['ticket=1'] }, '--input'],
@@ -517,7 +515,7 @@ describe('workflow model arguments', () => {
   });
 
   it('does not classify fresh runs or queries as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', undefined]) {
+    for (const subcommand of ['run', 'list', 'attention', 'answer', undefined]) {
       expect(isContinueSubcommand(subcommand)).toBe(false);
       expect(
         rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
@@ -542,45 +540,17 @@ describe('workflow answer flag rejection and command discovery', () => {
       TOKEN_ENCRYPTION_KEY: '',
     });
 
-  it('refuses --model on answer with the continuation error before run lookup', async () => {
-    const result = await invoke([
-      'answer',
-      'missing-run',
-      '--occurrence',
-      'x',
-      '--model',
-      'large=foo',
-    ]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      '--model cannot be used when continuing an existing workflow run'
-    );
-    expect(result.stderr).toContain('keeps the model bindings it started with');
-  });
-
-  it('refuses --detach on answer, which only gates that continue take, before recording an answer', async () => {
-    const result = await invoke([
-      'answer',
-      'missing-run',
-      '--occurrence',
-      'x',
-      '--detach',
-      '--json',
-    ]);
-    expect(result.status).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      ok: false,
-      error: 'Error: --detach does not apply to archon workflow answer.',
-    });
-  });
-
-  it('returns nonzero when a JSON answer cannot find its run', async () => {
-    const result = await invoke(['answer', 'missing-run', '--occurrence', 'x', '--json']);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Workflow run not found'),
-    });
-    expect(result.status).toBe(1);
+  it('knows no approve, reject or respond: a pause is decided only by answer --ref', async () => {
+    for (const subcommand of ['approve', 'reject', 'respond']) {
+      const result = await invoke([subcommand, 'run-id']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
+    }
+    for (const args of [['answer'], ['answer', 'run-id', '--occurrence', 'o']]) {
+      const result = await invoke(args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Usage: archon workflow answer --ref <ref>');
+    }
   });
 
   it('routes end-turn to its run lookup', async () => {

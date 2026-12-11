@@ -13,20 +13,12 @@ import type { CliFlag } from './args';
 
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
 
-/** Workflow subcommands that continue an existing run. */
-const CONTINUE_SUBCOMMANDS: readonly string[] = [
-  'resume',
-  'approve',
-  'reject',
-  'respond',
-  'answer',
-];
-
 /**
- * Continuations keep their model bindings and need an execution-capable host.
+ * `workflow resume` is the one subcommand that continues an existing run. A continuation
+ * keeps its model bindings and needs an execution-capable host.
  */
 export function isContinueSubcommand(subcommand: string | undefined): boolean {
-  return subcommand !== undefined && CONTINUE_SUBCOMMANDS.includes(subcommand);
+  return subcommand === 'resume';
 }
 
 /** What a continuation keeps from the start of the run, for each `workflow run` flag it refuses. */

@@ -1,6 +1,6 @@
 ---
 name: archon-cli-manage-run
-description: Inspect, control, and resolve Archon workflow runs: list/get/status, approve, reject, respond, answer, pause, cancel vs abandon, resume, and the items runs belong to. Read when a run is paused, failed, or the user asks about one.
+description: Inspect, control, and resolve Archon workflow runs: list/get/status, answer by ref, pause, cancel vs abandon, resume, and the items runs belong to. Read when a run is paused, failed, or the user asks about one.
 ---
 
 # Managing runs
@@ -68,13 +68,9 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed, and the notices runs emitted) |
 | Every change in the queue, for a program that syncs it | `archon workflow attention --watch --protocol --json [--all] [--label k=v] [--after <cursor>]` |
 | Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
-| Resolve a gate with any declared decision | `archon workflow respond <run-id> <decision> [text]` |
-| Answer an attention wait in its form | `archon workflow answer <run-id> --occurrence <id> [--choose <id>... \| --recommended] [--text <t>] [--as <name>]` |
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
-| Answer or withdraw an ask a completed run left (it has no `run`) | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>]`, `archon workflow withdraw --ref <ref>` (either also takes `--data-file <path\|->` with the JSON input) |
-| Accept an attention wait's recommendation | `archon workflow respond <run-id> --recommended --occurrence <id> [--text <t>] [--as <name>] --json` |
-| Approve (default vocabulary) | `archon workflow approve <run-id> [text]` |
-| Reject (default vocabulary) | `archon workflow reject <run-id> "<reason>"` |
+| Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` (also takes `--data-file <path\|->` with the JSON input) |
+| Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause <run-id>` |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel <run-id>` (or `--item <key>`) |
@@ -105,61 +101,58 @@ unclear, risky, or outside what they have told you.
    and some write it down as a ruling: the SDLC build queue and merge items owned by
    a build add it to the issue body as a dated "Current scope" section that later
    rounds work from. A bare choice teaches the next round nothing.
-4. Answer detached, so the continuation does not run in your shell:
+4. Answer by the item's ref:
 
    ```bash
-   archon workflow respond <run-id> <choice> "<reason>" --detach
+   archon workflow answer --ref <ref> --choose <choice> --text "<reason>" --json
    ```
 
-5. Pass `--occurrence <id>` when you answer from an item you read earlier: the
-   `occurrence` on its stream line, or `attention.occurrence` from `workflow wait
-   --json`. If the run has moved to a different pause, the answer is refused and the
-   error names the current occurrence, instead of landing on a question you never
-   read.
+   The ref names the pause you read (`<run-id>:<occurrence>`). If the run has moved to
+   a different pause, the answer is refused as `item_moved` with the ref of what it
+   asks now, instead of landing on a question you never read.
 
-## The approve/resume two-step
+## Answer, then continue
 
-With `--json`, `approve`/`reject`/`respond` **record the decision and stop**:
-this command does not execute the run (streaming output would corrupt the JSON).
-The answered gate is a due continuation: a running `archon serve`, or
-`archon workflow wake [--watch]`, continues it without anyone resuming by hand.
-Container runs (including a container write-back gate) are the exception: the
-hosts cannot continue them, so run `archon workflow resume <run-id>` yourself.
-To record AND continue in this process:
+`answer --ref` **records the answer and stops**: it does not execute the run in your
+shell. The answered pause is a due continuation: a running `archon serve`, or
+`archon workflow wake [--watch]`, continues it without anyone resuming by hand. The
+result says so with `continues: true`. When no host continues it, as for a container
+run (including a container write-back), it carries `resumeCommand`: run that
+`archon workflow resume <run-id>` yourself, as a background task, or with `--detach`.
 
-```bash
-archon workflow approve <run-id> "ship it"   # no --json: records + auto-resumes; background task!
-```
-
-A `wait: attention` pause (`attention.kind: "attention"`) is answered in the `form` it
-reports, with one of the `options` ids it lists:
+A gate (`kind: "awaiting_response"`) takes exactly one of its `decisions`:
 
 ```bash
-archon workflow answer <run-id> --occurrence <id> --text "done" --json            # message
-archon workflow answer <run-id> --occurrence <id> --choose use-dev --json         # approval/select
-archon workflow answer <run-id> --occurrence <id> --choose a --choose b --json    # multi_select
+archon workflow answer --ref <ref> --choose approve --text "ship it" --json
+archon workflow answer --ref <ref> --choose reject --text "needs tests" --json
 ```
 
-`approve`/`reject`/`respond <option>` are shorthand for the same answer.
-`respond <run-id> --recommended --occurrence <id>` (or `answer --recommended`) chooses the
-option the item recommends. Pass the `occurrence` of the item you read, so a run that
-moved to another ask refuses instead of accepting a recommendation you never saw. Text
-goes in `--text`. It is refused when the item has no recommendation, and it takes `--json`
-but not `--detach`. `--as <name>` records the name you declare as the answerer, which is
-how an agent's answers are told from a person's later. It is recorded on attention waits
-only and refused at a gate. In the
-`approval` form `reject` is an answer and does not cancel the run. Like a gate answer,
-the answered wait is a due continuation. Answer only what the user actually decided; an
-undeclared option is refused. A `legacy:` occurrence is a wait paused before answers
-existed: it takes no answer, so `workflow resume` it once its action is done.
+A `wait: attention` pause (`kind: "attention"`) is answered in the `form` it reports,
+with the `options` ids it lists:
+
+```bash
+archon workflow answer --ref <ref> --text "done" --json                  # message
+archon workflow answer --ref <ref> --choose use-dev --json               # approval/select
+archon workflow answer --ref <ref> --choose a --choose b --json          # multi_select
+archon workflow answer --ref <ref> --recommended --text "why" --json     # the recommendation
+```
+
+`--recommended` is refused when the item has no recommendation, and at a gate. Text
+goes in `--text`. `--as <name>` records the name you declare as the answerer, which is
+how an agent's answers are told from a person's later. It is recorded on attention
+waits and asks, and refused at a gate. In the `approval` form `reject` is an answer and
+does not cancel the run; at a gate without a rework path it cancels the run
+(`cancelled: true`). Answer only what the user actually decided; an undeclared option
+is refused. A `legacy:` occurrence is a wait paused before answers existed: it takes no
+answer, so `workflow resume` it once its action is done.
 
 To work the whole queue instead of one run, `archon workflow attention --json` lists
 every item that needs someone, each with its `kind`, `ref`, `form`, `options`,
 `labels`, typed `project`, `item`, `priority` and its `run`: the paused run's `id`,
 `occurrence` and pointers to its transcript and artifacts. Answer an item by its
-`run.id` and `run.occurrence` exactly as above. An ask with no `run` was left by a
-completed run, so nothing is paused on it: answer it with `answer --ref <ref>`, or
-close it unanswered with `withdraw --ref <ref>`. A refusal exits `2` with
+`ref` exactly as above. An ask with no `run` was left by a completed run, so nothing
+is paused on it: answer it with `answer --ref <ref>` too, or close it unanswered with
+`withdraw --ref <ref>`. A refusal exits `2` with
 `{ ok: false, refusal: { code, ... } }`; branch on `code` (`takes_no_answer` carries the
 item and what moves it, `not_permitted` means only the run's starter or an admin may act). Labels are the user's routing data:
 `--label ci=other` selects one class, and `attention label` writes a classification
@@ -180,10 +173,10 @@ the CLI process that started the run) runs the failed nodes again. Cancel or aba
 run to stop it.
 
 A workflow can ask several independent questions at once by fanning out one child run
-per question. Each child is its own item, with its own `run.id` and `run.occurrence`,
-and its `run.fanOut.parentRunId` names the parent. `attention <parent-run-id>` returns only the
+per question. Each child is its own item, with its own `ref`, and its
+`run.fanOut.parentRunId` names the parent. `attention <parent-run-id>` returns only the
 first open child, so list the queue to find them all, and answer each child by its own
-`run.id`. Answers can arrive in any order; the parent stays paused until every child
+`ref`. Answers can arrive in any order; the parent stays paused until every child
 finishes.
 
 `workflow wait` follows one run whose id you hold. If the shell that called it times
@@ -196,7 +189,7 @@ including runs started later by triggers, schedules or other sessions, run
 JSON line only when someone has to act. That is the default: without `--protocol`
 there are no heartbeat or sync lines, so every line is worth a turn. Each `attention` line is an item that needs
 attention, carrying the same item the list returns, so treat it as a wake and answer by
-its `run.id` and `run.occurrence`. `resolved` means an item you were sent no longer needs
+its `ref`. `resolved` means an item you were sent no longer needs
 you, and `terminal` means a run failed or completed with `outcome: "failed"`; a failed outcome carries `reason`, the run's own short account of why, and `archon workflow get <run-id>` prints a `Reason:` line for either. The items already open come first, so a
 restarted watch needs no cursor.
 
@@ -205,8 +198,8 @@ any other filter: the shell's `grep` may hold every line until the watch ends, s
 arrives late or never. If a JSON line is too long for your harness to show, drop `--json`:
 the text form prints each ask as a short block with its labels, the question's first
 line, the recommendation and its reason, what each option does, and the exact answer
-commands with `--occurrence` (and the `--recommended` form when there is a
-recommendation), so you can answer from the watch alone. `archon workflow attention
+commands by its ref (and the `--recommended` form when there is a recommendation), so
+you can answer from the watch alone. `archon workflow attention
 <run-id>` prints the whole question when you need it.
 
 A program that keeps its own copy of the open set adds `--protocol`: the stream then
@@ -218,20 +211,11 @@ handled, or on the cursor before an event you handled only partly, and accept
 duplicate lines on replay. Exit `4` means the `--after` cursor is not one this install
 can read: start the watch again without `--after`.
 
-Or deliberately in two steps:
-
-```bash
-archon workflow approve <run-id> "ship it" --json   # recorded, resumable: true
-archon workflow resume <run-id>                     # executes; background task
-```
-
-To let the continuation own a background process, add `--detach` to
-`approve`/`reject`/`respond`/`resume`. The parent validates the run and returns an
-ack with `continues: true`; the detached child records the decision and continues
-without `--json`. Detached `resume` acknowledges after engine acceptance clears the
-old pause, so immediately follow it with `workflow wait`. A new pause is still
-reported. If acceptance is unconfirmed after 60 seconds, inspect the run before
-retrying; the child may still continue.
+`resume --detach` lets the continuation own a background process. The parent validates
+the run and returns an ack with `continues: true`. Detached `resume` acknowledges after
+engine acceptance clears the old pause, so immediately follow it with `workflow wait`.
+A new pause is still reported. If acceptance is unconfirmed after 60 seconds, inspect
+the run before retrying; the child may still continue.
 
 ## Deprecated interactive-loop gates: comment or no comment is a decision
 
@@ -241,10 +225,10 @@ Read the gate state first:
 archon workflow get <run-id> --json | jq .metadata.approval.completionSignaled
 ```
 
-- `true` and you approve **without** a comment → accept & complete: the node
-  finalizes from its already-computed output, no re-run.
-- You approve **with** a comment → another full iteration runs using your text
-  as feedback.
+- `true` and you choose `approve` **without** `--text` → accept & complete: the
+  node finalizes from its already-computed output, no re-run.
+- You choose `approve` **with** `--text` → another full iteration runs using your
+  text as feedback.
 - Reject always needs a reason. Gates with authored `decisions:` expose it as
   `$gate.output.text`; only deprecated `approval.on_reject` prompts receive
   `$REJECTION_REASON`. At an attention wait, reject is an answer
@@ -316,11 +300,10 @@ nothing. Set the limit in global or repository config; a run config file refuses
 A silent turn with no open tool or background work is a different case: its node's
 `idle_timeout` fails it as before, with no request needed.
 
-## Respond: gates beyond approve/reject
+## Gates beyond approve/reject
 
-Some gates declare decisions beyond the default pair (`respond <run-id> <decision>
-[text]`). Read the run's metadata to see which decisions its gates declare before
-guessing one.
+Some gates declare decisions beyond the default pair. The item's `decisions` list
+them; choose one with `answer --ref <ref> --choose <decision>` instead of guessing.
 
 ## Judging a finished run
 

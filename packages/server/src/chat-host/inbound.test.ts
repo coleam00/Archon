@@ -113,6 +113,20 @@ afterEach(async () => {
   }
   await removeTempTree(root);
 });
+const gateRef = (runId: string): string => `${runId}:pause-1`;
+const answer = (
+  ref: string,
+  choose: string[],
+  platformUserId = 'starter',
+  text?: string
+): ReturnType<typeof action> =>
+  action({
+    action: 'answer',
+    ref,
+    choose,
+    ...(text === undefined ? {} : { text }),
+    sender: { platformUserId },
+  });
 async function run(paused = false) {
   const run = await createWorkflowRun({
     workflow_name: 'fixture',
@@ -264,75 +278,40 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
   const admin = await findOrCreateUserByPlatformIdentity(descriptor.id, 'admin');
   await setUserRole(admin.id, 'admin');
   const paused = await run(true);
-  expect(
-    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'admin' } })
-  ).toMatchObject({ status: 'done', result: { resumed: true } });
+  expect(await answer(gateRef(paused.id), ['approve'], 'admin')).toMatchObject({
+    status: 'done',
+    result: { resumed: true },
+  });
 });
 
-test('approve and declared response preserve gate occurrence and resume with host identity', async () => {
+test('a gate answered by ref is authorized, pinned to its occurrence, records the surface and resumes', async () => {
   const paused = await run(true);
-  expect(
-    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'other' } })
-  ).toMatchObject({ status: 'forbidden' });
-  expect(resume).not.toHaveBeenCalled();
-  expect(
-    await action({
-      runId: paused.id,
-      action: 'approve',
-      response: { nodeId: 'gate', pauseId: 'wrong' },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toEqual({
-    status: 'refused',
-    message: expect.stringContaining("It is now awaiting occurrence 'pause-1'"),
+  expect(await answer(gateRef(paused.id), ['approve'], 'other')).toMatchObject({
+    status: 'forbidden',
   });
   expect(resume).not.toHaveBeenCalled();
-  expect(
-    await action({
-      runId: paused.id,
-      action: 'approve',
-      response: { nodeId: 'gate', pauseId: 'pause-1' },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toEqual({ status: 'done', result: { kind: 'approved', type: 'approval_gate', resumed: true } });
+  expect(await answer(`${paused.id}:wrong`, ['approve'])).toEqual({
+    status: 'refused',
+    message: expect.stringContaining(`as '${gateRef(paused.id)}'`),
+  });
+  expect(resume).not.toHaveBeenCalled();
+  expect(await answer(gateRef(paused.id), ['approve'])).toEqual({
+    status: 'done',
+    result: { kind: 'answered', resumed: true },
+  });
   // A chat-plugin answer records the plugin's own id as the surface it came through.
   expect((await getWorkflowRun(paused.id))?.metadata.approval).toMatchObject({
     answeredVia: descriptor.id,
   });
   expect(resume.mock.calls[0]?.[2]).toBe(userId);
   expect(resume.mock.calls[0]?.[3]).toBe(target);
-  const custom = await run();
-  await pauseWorkflowRun(custom.id, {
-    nodeId: 'gate',
-    message: 'Review',
-    decisionsAuthored: true,
-    decisions: [{ id: 'ship' }],
-  });
-  expect(
-    await action({
-      runId: custom.id,
-      action: 'respond',
-      response: { decision: 'ship', nodeId: 'gate' },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toMatchObject({ status: 'done', result: { kind: 'approved', resumed: true } });
-  expect((await getWorkflowRun(custom.id))?.metadata.approval).toMatchObject({
-    answeredVia: descriptor.id,
-  });
 });
 
-test('reject cancels an approval gate without resuming the run', async () => {
+test('a gate rejection that ends the run is answered and cancelled, not resumed', async () => {
   const paused = await run(true);
-  expect(
-    await action({
-      runId: paused.id,
-      action: 'reject',
-      response: { nodeId: 'gate', pauseId: 'pause-1' },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toMatchObject({
+  expect(await answer(gateRef(paused.id), ['reject'])).toEqual({
     status: 'done',
-    result: { kind: 'rejected', cancelled: true, resumed: false },
+    result: { kind: 'answered', resumed: false, cancelled: true },
   });
   expect((await getWorkflowRun(paused.id))?.status).toBe('cancelled');
   expect(resume).not.toHaveBeenCalled();
@@ -365,31 +344,21 @@ const select = {
 };
 const waitOf = async (runId: string) => (await getWorkflowRun(runId))?.metadata.wait;
 
-test('a typed answer is authorized, names its occurrence, records the surface and resumes', async () => {
+test('an attention wait answered by ref is authorized, records the surface and resumes', async () => {
   const runId = await waiting(select);
-  const answer = (platformUserId: string, pauseId: string, choose: string[]) =>
-    action({
-      runId,
-      action: 'answer',
-      response: { nodeId: 'hold', pauseId, choose },
-      sender: { platformUserId },
-    });
-  expect(await answer('other', 'w1', ['use-main'])).toMatchObject({ status: 'forbidden' });
-  // A stale occurrence is still forbidden, so the refusal never names the live one.
-  const forbiddenStale = await answer('other', 'w0', ['use-main']);
-  expect(forbiddenStale).toMatchObject({ status: 'forbidden' });
-  expect(JSON.stringify(forbiddenStale)).not.toContain('w1');
-  expect(await answer('starter', 'w0', ['use-main'])).toEqual({
+  const ref = `${runId}:w1`;
+  expect(await answer(ref, ['use-main'], 'other')).toMatchObject({ status: 'forbidden' });
+  expect(await answer(`${runId}:w0`, ['use-main'])).toEqual({
     status: 'refused',
-    message: expect.stringContaining("It is now awaiting occurrence 'w1'"),
+    message: expect.stringContaining(`as '${ref}'`),
   });
-  expect(await answer('starter', 'w1', ['use-elsewhere'])).toEqual({
+  expect(await answer(ref, ['use-elsewhere'])).toEqual({
     status: 'refused',
-    message: expect.stringContaining("does not declare option 'use-elsewhere'"),
+    message: expect.stringContaining('use-elsewhere'),
   });
   expect(await waitOf(runId)).not.toHaveProperty('answer');
   expect(resume).not.toHaveBeenCalled();
-  expect(await answer('starter', 'w1', ['use-dev'])).toEqual({
+  expect(await answer(ref, ['use-dev'])).toEqual({
     status: 'done',
     result: { kind: 'answered', resumed: true },
   });
@@ -492,18 +461,10 @@ test('a recorded rejection whose continuation is refused carries the refusal', a
     kind: 'refused',
     refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
   }));
-  expect(
-    await action({
-      runId: paused.id,
-      action: 'reject',
-      response: { nodeId: 'gate', pauseId: 'pause-1', text: 'no' },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toMatchObject({
+  expect(await answer(gateRef(paused.id), ['reject'], 'starter', 'no')).toEqual({
     status: 'done',
     result: {
-      kind: 'rejected',
-      cancelled: false,
+      kind: 'answered',
       resumed: false,
       refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
     },
@@ -540,14 +501,7 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
   });
   const answered = await waiting(select);
   refuseForCapacity();
-  expect(
-    await action({
-      runId: answered,
-      action: 'answer',
-      response: { nodeId: 'hold', pauseId: 'w1', choose: ['use-dev'] },
-      sender: { platformUserId: 'starter' },
-    })
-  ).toEqual({
+  expect(await answer(`${answered}:w1`, ['use-dev'])).toEqual({
     status: 'done',
     result: {
       kind: 'answered',
@@ -568,62 +522,17 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
   });
 });
 
-test('a failed resume reports the recorded approval as not resumed, not refused', async () => {
+test('a failed resume reports the recorded answer as not resumed, not refused', async () => {
   const paused = await run(true);
   resume.mockImplementationOnce(async () => {
     throw new Error('resume failed');
   });
-  expect(
-    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'starter' } })
-  ).toEqual({
+  expect(await answer(gateRef(paused.id), ['approve'])).toEqual({
     status: 'done',
-    result: { kind: 'approved', type: 'approval_gate', resumed: false },
+    result: { kind: 'answered', resumed: false },
   });
   expect((await getWorkflowRun(paused.id))?.metadata).toMatchObject({
     approval: { resolved: 'approved' },
-  });
-});
-
-test('an approval refused for capacity reports the run as waiting, not refused', async () => {
-  const paused = await run(true);
-  refuseForCapacity();
-  expect(
-    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'starter' } })
-  ).toEqual({
-    status: 'done',
-    result: {
-      kind: 'approved',
-      type: 'approval_gate',
-      resumed: false,
-      waitingForCapacity: true,
-      refusal: { kind: 'resource_busy', message: 'busy' },
-    },
-  });
-});
-
-test('an approval whose continuation is refused carries the reason', async () => {
-  const paused = await run(true);
-  resume.mockImplementationOnce(async () => ({
-    kind: 'refused',
-    refusal: {
-      kind: 'item_held',
-      holderRunId: 'holder',
-      message: "Item 'issue-7' is held by run holder of workflow 'fix'.",
-    },
-  }));
-  expect(
-    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'starter' } })
-  ).toEqual({
-    status: 'done',
-    result: {
-      kind: 'approved',
-      type: 'approval_gate',
-      resumed: false,
-      refusal: {
-        kind: 'item_held',
-        message: "Item 'issue-7' is held by run holder of workflow 'fix'.",
-      },
-    },
   });
 });
 
@@ -667,29 +576,3 @@ const operator: RunActor = { kind: 'operator' };
 // @ts-expect-error An operator cannot cross the chat identity boundary.
 const chatActor: ChatActor = operator;
 void chatActor;
-
-test.each(['approve', 'reject'] as const)(
-  'blocked parent %s is refused and sent to the sub-run attention item',
-  async decision => {
-    const parent = await run();
-    await pauseWorkflowRun(parent.id, {
-      nodeId: 'sub',
-      pauseId: 'child-pause',
-      type: 'child_workflow',
-      childRunId: 'child-full-id',
-      message: 'Waiting',
-    });
-    const response = await action({
-      runId: parent.id,
-      action: decision,
-      response: { nodeId: 'sub', pauseId: 'child-pause' },
-      sender: { platformUserId: 'starter' },
-    });
-    expect(response.status).toBe('refused');
-    const { message } = response as { message: string };
-    expect(message).toContain('`archon workflow attention child-full-id`');
-    expect(message).not.toMatch(/approve|reject|respond/);
-    expect(resume).not.toHaveBeenCalled();
-    expect((await getWorkflowRun(parent.id))?.metadata.approval).not.toHaveProperty('resolved');
-  }
-);

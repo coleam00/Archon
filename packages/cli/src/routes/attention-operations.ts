@@ -49,7 +49,7 @@ export const ATTENTION_COMMAND_ROUTES = {
   },
   answer: {
     argv: ['workflow', 'answer'],
-    selects: byRef,
+    selects: () => true,
     input: ['ref', 'choose', 'recommended', 'text'],
     usage:
       'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
