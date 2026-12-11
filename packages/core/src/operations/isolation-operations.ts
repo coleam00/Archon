@@ -407,19 +407,37 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
   );
   const remoteTips = sweepRemoteTips();
   for (const [index, codebase] of codebases.entries()) {
+    const checkout = checkouts[index];
+    if (checkout === 'stopped') continue;
     const report = reports[index] as StaleCleanupProject;
-    if (checkouts[index] === 'stopped') continue;
-    try {
-      if (checkouts[index] === 'present')
-        for (const env of stale.filter(candidate => candidate.codebase_id === codebase.codebaseId))
-          report.worktrees.push(await cleanupStaleWorktree(env, days, remoteTips));
-      // A paused run's container is awaited state, never reaped.
-      report.containers = await reapContainerEnvironments(days, codebase.codebaseId);
-    } catch (error) {
-      stopProject(codebase, report, error);
-    }
+    const candidates =
+      checkout === 'present' ? stale.filter(env => env.codebase_id === codebase.codebaseId) : [];
+    await sweepStaleProject(codebase, report, { candidates, days, remoteTips });
   }
+  return { days, projects: reports, totals: staleTotals(reports) };
+}
 
+/**
+ * Remove one reconciled project's stale worktree candidates and reap its containers. A throw
+ * stops the project, beside what it already did.
+ */
+async function sweepStaleProject(
+  codebase: EnvironmentCodebase,
+  report: StaleCleanupProject,
+  sweep: { candidates: StaleEnvironment[]; days: number; remoteTips: RemoteTipsReader }
+): Promise<void> {
+  try {
+    for (const env of sweep.candidates)
+      report.worktrees.push(await cleanupStaleWorktree(env, sweep.days, sweep.remoteTips));
+    // A paused run's container is awaited state, never reaped.
+    report.containers = await reapContainerEnvironments(sweep.days, codebase.codebaseId);
+  } catch (error) {
+    stopProject(codebase, report, error);
+  }
+}
+
+/** Worktrees and containers over every project; a stopped project counts as one failure. */
+function staleTotals(reports: readonly StaleCleanupProject[]): CleanupStaleResult['totals'] {
   const totals = { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 };
   for (const report of reports) {
     for (const env of report.worktrees) totals[env.outcome] += 1;
@@ -428,7 +446,7 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
     totals.failed += report.containers.errors.length + (report.error === undefined ? 0 : 1);
     totals.notChecked += report.repositoryGone?.environments.length ?? 0;
   }
-  return { days, projects: reports, totals };
+  return totals;
 }
 
 /** Remove eligible worktrees and containers by age. */

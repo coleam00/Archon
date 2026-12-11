@@ -3128,7 +3128,9 @@ With `--json`, `--merged` prints one document, `{ "ok": true, "projects": [...],
 left unchecked) over every project. Each entry of `projects` carries
 `codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
-`released: false` and `environments` (`branchName`, `workingPath`), or, with `--release-gone`,
+`released: false`, `reason`, `release` (the call that releases them: `operation`
+`cleanupMerged` with `input` `{ "releaseGone": true }`) and `environments` (`branchName`,
+`workingPath`), or, with `--release-gone`,
 `released: true` and `releases`, each with `branchName`, `workingPath` and a `kind`:
 `released` with `directory` (`removed`, `already-gone` or `kept-outside-base`), `held` or
 `refused` with `reason`, or `failed` with `error`; or `failed` with `error`, when the
@@ -3145,8 +3147,9 @@ project whose records cannot be read, or whose containers cannot be listed, stop
 report keeps what was already done, adds the `error`, and the next project is still swept.
 With `--json` it prints `{ "ok": true, "days", "projects": [...], "totals" }`. `totals`
 counts `cleaned`, `skipped`, `failed` and `notChecked` over every project. Each entry of
-`projects` carries `codebaseId`, `repositoryUrl`, `path`, `notChecked` (each `branchName`
-and `workingPath`), `ghostsReconciled`, `unknownPlatform` (records kept because their
+`projects` carries `codebaseId`, `repositoryUrl`, `path`, `repositoryGone` when its checkout
+is missing (`reason`, `release` and `environments`, as `--merged` reports a gone repository),
+`ghostsReconciled`, `unknownPlatform` (records kept because their
 platform is not registered, each `branchName` and `reason`), `worktrees`, `containers` and,
 when the project's pass stopped, `error`. Each worktree
 carries `envId`, `codebaseId`, `branchName`, `workingPath`, `warnings` and an `outcome`:

@@ -28,47 +28,48 @@ function projectName(project: { repositoryUrl: string | null; path: string }): s
   return project.repositoryUrl ?? project.path;
 }
 
+function listedProjectLines(project: EnvironmentList['projects'][number]): string[] {
+  return [
+    `\n${projectName(project)}:`,
+    ...project.environments.flatMap(env => [
+      `  ${env.branchName}`,
+      `    Path: ${env.workingPath}`,
+      `    Type: ${env.workflowType} | Platform: ${env.createdByPlatform ?? 'unknown'} | Last activity: ${String(Math.floor(env.daysSinceActivity))}d ago`,
+      ...(env.cleanupSkipReason ? [`    Cleanup skipped: ${env.cleanupSkipReason}`] : []),
+    ]),
+  ];
+}
+
+function containerRunText(c: EnvironmentList['containers'][number]): string {
+  if (c.runStatus === 'lookup-failed') return 'run lookup failed';
+  return c.runId ? `run ${c.runId.slice(0, 8)} (${String(c.runStatus)})` : 'no run (orphan)';
+}
+
+// A paused run's container shows here (awaiting approve/resume) and is never auto-pruned.
+function listedContainerLines(containers: EnvironmentList['containers']): string[] {
+  if (containers.length === 0) return [];
+  return [
+    '\nContainer environments (folder projects):',
+    ...containers.flatMap(c => [
+      `  ${c.envId.slice(0, 8)} — ${c.codebaseName}`,
+      `    Path: ${c.workingPath}`,
+      `    ${containerRunText(c)} | Age: ${String(c.ageDays)}d`,
+    ]),
+    `\nTotal: ${String(containers.length)} container environment(s)`,
+  ];
+}
+
 function environmentsText({ projects, totalEnvironments, containers }: EnvironmentList): string {
-  const lines: string[] = [];
-  if (projects.length === 0) {
-    lines.push('No active worktree environments.');
-  }
-  for (const project of projects) {
-    lines.push(`\n${projectName(project)}:`);
-    for (const env of project.environments) {
-      lines.push(
-        `  ${env.branchName}`,
-        `    Path: ${env.workingPath}`,
-        `    Type: ${env.workflowType} | Platform: ${env.createdByPlatform ?? 'unknown'} | Last activity: ${String(Math.floor(env.daysSinceActivity))}d ago`
-      );
-      if (env.cleanupSkipReason) lines.push(`    Cleanup skipped: ${env.cleanupSkipReason}`);
-    }
-  }
-  if (projects.length > 0)
-    lines.push(
-      totalEnvironments === 0
-        ? 'No active isolation environments.'
-        : `\nTotal: ${String(totalEnvironments)} worktree environment(s)`
-    );
-  // A paused run's container shows here (awaiting approve/resume) and is never auto-pruned.
-  if (containers.length > 0) {
-    lines.push('\nContainer environments (folder projects):');
-    for (const c of containers) {
-      const runPart =
-        c.runStatus === 'lookup-failed'
-          ? 'run lookup failed'
-          : c.runId
-            ? `run ${c.runId.slice(0, 8)} (${String(c.runStatus)})`
-            : 'no run (orphan)';
-      lines.push(
-        `  ${c.envId.slice(0, 8)} — ${c.codebaseName}`,
-        `    Path: ${c.workingPath}`,
-        `    ${runPart} | Age: ${String(c.ageDays)}d`
-      );
-    }
-    lines.push(`\nTotal: ${String(containers.length)} container environment(s)`);
-  }
-  return lines.join('\n').replace(/^\n/, '');
+  const projectLines =
+    projects.length === 0
+      ? ['No active worktree environments.']
+      : [
+          ...projects.flatMap(listedProjectLines),
+          totalEnvironments === 0
+            ? 'No active isolation environments.'
+            : `\nTotal: ${String(totalEnvironments)} worktree environment(s)`,
+        ];
+  return [...projectLines, ...listedContainerLines(containers)].join('\n').replace(/^\n/, '');
 }
 
 function staleWorktreeLines(env: StaleWorktreeCleanup): string[] {
