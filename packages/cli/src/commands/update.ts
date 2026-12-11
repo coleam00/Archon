@@ -250,34 +250,40 @@ class Update {
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
     // Every command below runs where the update ran: the CLI reads its project's settings,
     // `DATABASE_URL` included, from there, so a lift pasted elsewhere could lift another hold.
-    const { move, cwd } = this;
-    const lift = move.command(['hold', 'lift'], cwd);
+    const lift = this.move.command(['hold', 'lift'], this.cwd);
     let next = kept;
-    if (this.steps.passed(move.changeStep)) {
-      // The code changed: finish the update by hand before anything reopens starts. The text
-      // shows exactly the operations the report carries, one block each.
-      const retry = this.remaining();
-      const back = move.back();
-      this.report.recovery = { retry, back: back?.steps ?? null };
-      const wakeNote =
-        this.wake.installed && !this.steps.passed('wake-restart')
-          ? " and the wake job's status in it says the job's own watch passed a wake on this archon"
-          : '';
-      next = [
-        ` ${move.subjectAfterChange()}`,
-        retry.length > 0 ? ` Fix the failure, then run:\n\n${showOperation(retry)}\n\n` : ' ',
-        mine
-          ? `Once each passes${wakeNote}, lift the hold this update set:\n\n${showOperation([lift])}`
-          : kept.trimStart(),
-        back
-          ? `\n\nTo go back to ${back.to} instead, stop the archon processes that run it, then run:\n\n${showOperation(back.steps)}`
-          : '',
-      ].join('');
-    } else if (mine)
-      next = ` ${move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, move.command(['update'], cwd)])}`;
+    if (this.steps.passed(this.move.changeStep)) next = this.afterChange(mine, kept, lift);
+    else if (mine)
+      next = ` ${this.move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, this.move.command(['update'], this.cwd)])}`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
+  }
+
+  /**
+   * The stop message once the code changed: finish the update by hand before anything reopens
+   * starts. It shows exactly the operations the report carries (`recovery`), one block each,
+   * then the lift, when this update set the hold, and the way back, when the move keeps one.
+   */
+  private afterChange(mine: boolean, kept: string, lift: Command): string {
+    const { move } = this;
+    const retry = this.remaining();
+    const back = move.back();
+    this.report.recovery = { retry, back: back?.steps ?? null };
+    const wakeNote =
+      this.wake.installed && !this.steps.passed('wake-restart')
+        ? " and the wake job's status in it says the job's own watch passed a wake on this archon"
+        : '';
+    return [
+      ` ${move.subjectAfterChange()}`,
+      retry.length > 0 ? ` Fix the failure, then run:\n\n${showOperation(retry)}\n\n` : ' ',
+      mine
+        ? `Once each passes${wakeNote}, lift the hold this update set:\n\n${showOperation([lift])}`
+        : kept.trimStart(),
+      back
+        ? `\n\nTo go back to ${back.to} instead, stop the archon processes that run it, then run:\n\n${showOperation(back.steps)}`
+        : '',
+    ].join('');
   }
 
   /**
