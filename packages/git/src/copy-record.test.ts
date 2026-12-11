@@ -1,5 +1,5 @@
 /** The copy record against real git: which untracked copies merged cleanup may let go. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import {
   copyFileSync,
   cpSync,
@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { hasUncommittedChangesStrict, readIndexHiding } from './branch';
 import { readUncommittedWork, recordUntrackedCopies } from './copy-record';
+import * as exec from './exec';
 import { toWorktreePath } from './types';
 
 const trackTempRoot = trackTempRoots();
@@ -200,5 +201,37 @@ describe('readIndexHiding', () => {
     });
     rmSync(join(worktree, 'README.md'));
     expect((await readIndexHiding(toWorktreePath(worktree))).flaggedFile).toBe(false);
+  });
+
+  test('a submodule alone leaves a clean status clean, for the strict read too', async () => {
+    const { repo } = copiedWorktree();
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${head},sub`);
+    git(repo, 'commit', '-qm', 'gitlink');
+    const worktree = join(repo, '..', 'with-submodule');
+    git(repo, 'worktree', 'add', '-q', worktree, '-b', 'with-submodule');
+    const path = toWorktreePath(worktree);
+
+    expect((await readIndexHiding(path)).submodule).toBe(true);
+    expect(await hasUncommittedChangesStrict(path)).toBe(false);
+    expect(await readUncommittedWork(path)).toBe('none');
+  });
+
+  test('an index read failure after a clean status propagates, never reads as clean', async () => {
+    const { worktree } = copiedWorktree();
+    const real = exec.execFileAsync;
+    const failure = new Error('ls-files failed');
+    const spy = spyOn(exec, 'execFileAsync').mockImplementation((file, args, options) =>
+      args.includes('ls-files') ? Promise.reject(failure) : real(file, args, options)
+    );
+    try {
+      rmSync(join(worktree, 'settings.json'));
+      rmSync(join(worktree, 'conf'), { recursive: true });
+      const path = toWorktreePath(worktree);
+      await expect(hasUncommittedChangesStrict(path)).rejects.toBe(failure);
+      await expect(readUncommittedWork(path)).rejects.toBe(failure);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
