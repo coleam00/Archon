@@ -18,9 +18,7 @@ import { nodeBindingsSchema } from './node-bindings';
  * would relocate that complexity rather than remove it: output-ref substitution
  * (shell-escaped and artifacts-dir-aware for bash, raw splice for script),
  * `deps:` and named-script resolution with its config failure (script-only), the
- * budget and start-record ordering, and the Python bytecode flag. `$LOOP_USER_INPUT`
- * reaches both through env (#2725); bash additionally gets the literal token
- * shell-quoted into its source by its loop_group scope.
+ * budget and start-record ordering, and the Python bytecode flag.
  *
  * Everything after preparation is shared in dag/nodes/exec/exec-run.ts: the start
  * record, the subprocess call, stderr relay, output certification, failure

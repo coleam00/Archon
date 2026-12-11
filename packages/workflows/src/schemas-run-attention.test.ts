@@ -119,7 +119,7 @@ describe('runAttention', () => {
 
     test('a children wait reports the block and never claims a human is needed', () => {
       // The parent row cannot tell "child at its own pause" from "child still running",
-      // so asserting awaiting_response here would wake a host for normal progress.
+      // so claiming an answer is owed here would wake a host for normal progress.
       const attention = runAttention({
         id: 'run-1',
         status: 'paused',
