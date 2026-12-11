@@ -4,8 +4,8 @@
  * of a `trigger execute --host <hostId>` process, which also drains `<hostId>`: a drain of
  * that host handed it its run. A host known only from the store, or from a setting such as
  * `ARCHON_TRIGGER_HOST`, belongs to another machine or process and is left to its drain.
- * A run end, each `workflow wake` pass and `hold lift` all drain through here, so a policy
- * on who may drain a host has one place to apply.
+ * A run end, each `workflow wake` pass, `archon update` and a hold lift or allow all drain
+ * through here, so a policy on who may drain a host has one place to apply.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
@@ -91,4 +91,15 @@ export function drainFailureReasons(errors: readonly unknown[]): string {
     .flatMap(messages)
     .map(message => redactCredentialText(message))
     .join('; ');
+}
+
+/**
+ * What the operator runs when a drain failed: retry the host, or fix the trigger file that
+ * did not read. The drain's work (a lift, an update) stands either way.
+ */
+export function drainFailureAdvice(failure: InstallHostsDrain['failures'][number]): string {
+  const reason = drainFailureReasons([failure.error]);
+  return failure.hostId === undefined
+    ? `A trigger file did not read: ${reason}. Fix it, then run archon trigger drain --host <host> for the host it names.`
+    : `Draining host ${failure.hostId} failed: ${reason}. Retry with: archon trigger drain --host ${failure.hostId}`;
 }

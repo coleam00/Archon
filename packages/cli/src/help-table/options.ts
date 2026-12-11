@@ -208,7 +208,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--as <name>',
     description:
-      "For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
+      "For 'workflow approve/reject/respond/answer/rule/end/link/pause' and 'hold set/allow': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link, a pause, a hold or an allow as a claim (never checked; refused at a gate)",
     owners: [
       { command: 'workflow', subcommand: 'approve' },
       { command: 'workflow', subcommand: 'reject' },
@@ -218,6 +218,8 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'end' },
       { command: 'workflow', subcommand: 'link' },
       { command: 'workflow', subcommand: 'pause' },
+      { command: 'hold', subcommand: 'set' },
+      { command: 'hold', subcommand: 'allow' },
     ],
   },
   {

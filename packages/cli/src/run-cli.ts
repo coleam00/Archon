@@ -27,6 +27,7 @@ import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
   operationOf,
+  operationSubcommands,
   operatorCliOperations,
   runOperation,
   type CliOperations,
@@ -519,7 +520,10 @@ async function dispatchGatedCommand(
   // over the workflow host its deps are built from.
   const operation = operationOf(operations.declarations, command, subcommand, ctx.values);
   if (operation !== undefined) {
-    const route = await workflowRoutes.prepareWorkflowRoute(ctx);
+    // A write can open starts the CLI then prepares, which sets up worktrees: that needs
+    // GitHub App auth, so a write gets the execution host. A read stays usable without it.
+    const writes = operations.declarations[operation].http.method === 'post';
+    const route = await workflowRoutes.prepareWorkflowRoute(ctx, writes);
     return await runOperation(route, operations, operation);
   }
   switch (command) {
@@ -533,8 +537,6 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
-    case 'hold':
-      return await routes.runHold(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
     case 'version':
@@ -638,7 +640,12 @@ async function dispatchGatedCommand(
       return await routes.runTelemetry(ctx);
     case 'skill':
       return await routes.runSkill(ctx);
-    default:
+    default: {
+      // A command word only operations serve, with no subcommand or one none of them serves.
+      const subcommands = operationSubcommands(operations.declarations, command);
+      if (subcommands.length > 0)
+        return await fail(ctx.json, `Usage: archon ${command ?? ''} <${subcommands.join('|')}>`);
       return await routes.runUnknownCommand(ctx);
+    }
   }
 }

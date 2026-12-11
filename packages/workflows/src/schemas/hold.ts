@@ -23,13 +23,13 @@ export const holdScopeSchema = z.discriminatedUnion('scope', [
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
 // No `meta({ id })` here: an id makes JSON Schema readers emit `$defs`, which the script API
-// type generator does not read. The server names these for OpenAPI (`api.items.ts`).
+// type generator does not read. The hold operations' declarations name the results for OpenAPI.
 /** A hold on the install, a project or an item: no new run starts under it until it is lifted, unless an allow excepts it. */
 export const holdSchema = z.object({
   /** `install` for the install hold, else the hold's own id. */
   id: z.string(),
   target: holdScopeSchema,
-  /** The CLI identity that set it. */
+  /** Who set it: the name an operator declared, a user's id, or the surface it came through. */
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
@@ -111,6 +111,13 @@ export function describeHoldScope(target: HoldScope | HoldAllow['target']): stri
   return `item ${target.item.key}`;
 }
 
+/** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */
+export function describeHoldTarget(target: HoldTarget): string {
+  if (target.scope === 'install') return 'the install';
+  if (target.scope === 'project') return `project ${target.projectKey}`;
+  return `item ${target.key} in project ${target.projectKey}`;
+}
+
 /** `the hold on project sasha (set by x at t: reason)`. */
 export function describeHold(hold: Hold): string {
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;
@@ -121,3 +128,34 @@ export function describeHold(hold: Hold): string {
 export function describeHolds(holds: readonly Hold[]): string {
   return holds.map(describeHold).join('; ');
 }
+
+/**
+ * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
+ * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
+ * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
+ * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
+ * `cwd` and `itemKey` are null when the stored intent does not read.
+ */
+export const heldStartSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('trigger'),
+    holds: z.array(holdSchema),
+    receiptId: z.string(),
+    bindingId: z.string(),
+    hostId: z.string().nullable(),
+    workflow: z.string().nullable(),
+    cwd: z.string().nullable(),
+    itemKey: z.string().nullable(),
+    receivedAt: z.string(),
+  }),
+  z.object({
+    kind: z.literal('queued'),
+    holds: z.array(holdSchema),
+    requestId: z.string(),
+    hostId: z.string(),
+    resource: z.string(),
+    workflow: z.string().nullable(),
+    queuedAt: z.string(),
+  }),
+]);
+export type HeldStart = z.infer<typeof heldStartSchema>;

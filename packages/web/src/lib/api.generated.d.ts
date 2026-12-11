@@ -2373,6 +2373,342 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/holds/set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Hold new runs on the install, a project or an item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['SetHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds/allow': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Allow a project or an item through every broader hold that keeps it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['AllowHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AllowHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds/lift': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Lift the hold, or the allows, set on the install, a project or an item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['LiftHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LiftHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Every hold on the install, a project or an item, and every allow through one */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Holds'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items': {
     parameters: {
       query?: never;
@@ -2418,54 +2754,6 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/holds': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Every hold on the install, a project or an item, and every allow through one
-     * @description Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.
-     */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description The holds */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Holds'];
           };
         };
         /** @description Server error */
@@ -8967,6 +9255,590 @@ export interface components {
     WithdrawAttentionItemBody: {
       ref: string;
     };
+    SetHoldResponse: {
+      hold: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      };
+      alreadySet: boolean;
+    };
+    HoldRefusalError: {
+      error: string;
+      refusal: components['schemas']['HoldRefusal'];
+    };
+    HoldRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'allowed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'nothing_to_lift';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetHoldBody: {
+      project?: string;
+      item?: string;
+      reason?: string;
+    };
+    AllowHoldResponse: {
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+      alreadySet: boolean;
+      stillHeld: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            holds: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            }[];
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            cwd: string | null;
+            itemKey: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            holds: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            }[];
+            requestId: string;
+            hostId: string;
+            resource: string;
+            workflow: string | null;
+            queuedAt: string;
+          }
+      )[];
+      waitingHosts: string[];
+    };
+    AllowHoldBody: {
+      project: string;
+      item?: string;
+      reason?: string;
+    };
+    LiftHoldResponse:
+      | {
+          /** @enum {string} */
+          lifted: 'hold';
+          hold: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+          };
+          allows: {
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            excepts: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            };
+          }[];
+          stillHeld: (
+            | {
+                /** @enum {string} */
+                kind: 'trigger';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                receiptId: string;
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                cwd: string | null;
+                itemKey: string | null;
+                receivedAt: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                requestId: string;
+                hostId: string;
+                resource: string;
+                workflow: string | null;
+                queuedAt: string;
+              }
+          )[];
+          waitingHosts: string[];
+        }
+      | {
+          /** @enum {string} */
+          lifted: 'allow';
+          allows: {
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            excepts: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            };
+          }[];
+          stillHeld: (
+            | {
+                /** @enum {string} */
+                kind: 'trigger';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                receiptId: string;
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                cwd: string | null;
+                itemKey: string | null;
+                receivedAt: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                requestId: string;
+                hostId: string;
+                resource: string;
+                workflow: string | null;
+                queuedAt: string;
+              }
+          )[];
+          waitingHosts: string[];
+        };
+    LiftHoldBody: {
+      project?: string;
+      item?: string;
+    };
+    Holds: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+    };
     ItemRead: {
       item: {
         id: string;
@@ -9782,84 +10654,6 @@ export interface components {
           };
         };
       };
-    };
-    Holds: {
-      holds: {
-        id: string;
-        target:
-          | {
-              /** @enum {string} */
-              scope: 'install';
-            }
-          | {
-              /** @enum {string} */
-              scope: 'project';
-              projectKey: string;
-            }
-          | {
-              /** @enum {string} */
-              scope: 'item';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-            };
-        setBy: string;
-        /** Format: date-time */
-        setAt: string;
-        reason: string | null;
-      }[];
-      allows: {
-        target:
-          | {
-              /** @enum {string} */
-              scope: 'project';
-              projectKey: string;
-            }
-          | {
-              /** @enum {string} */
-              scope: 'item';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-            };
-        setBy: string;
-        /** Format: date-time */
-        setAt: string;
-        reason: string | null;
-        excepts: {
-          id: string;
-          target:
-            | {
-                /** @enum {string} */
-                scope: 'install';
-              }
-            | {
-                /** @enum {string} */
-                scope: 'project';
-                projectKey: string;
-              }
-            | {
-                /** @enum {string} */
-                scope: 'item';
-                item: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-              };
-          setBy: string;
-          /** Format: date-time */
-          setAt: string;
-          reason: string | null;
-        };
-      }[];
     };
     ItemWindow: {
       window: {

@@ -73,7 +73,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   doctor: [],
   forge: ['data', 'data-file'],
   help: [],
-  hold: ['project', 'item', 'reason'],
   home: [],
   isolation: [],
   'isolation cleanup': ['merged', 'include-closed', 'release-gone'],

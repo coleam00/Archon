@@ -25,7 +25,15 @@ import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metada
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
-import type { AllowTarget, Hold, HoldAllow, Holds, HoldStart, HoldTarget } from './schemas/hold';
+import type {
+  AllowTarget,
+  HeldStart,
+  Hold,
+  HoldAllow,
+  Holds,
+  HoldStart,
+  HoldTarget,
+} from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
   ForgeRefusal,
@@ -158,33 +166,7 @@ export interface SkippedItemStart {
   blockerRunId: string | null;
 }
 
-/**
- * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
- * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
- * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
- * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
- * `cwd` and `itemKey` are null when the stored intent does not read.
- */
-export type HeldStart = { holds: Hold[] } & (
-  | {
-      kind: 'trigger';
-      receiptId: string;
-      bindingId: string;
-      hostId: string | null;
-      workflow: string | null;
-      cwd: string | null;
-      itemKey: string | null;
-      receivedAt: string;
-    }
-  | {
-      kind: 'queued';
-      requestId: string;
-      hostId: string;
-      resource: string;
-      workflow: string | null;
-      queuedAt: string;
-    }
-);
+export type { HeldStart } from './schemas/hold';
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run

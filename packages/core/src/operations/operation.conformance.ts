@@ -9,12 +9,13 @@
  * `// @archon-test-isolated`, so the process has no other database open.
  */
 import { afterAll, beforeAll, describe } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
+import { holdConformance } from './hold-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -50,7 +51,10 @@ export interface ConformanceHost extends ConformanceInstall {
 }
 
 /** Every operation family's fixtures. */
-const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [attentionConformance];
+const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
+  attentionConformance,
+  holdConformance,
+];
 
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
@@ -114,10 +118,16 @@ export function runOperatorConformance(
       const { createCodebase } = await import('../db/codebases');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
-      const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
+      // Registered at its real path, so a checkout in the home resolves to it on any platform.
+      const codebaseId = (
+        await createCodebase({ name: 'conformance', default_cwd: await realpath(home) })
+      ).id;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        store,
+        codebases: records.codebases,
+        users: records.users,
       };
       const connected = await connect({ deps, store });
       open = {

@@ -578,8 +578,12 @@ Commands:
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
-                             hold, or lift either and start what it kept; running runs continue
+  hold set                   Hold new runs on the install, a --project or an --item in it; running runs continue
+  hold allow                 Allow a --project, or an --item in it, through every broader hold that keeps it,
+                             and start what that opens
+  hold lift                  Lift the hold, or the allows, on the install, a --project or an --item in it,
+                             and start what it kept
+  hold list                  List every hold and every allow through one
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
@@ -762,8 +766,8 @@ Options:
   --occurrence <id>          For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still
                              paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer
                              and attention label)
-  --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
+  --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause' and 'hold set/allow': the name the answerer declares for itself,
+                             recorded with an attention wait's answer, a ruling, an end, a link, a pause, a hold or an allow as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,

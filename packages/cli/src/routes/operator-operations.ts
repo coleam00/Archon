@@ -68,6 +68,19 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
+ * The subcommands the declared operations serve under `command`, for the usage of a command
+ * word only operations serve (`archon hold` with no or an unknown subcommand).
+ */
+export function operationSubcommands(
+  declarations: Declarations,
+  command: string | undefined
+): string[] {
+  return Object.values(declarations).flatMap(({ cli }) =>
+    cli.command[0] === command ? [cli.command[1]] : []
+  );
+}
+
+/**
  * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a flag
  * only the command's other mode reads, is refused rather than dropped: `answer --ref x
  * --occurrence y` must not answer. Flags no mode of the command reads were refused before
