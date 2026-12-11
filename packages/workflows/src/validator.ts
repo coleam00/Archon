@@ -105,12 +105,11 @@ export async function validateWorkflowResources(
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {
-    // Include directives carry no resources to check — the target workflow is resolved
-    // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
-    // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
-    // their commands/mcp/skills normally. POST /api/workflows/validate runs this pass on
-    // a single parsed file, so it does reach an unexpanded include: its target's
-    // resources are checked when that target is validated itself.
+    // Include directives carry no resources of their own. Discovery expands them
+    // (include-expander.ts), so a discovered workflow, which is what
+    // `archon validate workflows` checks, has none here. A workflow parsed without
+    // discovery still can; its target's resources are checked when that target is
+    // validated itself.
     if (isIncludeDirective(node)) continue;
     await validateNodeResources(
       validation,
