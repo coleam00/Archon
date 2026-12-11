@@ -197,7 +197,8 @@ export type NodeRowRead =
 /**
  * Warn that a stored row's data could not be read. It carries the error's name and the data's
  * length, never the data or the error's message: a parse or validation message can quote the
- * row's text, which may be a user's.
+ * row's text, which may be a user's. The length is of the stored text: as read, or as the JSON
+ * a store that hands back decoded data (the file store) holds it as.
  */
 export function warnUnreadableEventData(entry: {
   errorName: string;
@@ -210,7 +211,8 @@ export function warnUnreadableEventData(entry: {
       errorName: entry.errorName,
       runId: entry.runId,
       stepName: entry.stepName,
-      dataLength: typeof entry.data === 'string' ? entry.data.length : undefined,
+      dataLength:
+        typeof entry.data === 'string' ? entry.data.length : JSON.stringify(entry.data)?.length,
     },
     'workflow.event_data_unreadable'
   );

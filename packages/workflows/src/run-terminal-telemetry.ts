@@ -122,9 +122,9 @@ function failedNodeTelemetry(
   const failedNode = nodeDescriptorSchema.safeParse(
     decoded?.readable ? decoded.data.node : undefined
   );
-  const failureKind = record === null ? undefined : firstFailedNodeState(record)?.failure_kind;
+  const failed = record === null ? undefined : firstFailedNodeState(record);
   return {
-    ...(firstFailed ? { errorClass: failureKind ?? 'unknown' } : {}),
+    ...(failed ? { errorClass: failed.failure_kind ?? 'unknown' } : {}),
     ...(failedNode.success ? { failedNodeType: nodeTypeName(failedNode.data) } : {}),
   };
 }

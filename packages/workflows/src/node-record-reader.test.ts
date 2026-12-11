@@ -55,6 +55,8 @@ describe('readNodeRow', () => {
     ['not a record', JSON.stringify(secret), 'not_record', 'TypeError'],
     ['incomplete metadata', incomplete, 'invalid', 'Error'],
     ['a value outside its enum', badEnum, 'invalid', 'ZodError'],
+    // A store that hands back decoded data: the length is of its JSON text.
+    ['a decoded record that fails its check', JSON.parse(incomplete), 'invalid', 'Error'],
   ] as const)(
     'a row whose data is %s is unreadable, with one text-free warning',
     (_, data, failure, errorName) => {
@@ -66,7 +68,12 @@ describe('readNodeRow', () => {
       });
       expect(warnings.slice(before)).toEqual([
         [
-          { errorName, runId: 'run-1', stepName: 'build', dataLength: data.length },
+          {
+            errorName,
+            runId: 'run-1',
+            stepName: 'build',
+            dataLength: typeof data === 'string' ? data.length : incomplete.length,
+          },
           'workflow.event_data_unreadable',
         ],
       ]);

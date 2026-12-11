@@ -1274,29 +1274,37 @@ describe('GET /api/dashboard/runs', () => {
       });
     });
 
-    test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
+    // A damaged row is the engine reader's to judge (`readNodeRow`): the run is served, its node
+    // failed with an unknown outcome. Only a read that fails outright leaves a run without
+    // progress, and the rest are served with it.
+    test('serves a run whose node record cannot be read, and one whose read fails without progress', async () => {
       const damaged = { ...MOCK_RUNNING_RUN, id: 'run-uuid-8' };
+      const unread = { ...MOCK_RUNNING_RUN, id: 'run-uuid-9' };
       mockListDashboardRuns.mockImplementationOnce(async () =>
         makeDashboardRunsResult({
-          runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
+          runs: [damaged, unread].map(makeDashboardWorkflowRun),
         })
       );
-      // The strict read of the damaged run meets a row whose data is not JSON.
-      const unreadableData = Object.assign(new Error('event data is not JSON'), {
-        name: 'UnreadableEventDataError',
-      });
-      mockListEventsForRuns.mockImplementationOnce(async () => {
-        throw unreadableData;
-      });
+      // Execution metadata with its required keys missing: the record fails its check.
       mockListEventsForRuns.mockImplementationOnce(
         async runIds =>
-          new Map(runIds.map(id => [id, [nodeEvent(id, 'node_started', 'build', {})]]))
+          new Map(
+            runIds.map(id => [
+              id,
+              [nodeEvent(id, 'node_started', 'build', { node: { id: 'build', kind: 'exec' } })],
+            ])
+          )
       );
+      mockListEventsForRuns.mockImplementationOnce(async () => {
+        throw new Error('database is busy');
+      });
 
-      const [unreadable, readable] = await listProgress();
+      const [failed, none] = await listProgress();
 
-      expect(unreadable).toBeNull();
-      expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
+      expect(failed?.steps).toEqual([
+        expect.objectContaining({ node_id: 'build', state: 'failed' }),
+      ]);
+      expect(none).toBeNull();
     });
 
     test('serves each step the model binding its start recorded, and a command none but its mark', async () => {

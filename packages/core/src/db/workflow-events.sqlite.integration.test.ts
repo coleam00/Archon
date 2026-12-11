@@ -49,11 +49,20 @@ mock.module('@archon/paths', () => ({
   },
 }));
 
-/** `value` as text, an Error's message, stack and cause included. */
+/**
+ * `value` as text, as the logger would write it and more: an Error's own enumerable properties
+ * (the logger serializes them) and its name, message, stack and cause.
+ */
 function everything(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) =>
     item instanceof Error
-      ? { name: item.name, message: item.message, stack: item.stack, cause: item.cause }
+      ? {
+          ...item,
+          name: item.name,
+          message: item.message,
+          stack: item.stack,
+          cause: item.cause,
+        }
       : item
   );
 }
@@ -549,6 +558,12 @@ test.each([
 
     const resume = await getDagResumeSnapshot(runId);
     expect(resume).toMatchObject({ costUsd: 0.25, costPartial: true });
+    // Recovery state: a node row that cannot be read leaves its node an unknown outcome, never
+    // a cached success; a deferred-usage row is accounting only.
+    expect(resume.completedNodeOutputs.has('review')).toBe(false);
+    expect(resume.failedNodes.get('review')?.failureKind).toBe(
+      eventType === 'node_deferred_usage' ? undefined : 'outcome_unknown'
+    );
 
     const compose = await foldDagResumeSnapshot(
       (await listUsageHistories([runId], DAG_RESUME_EVENT_TYPES)).get(runId) ?? [],

@@ -21,7 +21,7 @@
  */
 import { composeFanOutScopeParts, composeFanOutScopeSegment } from './fan-out-identity';
 import type { NodeInvocation } from './schemas/node-execution';
-import { readRunStopReason } from './schemas/run-metadata';
+import { RUN_STOP_REASON_METADATA_KEY, readRunStopReason } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 import {
   describeUnknownOutcomes,
@@ -138,6 +138,17 @@ export function unknownOutcomeStopMessage(
     `(${spellWorkflowCommand(surface, `abandon ${runId}`)}).`
   );
 }
+
+/**
+ * The metadata write that gives an already-failed run stop reason `outcome_unknown`. Its pass
+ * recorded another reason, but an automatic continuation then found it holding a live unknown
+ * outcome (a record that cannot be read now, say) and was refused. Attention selects runs by
+ * this reason (`isOutcomeUnknownRun`), so the refusal writes it and the run is listed until it
+ * is resumed or abandoned.
+ */
+export const OUTCOME_UNKNOWN_STOP_METADATA: Record<string, unknown> = {
+  [RUN_STOP_REASON_METADATA_KEY]: { reason: 'outcome_unknown' },
+};
 
 /** Failed with stop reason `outcome_unknown`: listed in attention until resumed or abandoned. */
 export function isOutcomeUnknownRun(

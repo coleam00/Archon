@@ -38,10 +38,8 @@ import {
   type NodeOutcomesListing,
 } from './schemas/node-outcomes';
 import {
-  nodeFailureKindSchema,
   type NodeDescriptor,
   type NodeExecutionMetadata,
-  type NodeFailureKind,
   type NodeInvocation,
 } from './schemas/node-execution';
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
@@ -137,7 +135,8 @@ function foldNodeRows(
       folded.nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
   const lastExecutionKey = new Map<string, string>();
   for (const [index, read] of reads.entries()) {
-    if (!read.readable) foldUnreadableRecord(folded, read.path, keyOf(read.path, []), index);
+    if (!read.readable)
+      foldUnreadableRecord(folded, read.path, rowKey(read.path, keyOf, lastExecutionKey), index);
     else if (read.record)
       foldNodeRecord(folded, read.record, recordKey(read.record, keyOf, lastExecutionKey), index);
   }
@@ -162,8 +161,22 @@ function recordKey(
     return key;
   }
   if (record.eventType === 'node_retry_scheduled')
-    return lastExecutionKey.get(record.path) ?? keyOf(record.path, []);
+    return rowKey(record.path, keyOf, lastExecutionKey);
   return keyOf(record.path, []);
+}
+
+/**
+ * The key of a row that names no invocation of its own but follows one: its path's latest
+ * execution, or no loop frames when none came before. A retry row folds here, and so does a
+ * row that cannot be read (`readNodeRow`): it says nothing of where it ran, so it is taken as
+ * the latest record of the invocation before it rather than as a new root invocation.
+ */
+function rowKey(
+  path: string,
+  keyOf: (path: string, loopPath: NodeInvocation['loopPath']) => string,
+  lastExecutionKey: ReadonlyMap<string, string>
+): string {
+  return lastExecutionKey.get(path) ?? keyOf(path, []);
 }
 
 /**
@@ -669,8 +682,8 @@ export function getTerminalRecord(
 
 /**
  * The `node_failed` event behind a record's `first_failed_node`: the last one for that
- * node in `events`. Terminal telemetry and the attention stream both read the failure
- * cause through this, so they agree on which event is the failure.
+ * node in `events`. Its failure kind is the record's (`firstFailedNodeState`), which also
+ * covers a node whose latest row cannot be read; terminal telemetry reads the node's type here.
  */
 export function firstFailedNodeEvent<E extends TerminalRecordEvent>(
   record: Pick<TerminalRecord, 'first_failed_node'> | null,
@@ -690,12 +703,6 @@ export function firstFailedNodeState(
   record: Pick<TerminalRecord, 'first_failed_node' | 'nodes'>
 ): TerminalRecord['nodes'][number] | undefined {
   return record.nodes.find(node => node.node_id === record.first_failed_node);
-}
-
-/** The failure kind a `node_failed` event recorded; undefined when it recorded none. */
-export function recordedFailureKind(event: TerminalRecordEvent): NodeFailureKind | undefined {
-  const kind = nodeFailureKindSchema.safeParse(readNodeRecordData(event.data).failure_kind);
-  return kind.success ? kind.data : undefined;
 }
 
 const REASON_LINES = 2;

@@ -364,7 +364,8 @@ function failedLines(
   if (outcomeUnknown !== undefined)
     return [
       failed,
-      ...unknownOutcomeLines(runId, outcomeUnknown),
+      `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
+      `check what it did, then resume it with ${command(`resume ${runId}`)}, or abandon it with ${command(`abandon ${runId}`)}`,
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
@@ -380,13 +381,11 @@ function failedLines(
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
  * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
- * accepts (`restart`, `resumable`). No other step on an item clears it. One that holds an
- * unknown outcome (`outcomeUnknown`) is resumed or abandoned once its operator checked what
- * the node did, as a stopped one is (`unknownOutcomeLines`).
+ * accepts (`restart`, `resumable`). No other step on an item clears it.
  */
 export function runFailedLines({
   failedIn: { runId, workflow },
-  failed: { error, outcomeUnknown },
+  failed: { error },
   item,
   restart,
   resumable,
@@ -397,26 +396,12 @@ export function runFailedLines({
     item === undefined
       ? 'it ran on no item, so nothing else shows this failure'
       : 'no stop on the item shows this failure, and no other step on it clears it',
-    ...(outcomeUnknown !== undefined
-      ? unknownOutcomeLines(runId, outcomeUnknown)
-      : [
-          restart === 'record'
-            ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
-            : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
-          resumable
-            ? `or resume it: ${command(`resume ${runId}`)}, or ${abandon}`
-            : `or ${abandon}`,
-        ]),
+    restart === 'record'
+      ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
+      : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
+    resumable ? `or resume it: ${command(`resume ${runId}`)}, or ${abandon}` : `or ${abandon}`,
     `show the run: ${command(`get ${runId}`)}`,
     ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
-  ];
-}
-
-/** What a failed run holding unknown outcomes (`outcomeUnknown`) says, and its two ways on. */
-function unknownOutcomeLines(runId: string, outcomeUnknown: readonly string[]): string[] {
-  return [
-    `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-    `check what it did, then resume it with ${command(`resume ${runId}`)}, or abandon it with ${command(`abandon ${runId}`)}`,
   ];
 }
 

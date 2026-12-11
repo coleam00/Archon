@@ -347,7 +347,7 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
       refusal: unknown,
     }));
     expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('crashed-quota', {
-      metadata: { scheduled_resume: null },
+      metadata: { scheduled_resume: null, stop_reason: { reason: 'outcome_unknown' } },
     });
     expect(mockFailWorkflowRun).not.toHaveBeenCalled();
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();

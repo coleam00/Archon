@@ -1078,6 +1078,35 @@ describe('a scheduled retry', () => {
     expect(fold({ run, events: exhausted }).first_failed_node).toBe('build');
   });
 
+  // A row that cannot be read names no invocation: it is the latest record of the one before
+  // it, never a new root invocation, so a readable completion of that round supersedes it.
+  it("folds a loop body node's unreadable row onto its invocation", () => {
+    const path = [{ groupId: 'group', iteration: 1 }];
+    const started = invocation('node_started', 'group.check', path);
+    const damaged = { event_type: 'node_completed', step_name: 'group.check', data: '{' };
+    expect(buildLoopRounds(loopRun, [started, damaged])[0]?.nodes[0]).toMatchObject({
+      node_id: 'group.check',
+      state: 'failed',
+      failure_kind: 'outcome_unknown',
+    });
+    expect(buildNodeOutcomes(loopRun, [started, damaged]).nodes).toEqual([
+      { node_id: 'group', state: 'pending' },
+      expect.objectContaining({ node_id: 'group.check', loop_group_path: path }),
+    ]);
+    const completed = [started, damaged, invocation('node_completed', 'group.check', path)];
+    expect(buildLoopRounds(loopRun, completed)[0]?.nodes[0]).toMatchObject({
+      node_id: 'group.check',
+      state: 'completed',
+    });
+    expect(buildNodeOutcomes(loopRun, completed)).toMatchObject({
+      nodes: [
+        { node_id: 'group', state: 'pending' },
+        { node_id: 'group.check', state: 'completed', loop_group_path: path },
+      ],
+      first_failed_node: null,
+    });
+  });
+
   it("folds a loop body node's retry onto the invocation that failed", () => {
     const path = [{ groupId: 'group', iteration: 1 }];
     const events = [...attempt('group.check', path), retry('group.check')];

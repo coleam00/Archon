@@ -75,6 +75,7 @@ import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import {
   describeUnknownOutcomes,
+  type DagUsageEventRow,
   type IWorkflowStore,
   type LiveUnknownOutcome,
   type WorkflowStoreKind,
@@ -336,11 +337,10 @@ async function runCodebase(
  * A launch failure's error can carry setup output and local paths, and attention reaches
  * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error.
  *
- * A run that holds live unknown outcomes (`liveUnknownOutcomes`, read from its node rows now,
- * not from the stop reason its pass recorded), or failed with stop reason `outcome_unknown`,
- * names them: an instance's or loop body's own step path. When a node's stored record cannot
- * be read, that is the error, whatever failed first: the terminal record was written before the
- * row could not be read, and only this says that a resume runs the node again.
+ * A run that failed with stop reason `outcome_unknown` also names its live unknown outcomes
+ * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
+ * record cannot be read, that is the error, whatever failed first: the terminal record may
+ * predate the row becoming unreadable, and only this says that a resume runs the node again.
  */
 function failedStop(
   run: WorkflowRun,
@@ -367,27 +367,9 @@ function failedStop(
       : typeof recorded === 'string' && recorded.trim() !== ''
         ? recorded
         : null;
-  return isOutcomeUnknownRun(run) || unknownOutcomes.length > 0
+  return isOutcomeUnknownRun(run)
     ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) }
     : { error };
-}
-
-/**
- * The live unknown outcomes of each of `runs` that failed, by run id, read from their node rows
- * as stored (`listUsageHistories`), so one the rule cannot read is not hidden. A failed run is
- * read whatever its stop reason: a row its pass read may be one this binary cannot.
- */
-async function failedRunsUnknownOutcomes(
-  store: Pick<IWorkflowStore, 'listUsageHistories'>,
-  runs: readonly WorkflowRun[]
-): Promise<Map<string, LiveUnknownOutcome[]>> {
-  const failed = runs.filter(run => run.status === 'failed' && !isLaunchFailure(run));
-  if (failed.length === 0) return new Map();
-  const rows = await store.listUsageHistories(
-    failed.map(run => run.id),
-    UNKNOWN_OUTCOME_EVENT_TYPES
-  );
-  return new Map(failed.map(run => [run.id, liveUnknownOutcomes(run, rows.get(run.id) ?? [])]));
 }
 
 /**
@@ -411,23 +393,30 @@ export async function stoppedItems(
     failedIds.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(failedIds, ['workflow_failed']);
-  const unknownOutcomes = await failedRunsUnknownOutcomes(
-    store,
-    runs.filter((run): run is WorkflowRun => !isAttentionDegraded(run))
+  const unknownRuns = runs.filter(
+    (run): run is WorkflowRun => !isAttentionDegraded(run) && isOutcomeUnknownRun(run)
   );
+  // Rows as stored, so the rule reads each one itself (`readNodeRow`).
+  const unknownEvents =
+    unknownRuns.length === 0
+      ? new Map<string, DagUsageEventRow[]>()
+      : await store.listUsageHistories(
+          unknownRuns.map(run => run.id),
+          UNKNOWN_OUTCOME_EVENT_TYPES
+        );
   for (const run of runs) {
     if (isAttentionDegraded(run)) {
       items.push(run);
       continue;
     }
-    if (await isStopHidden(store, run, unknownOutcomes.get(run.id) ?? [])) continue;
+    if (await isStopHidden(store, run)) continue;
     if (await goesOnElsewhere(store, run)) continue;
     const item = await stoppedQueueItem(
       store,
       run,
       codebases,
       failedEvents.get(run.id),
-      unknownOutcomes.get(run.id)
+      isOutcomeUnknownRun(run) ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? []) : []
     );
     if (item !== null) items.push(item);
   }
@@ -435,20 +424,15 @@ export async function stoppedItems(
 }
 
 /**
- * Whether the stop `run` left is not listed. A run whose outcome is unknown (its stop reason,
- * or `unknownOutcomes`, its live ones) stays until resumed or abandoned, even past an item end.
- * A step's launch failure, or any failure the run-failure list shows (`runFailureListed`), is
- * listed there by its own closing rule and not again as a stop; once abandoned it is listed as
- * the cancelled stop it is. Any other is hidden once its item needs nothing more.
+ * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
+ * or abandoned, even past an item end. A step's launch failure is the run-failure list's
+ * while it is failed (`runFailureListed`), listed there by its own closing rule and not again as
+ * a stop; once abandoned it is listed as the cancelled stop it is. Any other is hidden once its
+ * item needs nothing more.
  */
-async function isStopHidden(
-  store: StoppedItemStore,
-  run: WorkflowRun,
-  unknownOutcomes: readonly LiveUnknownOutcome[]
-): Promise<boolean> {
+async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (isOutcomeUnknownRun(run)) return false;
-  if (runFailureListed(run)) return true;
-  return unknownOutcomes.length === 0 && isItemDone(store, run.item_id);
+  return runFailureListed(run) || isItemDone(store, run.item_id);
 }
 
 /** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
@@ -489,12 +473,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
 export type RunFailedItemStore = ItemDoneStore &
   Pick<
     IWorkflowStore,
-    | 'listRunFailures'
-    | 'listEventsForRuns'
-    | 'listUsageHistories'
-    | 'getItem'
-    | 'getItemPriority'
-    | 'getCodebase'
+    'listRunFailures' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getCodebase'
   >;
 
 /**
@@ -520,10 +499,6 @@ export async function runFailedItems(
     ids.length === 0
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
-  const unknownOutcomes = await failedRunsUnknownOutcomes(
-    store,
-    runs.filter((run): run is WorkflowRun => !isAttentionDegraded(run))
-  );
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const run of runs) {
@@ -547,7 +522,7 @@ export async function runFailedItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      failed: failedStop(run, events.get(run.id) ?? [], unknownOutcomes.get(run.id) ?? []),
+      failed: failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
       restart: restartFrom(run),
       resumable: recordedResumeRefusal(run) === undefined,
