@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
-import { itemAnswers, settledAnswer } from './item-answers';
+import { itemAnswers, readItemAnswers, settledAnswer } from './item-answers';
 
 const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
 
@@ -51,5 +51,17 @@ describe("the item's answers a binding passes", () => {
       rulings: [{ type: 'degraded', reason: 'ruling_unreadable', rulingId: 'r-9' }],
     });
     expect(read).toEqual({ unreadable: "ruling 'r-9' on the item cannot be read by this binary" });
+  });
+
+  test("outside a transaction the list is read from the item's asks and its rulings", async () => {
+    const ask = answered('2026-12-11T09:30:00.000Z');
+    const standing = ruling('r-1', '2026-12-11T09:40:00.000Z');
+    const store = {
+      listItemAsks: async (itemId: string) => (itemId === 'item-1' ? [ask] : []),
+      listItemRulings: async (itemId: string) => (itemId === 'item-1' ? [standing] : []),
+    };
+    expect(await readItemAnswers(store, 'item-1')).toEqual({
+      entries: [{ ...settledAnswer(ask), workflowName: 'plan' }, standing],
+    });
   });
 });

@@ -3450,6 +3450,21 @@ or an input read from it, the started workflow does not declare an input mapped 
 files would both start when one option is chosen. With `checkout` on either form, `isolation`
 must be left out: the engine picks the start's checkout.
 
+In `{ item: answers }`, on any binding that maps it, an ask entry is the `{ answers: true }`
+entry plus `workflowName` and has no `kind`; a ruling entry is the ruling as
+`archon workflow runs --item <key> --json` lists it, with `kind: "ruling"`. A withdrawn ruling is
+left out, and an entry this binary cannot read refuses the start rather than being dropped:
+
+```json
+[
+  { "question": "Keep the flag?", "closedAs": "answered", "answer": { "decision": "keep", "text": "" },
+    "option": { "id": "keep", "does": "Keep it." }, "by": null, "via": "cli",
+    "at": "2026-12-11T09:05:00.000Z", "workflowName": "plan" },
+  { "kind": "ruling", "id": "3f6c2a1e-…", "text": "This change does not land without a permission check.",
+    "at": "2026-12-11T09:12:00.000Z", "via": "cli", "by": null, "fromRun": null, "withdrawn": null }
+]
+```
+
 `limit: { starts: <n>, reset_on: <workflow> }`, on any binding, caps how many times it starts
 its workflow on one item, as
 [`binding.limit`](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) does:

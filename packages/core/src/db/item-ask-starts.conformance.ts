@@ -327,7 +327,18 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
           asksSettled: {
             workflowName: 'plan',
             settled: 'answered',
-            inputs: { decided: { item: 'answers' } },
+            inputs: { decided: { item: 'answers' }, decisions: { answers: true } },
+          },
+        },
+      },
+      // Maps no item answers, so no ruling reaches it.
+      'check-after-plan.json': {
+        ...asksSettledFile('check-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decisions: { answers: true } },
           },
         },
       },
@@ -341,15 +352,20 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const act = { via: 'cli' as const, by: null, fromRun: null };
       const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
       const deps = itemDeps(harness, store);
-      // Close and record times are milliseconds; keep every act apart so none ties.
-      const before = await store.recordItemRuling({
-        ...on,
-        text: 'Land only with a permission check.',
-      });
+      // Close and record times are milliseconds; keep acts apart unless a tie is meant.
+      await store.recordItemRuling({ ...on, text: 'Land only with a permission check.' });
       await Bun.sleep(5);
       await withdrawAttentionItem(deps, rename ?? '', operator, 'cli');
+      // Recorded at the instant the ask was withdrawn: on a tie the ruling comes first.
+      const tied = await store.recordItemRuling({ ...on, text: 'Keep it behind a flag.' });
+      await harness.db.query(
+        `UPDATE remote_agent_item_rulings SET created_at =
+           (SELECT closed_at FROM remote_agent_item_asks WHERE closed_as = 'withdrawn')
+         WHERE id = $1`,
+        [tied.id]
+      );
       await Bun.sleep(5);
-      const after = await store.recordItemRuling({ ...on, text: 'Keep the old flag name.' });
+      await store.recordItemRuling({ ...on, text: 'Keep the old flag name.' });
       await Bun.sleep(5);
       const lifted = await store.recordItemRuling({ ...on, text: 'Skip the tests.' });
       await store.withdrawItemRuling({ rulingId: lifted.id, ...act });
@@ -357,18 +373,33 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       // This close settles the set; the binding reads the rulings in the same transaction.
       await answerAttentionItem(deps, keep ?? '', { choose: ['keep'] }, operator, 'cli');
 
-      const [listed] = await receiptsFor(harness, run);
-      const receipt = await harness.store.getStartReceipt(listed?.id ?? '');
-      expect(receipt?.outcome).toBe('matched');
-      const decided = receipt?.bindings[0]?.intent?.eventInputs?.decided;
+      const receipts = await Promise.all(
+        (await receiptsFor(harness, run)).map(listed => harness.store.getStartReceipt(listed.id))
+      );
+      const inputsOf = (sourceInstanceId: string) => {
+        const receipt = receipts.find(found => found?.sourceInstanceId === sourceInstanceId);
+        expect(receipt?.outcome).toBe('matched');
+        return receipt?.bindings[0]?.intent?.eventInputs;
+      };
+      const [before, tiedNow, after] = await store.listItemRulings(item?.id ?? '');
+      expect(tiedNow).toMatchObject({ id: tied.id });
+      const decided = inputsOf('build-after-plan')?.decided;
       // Each ruling is passed as the store reads it; the withdrawn one is left out.
       expect(decided).toEqual([
         before,
+        tiedNow,
         expect.objectContaining({ question: 'Rename it?', closedAs: 'withdrawn' }),
         after,
         expect.objectContaining({ question: 'Keep the flag?', closedAs: 'answered' }),
       ]);
       expect(before).toMatchObject({ kind: 'ruling', withdrawn: null });
+      // The settled set stays the set, and a binding that maps no item answers gets none.
+      const settled = [
+        expect.objectContaining({ question: 'Keep the flag?', closedAs: 'answered' }),
+        expect.objectContaining({ question: 'Rename it?', closedAs: 'withdrawn' }),
+      ];
+      expect(inputsOf('build-after-plan')?.decisions).toEqual(settled);
+      expect(inputsOf('check-after-plan')).toEqual({ decisions: settled });
 
       // The item read (`runs --item --json`) lists the same asks and standing rulings, in the
       // same order. This holds `itemAnswers` in core to the read's own `answers` merge.
@@ -390,6 +421,55 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       expect(readDecided.map(identity)).toEqual(
         (Array.isArray(decided) ? decided : []).map(identity)
       );
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a ruling this binary cannot read refuses a binding reading the item's answers, not a partial list", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-plan.json': {
+        ...asksSettledFile('build-after-plan', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            inputs: { decided: { item: 'answers' } },
+          },
+        },
+      },
+    });
+    try {
+      const run = await completePlan(harness, [ask('Keep the flag?')]);
+      const item = await harness.store.getItem(
+        String((await harness.store.getWorkflowRun(run))?.item_id)
+      );
+      const ruling = await store.recordItemRuling({
+        projectKey: String(item?.projectKey),
+        key: 'issue-1',
+        text: 'Land only with a permission check.',
+        via: 'cli',
+        by: null,
+        fromRun: null,
+      });
+      // Empty text passes the table's check but not the ruling's schema.
+      await harness.db.query("UPDATE remote_agent_item_rulings SET text = '' WHERE id = $1", [
+        ruling.id,
+      ]);
+      const [ref] = await openRefs(harness);
+      await answerAttentionItem(
+        itemDeps(harness, store),
+        ref ?? '',
+        { choose: ['keep'] },
+        operator,
+        'cli'
+      );
+      const [listed] = await receiptsFor(harness, run);
+      const receipt = await harness.store.getStartReceipt(listed?.id ?? '');
+      expect(receipt?.outcome).toBe('unmatched');
+      expect(receipt?.reason).toContain(`ruling '${ruling.id}'`);
     } finally {
       await removeTempTree(directory);
       await harness.close();
