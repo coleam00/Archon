@@ -725,11 +725,11 @@ describe('settled', () => {
     invalidate(key); // the refresh: `old` stays cached while it runs
     const value = settled(key, () => Promise.resolve('unused'));
     held.resolve();
-    expect(await value).toBe('new');
+    expect(await value).toEqual({ data: 'new', error: undefined });
     unsubscribe();
   });
 
-  test('a failed refresh answers undefined, not the stale value', async () => {
+  test('a failed refresh reports its error beside the stale value', async () => {
     const key = 'test:settled-failed';
     let fail = false;
     const unsubscribe = subscribeKey(
@@ -740,11 +740,15 @@ describe('settled', () => {
     await flush();
     fail = true;
     invalidate(key);
-    expect(await settled(key, () => Promise.resolve('unused'))).toBeUndefined();
+    const view = await settled(key, () => Promise.resolve('unused'));
+    expect(view.data).toBe('old');
+    expect(view.error?.message).toBe('down');
     unsubscribe();
   });
 
   test('loads a key nothing has cached', async () => {
-    expect(await settled('test:settled-cold', () => Promise.resolve('loaded'))).toBe('loaded');
+    expect((await settled('test:settled-cold', () => Promise.resolve('loaded'))).data).toBe(
+      'loaded'
+    );
   });
 });

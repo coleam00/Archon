@@ -6,6 +6,7 @@ import { K } from '../store/keys';
 import { errorDetail } from '../lib/http';
 import {
   catalogOptions,
+  constrainingCatalog,
   effortOffered,
   effortOptionsForModel,
   listedModels,
@@ -89,7 +90,9 @@ export function ModelPickerField({
   };
 
   const offeredFor = (model: string): readonly EffortOption[] | null =>
-    effort === undefined ? null : effortOptionsForModel(effort.ladder, listing.data, model);
+    effort === undefined
+      ? null
+      : effortOptionsForModel(effort.ladder, constrainingCatalog(listing), model);
 
   const pick = (o: ModelOption): void => {
     onChange(o.value);
@@ -181,7 +184,7 @@ function Suggestions({
   query: string;
   onPick: (o: ModelOption) => void;
 }): ReactElement {
-  const models = listing.error === undefined ? listedModels(listing.data) : undefined;
+  const models = listedModels(constrainingCatalog(listing));
   const { options, matchTotal } = catalogOptions(models ?? [], query, SUGGESTION_LIMIT);
   const note = listingNote(listing, models?.length ?? 0, matchTotal);
   return (

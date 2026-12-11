@@ -3,7 +3,6 @@ import * as skill from '../skills';
 import type {
   ConfigResponse,
   ProviderInfo,
-  ProviderModelCatalog,
   SettingsScope,
   TierEntry,
   UpdatedUserAiPrefs,
@@ -13,6 +12,7 @@ import { invalidate, reload, settled } from '../store/cache';
 import { K } from '../store/keys';
 import { errorDetail } from './http';
 import {
+  constrainingCatalog,
   effortOffered,
   effortOptionsForAgent,
   effortOptionsForModel,
@@ -116,9 +116,10 @@ export async function effortSavable(
   effort: string
 ): Promise<boolean> {
   if (effort === '') return true;
-  const catalog = (await settled(K.providerModels(providerId, scope), () =>
+  const lookup = await settled(K.providerModels(providerId, scope), () =>
     skill.listProviderModels(providerId, scope)
-  )) as ProviderModelCatalog | undefined;
+  );
+  const catalog = constrainingCatalog(lookup);
   return effortOffered(effort, effortOptionsForModel(ladder, catalog, model));
 }
 

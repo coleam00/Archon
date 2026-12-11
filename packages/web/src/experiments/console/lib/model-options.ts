@@ -21,6 +21,18 @@ export function listedModels(
   return catalog?.state === 'models' ? catalog.models : undefined;
 }
 
+/**
+ * The listing that constrains a model field once its lookup has settled: none when the latest
+ * lookup failed, since the listing kept from before it may be stale. The picker's suggestions and
+ * levels and the save-time check all read the listing through this.
+ */
+export function constrainingCatalog(lookup: {
+  data: ProviderModelCatalog | undefined;
+  error: Error | undefined;
+}): ProviderModelCatalog | undefined {
+  return lookup.error === undefined ? lookup.data : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Effort. GET /api/providers carries the core-owned ladder for every provider
 // that accepts it; a listed model can narrow it to the levels it reports.

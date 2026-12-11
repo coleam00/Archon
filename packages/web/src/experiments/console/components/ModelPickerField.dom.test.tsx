@@ -349,6 +349,28 @@ test('a save during a Refresh checks the effort against the refreshed listing', 
   expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
 });
 
+test('after a Refresh fails, the picker and the save agree about an effort', async () => {
+  catalogs['claude:install'] = {
+    state: 'models',
+    models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'] }],
+  };
+  const container = await open(<ModelTiersPanel />);
+  await type(container, 'large model', 'opus-y');
+  const select = (): HTMLSelectElement | null =>
+    container.querySelector<HTMLSelectElement>('select[aria-label="large effort"]');
+  expect(select()?.textContent).toContain('max (not offered by this model)');
+
+  delete catalogs['claude:install']; // the Refresh answers an HTTP error
+  await click(container, 'Refresh');
+  expect(container.textContent).toContain('Model lookup failed:');
+  // The failed lookup cannot say, so neither the picker nor the save holds the old listing to it.
+  expect(select()?.textContent).not.toContain('not offered');
+  await click(container, 'Save changes');
+  expect(patches[0]?.body).toEqual({
+    tiers: { large: { provider: 'claude', model: 'opus-y', effort: 'max' } },
+  });
+});
+
 test('an alias moved to another provider is saved without a level that provider’s model lacks', async () => {
   config.aliases = { '@fast': { provider: 'claude', model: 'shared', effort: 'max' } };
   catalogs['codex:install'] = {
