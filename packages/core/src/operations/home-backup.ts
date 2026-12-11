@@ -190,6 +190,7 @@ export const backupHomeInputSchema = z.strictObject({
   /** Allow a destination inside the home, which deleting the home would delete too. */
   'inside-home': z.literal(true).optional(),
 });
+type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
 export const backupHomeResultSchema = z.object({
   path: z.string(),
@@ -275,6 +276,128 @@ async function watcherSourcesBackupSource(
     : watched;
 }
 
+/** The refusal for a store a backup cannot copy, or undefined for SQLite. */
+function storeRefusal(store: ArchonStoreKind) {
+  if (store === 'postgresql')
+    return refuse({
+      code: 'store_not_copyable',
+      store,
+      message:
+        "The install uses PostgreSQL, and Archon does not own that server's dumps: take one with pg_dump or your provider.",
+    });
+  if (store === 'files')
+    return refuse({
+      code: 'store_not_copyable',
+      store,
+      message:
+        'The install uses the file store, which cannot be copied consistently while runs write to it.',
+    });
+  return undefined;
+}
+
+/** The refusal for a destination inside the home or inside an entry the backup copies. */
+function destinationRefusal(
+  home: string,
+  input: BackupHomeInput,
+  sources: readonly HomeFileSource[]
+) {
+  // Real paths, so a link into the home is inside it too.
+  const to = archonHomeIdentity(input.to);
+  if (
+    input['inside-home'] !== true &&
+    isPathInside(archonHomeIdentity(home), to, { includeRoot: true })
+  )
+    return refuse({
+      code: 'destination_inside_home',
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass inside-home to mean it.`,
+    });
+  // Even where the home is meant, a backup cannot go inside an entry it copies.
+  const copiedInto = sources.find(source =>
+    isPathInside(archonHomeIdentity(source.path), to, { includeRoot: true })
+  );
+  if (copiedInto !== undefined)
+    return refuse({
+      code: 'destination_inside_home',
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
+    });
+  return undefined;
+}
+
+/** Copy the database into `partial` and check the copy; a refusal when either fails. */
+async function copyDatabase(database: string, partial: string) {
+  let verdict: string;
+  try {
+    verdict = await backupSqlite(database, join(partial, DATABASE_FILE));
+  } catch (error) {
+    return refuse({
+      code: 'copy_failed',
+      message: `The database copy failed: ${(error as Error).message}`,
+    });
+  }
+  if (verdict !== 'ok')
+    return refuse({
+      code: 'copy_failed',
+      verdict,
+      message: `quick_check on the database copy reported: ${verdict}`,
+    });
+  // The database holds the install's stored credentials, encrypted with its credential key.
+  if (process.platform !== 'win32') await chmod(join(partial, DATABASE_FILE), OWNER_ONLY_FILE);
+  return undefined;
+}
+
+/** Copy the home entries and the files the install names into `filesDir`. */
+async function copyFiles(
+  home: string,
+  sources: readonly HomeFileSource[],
+  filesDir: string
+): Promise<Pick<HomeBackupManifest, 'files' | 'notHeld'>> {
+  const files: HomeBackupManifest['files'] = [];
+  // A home entry is optional; a file the install's environment names must be copied.
+  for (const source of sources)
+    if (await exists(source.path)) files.push(await copySource(source, filesDir));
+  const envFiles = envFileBackupSources(home);
+  for (const source of envFiles) {
+    try {
+      files.push(await copySource(source, filesDir));
+    } catch (error) {
+      // The value may be a key pasted into the wrong variable, so only its env key and the
+      // errno code are named.
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+      throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
+    }
+  }
+  // The event-sources file an installed wake watcher loads, from the record it keeps: the
+  // install may name it nowhere else. One the backup cannot copy is reported, by path.
+  const notHeld: HomeBackupManifest['notHeld'] = [];
+  const watched = await watcherSourcesBackupSource(home, envFiles);
+  if (watched !== undefined) {
+    try {
+      files.push(await copySource(watched, filesDir));
+    } catch (error) {
+      const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+      notHeld.push({ name: watched.name, path: watched.path, reason });
+    }
+  }
+  return { files, notHeld };
+}
+
+/** The home entries a backup skips, and those it neither holds nor knows. */
+function uncopiedEntries(
+  present: readonly string[],
+  files: HomeBackupManifest['files']
+): Pick<HomeBackupManifest, 'skipped' | 'unclassified'> {
+  const skipped = present.flatMap(entry => {
+    const classified = classifyHomeEntry(entry);
+    return classified.backup === 'skip' ? [{ name: entry, reason: classified.reason }] : [];
+  });
+  // A top-level file the environment names, such as `event-sources.json`, is held.
+  const heldByEnv = new Set(files.map(file => file.stored));
+  const unclassified = present.filter(
+    entry => classifyHomeEntry(entry).backup === 'unclassified' && !heldByEnv.has(entry)
+  );
+  return { skipped, unclassified };
+}
+
 /** Back up the install's database and operator-owned files into a new directory under `to`. */
 const backup = operation(operatorDeclarations.backup, {
   input: backupHomeInputSchema,
@@ -290,23 +413,10 @@ const backup = operation(operatorDeclarations.backup, {
     ],
   },
   run: async (deps, input, actor) => {
-    // Every refusal is decided before anything is written.
+    // Every refusal but a failed copy is decided before anything is written.
     if (!(await permitted(deps, actor))) return notPermitted();
-    const store = await deps.install.storeKind();
-    if (store === 'postgresql')
-      return refuse({
-        code: 'store_not_copyable',
-        store,
-        message:
-          "The install uses PostgreSQL, and Archon does not own that server's dumps: take one with pg_dump or your provider.",
-      });
-    if (store === 'files')
-      return refuse({
-        code: 'store_not_copyable',
-        store,
-        message:
-          'The install uses the file store, which cannot be copied consistently while runs write to it.',
-      });
+    const storeRefused = storeRefusal(await deps.install.storeKind());
+    if (storeRefused) return storeRefused;
     const database = getSqliteDbPath();
     if (!(await exists(database)))
       return refuse({
@@ -314,28 +424,9 @@ const backup = operation(operatorDeclarations.backup, {
         message: `There is no database at ${database} yet, so there is nothing to back up.`,
       });
     const home = getArchonHome();
-    // Real paths, so a link into the home is inside it too.
-    if (
-      input['inside-home'] !== true &&
-      isPathInside(archonHomeIdentity(home), archonHomeIdentity(input.to), { includeRoot: true })
-    )
-      return refuse({
-        code: 'destination_inside_home',
-        message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass inside-home to mean it.`,
-      });
-
-    // Even where the home is meant, a backup cannot go inside an entry it copies.
     const sources = homeBackupSources(home);
-    const copiedInto = sources.find(source =>
-      isPathInside(archonHomeIdentity(source.path), archonHomeIdentity(input.to), {
-        includeRoot: true,
-      })
-    );
-    if (copiedInto !== undefined)
-      return refuse({
-        code: 'destination_inside_home',
-        message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
-      });
+    const destinationRefused = destinationRefusal(home, input, sources);
+    if (destinationRefused) return destinationRefused;
 
     const takenAt = deps.install.now().toISOString();
     const name = `${BACKUP_PREFIX}${takenAt.replace(/[:.]/g, '-')}`;
@@ -344,62 +435,11 @@ const backup = operation(operatorDeclarations.backup, {
     await mkdir(input.to, { recursive: true, mode: OWNER_ONLY_DIR });
     await mkdir(partial, { mode: OWNER_ONLY_DIR });
     try {
-      let verdict: string;
-      try {
-        verdict = await backupSqlite(database, join(partial, DATABASE_FILE));
-      } catch (error) {
-        return refuse({
-          code: 'copy_failed',
-          message: `The database copy failed: ${(error as Error).message}`,
-        });
-      }
-      if (verdict !== 'ok')
-        return refuse({
-          code: 'copy_failed',
-          verdict,
-          message: `quick_check on the database copy reported: ${verdict}`,
-        });
-      // The database holds the install's stored credentials, encrypted with its credential key.
-      if (process.platform !== 'win32') await chmod(join(partial, DATABASE_FILE), OWNER_ONLY_FILE);
-
+      const copyRefused = await copyDatabase(database, partial);
+      if (copyRefused) return copyRefused;
       const present = (await readdir(home)).sort();
-      const files: HomeBackupManifest['files'] = [];
-      const filesDir = join(partial, FILES_DIR);
-      // A home entry is optional; a file the install's environment names must be copied.
-      for (const source of sources)
-        if (await exists(source.path)) files.push(await copySource(source, filesDir));
-      const envFiles = envFileBackupSources(home);
-      for (const source of envFiles) {
-        try {
-          files.push(await copySource(source, filesDir));
-        } catch (error) {
-          // The value may be a key pasted into the wrong variable, so only its env key and the
-          // errno code are named.
-          const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
-          throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
-        }
-      }
-      // The event-sources file an installed wake watcher loads, from the record it keeps: the
-      // install may name it nowhere else. One the backup cannot copy is reported, by path.
-      const notHeld: HomeBackupManifest['notHeld'] = [];
-      const watched = await watcherSourcesBackupSource(home, envFiles);
-      if (watched !== undefined) {
-        try {
-          files.push(await copySource(watched, filesDir));
-        } catch (error) {
-          const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
-          notHeld.push({ name: watched.name, path: watched.path, reason });
-        }
-      }
-      const skipped = present.flatMap(entry => {
-        const classified = classifyHomeEntry(entry);
-        return classified.backup === 'skip' ? [{ name: entry, reason: classified.reason }] : [];
-      });
-      // A top-level file the environment names, such as `event-sources.json`, is held.
-      const heldByEnv = new Set(files.map(file => file.stored));
-      const unclassified = present.filter(
-        entry => classifyHomeEntry(entry).backup === 'unclassified' && !heldByEnv.has(entry)
-      );
+      const { files, notHeld } = await copyFiles(home, sources, join(partial, FILES_DIR));
+      const { skipped, unclassified } = uncopiedEntries(present, files);
       const databaseBytes = (await stat(join(partial, DATABASE_FILE))).size;
       const manifest: HomeBackupManifest = {
         schemaVersion: 1,
