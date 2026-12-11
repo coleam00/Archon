@@ -7,6 +7,7 @@
  * `archon` command and its `/api` route, with its OpenAPI, from its own data.
  */
 import { attentionOperationEntries } from './attention-operations';
+import { capacityOperationEntries } from './capacity-operations';
 import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import type { AnyOperation, TableDeps } from './operation';
@@ -28,6 +29,7 @@ function operatorTable<
 
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
+  ...capacityOperationEntries,
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,
 });

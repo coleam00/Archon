@@ -15,7 +15,7 @@ import {
   type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
 import { webAuthHeaderName } from '../auth/config';
-import { httpSurface } from '../test-support/operation-surface';
+import { httpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -34,6 +34,7 @@ const REFUSAL_STATUS = {
   copy_failed: 409,
   destination_inside_home: 400,
   destination_missing: 404,
+  config_refused: 409,
 };
 
 let operatorDeps: OperatorDeps | undefined;
@@ -50,7 +51,7 @@ async function asUser(
   const user = await findOrCreateUserByPlatformIdentity('web', name, name);
   await setUserRole(user.id, role);
   if (operatorDeps === undefined) throw new Error('The conformance install is not open yet.');
-  return httpSurface(operatorOperations, operatorDeps, REFUSAL_STATUS, {
+  return httpSurface(operatorOperations, operatorApp(operatorDeps), REFUSAL_STATUS, {
     [webAuthHeaderName()]: name,
   });
 }
@@ -131,11 +132,12 @@ function isolationCallers(host: ConformanceHost): void {
   });
 }
 
+// Through the server's own registrar, so an entry it leaves out fails here.
 runOperatorConformance(
   'HTTP',
   ({ deps }) => {
     operatorDeps = deps;
-    return httpSurface(operatorOperations, deps, REFUSAL_STATUS);
+    return httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS);
   },
   [isolationCallers]
 );

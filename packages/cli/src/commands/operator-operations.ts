@@ -6,13 +6,15 @@
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
   runOperation,
   type AnyOperation,
-  type CliAddress,
+  type CliFlagKind,
+  type CliInputFlag,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -32,6 +34,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { getArchonVersion } from './version';
 
@@ -64,6 +67,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...CAPACITY_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
 };
 
@@ -72,9 +76,13 @@ const string = (value: unknown): string | undefined =>
 
 class UsageError extends Error {}
 
-/** A number flag's value as a number, or as given when it is not one. */
-function numberOf(value: unknown): unknown {
-  if (typeof value !== 'string' || value.trim() === '') return value;
+/**
+ * A flag's value as its input key takes it: an integer flag's text as a number when it reads
+ * as one. Text that does not stays text, so the operation's schema refuses it as it would
+ * any other input.
+ */
+function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
+  if (kind !== 'integer' || typeof value !== 'string' || value.trim() === '') return value;
   const number = Number(value);
   return Number.isFinite(number) ? number : value;
 }
@@ -82,15 +90,21 @@ function numberOf(value: unknown): unknown {
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
- * validates it, not this: a number flag that is not a number is passed on as given, for the
+ * validates it, not this: an integer flag that is not a number is passed on as given, for the
  * schema to refuse.
  */
-async function readInput(cli: CliAddress, flags: OperationFlags): Promise<unknown> {
-  const given = Object.entries(cli.input).flatMap(([key, input]): [string, unknown][] => {
-    const value = flags[inputFlag(key)];
-    return value === undefined ? [] : [[key, input?.kind === 'number' ? numberOf(value) : value]];
-  });
-  const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
+async function readInput(
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  flags: OperationFlags
+): Promise<unknown> {
+  // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
+  const given = Object.keys(input).filter(key => flags[inputFlag(key)] !== undefined);
+  const fromFlags =
+    given.length === 0
+      ? undefined
+      : Object.fromEntries(
+          given.map(key => [key, flagValue(input[key]?.kind, flags[inputFlag(key)])])
+        );
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -125,8 +139,9 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(operation.cli, flags);
-    // No input given: an operation whose input is all optional runs on `{}`.
+    raw = await readInput(operation.cli.input, flags);
+    // No input is an empty one for an operation whose every input is optional, and a usage
+    // error for any other.
     if (raw === undefined) {
       if (!operation.input.safeParse({}).success) throw new UsageError(operation.cli.usage);
       raw = {};
@@ -172,6 +187,31 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 }
 
 /**
+ * Drain every host this install's trigger files name, as `hold lift` does after it opens
+ * capacity, each failure as the operator reads it. Preparing a binding start reads the
+ * trusted forge env, so the drain builds its own executing host, as `hold` does.
+ */
+async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, drainFailureReasons }] =
+    await Promise.all([
+      import('../utils/workflow-host'),
+      import('../utils/spawn-admitted'),
+      import('../utils/install-hosts'),
+    ]);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  const { hostIds, failures } = await drainInstallHosts(host, {
+    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+  });
+  return {
+    hostIds,
+    failures: failures.map(failure => ({
+      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
+      error: drainFailureReasons([failure.error]),
+    })),
+  };
+}
+
+/**
  * The install the backup operations read, as the CLI sees it: `archon update` takes its
  * pre-upgrade backup through the same deps.
  */
@@ -185,11 +225,17 @@ export async function operatorOperationCommand(
   host: WorkflowHost,
   name: OperatorOperationName,
   flags: OperationFlags,
-  json: boolean | undefined
+  json: boolean | undefined,
+  forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<number> {
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
+    capacity: {
+      store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
     ...(await cliInstallDeps()),
     store: host.deps.store,
   };

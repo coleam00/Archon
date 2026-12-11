@@ -13,8 +13,9 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
 import { inputFlag } from '../args';
 import type { CliOperations } from '../routes/operator-operations';
-import { captureCli } from '../test-support/command';
-import { runOperationCommand } from './operator-operations';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { captureCli, captureCommand } from '../test-support/command';
+import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
 
 const track = trackTempRoots();
 
@@ -45,6 +46,38 @@ async function echo(...args: string[]) {
 test('its declared flag carries its input, and its result prints flat beside ok', async () => {
   const { status, stdout } = await echo('--value', 'x', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x' });
+  expect(status).toBe(0);
+});
+
+test('an integer flag carries a number, and text that is not one is refused by the schema', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
+  expect(status).toBe(0);
+  for (const times of ['three', '', '1.5']) {
+    const refused = await echo('--value', 'x', '--times', times, '--json');
+    expect(JSON.parse(refused.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'input_invalid', message: expect.stringContaining('times') },
+    });
+    expect(refused.status).toBe(2);
+  }
+});
+
+test('an operation whose every input is optional runs with no input', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
+  const table = { capacityList: operatorOperations.capacityList };
+  const deps: OperationCommandDeps<typeof table> = {
+    store: { getWorkflowRun: async () => null },
+    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    capacity: {
+      store: { listResourceSlots: async () => [] },
+      roleOf: async () => undefined,
+    },
+  };
+  const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
+    runOperationCommand(table, deps, 'capacityList', {}, true)
+  );
+  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [] });
   expect(status).toBe(0);
 });
 

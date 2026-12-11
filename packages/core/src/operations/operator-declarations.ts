@@ -131,7 +131,7 @@ export const operatorDeclarations = {
       command: ['isolation', 'cleanup'],
       input: {
         days: {
-          kind: 'number',
+          kind: 'integer',
           value: '<n>',
           description:
             'Remove worktrees inactive for <n> days or more, and containers created that long ago',
@@ -182,6 +182,50 @@ export const operatorDeclarations = {
         "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
       names: { input: 'CleanupMergedWorktreesBody', result: 'CleanupMergedWorktreesResponse' },
       failure: 'Failed to clean up merged worktrees',
+    },
+  },
+  capacityList: {
+    name: 'capacityList',
+    cli: {
+      command: ['capacity', 'list'],
+      input: {
+        resource: {
+          kind: 'string',
+          value: '<name>',
+          description: 'Show only this resource',
+        },
+      },
+      usage: 'Usage: archon capacity list [--resource <name>] [--json]',
+    },
+    http: {
+      method: 'get',
+      path: '/api/capacity',
+      summary: "List each resource's limit, where it comes from, its holders and its queue",
+      names: { input: 'ListCapacityQuery', result: 'ListCapacityResponse' },
+      failure: 'Failed to list capacity',
+    },
+  },
+  capacitySet: {
+    name: 'capacitySet',
+    cli: {
+      command: ['capacity', 'set'],
+      input: {
+        resource: { kind: 'string', value: '<name>', description: 'The resource to set' },
+        limit: {
+          kind: 'integer',
+          value: '<n>',
+          description: 'How many runs it admits at once, a positive whole number',
+        },
+      },
+      usage:
+        'Usage: archon capacity set --resource <name> --limit <n> | --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/capacity/set',
+      summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
+      names: { input: 'SetCapacityBody', result: 'SetCapacityResponse' },
+      failure: 'Failed to set capacity',
     },
   },
   backup: {

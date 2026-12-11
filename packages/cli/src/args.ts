@@ -223,9 +223,9 @@ export const GLOBAL_FLAGS = [
 const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
   boolean: { type: 'boolean' },
-  // Parsed as a string; the operation command reads it as a number.
-  number: { type: 'string' },
   strings: { type: 'string', multiple: true },
+  // Parsed as text; the command reads a number from it (`readInput`).
+  integer: { type: 'string' },
 };
 
 /** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */

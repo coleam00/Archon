@@ -14,6 +14,7 @@ import { describeForeignCheckoutAdmission } from './resource-start-conformance';
 import type { IWorkflowStore } from './store';
 import { describeAdmissionConformance } from './store-conformance/admission';
 import { describeAttentionConformance } from './store-conformance/attention';
+import { describeCapacityConformance } from './store-conformance/capacity';
 import { describeCheckoutConformance } from './store-conformance/checkout';
 import { describeStalledAttentionConformance } from './store-conformance/stalled-attention';
 import { describeEventFeedConformance } from './store-conformance/event-feed';
@@ -70,6 +71,7 @@ export function describeWorkflowStoreConformance(
 
     describeRunsAndClaimsConformance(current);
     describeAdmissionConformance(current);
+    describeCapacityConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
     describeEventFeedConformance(current);
