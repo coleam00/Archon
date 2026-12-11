@@ -30,7 +30,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { itemAct } from './item-act';
-import { RunActionForbiddenError, type RunActor } from './run-authorization';
+import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
 import {
   AttentionAnswerInvalidError,
   expectedGateForOccurrence,
@@ -90,6 +90,8 @@ export type AttentionItemAnswerResult =
   | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
   /** The actor may not answer for the run behind the item; `reason` says whose it is. */
   | { kind: 'not_permitted'; reason: string }
+  /** The run that left the ask was deleted, so nobody may answer it. */
+  | { kind: 'run_deleted' }
   /**
    * A gate takes one of its decisions and has no recommendation to accept; an answered ask
    * keeps its answer, so a different one is refused.
@@ -119,10 +121,20 @@ export type AttentionItemAnswerResult =
       continues: boolean;
     };
 
-/** Whether an actor may answer an item, and why not when they may not. */
+/**
+ * Whether an actor may act for the run behind an item: `forbidden` only when the run's rule
+ * refuses them (`RunActionForbiddenError`), `run_deleted` when the run is gone, `no_run`
+ * when no run holds or left the item. An actor whose user record could not be read is not a
+ * verdict: it throws `UserLookupFailedError`, which a surface reports as a failure.
+ */
 export type AnswerPermission =
   | { kind: 'allowed'; run: WorkflowRun }
-  | { kind: 'refused'; reason: string };
+  | { kind: 'forbidden'; reason: string }
+  | { kind: 'run_deleted' }
+  | { kind: 'no_run' };
+
+/** Whether an actor may answer an item: it must take an answer, and they must be allowed. */
+export type AnswerVerdict = { kind: 'takes_no_answer'; item: TakesNoAnswerItem } | AnswerPermission;
 
 /**
  * A close that settled its set and wrote no start receipt: no asks-settled binding matched,
@@ -141,46 +153,85 @@ export const NOTHING_STARTED =
   'No trigger binding starts on this settlement, so nothing was started.';
 
 /**
- * Whether `actor` may answer `item`. An item's permission is its run's: whoever started the
- * run, or an admin. For an ask that is the run that left it; once that run is deleted,
- * nobody may answer the ask by this rule.
+ * Whether `actor` may act for the run behind `item`: whoever started the run, or an admin.
+ * For an ask that is the run that left it; once that run is deleted, nobody may.
  */
-export async function answerPermission(
+async function answerPermission(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerPermission> {
   const runId = isHeldByRun(item) ? item.run.id : leftByRun(item)?.runId;
-  if (runId === undefined)
-    return { kind: 'refused', reason: 'Nothing holds this item, so nobody can answer it.' };
+  // An ask whose run is gone no longer names it.
+  if (runId === undefined) return { kind: item.kind === 'attention' ? 'run_deleted' : 'no_run' };
   return runPermission(deps, runId, actor);
 }
 
 /**
- * `item` narrowed to what `actor` may answer, or undefined when they may answer none of it.
- * The chat tool's list is the one surface that lists through this rather than showing every
- * item: an agent offered only what it can act on. Every other read, `get` included, shows
- * every item. The install's `no_waker` item names other users' runs too, so it keeps only
- * the continuations whose run the actor may act on.
+ * The one "may answer" rule: a kind that takes no answer is refused first, for anyone; then
+ * the actor must be allowed to act for the run behind the item. The operations, and the
+ * HTTP list's `answerRefusals`, ask it.
+ */
+export async function mayAnswer(
+  deps: AttentionItemDeps,
+  item: AttentionQueueItem,
+  actor: RunActor
+): Promise<AnswerVerdict> {
+  if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
+  return answerPermission(deps, item, actor);
+}
+
+/** Why `verdict` refuses an answer, in words; undefined when it allows one. */
+export function answerRefusalReason(verdict: AnswerVerdict): string | undefined {
+  switch (verdict.kind) {
+    case 'allowed':
+      return undefined;
+    case 'takes_no_answer':
+      return 'This item takes no answer.';
+    case 'forbidden':
+      return verdict.reason;
+    case 'run_deleted':
+      return 'The run that left this ask was deleted, so nobody can answer it.';
+    case 'no_run':
+      return 'Nothing holds this item, so nobody can answer it.';
+  }
+}
+
+/**
+ * Whether the chat tool's list offers `item` to `actor`, narrowed to what they may act on, or
+ * why it is withheld: nothing holds it (no run holds or left it, or its run is gone), or its
+ * run is one they may not act for. The chat tool's list is the one surface that lists through
+ * this rather than showing every item: an agent offered only what it can act on. Every other
+ * read, `get` included, shows every item. The install's `no_waker` item names other users'
+ * runs too, so it keeps only the continuations whose run the actor may act on.
  */
 export async function visibleAttentionItem(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
-): Promise<{ item: AttentionQueueItem; run: WorkflowRun } | undefined> {
+): Promise<
+  | { kind: 'shown'; item: AttentionQueueItem; run: WorkflowRun }
+  | { kind: 'withheld'; why: 'nothing_holds' | 'not_permitted' }
+> {
   if (item.kind !== 'no_waker') {
     const permission = await answerPermission(deps, item, actor);
-    return permission.kind === 'allowed' ? { item, run: permission.run } : undefined;
+    if (permission.kind === 'allowed') return { kind: 'shown', item, run: permission.run };
+    return {
+      kind: 'withheld',
+      why: permission.kind === 'forbidden' ? 'not_permitted' : 'nothing_holds',
+    };
   }
   const continuations: typeof item.continuations = [];
   let run: WorkflowRun | undefined;
   for (const continuation of item.continuations) {
     const permission = await runPermission(deps, continuation.runId, actor);
-    if (permission.kind === 'refused') continue;
+    if (permission.kind !== 'allowed') continue;
     continuations.push(continuation);
     run ??= permission.run;
   }
-  return run === undefined ? undefined : { item: { ...item, continuations }, run };
+  return run === undefined
+    ? { kind: 'withheld', why: 'not_permitted' }
+    : { kind: 'shown', item: { ...item, continuations }, run };
 }
 
 /** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
@@ -189,19 +240,28 @@ async function runPermission(
   runId: string,
   actor: RunActor
 ): Promise<AnswerPermission> {
+  // Not knowing who asks is a failure to report, never a refusal.
+  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   const run = await deps.queue.store.getWorkflowRun(runId);
-  if (run === null)
-    return {
-      kind: 'refused',
-      reason: 'The run that left this ask was deleted, so nobody can answer it.',
-    };
+  if (run === null) return { kind: 'run_deleted' };
   try {
     await deps.operations.assertRunActionAllowed(run, actor, 'respond');
     return { kind: 'allowed', run };
   } catch (error) {
-    if (error instanceof RunActionForbiddenError) return { kind: 'refused', reason: error.message };
+    if (error instanceof RunActionForbiddenError)
+      return { kind: 'forbidden', reason: error.message };
     throw error;
   }
+}
+
+/** The answer or withdrawal result of a verdict that refuses. */
+function refusedBy(
+  verdict: Exclude<AnswerVerdict, { kind: 'allowed' | 'takes_no_answer' }>
+): { kind: 'not_permitted'; reason: string } | { kind: 'run_deleted' } {
+  if (verdict.kind === 'forbidden') return { kind: 'not_permitted', reason: verdict.reason };
+  if (verdict.kind === 'run_deleted') return verdict;
+  // Every caller passes an item a run holds or left, so `no_run` cannot reach here.
+  throw new Error('An item no run holds or left reached the answer permission check');
 }
 
 /**
@@ -221,13 +281,15 @@ export async function answerAttentionItem(
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
   if (read.kind === 'unknown' || read.kind === 'none' || read.kind === 'moved') return read;
   const { item } = read;
-  if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
-  // An ask is answered by its id above, so an item here is a pause its run holds.
-  if (!isHeldByRun(item)) return { kind: 'unknown' };
-  const permission = await answerPermission(deps, item, actor);
-  if (permission.kind === 'refused') return { kind: 'not_permitted', reason: permission.reason };
+  const verdict = await mayAnswer(deps, item, actor);
+  if (verdict.kind === 'takes_no_answer') return verdict;
+  // An ask is answered by its id above, and every other kind that takes an answer is a pause
+  // its run holds.
+  if (!isHeldByRun(item) || (item.kind !== 'attention' && item.kind !== 'awaiting_response'))
+    throw new Error(`Attention item ${item.ref} takes an answer but no run holds it`);
+  if (verdict.kind !== 'allowed') return refusedBy(verdict);
   try {
-    return await answerHeldItem(deps, item, permission.run, answer, actor, via);
+    return await answerHeldItem(deps, item, verdict.run, answer, actor, via);
   } catch (error) {
     // The run left the pause between the read above and the answer: say where it is now.
     if (!(error instanceof StaleGateAnswerError)) throw error;
@@ -304,15 +366,17 @@ async function askToAct(
 ): Promise<
   | { kind: 'unknown' }
   | { kind: 'not_permitted'; reason: string }
+  | { kind: 'run_deleted' }
   | { kind: 'found'; ask: StoredItemAsk; item: AskQueueItem }
 > {
   const ask = await deps.queue.store.getItemAsk(askId);
   if (ask === null) return { kind: 'unknown' };
   const item = await askQueueItem(deps.queue.store, ask);
-  const permission = await answerPermission(deps, item, actor);
-  return permission.kind === 'allowed'
-    ? { kind: 'found', ask, item }
-    : { kind: 'not_permitted', reason: permission.reason };
+  const verdict = await mayAnswer(deps, item, actor);
+  if (verdict.kind === 'allowed') return { kind: 'found', ask, item };
+  if (verdict.kind === 'takes_no_answer')
+    throw new Error(`Ask ${item.ref} read as a kind that takes no answer`);
+  return refusedBy(verdict);
 }
 
 /** The option `ask` recommends, as an answer accepting the recommendation chooses it. */
@@ -370,6 +434,10 @@ export type AttentionItemWithdrawResult =
   | { kind: 'unknown' }
   /** The actor may not act for the run behind the item; `reason` says whose it is. */
   | { kind: 'not_permitted'; reason: string }
+  /** The run that left the ask was deleted, so nobody may withdraw it. */
+  | { kind: 'run_deleted' }
+  /** The pause the ref named is over; its run now holds `item`. */
+  | { kind: 'moved'; item: AttentionQueueItem }
   /** The item is no longer open. */
   | { kind: 'none' }
   /** The item is open and takes no answer, so nothing withdraws it either; `item` says what does. */
@@ -439,7 +507,7 @@ async function withdrawOther(
   ref: string
 ): Promise<AttentionItemWithdrawResult> {
   const read = await readAttentionItem(deps, ref);
-  if (read.kind === 'unknown') return read;
+  if (read.kind === 'unknown' || read.kind === 'moved') return read;
   if (read.kind === 'none') return { kind: 'none' };
   return takesNoAnswer(read.item)
     ? { kind: 'takes_no_answer', item: read.item }
@@ -451,15 +519,10 @@ async function withdrawWaits(
   runId: string,
   actor: RunActor
 ): Promise<AttentionItemWithdrawResult> {
-  const run = await deps.queue.store.getWorkflowRun(runId);
-  if (run === null) return { kind: 'unknown' };
-  try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'respond');
-  } catch (error) {
-    if (error instanceof RunActionForbiddenError)
-      return { kind: 'not_permitted', reason: error.message };
-    throw error;
-  }
+  const permission = await runPermission(deps, runId, actor);
+  // A wait ref whose run is gone names nothing.
+  if (permission.kind === 'run_deleted' || permission.kind === 'no_run') return { kind: 'unknown' };
+  if (permission.kind === 'forbidden') return { kind: 'not_permitted', reason: permission.reason };
   const result = await deps.queue.store.withdrawItemWaits(runId);
   if (result.kind === 'not_found') return { kind: 'unknown' };
   if (result.kind === 'refused' && result.closedAs !== 'withdrawn')

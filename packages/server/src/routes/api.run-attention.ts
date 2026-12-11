@@ -8,7 +8,12 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as workflowDb from '@archon/core/db/workflows';
 import { resolveAttentionProject } from '@archon/core/operations/attention-queue';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
-import { answerPermission, type AttentionItemDeps } from '@archon/core/operations/attention-items';
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import {
+  answerRefusalReason,
+  mayAnswer,
+  type AttentionItemDeps,
+} from '@archon/core/operations/attention-items';
 import {
   StaleGateAnswerError,
   assertLabelable,
@@ -70,6 +75,7 @@ const getRunsNeedingAttentionRoute = createRoute({
     },
     400: jsonError('Bad request'),
     500: jsonError('Server error'),
+    503: jsonError('The caller could not be looked up'),
   },
 });
 
@@ -306,8 +312,9 @@ export function registerRunAttentionRoutes(
       const actor = await resolveRunActor(c);
       const answerRefusals: Record<string, string> = {};
       for (const item of selected) {
-        const permission = await answerPermission(attention, item, actor);
-        if (permission.kind === 'refused') answerRefusals[item.ref] = permission.reason;
+        // The rule every answer meets: a kind that takes no answer, then the run's permission.
+        const reason = answerRefusalReason(await mayAnswer(attention, item, actor));
+        if (reason !== undefined) answerRefusals[item.ref] = reason;
       }
       // The CLI's own text for a stall and what no run holds, so every surface says the same thing.
       const lines: Record<string, string[]> = {};
@@ -323,6 +330,8 @@ export function registerRunAttentionRoutes(
         ...reports,
       });
     } catch (error) {
+      // `answerRefusals` needs the caller; one who cannot be looked up is a 503, not a 500.
+      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
       getLog().error({ err: error }, 'list_runs_needing_attention_failed');
       return apiError(c, 500, 'Failed to list runs needing attention');
     }

@@ -2288,6 +2288,7 @@ on `code`, never on `message`:
 | --- | --- |
 | `unknown_ref` | Nothing has the ref |
 | `not_permitted` | The caller may not act for the run behind the item: only whoever started it, or an admin, may answer or withdraw it. Anyone reads it |
+| `run_deleted` | The run that left the ask was deleted, so nobody may answer or withdraw it |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
 | `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
@@ -2327,7 +2328,7 @@ echo '{"ref":"ask:<id>"}' | archon workflow withdraw --data-file - --json
 `--json` prints `{ ok: true, ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`,
 as [answering by ref](#answering-by-ref) does. Withdrawing what is
 already withdrawn exits `0` with `unchanged: true`. A refusal exits `2` with
-`{ ok: false, refusal }`: `unknown_ref`, `not_permitted`, `item_closed` (an ask answered or replaced, or waits
+`{ ok: false, refusal }`: `unknown_ref`, `not_permitted`, `run_deleted`, `item_moved` (the pause the ref named is over, with `movedTo`), `item_closed` (an ask answered or replaced, or waits
 already met or replaced, with `closedAs`), `takes_no_answer` (an open item no answer moves,
 such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
 (any other item, such as a paused gate). The HTTP

@@ -26,6 +26,7 @@ import {
   type AttentionRefusal,
   type AttentionRefusalCode,
 } from './attention-operations';
+import { RunActionForbiddenError } from './run-authorization';
 import { StaleGateAnswerError } from './workflow-operations';
 
 /** What a surface answered: the operation's result, or its refusal. */
@@ -311,6 +312,9 @@ export function runAttentionConformance(
       expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
         refused('item_moved', { movedTo: second })
       );
+      expect(await call('withdraw', { ref: first })).toEqual(
+        refused('item_moved', { movedTo: second })
+      );
     });
 
     test('an input the operation schema refuses is input_invalid and records nothing', async () => {
@@ -390,6 +394,24 @@ export function runAttentionConformance(
         refused('takes_no_answer', { item })
       );
       expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
+    });
+
+    test("an actor the run's rule refuses reads the item, and is refused an answer or a withdrawal", async () => {
+      const ref = await openAsk();
+      const operations = host.deps.operations;
+      const allowed = operations.assertRunActionAllowed;
+      // Every surface's caller is the operator; this run's rule refuses whoever asks.
+      operations.assertRunActionAllowed = async () => {
+        throw new RunActionForbiddenError('respond', 'someone-else');
+      };
+      try {
+        expect(await call('get', { ref })).toEqual({ ok: true, result: { item: asked(ref) } });
+        expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('not_permitted'));
+        expect(await call('withdraw', { ref })).toEqual(refused('not_permitted'));
+      } finally {
+        operations.assertRunActionAllowed = allowed;
+      }
+      expect(await call('get', { ref })).toMatchObject({ ok: true });
     });
 
     test('a ref that names nothing is unknown to every operation', async () => {

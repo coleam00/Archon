@@ -16,17 +16,20 @@ import {
   type AttentionOperationName,
   type AttentionRefusalCode,
 } from '@archon/core/operations/attention-operations';
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, getValidatedQuery, jsonError } from './api-route-kit';
 
 /**
  * The status of each refusal: 404 when nothing has the ref, 403 when the caller may not act
  * for the run behind the item, 409 when the item's state refuses the request (it closed,
- * moved, takes no answer or was answered), 400 when the request itself does not fit the item.
+ * moved, takes no answer, was answered, or its asking run was deleted), 400 when the request
+ * itself does not fit the item. A caller who cannot be looked up is not a refusal: 503.
  */
 export const ATTENTION_REFUSAL_STATUS = {
   unknown_ref: 404,
   not_permitted: 403,
+  run_deleted: 409,
   item_closed: 409,
   item_moved: 409,
   takes_no_answer: 409,
@@ -50,7 +53,7 @@ const STATUS_TEXT: Record<RefusalStatus, string> = {
   400: 'The request does not fit the item',
   403: 'The caller may not act for the run behind the item',
   404: 'Nothing has this ref',
-  409: 'The item closed, moved, takes no answer, or was answered differently',
+  409: 'The item closed, moved, takes no answer, was answered differently, or its asking run was deleted',
 };
 
 /** How one operation reads as a route. */
@@ -132,6 +135,7 @@ function registerOperation<Input, Result, Code extends AttentionRefusalCode>(
       },
       ...refused,
       500: jsonError('Server error'),
+      503: jsonError('The caller could not be looked up'),
     },
   });
   const refuse = (c: Context, refusal: AttentionRefusal): Response =>
@@ -155,6 +159,8 @@ function registerOperation<Input, Result, Code extends AttentionRefusalCode>(
         if (outcome.ok) return c.json(outcome.result, 200);
         return refuse(c, outcome.refusal);
       } catch (error) {
+        // Not knowing who asks is the request's failure, never a refusal of the item.
+        if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
         getLog().error({ err: error, operation: operation.name }, 'api.attention_operation_failed');
         return apiError(c, 500, `Failed to ${operation.name} the attention item`);
       }

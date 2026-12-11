@@ -2005,6 +2005,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     put?: never;
@@ -2204,7 +2213,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, or was answered differently */
+        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2215,6 +2224,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -2291,7 +2309,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, or was answered differently */
+        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2302,6 +2320,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -2376,7 +2403,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, or was answered differently */
+        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2387,6 +2414,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -8911,6 +8947,11 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_deleted';
           message: string;
         }
       | {

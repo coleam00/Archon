@@ -270,7 +270,9 @@ describe('attention tool', () => {
 
     expect(listed(out).map(item => heldRunOf(item)?.id)).toEqual(['run-web']);
     expect(out).not.toContain('run-api');
-    expect(out).toContain('1 more item(s) in every project are not listed');
+    expect(out).toContain(
+      '1 more item(s) in every project are not listed: their run is one only the user who started it'
+    );
   });
 
   test("a user who may not answer for an item's run is refused, and records nothing", async () => {
@@ -388,7 +390,7 @@ describe('attention tool', () => {
     const out = await tool.handler({ action: 'list' });
 
     expect(listed(out).map(item => item.ref)).toEqual(['run-web:pause-web']);
-    expect(out).toContain('1 more item(s) in every project are not listed');
+    expect(out).toContain('1 more item(s) in every project are not listed: no run holds them');
     expect(out).not.toContain('Ship the fix?');
     expect(
       await tool.handler({ action: 'answer', item: 'ask:1', choose: '["approve"]' })

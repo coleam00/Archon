@@ -1,8 +1,9 @@
 /**
  * The attention operations every surface calls: one input schema, one result schema and
  * one set of typed refusals per operation. The CLI, the HTTP API and the chat tool are
- * translations of this table and own nothing but their transport: the CLI maps each
- * refusal code to an exit code, the server to an HTTP status, each exhaustively by type.
+ * translations of this table and own nothing but their transport: the CLI exits 2 for every
+ * refusal and prints its code, the server maps each code to an HTTP status, exhaustively by
+ * type.
  *
  * Each operation wraps the one implementation in `./attention-items`; none restates it.
  */
@@ -49,6 +50,8 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
    * admin, may. Anyone reads the item; this refuses only an answer or a withdrawal.
    */
   z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  /** The run that left the ask was deleted, so nobody may answer or withdraw it. */
+  z.object({ code: z.literal('run_deleted'), message: z.string() }),
   /** The item is no longer open. */
   z.object({
     code: z.literal('item_closed'),
@@ -160,6 +163,13 @@ async function closed(
 
 function unknownRef(ref: string) {
   return refuse({ code: 'unknown_ref', message: `Nothing has ref '${ref}'.` });
+}
+
+function runDeleted(ref: string) {
+  return refuse({
+    code: 'run_deleted',
+    message: `The run that left item '${ref}' was deleted, so nobody can answer or withdraw it.`,
+  });
 }
 
 function notPermitted(ref: string, reason: string) {
@@ -354,6 +364,7 @@ const ANSWER_REFUSALS = [
   'item_moved',
   'takes_no_answer',
   'not_permitted',
+  'run_deleted',
   'already_answered',
   'answer_invalid',
 ] as const;
@@ -397,6 +408,8 @@ async function answerOutcome(
       return takesNoAnswerRefusal(ref, result.item);
     case 'not_permitted':
       return notPermitted(ref, result.reason);
+    case 'run_deleted':
+      return runDeleted(ref);
     case 'refused':
       return result.reason === 'already_answered'
         ? refuse({
@@ -444,7 +457,15 @@ const withdraw = operation({
   name: 'withdraw',
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
-  refusals: ['unknown_ref', 'item_closed', 'takes_no_answer', 'not_permitted', 'not_withdrawable'],
+  refusals: [
+    'unknown_ref',
+    'item_closed',
+    'item_moved',
+    'takes_no_answer',
+    'not_permitted',
+    'run_deleted',
+    'not_withdrawable',
+  ],
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);
     const base = { ref, action: 'withdraw' as const };
@@ -464,6 +485,10 @@ const withdraw = operation({
         return takesNoAnswerRefusal(ref, result.item);
       case 'not_permitted':
         return notPermitted(ref, result.reason);
+      case 'run_deleted':
+        return runDeleted(ref);
+      case 'moved':
+        return itemMoved(ref, result.item.ref);
       case 'not_an_ask':
         return refuse({
           code: 'not_withdrawable',
