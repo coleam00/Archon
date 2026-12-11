@@ -368,8 +368,7 @@
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
       "@archon/paths",
-      "@archon/paths/cli-command",
-      "dotenv"
+      "@archon/paths/cli-command"
     ],
     "packages/server/src/resolve-user-id.test.ts": ["@archon/core/db/users", "@archon/paths"],
     "packages/server/src/routes/api.auth.test.ts": [

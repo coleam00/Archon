@@ -98,11 +98,12 @@ mock.module('./chat-host/runtime', () => ({
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
-mock.module('dotenv', () => ({ config: (): object => ({}) }));
-// Only the load is stubbed; the rest reads paths and files and stays real.
+// Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
+// a developer's real credentials); the rest reads paths and files and stays real.
 mock.module('@archon/paths/env-loader', async () => ({
   ...(await import('@archon/paths/env-loader')),
   loadArchonEnv: (): void => undefined,
+  loadSourceCheckoutEnv: (): void => undefined,
 }));
 // In-process boots must not publish a store id or server record into the real home.
 mock.module('@archon/paths/server-discovery', () => ({
