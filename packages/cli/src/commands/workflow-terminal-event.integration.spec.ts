@@ -1,4 +1,6 @@
 // @archon-test-isolated
+// @archon-test-scheduled
+// Scheduled: every case is a real detached CLI owner process, its subject, past the 10 s budget.
 import { terminalRecordSchema } from '@archon/workflows/schemas/terminal-record';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
