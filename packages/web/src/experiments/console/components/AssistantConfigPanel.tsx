@@ -3,8 +3,8 @@ import * as skill from '../skills';
 import type { SafeConfig, ProviderInfo, AssistantConfigForm, UserAiPrefs } from '../skills';
 import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
-import { effortOffered, effortOptionsForAgent, effortOptionsForModel } from '../lib/model-options';
-import { cachedModelCatalog } from '../lib/use-settings-save';
+import { effortOptionsForAgent } from '../lib/model-options';
+import { effortSavable } from '../lib/use-settings-save';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { useStoredForm } from '../lib/use-stored-form';
@@ -111,7 +111,7 @@ export function AssistantConfigPanel(): ReactElement {
       </SettingsSection>
     );
   }
-  if (form === null || providers === undefined) {
+  if (form === null || providers === undefined || config === undefined) {
     return (
       <SettingsSection title="Defaults">
         <p className="font-mono text-console-11 text-text-tertiary">Loading…</p>
@@ -130,17 +130,24 @@ export function AssistantConfigPanel(): ReactElement {
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
-    // An effort the Codex model does not offer, per the listing its field loaded, is not saved.
-    const offered = effortOptionsForModel(
-      codexEffort,
-      cachedModelCatalog('codex', 'install'),
-      form.models.codex ?? ''
-    );
-    const saved = effortOffered(form.modelReasoningEffort, offered)
-      ? form
-      : { ...form, modelReasoningEffort: '' };
     try {
-      await skill.updateAssistantConfig(skill.buildAssistantUpdate(saved));
+      const stored = seedForm(config.config, providers);
+      // Only an edited Codex pair is checked, so saving something else keeps a working one. A
+      // level its model does not offer is cleared, which also clears it on disk.
+      const codexEdited =
+        form.models.codex !== stored.models.codex ||
+        form.modelReasoningEffort !== stored.modelReasoningEffort;
+      const savable =
+        !codexEdited ||
+        (await effortSavable(
+          'codex',
+          'install',
+          codexEffort,
+          form.models.codex ?? '',
+          form.modelReasoningEffort
+        ));
+      const saved = savable ? form : { ...form, modelReasoningEffort: '' };
+      await skill.updateAssistantConfig(skill.buildAssistantUpdate(saved, stored));
       await reload(K.config, skill.getConfig);
       reset();
     } catch (e: unknown) {

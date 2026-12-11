@@ -129,13 +129,15 @@ export function ModelTiersPanel(): ReactElement {
   const onSave = (): void => {
     const { tiers } = skill.buildTiersUpdate(form);
     if (scope === 'install') {
-      void saveInstall(() =>
-        skill.updateTiers({ tiers: entriesToSave(tiers, cfg.tiers, scope, providers) })
+      void saveInstall(async () =>
+        skill.updateTiers({ tiers: await entriesToSave(tiers, cfg.tiers, scope, providers) })
       );
       return;
     }
-    void saveUser(() =>
-      skill.updateUserTiers({ tiers: entriesToSave(tiers, userPrefs?.tiers, scope, providers) })
+    void saveUser(async () =>
+      skill.updateUserTiers({
+        tiers: await entriesToSave(tiers, userPrefs?.tiers, scope, providers),
+      })
     );
   };
 

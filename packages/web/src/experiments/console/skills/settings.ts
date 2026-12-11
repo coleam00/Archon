@@ -46,22 +46,28 @@ export function getUpdateCheck(): Promise<UpdateCheckResponse> {
  * Pure form → PATCH-body transform. Omits a provider's `model` when blank (so we
  * never overwrite a saved model with `''`) and drops a provider entirely when it
  * contributes no fields. Codex additionally carries `modelReasoningEffort` /
- * `webSearchMode` when set.
+ * `webSearchMode` when set, and `null` for one the form cleared from `stored`
+ * (the route removes a `null` field; an omitted one keeps what is on disk).
  *
  * Safety note: the PATCH route validates only provider *ids* and merges the body
  * into config.yaml UNFILTERED — per-field safe-filtering runs on the read path, not
  * the write path. So it matters that this function only ever attaches the codex-only
  * fields to the `codex` entry (it does); it must not leak them onto other providers.
  */
-export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistantConfigBody {
+export function buildAssistantUpdate(
+  form: AssistantConfigForm,
+  stored: AssistantConfigForm
+): UpdateAssistantConfigBody {
   const assistants: Record<string, Record<string, unknown>> = {};
   for (const [providerId, rawModel] of Object.entries(form.models)) {
     const entry: Record<string, unknown> = {};
     const model = rawModel.trim();
     if (model !== '') entry.model = model;
     if (providerId === 'codex') {
-      if (form.modelReasoningEffort !== '') entry.modelReasoningEffort = form.modelReasoningEffort;
-      if (form.webSearchMode !== '') entry.webSearchMode = form.webSearchMode;
+      for (const field of ['modelReasoningEffort', 'webSearchMode'] as const) {
+        if (form[field] !== '') entry[field] = form[field];
+        else if (stored[field] !== '') entry[field] = null;
+      }
     }
     if (Object.keys(entry).length > 0) assistants[providerId] = entry;
   }

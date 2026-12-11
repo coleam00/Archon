@@ -106,10 +106,10 @@ export function AliasesPanel(): ReactElement {
   const onSave = (): void => {
     // Built inside the save, which reports a name the form rejects. Only changed entries are
     // checked and sent, so a stored name the form would now reject never blocks another alias.
-    const build = (): UpdateAliasesBody => {
+    const build = async (): Promise<UpdateAliasesBody> => {
       const { aliases } = skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
       const storedAliases = scope === 'install' ? config.config.aliases : userPrefs?.aliases;
-      const changed = entriesToSave(aliases, storedAliases, scope, providers);
+      const changed = await entriesToSave(aliases, storedAliases, scope, providers);
       for (const [name, entry] of Object.entries(changed)) {
         const nameError = entry === null ? null : skill.aliasNameError(name);
         if (nameError !== null) throw new Error(nameError);
@@ -117,10 +117,10 @@ export function AliasesPanel(): ReactElement {
       return { aliases: changed };
     };
     if (scope === 'install') {
-      void saveInstall(async () => skill.updateAliases(build()));
+      void saveInstall(async () => skill.updateAliases(await build()));
       return;
     }
-    void saveUser(async () => skill.updateUserAliases(build()));
+    void saveUser(async () => skill.updateUserAliases(await build()));
   };
 
   // A write that names no alias still removes the stored ones that are not valid.

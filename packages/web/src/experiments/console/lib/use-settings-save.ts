@@ -12,7 +12,12 @@ import type {
 import { get, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { errorDetail } from './http';
-import { effortOffered, effortOptionsForAgent, effortOptionsForModel } from './model-options';
+import {
+  effortOffered,
+  effortOptionsForAgent,
+  effortOptionsForModel,
+  type EffortOption,
+} from './model-options';
 import { useCancelledRef } from './use-cancelled-ref';
 
 interface SettingsSave {
@@ -96,35 +101,45 @@ export function changedEntries(
   return changed;
 }
 
-/** The model listing a Settings model field loaded for a provider and scope, if any. */
-export function cachedModelCatalog(
+/**
+ * Whether `effort` may be saved with `model`: it is blank, or one of the levels the provider's
+ * listing for `scope` reports for that model. A listing no field has loaded (a save while the
+ * lookup is in flight, or after a provider switch) is looked up first, so a save never trusts a
+ * level it has not checked. A lookup that cannot say (no connection, failed) keeps the ladder.
+ */
+export async function effortSavable(
   providerId: string,
-  scope: SettingsScope
-): ProviderModelCatalog | undefined {
-  return get(K.providerModels(providerId, scope)) as ProviderModelCatalog | undefined;
+  scope: SettingsScope,
+  ladder: readonly EffortOption[] | null,
+  model: string,
+  effort: string
+): Promise<boolean> {
+  if (effort === '') return true;
+  const key = K.providerModels(providerId, scope);
+  if (get(key) === undefined) {
+    await reload(key, () => skill.listProviderModels(providerId, scope));
+  }
+  const catalog = get(key) as ProviderModelCatalog | undefined;
+  return effortOffered(effort, effortOptionsForModel(ladder, catalog, model));
 }
 
 /**
  * What a tiers or aliases save sends: the changed entries, each without an effort its model does
- * not offer according to the listing its field loaded. Without a listing the effort is kept: the
- * picker loads it as soon as the model field or its effort select is opened.
+ * not offer (`effortSavable`).
  */
-export function entriesToSave(
+export async function entriesToSave(
   update: Record<string, TierEntry | null | undefined>,
   stored: Record<string, TierEntry | undefined> | undefined,
   scope: SettingsScope,
   providers: readonly Pick<ProviderInfo, 'id' | 'effortLevels'>[]
-): Record<string, TierEntry | null> {
+): Promise<Record<string, TierEntry | null>> {
   const entries = changedEntries(update, stored);
   for (const [name, entry] of Object.entries(entries)) {
-    if (entry?.effort === undefined) continue;
-    const offered = effortOptionsForModel(
-      effortOptionsForAgent(entry.provider, providers),
-      cachedModelCatalog(entry.provider, scope),
-      entry.model
-    );
-    if (!effortOffered(entry.effort, offered)) {
-      entries[name] = { provider: entry.provider, model: entry.model };
+    if (entry === null) continue;
+    const ladder = effortOptionsForAgent(entry.provider, providers);
+    const { provider, model, effort = '' } = entry;
+    if (!(await effortSavable(provider, scope, ladder, model, effort))) {
+      entries[name] = { provider, model };
     }
   }
   return entries;

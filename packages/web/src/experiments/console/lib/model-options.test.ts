@@ -112,9 +112,12 @@ describe('catalogOptions', () => {
     model('groq/qwen-3', { label: 'Qwen 3' }),
   ];
 
-  test('matches id and label case-insensitively, with a reasoning hint', () => {
-    expect(catalogOptions(models, 'LLAMA', 10).options).toEqual([{ value: 'groq/llama-4' }]);
-    expect(catalogOptions(models, 'gpt', 10).options).toEqual([
+  test('matches the label case-insensitively', () => {
+    expect(catalogOptions(models, 'LLAMA 4', 10).options).toEqual([{ value: 'groq/llama-4' }]);
+  });
+
+  test('matches the id case-insensitively, with a reasoning hint', () => {
+    expect(catalogOptions(models, 'OPENAI/', 10).options).toEqual([
       { value: 'openai/gpt-5', hint: 'reasoning: low · high' },
     ]);
   });

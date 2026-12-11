@@ -377,7 +377,13 @@ type ProviderCapsPatch = Record<string, number | null>;
 
 type ConcurrencyConfig = NonNullable<GlobalConfig['concurrency']>;
 
-type GlobalConfigUpdates = Partial<Omit<GlobalConfig, 'tiers' | 'aliases' | 'concurrency'>> & {
+/** Per provider: an absent field is kept, a `null` field removed (see `mergeAssistantsUpdate`). */
+type AssistantsPatch = Record<string, Record<string, unknown> | undefined>;
+
+type GlobalConfigUpdates = Partial<
+  Omit<GlobalConfig, 'tiers' | 'aliases' | 'concurrency' | 'assistants'>
+> & {
+  assistants?: AssistantsPatch;
   tiers?: TiersPatch;
   aliases?: AliasesPatch;
   concurrency?: Omit<ConcurrencyConfig, 'providers'> & { providers?: ProviderCapsPatch };
@@ -508,11 +514,12 @@ function applyGlobalConfigUpdates(
 /**
  * Merge an assistants patch into what is on disk. Only the patched providers change; every
  * other entry is kept exactly as written, including a `null` slot or one validation then
- * refuses, so saving one provider's model never rewrites another provider's setting.
+ * refuses, so saving one provider's model never rewrites another provider's setting. Within a
+ * patched provider an absent field is kept and a `null` field is removed, as a `null` tier is.
  */
 function mergeAssistantsUpdate(
   current: GlobalConfig,
-  patch: NonNullable<GlobalConfigUpdates['assistants']>
+  patch: AssistantsPatch
 ): AssistantDefaultsConfig {
   const onDisk: AssistantDefaultsConfig = isConfigRecord(current.assistants)
     ? current.assistants
@@ -521,7 +528,14 @@ function mergeAssistantsUpdate(
   for (const [provider, update] of Object.entries(patch)) {
     if (!update) continue;
     const existing = onDisk[provider];
-    assistants[provider] = { ...(isConfigRecord(existing) ? existing : {}), ...update };
+    const entry: Record<string, unknown> = {
+      ...(isConfigRecord(existing) ? existing : {}),
+      ...update,
+    };
+    for (const [field, value] of Object.entries(update)) {
+      if (value === null) delete entry[field];
+    }
+    assistants[provider] = entry;
   }
   return assistants;
 }
