@@ -578,7 +578,9 @@ await import(${JSON.stringify(CLI_ENTRY)});
     );
     writeFileSync(
       join(root, 'operator.gitconfig'),
-      `[credential]\n\thelper = "!f() { touch '${join(root, 'helper-asked')}'; echo username=operator; echo password=operator-secret; }; f"\n`
+      // A double-quoted git-config value treats `\` as an escape, so a Windows path goes in
+      // with forward slashes, which git's sh also accepts.
+      `[credential]\n\thelper = "!f() { touch '${join(root, 'helper-asked').replaceAll('\\', '/')}'; echo username=operator; echo password=operator-secret; }; f"\n`
     );
   }
   await cliOk(f, async () => {
