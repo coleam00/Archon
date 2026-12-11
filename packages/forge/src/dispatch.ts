@@ -17,7 +17,7 @@ import {
   type ForgeResponse,
   type PluginMetadata,
 } from './operations';
-import type { RepoRef } from './identity';
+import { isDefaultPortClaim, type RepoRef } from './identity';
 import {
   discoverPlugins,
   PluginDiscoveryError,
@@ -114,8 +114,7 @@ function remoteHost(remote: string | null): string | undefined {
 
 /** The claim whose plugin serves `repo`, whose own host is `host`. */
 function repoClaim(repo: RepoRef, host: string): string {
-  if (repo.claimHost !== undefined) return normalizeHost(repo.claimHost);
-  return repo.hostClaim ? host.slice(0, -4) : host;
+  return repo.claimHost === undefined ? host : normalizeHost(repo.claimHost);
 }
 
 /** The hosts one dispatch reads: the identity the plugin answers with, and the claim that selected it. */
@@ -134,20 +133,21 @@ function dispatchHosts(
 /**
  * A resolved repository keeps the identity the plugin answered with. An alias host is not a
  * claim of its own, so its repository carries the canonical host's; an explicit-port authority
- * whose plugin came from its bare host's claim keeps that claim. The claim that selected the
- * plugin travels with the reference, so a read that follows a resolve dispatches and reads its
- * credential the way the resolve did.
+ * whose plugin came from its bare host's claim keeps that claim. `claimHost` is the one fact
+ * written and read; `hostClaim` is derived from it for a reader that predates `claimHost`.
  */
 function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
   const value = response.result.value;
-  const retained = hosts.selected !== hosts.repository;
+  const host =
+    normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository;
+  const claimHost = hosts.selected === hosts.repository ? undefined : hosts.selected;
   const repo: RepoRef = {
     ...value.repo,
-    host: normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository,
-    hostClaim: retained && !hosts.aliased ? true : undefined,
-    claimHost: retained ? hosts.selected : undefined,
+    host,
+    claimHost,
+    hostClaim: claimHost !== undefined && isDefaultPortClaim(host, claimHost) ? true : undefined,
   };
   return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }

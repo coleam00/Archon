@@ -1415,6 +1415,9 @@ test('dispatch resolves HTTPS default ports through exact or bare host claims', 
       result.response.result.value.kind !== 'resolved'
     )
       throw new Error('Expected resolved repository');
+    expect(result.response.result.value.repo.claimHost).toEqual(
+      byHost.has(`${host}:443`) ? undefined : host
+    );
     expect(result.response.result.value.repo.hostClaim).toEqual(
       byHost.has(`${host}:443`) ? undefined : true
     );
