@@ -42,8 +42,8 @@ Each item names the run, its workflow, its project, how long it has waited, the 
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `attention` | A `wait: attention` node asked a question | Answer it in its form |
-| `awaiting_response` | An approval gate | `approve`, `reject` or `respond` |
+| `attention` | A `wait: attention` node asked a question | `answer --ref` in its form |
+| `awaiting_response` | An approval gate | `answer --ref` with one of its decisions |
 | `usage_limit` | A node hit a provider usage limit, or a rate limit that outlasted its retries; `provider` names whose | Nothing: it retries at `resetAt` by itself. To end the wait sooner, switch that provider's credential or raise its limit, then `resume`. A resumed run keeps the provider it started with |
 | `stalled` | A node of a running run whose open tool calls or background work made no progress for `workflows.toolCallAttentionMs` (30 minutes by default) | It takes no answer. Stop the one process an open call names, so the node continues with its work; or end the turn with `archon workflow end-turn <run-id>`, which discards the turn's unfinished work; or keep waiting. Archon never ends the turn by itself |
 | `unreadable` | A paused run Archon cannot describe | Inspect it, then resume or abandon it |
@@ -76,26 +76,25 @@ An `unreadable` item carries `reason` and `detail`. A container paused with reas
 
 ## Answer a run
 
-Copy the command the item prints, or write it yourself:
+Every pause is answered by its ref, `<run-id>:<occurrence>`, which `archon workflow attention <run-id>` prints with one command per choice. Copy the command the item prints, or write it yourself:
 
 ```bash
-archon workflow respond <run-id> <choice> "why"                # any declared choice
-archon workflow respond <run-id> --recommended --occurrence <id> --text "why"   # the choice the item recommends
-archon workflow approve <run-id> "Looks good"
-archon workflow reject <run-id> --reason "Not this week"
-archon workflow answer <run-id> --occurrence <id> --choose use-dev
-archon workflow answer <run-id> --occurrence <id> --text "Rotated the key"
+archon workflow answer --ref <ref> --choose <choice> --text "why"   # any declared choice
+archon workflow answer --ref <ref> --recommended --text "why"       # the choice the item recommends
+archon workflow answer --ref <ref> --choose approve --text "Looks good"   # a gate
+archon workflow answer --ref <ref> --choose use-dev
+archon workflow answer --ref <ref> --text "Rotated the key"         # a message wait
 ```
 
-`respond`, `approve` and `reject` work on both gates and attention waits: each verb picks the option with its id. `answer` speaks the attention wait's own form. `--choose` names a declared option, repeated for a `multi_select` and left out for a `message`. `--text` records free text with the answer. An undeclared choice is refused and the run stays paused. A `select` wait declared with [`other: true`](/reference/workflow-language/#attention-waits) also offers `other`, which needs text: `archon workflow respond <run-id> other "what to do instead"`.
+`--choose` names a gate decision or a declared option, repeated for a `multi_select` and left out for a `message`. `--text` records free text with the answer. An undeclared choice is refused and the run stays paused. A `select` wait declared with [`other: true`](/reference/workflow-language/#attention-waits) also offers `other`, which needs text: `archon workflow answer --ref <ref> --choose other --text "what to do instead"`.
 
-`--recommended` answers an attention wait with the option its recommendation names, in place of a choice on `respond` or of `--choose` on `answer`. It needs `--occurrence`, the occurrence of the item you read, so that a run which has moved to another question refuses instead of accepting a recommendation you never saw. Text stays optional and goes in `--text`. It is the same answer as naming that option, so it is validated the same way. It is refused when the wait has no recommendation, and when its form is `message` or `multi_select`, which take none.
+`--recommended` answers an attention wait with the option its recommendation names, in place of `--choose`. The ref names the pause you read, so a run which has moved to another question refuses instead of accepting a recommendation you never saw. Text stays optional and goes in `--text`. It is the same answer as naming that option, so it is validated the same way. It is refused when the wait has no recommendation, and when its form is `message` or `multi_select`, which take none.
 
-`--as <name>` records who is answering, on `answer`, `respond`, `approve` and `reject`: `archon workflow respond <run-id> --recommended --occurrence <id> --as triage-agent`. The name is whatever the answerer declares, up to 64 characters. Archon does not check it, and nothing is allowed or refused because of it. It tells an agent's answers from a person's when you read the record later. An attention wait's answer stores it as `answeredBy: { "declared": "<name>" }`. An answer through a chat platform stores `{ "userId": "<id>" }` instead: `declared` is what the answerer claims, and `userId` is the Archon user that Archon itself resolved the sender to. An answer given from inside a workflow node also records that run and node on its `wait_answered` event, as `fromRun: { "runId", "nodePath" }`. No flag or request field sets it and `--as` does not replace it: Archon reads it from the run identity it put in the node's environment. A node process can change its own environment and Archon does not verify the value, so it is attribution, not proof: do not let an approval or a permission rule depend on it. A gate's answer records the surface only, so `--as` is refused at a gate.
+`--as <name>` records who is answering: `archon workflow answer --ref <ref> --recommended --as triage-agent`. The name is whatever the answerer declares, up to 64 characters. Archon does not check it, and nothing is allowed or refused because of it. It tells an agent's answers from a person's when you read the record later. An attention wait's answer stores it as `answeredBy: { "declared": "<name>" }`. An answer through a chat platform stores `{ "userId": "<id>" }` instead: `declared` is what the answerer claims, and `userId` is the Archon user that Archon itself resolved the sender to. An answer given from inside a workflow node also records that run and node on its `wait_answered` event, as `fromRun: { "runId", "nodePath" }`. No flag or request field sets it and `--as` does not replace it: Archon reads it from the run identity it put in the node's environment. A node process can change its own environment and Archon does not verify the value, so it is attribution, not proof: do not let an approval or a permission rule depend on it. A gate's answer records the surface only, so `--as` is refused at a gate.
 
-`--occurrence` pins the answer to one pause. If the run has moved on to a different pause, the answer is refused and the refusal names the current occurrence. A second answer to the same pause is refused too, so two answerers never both win.
+The ref pins the answer to one pause. If the run has moved on to a different pause, the answer is refused and the refusal names the ref of what the run asks now. A second answer to the same pause is refused too, so two answerers never both win.
 
-In a terminal, an answer continues the run in place, unless a running continuation host (`archon serve` without `--no-wake`, or `archon workflow wake --watch`) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. With `--json`, the answer is recorded and the run waits for a continuation host: `archon serve` without `--no-wake`, or `archon workflow wake --watch`. A container run needs `archon workflow resume <run-id>`.
+An answer records the decision and returns; it does not continue the run in your terminal. A running continuation host (`archon serve` without `--no-wake`, or `archon workflow wake --watch`) on the same database continues it. Without one, run `archon workflow resume <run-id>`. A container run always needs `archon workflow resume <run-id>`, and the answer's output names that command.
 
 ## Resume, cancel or abandon a run
 
@@ -170,8 +169,7 @@ nodes:
     prompt: |
       Each item in this queue is a delivery run paused because CI failed for a reason
       outside the change. For every item, read its transcript (run.context.transcript) and
-      decide whether retrying can succeed. Answer with the item's run.id as runId and its
-      run.occurrence as occurrence.
+      decide whether retrying can succeed. Answer with the item's ref as ref.
 
       $queue.output
     output_format:
@@ -182,10 +180,9 @@ nodes:
           items:
             type: object
             properties:
-              runId: { type: string }
-              occurrence: { type: string }
+              ref: { type: string }
               option: { type: string, enum: [retry, stop] }
-            required: [runId, occurrence, option]
+            required: [ref, option]
       required: [answers]
   - id: answer
     depends_on: [decide]
@@ -197,8 +194,8 @@ nodes:
       fi
       failed=0
       while read -r item; do
-        if ! result=$(archon workflow respond "$(jq -r .runId <<<"$item")" "$(jq -r .option <<<"$item")" \
-          --occurrence "$(jq -r .occurrence <<<"$item")" --json); then
+        if ! result=$(archon workflow answer --ref "$(jq -r .ref <<<"$item")" \
+          --choose "$(jq -r .option <<<"$item")" --json); then
           printf '%s\n' "$result" >&2
           failed=1
           continue
@@ -211,7 +208,7 @@ nodes:
       exit "$failed"
 ```
 
-An answer command exits non-zero when the answer is refused, including with `--json` (`ok: false`). An answer accepted while the run's resource is full exits 0: the run keeps its place and a continuation host continues it when a slot frees. If two handlers watch the same class, the occurrence check refuses the second answer.
+An answer command exits non-zero when the answer is refused, including with `--json` (`ok: false`). An answer accepted while the run's resource is full exits 0: the run keeps its place and a continuation host continues it when a slot frees. If two handlers watch the same class, the second answer to the same pause is refused.
 
 A handler can also classify instead of answer. A cheap classifier lists the `kind: attention` items with no `class` label, asks a small model for a typed class, urgency and whether an agent can answer, and writes the result back:
 
@@ -241,8 +238,7 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/item?ref=<ref>` |
 | Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/item?ref=<ref>` |
 | Label | `archon workflow attention label <run-id> --occurrence <id> [--set k=v]… [--unset k]…` | `POST /api/runs/<run-id>/attention/labels` |
-| Answer | `archon workflow answer <run-id> --occurrence <id> …`, or `respond`, `approve`, `reject` | `POST /api/workflows/runs/<run-id>/answer` |
-| Answer by ref | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]`, or `--data-file <path\|->` with the answer as JSON | `POST /api/attention/answer` |
+| Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
 | Retry a refused start | `archon trigger retry --receipt <receipt-id> [--binding <binding-id>]` | `POST /api/triggers/retry` |
 | Give up on the run | `archon workflow abandon <run-id>` | `POST /api/workflows/runs/<run-id>/abandon` |
@@ -295,7 +291,7 @@ With explicit chat scope (`--chat-project-id <id>`), CLI list, count and watch u
 - **`run`** is the paused run that holds the item: its `id`, `workflow` and the fields below. Every item a workflow pauses for has one. The field is optional on an `attention` item, so read it as `item.run?.id`: an item that no paused run holds has no `run`, and its `ref` is all that names it.
 - **`item`** is `{ id, projectKey, key }` when the run was started for an item (`--item`), or for a `workflow:` sub-run, when its top-level run was; absent otherwise.
 - **`priority`** is true when that item has [priority](/reference/cli/#workflow-priority), its own or from an item it is `part_of`, and false otherwise, including when there is no item. Text output marks such an item `priority` at the end of its heading. Setting or clearing priority commits no run event, so `--watch` reads it again each time it catches up and sends the item again when it changed.
-- **`run.occurrence`** identifies an answerable pause. Pass it back with `--occurrence`. If a refusal does not name the current occurrence, read the item again before retrying.
+- **`run.occurrence`** identifies an answerable pause; the item's `ref` already carries it. If a refusal does not name the current ref, read the item again before retrying.
 - **`revision`** starts at 1 and grows by one with every label write on an attention wait. It stays 1 for other kinds, so it does not identify every change to an item.
 - **`project`** is the project the run belongs to, never a label. `key` is the storage key [state documents](/reference/cli/#state) scope by, so `archon state --project <item.project.key>` reaches the same project. Copy it exactly when you pass `--project`. `codebaseId` is null for a project with no codebase row, such as a run in an unregistered directory (`@cwd/<basename>-<digest>`). A run started before its codebase was renamed keeps the key it started with. `project` is null only for a run with no trusted storage root.
 - **`run.parentRunId`** is the run's direct parent for any child run, such as a `workflow:` sub-run or a fan-out child, and null for a top-level run.
@@ -309,7 +305,7 @@ A workflow can [fan out one child per question](/reference/workflow-language/#se
 
 ```bash
 archon workflow attention --json --all
-archon workflow answer <child-run-id> --occurrence <occurrence> --choose accept
+archon workflow answer --ref <child-item-ref> --choose accept
 ```
 
 Answer the children in any order. Each child applies its own answer at once. The parent stays paused until every child finishes, then reads their ordered results.

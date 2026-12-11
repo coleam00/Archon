@@ -24,7 +24,6 @@ import {
   usageLimitNotAGateMessage,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { answerRun, attentionSugarRequest } from './answer';
 import { assertDeclaredDecision } from './approve';
 import {
   answeredGate,
@@ -79,7 +78,7 @@ export interface RejectionOperationResult {
  * rejectable for a legacy gate. Malformed authored decisions are not, nor is an
  * unrecognized TYPE or a block pointer with nothing to follow.
  */
-export function isRejectableUnreadableGate(
+function isRejectableUnreadableGate(
   run: Pick<WorkflowRun, 'metadata'>,
   attention: Extract<RunAttention, { kind: 'unreadable' }>
 ): boolean {
@@ -173,18 +172,6 @@ export async function rejectWorkflow(
 ): Promise<RejectionOperationResult> {
   const reason = answerText(rawReason);
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_reject_lookup_failed');
-  const sugar = attentionSugarRequest(run, 'reject', reason);
-  if (sugar !== undefined) {
-    // At an attention wait a reject is an answer like any other; it never cancels.
-    const answered = await answerRun(ctx, run, sugar, actor, origin, 'reject');
-    return {
-      ...answered,
-      cancelled: false,
-      maxAttemptsReached: false,
-      writeBack: false,
-      newMode: true,
-    };
-  }
   await ctx.assertMayAct(run, actor, 'reject');
   assertAnswerAdmissible(run, origin);
   const approval = assertRejectable(run);

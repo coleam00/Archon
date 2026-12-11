@@ -7,6 +7,7 @@
  */
 import { createLogger } from '@archon/paths';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -34,6 +35,7 @@ import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -157,6 +159,15 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
 }
 
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -167,6 +178,7 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    ...(await cliInstallDeps()),
     store: host.deps.store,
     // A retry's start is prepared here, before the operation reads it back, as a settlement's
     // starts are after the close. Its receipt is durable either way: a preparation that

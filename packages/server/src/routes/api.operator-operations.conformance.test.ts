@@ -21,6 +21,11 @@ const REFUSAL_STATUS = {
   binding_required: 400,
   not_retryable: 409,
   refused_again: 409,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
 };
 
 runOperatorConformance('HTTP', ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS));

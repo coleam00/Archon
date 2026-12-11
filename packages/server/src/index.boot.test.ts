@@ -913,7 +913,6 @@ describe('server platform composition', () => {
     async ({ noWake, wakes }) => {
       const serveSpy = stubServe(12345);
       mockStartContinuationScheduler.mockClear();
-      mockRegisterApiRoutes.mockClear();
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 12345, skipPlatformAdapters: true, noWake });
@@ -921,7 +920,6 @@ describe('server platform composition', () => {
         const [options] = mockStartContinuationScheduler.mock.calls[0] ?? [];
         expect(options?.onTick).toBeDefined();
         expect(options?.wake?.host).toBe(wakes ? workflowHost : undefined);
-        expect(mockRegisterApiRoutes.mock.calls[0]?.[7]?.wakes).toBe(wakes);
       } finally {
         serveSpy.mockRestore();
       }

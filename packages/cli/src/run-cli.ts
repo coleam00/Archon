@@ -574,14 +574,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowEndTurn(route);
         case 'cancel':
           return await workflowRoutes.runWorkflowCancel(route);
-        case 'approve':
-          return await workflowRoutes.runWorkflowApprove(route);
-        case 'reject':
-          return await workflowRoutes.runWorkflowReject(route);
-        case 'respond':
-          return await workflowRoutes.runWorkflowRespond(route);
-        case 'answer':
-          return await workflowRoutes.runWorkflowAnswer(route);
         case 'attention':
           return await workflowRoutes.runWorkflowAttention(route);
         case 'cleanup':

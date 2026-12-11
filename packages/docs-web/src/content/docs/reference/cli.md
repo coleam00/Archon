@@ -99,6 +99,54 @@ command changes no data. It also writes nothing of the CLI's own: unlike other c
 [usage telemetry](/reference/configuration/#telemetry), so it writes no telemetry marker,
 and a compiled binary does not refresh its install manifest.
 
+### `home backup`
+
+Back up the install into a new directory under `--to`, while it runs: a consistent copy of
+the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
+and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
+what a backup holds and leaves out.
+
+```bash
+archon home backup --to ~/archon-backups
+archon home backup --to ~/.archon/backups --inside-home
+echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
+```
+
+`--to` takes an absolute directory, created when missing. The backup goes into
+`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
+once the database copy checked and every file was written. `--json` prints
+`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
+`unclassified` names the entries of the home the backup does not know and did not copy, and
+`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
+with the reason.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
+| `store_absent` | The SQLite database does not exist yet |
+| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
+| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
+| `input_invalid` | `--to` is missing, empty or relative |
+
+### `home backups`
+
+List the backups in a directory, read from their manifests.
+
+```bash
+archon home backups --from ~/archon-backups
+archon home backups --from ~/archon-backups --json
+```
+
+`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
+`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
+oldest first, as its manifest records them; no file contents. The database and each file carry
+`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
+directory that looks like a backup but whose manifest does not read, with the reason, such as an
+unfinished `.partial` directory. Other directories are ignored. A
+directory that does not exist is refused as `destination_missing`.
+
 ```text
 Archon home /home/me/.archon: 18.0 GB; retention frees the files of runs that ended more than 14 days ago.
 SQLite database: 4.4 GB shared by every project, 1,204,331 event rows. The next pass removes 912,440 of them (streamed provider text and heartbeats of runs past the window); every run's row stays.
@@ -347,7 +395,7 @@ Run it on a source install from its checkout: Archon reads its settings from the
 2. **download** (quick installer) downloads the release's archon asset for this machine, checks it against the release's `checksums.txt`, writes it beside the executable as `.archon-update-<pid>` and runs its `version` with a scratch `ARCHON_HOME`, so the live home's `install.json` never names a binary that was not swapped in. A missing asset, a checksum that does not match, or a binary that does not run here stops the update with nothing changed: no hold, no backup, the executable as it was. Nothing skips the check.
 3. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
 4. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
-5. **backup** copies the SQLite database to `archon-<time>-<from>.db` in `--backup-dir`, where `<from>` is the checkout's commit or the binary's version, and requires `PRAGMA quick_check` on the copy to print `ok`. Then the update checks once more that no run is live.
+5. **backup** backs up the install into `--backup-dir` as [`archon home backup`](#home-backup) does: a new `archon-backup-<time>/` directory with the database copy, the operator-owned files and a manifest, which records the version the update started from. A copy whose `PRAGMA quick_check` does not print `ok`, or a backup the operation refuses (a `--backup-dir` inside the home among them), stops the update. Then the update checks once more that no run is live.
 6. The code moves.
    - Source: **fast-forward** updates the upstream's remote-tracking ref, then moves the checkout with `git merge --ff-only`; **install** runs `bun install --frozen-lockfile`.
    - Quick installer: **swap** replaces the executable with the verified file and keeps the old one beside it as `archon.previous` (`archon.previous.exe` on Windows), replacing the one an earlier update kept. The old binary gets its second name as a hard link, then one rename puts the new one in its place, so the path holds the old or the new binary at every moment, on Windows too, where a running executable cannot be overwritten but a name of it can be replaced. **plugins** runs `archon provider add <ids>` and `archon plugin update <id>@<tag>` on the new binary.
@@ -373,7 +421,7 @@ archon update --ref v0.20.0                               # quick installer: a n
 |---|---|
 | `--dry-run` | Print the plan; no download and no write. Source: no fetch either; it reads its target from local refs. Homebrew: it runs `brew update` as a run does, which refreshes Homebrew's formula data and changes nothing installed |
 | `--ref <ref>` | Source: a commit the checkout knows to move to; default: the upstream of the checkout's branch, read from its remote. Quick installer: a release tag; default: the latest release. Homebrew: refused |
-| `--backup-dir <dir>` | Where the SQLite backup goes. Default: `$ARCHON_HOME/backups` |
+| `--backup-dir <dir>` | Where the backup goes. Default: `<home>-backups`, beside the home (`~/.archon-backups` for `~/.archon`), so deleting the home does not delete it. A directory inside the home is refused |
 | `--database-backed-up` | PostgreSQL: you took a backup with `pg_dump` or your provider; the update cannot take one |
 | `--wait-minutes <n>` | How long to wait for live runs to end. Default: 60 |
 | `--workflow-source <path>` | Also validate the workflows of this pack source |
@@ -627,7 +675,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--item <key>` | Name the [item](#items) this fresh run belongs to. Without it, a run started with `--adopt` or `--supersedes` belongs to the item of the run it continues. A resumed run keeps its own. |
 | `--quiet`, `-q` | Suppress the progress lines on stderr |
 | `--verbose`, `-v` | Also print tool calls (name and duration) in the progress lines, and debug logs |
-| `--detach` | Run in a detached background child and return before completion. Human output names the transcript and the child's log file; the `--json` acknowledgement carries `runId`, `transcriptPath` (the run's JSONL transcript) and `logPath` (the child process's stdout and stderr). Follow execution with [`workflow logs <run-id> --follow`](#workflow-logs) and wait for the next terminal or gate transition with [`workflow wait <run-id>`](#workflow-wait). A refusal the launch can decide from current state is the command's result, before the acknowledgement: a registered `--branch` worktree on another branch or without `--from` in its history, a broken run-ended binding for an `--item` run, a workflow that declares `returns.asks`, or one with a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result) that neither `--input` nor its pack's settings supply, started without `--item`, or a pack setting the project must set and does not. The launch reads the pack settings from its own checkout's `.archon/packs/` file; an isolated child reads them again from its worktree. A failure the child meets later, such as creating the worktree or waiting for a resource, is recorded on the run; read it with `workflow get <run-id>`. `approve`, `reject`, `respond` and `resume` accept it too; see [Detached control verbs](#detached-control-verbs). |
+| `--detach` | Run in a detached background child and return before completion. Human output names the transcript and the child's log file; the `--json` acknowledgement carries `runId`, `transcriptPath` (the run's JSONL transcript) and `logPath` (the child process's stdout and stderr). Follow execution with [`workflow logs <run-id> --follow`](#workflow-logs) and wait for the next terminal or gate transition with [`workflow wait <run-id>`](#workflow-wait). A refusal the launch can decide from current state is the command's result, before the acknowledgement: a registered `--branch` worktree on another branch or without `--from` in its history, a broken run-ended binding for an `--item` run, a workflow that declares `returns.asks`, or one with a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result) that neither `--input` nor its pack's settings supply, started without `--item`, or a pack setting the project must set and does not. The launch reads the pack settings from its own checkout's `.archon/packs/` file; an isolated child reads them again from its worktree. A failure the child meets later, such as creating the worktree or waiting for a resource, is recorded on the run; read it with `workflow get <run-id>`. [`workflow resume`](#workflow-resume) accepts it too. |
 | `--no-wait` | Refuse to start, naming the holding run, when another run holds the checkout the run would work in, or when another run of the workflow on the same `--item` is not terminal ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)); naming the resource when the workflow declares a `resource:` that is full. Also refuses, naming each hold and who set it when, while a [hold](#hold) keeps the start, and while the install's [run limit](/reference/configuration/#run-limit) is full. Without it the run waits as `pending` and starts when the hold clears: it prints `Waiting for resource '<name>'` until a slot frees, `Waiting for this checkout, held by run <id>` or `Waiting for item '<key>'` until the holding run ends, `Waiting for the hold on ...` until no hold keeps it, or `Waiting for the run limit` until a run ends. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where the capacity comes from. |
 | `--conversation-id <id>` | Correlation id for the run's messages. It creates no conversation and no `persist_session` scope. |
 | `--dry-run` | Simulate deterministic DAG control flow in memory. Creates no run, worktree, session, event or provider request; opt-in code execution can create disposable observations and perform authored side effects. |
@@ -698,7 +746,7 @@ Every run freezes its workflow source when it starts, whether or not you pass th
 
 - **The target stays clean.** Nothing from the source checkout is written into it, so its `git status` and its validators only ever see its own files.
 - **A run does not change shape while it is running.** Edit, move, or delete the source checkout after a run starts and a resume still executes what the run began with. Start a new run to pick up the edits.
-- **Resume needs no source path.** Every continuation (`archon workflow resume <run-id>`, `approve` and `reject`) loads the run's own captured source.
+- **Resume needs no source path.** Every continuation (`archon workflow resume <run-id>`, or a continuation host continuing an answered pause) loads the run's own captured source.
 
 #### A pack folder as the source
 
@@ -1432,13 +1480,11 @@ partner of `--detach --json`: take the `runId` from the launch ack and wait on i
 instead of polling `workflow get` in a loop.
 
 The answer a pause is waiting for does not have to come from a person. An
-orchestrating agent can supply it with `workflow respond` or `workflow answer` just as a
+orchestrating agent can supply it with [`workflow answer --ref`](#workflow-answer) just as a
 reviewer can; the engine only reports that one is owed, and who answers is the waiting
-host's business. Pass the reported `attention.occurrence` back with `--occurrence` on
-`approve`, `reject`, `respond` or `answer`. The answer is then refused if the run has moved
-to a different pause in the meantime. If the diagnostic read succeeds and the run is
-awaiting another answer, the refusal names the current occurrence. Otherwise, fetch the
-current item again before retrying.
+host's business. The ref names the pause (`<run-id>:<occurrence>`, from the reported
+`attention.occurrence`), so the answer is refused if the run has moved to a different pause in
+the meantime, and the refusal names the ref of what the run asks now.
 For an attention wait, the output carries `attention.kind: "attention"`, the authored
 message, the paused node id, the `form`, the `options` an answer may choose from (with
 each option's `does` when the wait declares it), and the `recommendation` when there is one.
@@ -2059,7 +2105,7 @@ for `archon forge pr.merge`, however the change was merged. A completing run rea
 its completion write, so a stage that run's end starts sees the merge; a run that fails or is
 cancelled while it executes reads it after its terminal write. A paused run is not read,
 and neither is a run an operator ends with no executor left to finish it:
-[`workflow reject`](#workflow-reject) of a paused run, [`workflow abandon`](#workflow-abandon),
+a gate rejection that cancels a paused run, [`workflow abandon`](#workflow-abandon),
 or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its
 item's merge is read when the next run on the item ends. The read uses the env the run's own
 nodes run with, so a forge credential the project's configuration supplies reaches it. A run
@@ -2146,22 +2192,6 @@ write is the same as who may answer.
 HTTP: `POST /api/runs/<run-id>/attention/labels` with `{ occurrence, set?, unset? }`. Chat
 has no label action.
 
-### `workflow respond`
-
-Resolve a paused gate with `archon workflow respond <run-id> <decision> [text]`.
-When the gate authors `approval.decisions`, only those declared ids are accepted,
-including for `approve` and `reject`. An undeclared decision is refused with the
-allowed ids, and the run stays paused. Without authored decisions, use `approve`
-or `reject`. The `reject` decision follows [`workflow reject`](#workflow-reject), including cancellation of a legacy gate without authored decisions or `on_reject`. When the answer leaves a resumable run, human mode continues it as [`approve`](#workflow-approve) does, including when a continuation host claims it first.
-
-`archon workflow respond <run-id> --recommended --occurrence <id> [--text <text>]` answers an
-attention wait with the option it recommends, as
-[`workflow answer --recommended`](#workflow-answer) does. `--occurrence` is required, so a
-run that has moved to another pause refuses instead of accepting a recommendation the
-answerer never read. `--recommended` takes the place of the decision: a positional
-decision or text beside it is refused. It takes no `--detach`. `--as <name>` declares who is
-answering, as on `answer`.
-
 ### `workflow answer`
 
 Answer a paused gate or [attention wait](/reference/workflow-language/#attention-waits) by its
@@ -2169,8 +2199,8 @@ ref, `<run-id>:<occurrence>` with the full run id, as [`workflow attention`](#wo
 lists it. Every surface that shows a pause (`workflow status`, `get`, `attention`, `wait`, the
 run's notices, chat) prints this command once per choice the pause accepts; a sub-run or
 fan-out child is answered by its own ref. The ref names the pause, so an answer meant for an
-earlier pause is refused. An attention wait can also be named as
-`<run-id> --occurrence <id>`, with the `occurrence` that `workflow wait --json` reports.
+earlier pause is refused. `answer` takes no other address: a run id with an occurrence is
+refused with the usage.
 
 ```bash
 archon workflow answer --ref <run-id>:<occurrence> --choose ship --text "Looks good"   # gate
@@ -2181,7 +2211,14 @@ archon workflow answer --ref <run-id>:<occurrence> --recommended --as triage-age
 ```
 
 At a gate, `--choose` names one decision the gate accepts: its authored decisions, else
-`approve` or `reject`; `--text` is optional, and `--recommended` and `--as` are refused.
+`approve` or `reject`; `--text` is optional, and `--recommended` and `--as` are refused. The
+text is available as `$<gate-id>.output.text` for authored decisions, or as
+`$LOOP_USER_INPUT` at an interactive-loop gate. `reject` at a legacy `approval:` gate without
+authored decisions or `on_reject` cancels the run; with `on_reject`, it stages rework, with the
+text as `$REJECTION_REASON`, until the attempt limit is reached, when it cancels the run. A
+reject that cancels a managed container run reclaims its container once no executor can still
+run in it; if that fails, the run stays cancelled, the text prints a warning, and `--json`
+carries it in `cleanupWarnings`.
 At an attention wait, `--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
 `message`. `--text` is free text recorded with the answer. An undeclared option, the wrong
 number of options, or an option on a `message` wait is refused and the run stays paused.
@@ -2195,9 +2232,8 @@ recommendation, and when the wait's form is `message` or `multi_select`.
 
 `--as <name>` records the name the answerer declares for itself, 1 to 64 characters on
 one line. It is a claim: Archon does not check it and no permission depends on it. Use
-it to tell an agent's answers from a person's. `approve`, `reject` and `respond` take it
-too; it is recorded when they answer an attention wait. A gate's answer records the
-surface only, so `--as` is refused at a gate and the run stays paused.
+it to tell an agent's answers from a person's. A gate's answer records the surface only, so
+`--as` is refused at a gate and the run stays paused.
 
 The answer records `answeredVia` and `answeredAt` on the run's `metadata.wait`, and
 `answeredBy` when the answerer is known: `{ declared }` is the name `--as` claimed, and
@@ -2208,21 +2244,23 @@ answerer as `by`. When the command runs inside a workflow node, the event also c
 does not replace it: Archon reads it from the run identity it put in the node's
 environment. A node process can change its own environment and Archon does not verify
 the value, so it is attribution, not proof: do not let an approval or a permission rule
-depend on it. In the `<run-id> --occurrence` form, like `approve`,
-human mode continues the run inline unless a continuation host claims it first, and `--json` records the answer and returns
-`{ ok, runId, action: "answer", answer, workflowName, resumable }` without continuing
-it; `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
-is `POST /api/workflows/runs/<run-id>/answer` with
-`{ occurrence, choose?, recommended?, text?, as? }`, where `recommended: true` takes the
-place of `choose`.
+depend on it.
+
+The command records the answer and does not continue the run itself. An answered pause is a
+due continuation: a running `archon serve` (unless started with `--no-wake`) or
+[`workflow wake`](#workflow-wake) continues it, and `workflow resume <run-id>` continues it by
+hand. A container run is only continued by hand; the result names the `resume` command for it.
+
+**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child. A run paused by an older build on its `child_workflow` or `fan_out` gate still continues when its children finish.
+
+**Interactive-loop gates, finalize or iterate:** when the gate paused on an iteration where any declared completion channel fired (`workflow get <run-id> --json` → `.metadata.approval.completionSignaled` is `true`), answering `--choose approve` with **no text** accepts the completion: the node finalizes from the already-computed output on resume, with no re-run. Answering **with** `--text` runs another iteration using it as `$LOOP_USER_INPUT`. When no completion condition met, both forms run another iteration. On the final iteration (`max_iterations`), only text runs one more; approving with no text fails the node with `max_iterations`, or completes it with the paused iteration's text output when the loop sets `on_exhausted: complete`.
 
 #### Answering by ref
 
 `--ref <ref>` answers the item the [attention queue](#workflow-attention) lists under that
-`ref`, through the attention operations the API and the chat tool call. It is the only way to answer an
+`ref`, through the attention operations the API and the chat tool call. It also answers an
 [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run
-left, which has no paused run to name. For an item a paused run holds the ref works too, and
-the run is not continued from here. A ref names its item in the whole install, so an answer by
+left, which has no paused run to name. A ref names its item in the whole install, so an answer by
 ref runs from any directory. [`workflow withdraw`](#workflow-withdraw) closes an ask, or the
 waits a run left, unanswered. A kind that takes no answer is refused as such first, for anyone;
 then the answer is held to the rule of the run behind the item: whoever started it, or an admin.
@@ -2238,7 +2276,9 @@ archon workflow answer --data-file answer.json --json                     # the 
 `-`, from stdin: `{ "ref": "<ref>", "choose": ["<id>"], "recommended": true, "text": "<text>" }`,
 with `choose` or `recommended` and optional `text`. It takes the place of `--ref`, `--choose`,
 `--recommended` and `--text`, so text with quotes or parentheses never passes through a shell.
-`--as` stays a flag: it names who answers, not what the answer is.
+Either way an answer names its ref: one without a ref, as a flag or in the JSON, is refused
+before anything is read or recorded. `--as` stays a flag: it names who answers, not what the
+answer is.
 
 An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or
@@ -2310,10 +2350,6 @@ It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/item`, `POST /api/attention/answer` and
 `POST /api/attention/withdraw`, which answer the same refusal with an HTTP status.
 
-`approve`, `reject` and `respond <option>` also answer an attention wait, as shorthand:
-`approve [text]` answers a `message` wait with its text, and otherwise each verb chooses
-the option of the same id.
-
 ### `workflow withdraw`
 
 Withdraw an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a
@@ -2337,89 +2373,6 @@ already met or replaced, with `closedAs`), `takes_no_answer` (an open item no an
 such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
 (any other item, such as a paused gate). The HTTP
 equivalent is `POST /api/attention/withdraw`.
-
-### `workflow approve`
-
-Approve a paused workflow run. At an attention wait this is the shorthand described under [`workflow answer`](#workflow-answer). At a deprecated `approval:` gate with authored `approval.decisions`, this command requires `approve` in that list; otherwise it is refused and the run stays paused. An optional comment is available as `$<gate-id>.output.text` for authored decisions, or `$LOOP_USER_INPUT` at a deprecated interactive-loop gate.
-
-**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref with [`workflow answer --ref <ref>`](#workflow-answer). `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child. `approve`, `reject`, `respond` and `answer` against the parent's id are refused: the refusal names a lone sub-run's `attention` read, or counts several and points at the attention list, where each is its own item, so it stays one size however wide the fan-out. A run paused by an older build on its `child_workflow` or `fan_out` gate still continues when its children finish.
-
-**Deprecated interactive-loop gates, finalize or iterate:** when the gate paused on an iteration where any declared completion channel fired (`workflow get <run-id> --json` → `.metadata.approval.completionSignaled` is `true`), approving with **no comment** accepts the completion: the node finalizes from the already-computed output on resume, with no re-run. Approving **with** a comment runs another iteration using it as `$LOOP_USER_INPUT`. When no completion condition met, both forms run another iteration. On the final iteration (`max_iterations`), only a comment runs one more; approving with no comment fails the node with `max_iterations`, or completes it with the paused iteration's text output when the loop sets `on_exhausted: complete`.
-
-```bash
-archon workflow approve <run-id>
-archon workflow approve <run-id> "Looks good, proceed"
-archon workflow approve <run-id> --comment "Looks good, proceed"
-archon workflow approve <run-id> --occurrence <occurrence> --json   # refused if the run moved on
-archon workflow approve <run-id> --json   # record approval + ack; does NOT auto-resume inline
-```
-
-In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
-
-#### Detached control verbs
-
-`approve`, `reject`, `respond`, and `resume` accept `--detach`. The parent validates the run
-**read-only** with the same preconditions the operation itself enforces, so a
-wrong-status, missing-context, sub-run-blocked, already-resolved, or
-no-working-path run is refused synchronously and nothing is spawned. The parent then
-hands the whole command to a detached child that owns all state mutation in its own
-process group on POSIX or Job Object on Windows. When launched inside a Windows run,
-the child escapes the launching run's job, so cancelling the launcher leaves the child
-running and independently owned. A shell that dies mid-flight can no longer wedge the run.
-
-For `resume`, the parent waits for the child's engine admission receipt before
-acknowledging success, rather than waiting for workflow completion. Even a run that
-immediately pauses again or finishes is acknowledged normally; use `workflow wait`
-to learn that outcome. Confirmation is bounded to 60 seconds. If acceptance is not
-confirmed, the command reports an error with the available log path. The child may
-still continue: inspect the run before retrying. A timeout never stops the child or
-changes run state.
-
-Other detached control verbs use the child's startup window. A child that dies during
-startup surfaces as an error carrying the tail of its log. A run that finishes inside
-that window is acknowledged normally; its outcome belongs to the run.
-
-```bash
-archon workflow approve <run-id> --detach
-archon workflow approve <run-id> --detach --json
-```
-
-**`--detach --json` deliberately differs from bare `--json`.** Bare `--json` records the
-decision and withholds the inline auto-resume (a continuation host continues the run).
-`--detach --json` spawns a child that takes the ordinary inline path, so the run **is**
-driven onward (approve's auto-resume, reject's legacy `on_reject` rework, resume's re-run),
-just outside your shell. The ack carries `continues: true` to say so:
-
-```json
-{
-  "ok": true,
-  "runId": "…",
-  "action": "approve",
-  "detached": true,
-  "continues": true,
-  "workflowName": "my-workflow",
-  "logPath": "~/.archon/logs/detached-run-<id>.log"
-}
-```
-
-Read `continues` to decide whether your automation still owns continuation. `logPath`
-is `null` when the log file could not be opened. The child still runs but its output
-is discarded, so do not assume a string. This acknowledgement has no `transcriptPath`;
-use its `runId` with `workflow logs <run-id>` or `workflow get <run-id>` to locate the
-transcript. Precheck failures follow each verb's existing error contract:
-`{ ok: false }` under `--json`, a thrown error otherwise.
-
-### `workflow reject`
-
-Reject a paused run. At an attention wait this is the shorthand described under [`workflow answer`](#workflow-answer): the run continues with `decision: reject` and is not cancelled. At a deprecated `approval:` gate with authored `approval.decisions`, the list must contain `reject`; otherwise the command is refused with the allowed ids and the run stays paused. The optional reason is available as `$<gate-id>.output.text` for authored decisions, or as `$REJECTION_REASON` inside a legacy `on_reject` prompt. A legacy `approval:` gate without authored decisions or `on_reject` cancels the run immediately on rejection. With `on_reject`, rejection stages rework until the attempt limit is reached, when it cancels the run. When rejection leaves the run resumable, human mode attempts to continue it inline as [`approve`](#workflow-approve) does, unless a continuation host claims it first. With `--json`, the command records the rejection and returns without inline execution, whether it cancels the run or leaves it resumable.
-
-```bash
-archon workflow reject <run-id>
-archon workflow reject <run-id> --reason "Needs more tests"
-archon workflow reject <run-id> --json
-```
-
-A reject that cancels a managed container run reclaims its container once no executor can still run in it. If that reclamation fails, the run stays cancelled and the command prints a warning (`cleanupWarnings` with `--json`), as [`workflow cancel`](#workflow-cancel) does.
 
 ### `workflow pause`
 
@@ -2468,7 +2421,23 @@ A failed run whose checkout another run has taken since, and still holds, is ref
 
 With `--json` the command validates that the run is resumable, including that its checkout is still in place, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
 
-`--detach` hands the resume to a background child that runs it without `--json`, so the run does continue, outside your shell. The acknowledgement carries `continues: true` and is sent only after the engine accepts the resume and clears the old pause. An immediate `workflow wait` can therefore report a new pause, even repeated attention at the same node, but never the cleared one. See [Detached control verbs](#detached-control-verbs).
+`--detach` hands the resume to a background child that runs it without `--json`, so the run does continue, outside your shell. The parent first validates the run **read-only** with the preconditions resume itself enforces, so a wrong-status or no-working-path run is refused synchronously and nothing is spawned. The child owns all state mutation in its own process group on POSIX or Job Object on Windows; when launched inside a Windows run, it escapes the launching run's job, so cancelling the launcher leaves it running. The acknowledgement is sent only after the engine accepts the resume and clears the old pause, not when the workflow completes. An immediate `workflow wait` can therefore report a new pause, even repeated attention at the same node, but never the cleared one. Confirmation is bounded to 60 seconds; if acceptance is not confirmed, the command reports an error with the log path. The child may still continue, so inspect the run before retrying.
+
+`--detach --json` deliberately differs from bare `--json`: bare `--json` only validates, while `--detach --json` drives the run onward outside your shell. The ack carries `continues: true` to say so:
+
+```json
+{
+  "ok": true,
+  "runId": "…",
+  "action": "resume",
+  "detached": true,
+  "continues": true,
+  "workflowName": "my-workflow",
+  "logPath": "~/.archon/logs/detached-run-<id>.log"
+}
+```
+
+`logPath` is `null` when the log file could not be opened; the child still runs but its output is discarded. The ack has no `transcriptPath`; use its `runId` with `workflow logs <run-id>` or `workflow get <run-id>`. A precheck failure prints `{ ok: false }` under `--json` and an error otherwise.
 
 **A run still marked `running`.** A process that is killed (a closed terminal, a `kill`, a crashed server) leaves its run `running`. Resume asks whether the process that executes it still answers, and acts on the answer rather than on how old the run's activity is:
 
@@ -2600,8 +2569,7 @@ started by an Archon version without this reports no job, and its
 tree cannot be confirmed, so cancel and abandon refuse it while it runs: stop the owner
 process and its descendants yourself, then use `workflow abandon`.
 
-A detached run that a node launches with `workflow run`, `resume`, `approve`, `reject`,
-or `respond` and `--detach` starts outside the launching run's job and owns its own. So
+A detached run that a node launches with `workflow run` or `resume` and `--detach` starts outside the launching run's job and owns its own. So
 does a run started through a trigger, whether a node fires it or the launching run's end
 starts it as a follow-up. Cancelling or ending the launching run leaves it running; stop
 it with its own `cancel`.

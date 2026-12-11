@@ -11,6 +11,8 @@ import {
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { listSlotOccupancy } from '@archon/core/db/resource-slots';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
@@ -25,6 +27,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
+import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -58,7 +61,6 @@ import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
@@ -103,13 +105,9 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  host: {
-    observing?: readonly ObservingSource[];
-    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-    wakes?: boolean;
-  } = {}
+  host: { observing?: readonly ObservingSource[] } = {}
 ): ApiRoutes {
-  const { observing = [], wakes = true } = host;
+  const { observing = [] } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -176,6 +174,7 @@ export function registerApiRoutes(
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
@@ -185,7 +184,6 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());

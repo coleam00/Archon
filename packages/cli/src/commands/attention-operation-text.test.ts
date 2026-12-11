@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import type { AttentionStart } from '@archon/core/operations/attention-operations';
+import type {
+  AnswerAttentionItemResult,
+  AttentionStart,
+} from '@archon/core/operations/attention-operations';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { settlementText, startsText } from './attention-operation-text';
+import { ATTENTION_OPERATION_TEXT, settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
   kind: 'attention',
@@ -108,4 +111,21 @@ describe('a settling close that starts nothing', () => {
     );
     expect(settlementText({ settled: true }, '')).not.toContain('nothing was started');
   });
+});
+
+test('a gate reject whose cleanup failed prints each warning after the cancellation', async () => {
+  const result = {
+    ref: 'run-1:p1',
+    answered: 'run',
+    action: 'answer',
+    item: { kind: 'awaiting_response', ref: 'run-1:p1' },
+    runId: 'run-1',
+    continues: false,
+    cancelled: true,
+    cleanupWarnings: ['container archon-1 was not removed'],
+  } as AnswerAttentionItemResult;
+  expect(await ATTENTION_OPERATION_TEXT.answer.text(result, store)).toBe(
+    'Answered run-1:p1 (run run-1). The gate has no rework path, so the run is cancelled.\n' +
+      'Warning: container archon-1 was not removed'
+  );
 });

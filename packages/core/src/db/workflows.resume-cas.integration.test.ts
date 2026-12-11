@@ -119,7 +119,7 @@ const operationDeps = {
     throw new Error('Unexpected container cleanup');
   },
 };
-const { approveWorkflow, rejectWorkflow } = createWorkflowOperations(operationDeps);
+const { respondToWorkflow } = createWorkflowOperations(operationDeps);
 
 // workflow_runs.conversation_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -309,7 +309,7 @@ describe('gate approve staging — real SQLite end-to-end (#2075)', () => {
       resolved: null,
     });
 
-    await approveWorkflow('gate-1', 'ship it', { kind: 'operator' }, { via: 'cli' });
+    await respondToWorkflow('gate-1', 'approve', 'ship it', { kind: 'operator' }, { via: 'cli' });
 
     // Status is honest: still paused, not a fake failure; no completion stamp.
     const staged = await getWorkflowRun('gate-1');
@@ -321,7 +321,7 @@ describe('gate approve staging — real SQLite end-to-end (#2075)', () => {
 
     // Double-approve guard (the status check alone no longer blocks it).
     await expect(
-      approveWorkflow('gate-1', 'again', { kind: 'operator' }, { via: 'cli' })
+      respondToWorkflow('gate-1', 'approve', 'again', { kind: 'operator' }, { via: 'cli' })
     ).rejects.toThrow('already approved and is awaiting resume');
 
     // The orchestrator's parent-conversation pickup finds the staged run.
@@ -353,7 +353,13 @@ describe('gate approve staging — real SQLite end-to-end (#2075)', () => {
     expect(approval.resolved ?? null).toBeNull();
 
     // And the second gate is approvable again.
-    await approveWorkflow('gate-1', 'step 2 fine', { kind: 'operator' }, { via: 'cli' });
+    await respondToWorkflow(
+      'gate-1',
+      'approve',
+      'step 2 fine',
+      { kind: 'operator' },
+      { via: 'cli' }
+    );
     const staged = await getWorkflowRun('gate-1');
     expect((staged?.metadata.approval as Record<string, unknown>).resolved).toBe('approved');
     expect(staged?.status).toBe('paused');
@@ -510,13 +516,14 @@ describe('gate reject staging — real SQLite end-to-end (#2075)', () => {
       { rejection_count: 0 }
     );
 
-    const result = await rejectWorkflow(
+    const result = await respondToWorkflow(
       'gate-reject',
+      'reject',
       'needs tests',
       { kind: 'operator' },
       { via: 'cli' }
     );
-    expect(result.cancelled).toBe(false);
+    expect(result).toMatchObject({ cancelled: false });
 
     const staged = await getWorkflowRun('gate-reject');
     expect(staged?.status).toBe('paused');
@@ -528,7 +535,7 @@ describe('gate reject staging — real SQLite end-to-end (#2075)', () => {
 
     // Double-reject guard.
     await expect(
-      rejectWorkflow('gate-reject', 'again', { kind: 'operator' }, { via: 'cli' })
+      respondToWorkflow('gate-reject', 'reject', 'again', { kind: 'operator' }, { via: 'cli' })
     ).rejects.toThrow('already rejected and is awaiting resume');
 
     // The staged rework is resumable.
@@ -549,8 +556,14 @@ describe('gate reject staging — real SQLite end-to-end (#2075)', () => {
       resolved: null,
     });
 
-    const result = await rejectWorkflow('gate-cancel', 'no', { kind: 'operator' }, { via: 'cli' });
-    expect(result.cancelled).toBe(true);
+    const result = await respondToWorkflow(
+      'gate-cancel',
+      'reject',
+      'no',
+      { kind: 'operator' },
+      { via: 'cli' }
+    );
+    expect(result).toMatchObject({ cancelled: true });
     expect((await getWorkflowRun('gate-cancel'))?.status).toBe('cancelled');
 
     // #2906: the terminal status write and its lifecycle event are one thing.
