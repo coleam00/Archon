@@ -150,7 +150,7 @@ export function ModelTiersPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Tiers">
+    <SettingsSection title="Model Tiers" saving={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Bundled workflows resolve <code className="font-mono">small</code> /{' '}

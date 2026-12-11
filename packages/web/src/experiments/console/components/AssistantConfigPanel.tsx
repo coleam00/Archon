@@ -235,7 +235,7 @@ export function AssistantConfigPanel(): ReactElement {
   );
 
   return (
-    <SettingsSection title="Defaults">
+    <SettingsSection title="Defaults" saving={saving}>
       {/* Lead combo (#1998): "chat runs on [provider][model]" — the install
           row edits the default assistant + its default model
           (assistants.<p>.model, shared state with the grid row below); saved

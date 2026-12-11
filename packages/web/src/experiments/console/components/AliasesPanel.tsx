@@ -132,7 +132,7 @@ export function AliasesPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Aliases">
+    <SettingsSection title="Model Aliases" saving={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Custom <code className="font-mono">@name</code> refs usable in workflow{' '}

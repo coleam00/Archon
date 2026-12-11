@@ -320,8 +320,32 @@ test('a save while the listing is still loading waits for it before keeping an e
   await type(container, 'large model', 'opus-y');
   await click(container, 'Save changes');
   expect(patches).toEqual([]);
+  // The editor is read-only while the save runs: an edit then would be lost when it lands.
+  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(true);
   gate.resolve();
   await settle();
+  expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
+  expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(false);
+});
+
+test('a save during a Refresh checks the effort against the refreshed listing', async () => {
+  catalogs['claude:install'] = { state: 'failed', reason: 'down' };
+  const container = await open(<ModelTiersPanel />);
+  await focus(container, 'large model');
+  expect(container.textContent).toContain('Model lookup failed: down');
+
+  const gate = Promise.withResolvers<void>();
+  listingGate = gate.promise;
+  catalogs['claude:install'] = {
+    state: 'models',
+    models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'] }],
+  };
+  await click(container, 'Refresh');
+  await type(container, 'large model', 'opus-y');
+  await click(container, 'Save changes');
+  gate.resolve();
+  await settle();
+  // The cached `failed` would have kept `max`; the refresh says opus-y offers only `low`.
   expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
 });
 

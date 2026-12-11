@@ -1,11 +1,17 @@
 import type { ReactElement, ReactNode } from 'react';
 
-/** Shared card shell for the console settings panels (Assistant, System, …). */
+/**
+ * Shared card shell for the console settings panels (Assistant, System, …). While `saving`, its
+ * controls are disabled: a save writes the draft it started from and then loads the stored values
+ * again, so an edit made while it runs would be lost.
+ */
 export function SettingsSection({
   title,
+  saving = false,
   children,
 }: {
   title: string;
+  saving?: boolean;
   children: ReactNode;
 }): ReactElement {
   return (
@@ -13,7 +19,9 @@ export function SettingsSection({
       <h2 className="mb-4.5 text-base font-extrabold tracking-console-tight text-text-primary">
         {title}
       </h2>
-      {children}
+      <fieldset disabled={saving} className="min-w-0">
+        {children}
+      </fieldset>
     </section>
   );
 }

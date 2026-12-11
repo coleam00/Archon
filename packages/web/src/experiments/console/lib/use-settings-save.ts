@@ -9,7 +9,7 @@ import type {
   UpdatedUserAiPrefs,
   UserAiPrefs,
 } from '../skills';
-import { get, invalidate, reload } from '../store/cache';
+import { invalidate, reload, settled } from '../store/cache';
 import { K } from '../store/keys';
 import { errorDetail } from './http';
 import {
@@ -103,9 +103,10 @@ export function changedEntries(
 
 /**
  * Whether `effort` may be saved with `model`: it is blank, or one of the levels the provider's
- * listing for `scope` reports for that model. A listing no field has loaded (a save while the
- * lookup is in flight, or after a provider switch) is looked up first, so a save never trusts a
- * level it has not checked. A lookup that cannot say (no connection, failed) keeps the ladder.
+ * listing for `scope` reports for that model. The check uses the listing as it settles: a lookup
+ * still in flight (a refresh, a field just opened) is waited for, and one no field has loaded (a
+ * provider switch) is made. Only a lookup that settles without levels for the model (no
+ * connection, unsupported, failed) keeps the effort on the provider's ladder.
  */
 export async function effortSavable(
   providerId: string,
@@ -115,11 +116,9 @@ export async function effortSavable(
   effort: string
 ): Promise<boolean> {
   if (effort === '') return true;
-  const key = K.providerModels(providerId, scope);
-  if (get(key) === undefined) {
-    await reload(key, () => skill.listProviderModels(providerId, scope));
-  }
-  const catalog = get(key) as ProviderModelCatalog | undefined;
+  const catalog = (await settled(K.providerModels(providerId, scope), () =>
+    skill.listProviderModels(providerId, scope)
+  )) as ProviderModelCatalog | undefined;
   return effortOffered(effort, effortOptionsForModel(ladder, catalog, model));
 }
 
