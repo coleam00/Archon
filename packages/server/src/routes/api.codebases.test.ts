@@ -1491,7 +1491,7 @@ describe('DELETE /api/codebases/:id', () => {
     });
   }
 
-  /** Ways a worktree can stand where Git refuses `worktree remove`, forced or not. */
+  /** Ways a worktree can stand where removal refuses it, forced or not. */
   const removalBlockers: [string, (checkout: string, root: string) => Promise<void>][] = [
     ['holds uncommitted work', checkout => writeFile(join(checkout, 'work.txt'), 'unsaved')],
     [
@@ -1533,20 +1533,28 @@ describe('DELETE /api/codebases/:id', () => {
         );
       },
     ],
+    [
+      // Storage that is only unmounted looks like this; its registration is not pruned.
+      'is missing from disk while Git still registers it',
+      checkout => removeRealDirectory(checkout, { recursive: true, force: true }),
+    ],
   ];
   for (const [blocker, block] of removalBlockers) {
     for (const force of [false, true]) {
       test(`${force ? 'a forced' : 'an unforced'} deletion removes no worktree while a later one ${blocker}`, async () => {
         await withRealProject(
           ['clean', 'blocked'],
-          async ({ id, root, checkouts, envIds, remove }) => {
+          async ({ id, root, repo, checkouts, envIds, remove }) => {
             const [clean, blocked] = checkouts as [string, string];
             await block(blocked, root);
+            const blockedOnDisk = (await gone(blocked)) !== 'ENOENT';
             const response = await remove(force ? '?force=true' : '');
             expect(response.status).toBe(500);
             expect(mockRemoveWorktree).not.toHaveBeenCalled();
             expect((await stat(clean)).isDirectory()).toBe(true);
-            expect((await stat(blocked)).isDirectory()).toBe(true);
+            expect((await gone(blocked)) !== 'ENOENT').toBe(blockedOnDisk);
+            for (const checkout of [clean, blocked])
+              expect(await checkRealRegistration(toRepoPath(repo), checkout)).toBe(true);
             const envs = await Promise.all(envIds.map(env => realEnvironmentStore.getById(env)));
             expect(envs.map(env => env?.status)).toEqual(['active', 'active']);
             expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();

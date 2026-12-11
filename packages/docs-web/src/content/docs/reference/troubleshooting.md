@@ -80,19 +80,13 @@ longer select a provider. Set `assistant:` in repository configuration to choose
 
 Projects registered by older versions retain their stored provider. Upgrades cannot
 distinguish an explicit choice from a registration-time snapshot, so they preserve
-all stored values, and a stored provider outranks configuration. No command clears it
-in place. To let one of these projects follow configuration, register it again: remove
-it with [`archon project remove`](/reference/cli/#project-remove), then register it with
-[`archon project add`](/reference/cli/#project-add), which stores no provider. The new
-registration gets a new ID. Removal also removes the project's worktrees, and the clone
-when Archon cloned the project into its workspaces; a checkout you registered from
-elsewhere stays on disk. To register a cloned project again, add it by its URL in the
-Web UI (`POST /api/codebases` with `url`), or clone it yourself and run `archon project add`
-on the checkout.
+all stored values, and a stored provider outranks configuration. No command clears a
+stored provider yet, so such a project keeps it.
 
-This affects new conversations. Existing conversations retain the provider recorded
-when they were created. Older Archon binaries can still open the database, but resolve
-a project with no stored provider to Claude instead of the configured default on downgrade.
+A project's provider applies to new conversations. Existing conversations retain the
+provider recorded when they were created. Older Archon binaries can still open the
+database, but resolve a project with no stored provider to Claude instead of the
+configured default on downgrade.
 
 ## Bot Not Responding
 

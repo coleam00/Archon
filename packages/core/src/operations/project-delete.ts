@@ -181,10 +181,11 @@ function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined 
  * (ActiveContainerEnvironmentsError); while a run, a waiting start, or open asks or
  * waits hold any of its worktrees, a run without a worktree works in the managed clone
  * this would delete, or any run of the project is not terminal (ProjectCheckoutsHeldError);
- * or while Git would refuse to remove one of its worktrees: it is locked, holds initialized
- * submodules, or holds uncommitted or untracked work (ProjectWorktreeCleanupError). Then
- * removes every worktree, deletes the row, and removes the managed clone. `force` skips the
- * holder reads and nothing else: a worktree Git would refuse to remove still keeps the project.
+ * or while one of its worktrees cannot be removed (`worktreeRemovalBlocker`: locked,
+ * initialized submodules, uncommitted work, or absent while Git still registers it;
+ * ProjectWorktreeCleanupError). Then removes every worktree, deletes the row, and removes the
+ * managed clone. `force` skips the holder reads and nothing else: a worktree that cannot be
+ * removed still keeps the project.
  *
  * Every worktree's removal claim is taken, and its holders read inside it, before the
  * first worktree is removed, so a holder that appears on any of them after the early read
@@ -326,7 +327,10 @@ async function removeWorktrees(
 ): Promise<RemovalOutcome> {
   const env = worktrees[claimed.length];
   if (!env) {
-    const refused = await firstRemovalRefusal(claimed.map(entry => entry.env));
+    const refused = await firstRemovalRefusal(
+      repo,
+      claimed.map(entry => entry.env)
+    );
     if (refused) return refused;
     for (const entry of claimed) {
       try {
@@ -369,19 +373,16 @@ function checkoutExists(path: string): Promise<boolean> {
 }
 
 /**
- * The first of `worktrees` Git would refuse to remove, as a failed outcome, or null. Git
- * refuses some removals forced or not (`removeWorktree` never forces), so asking each
+ * The first of `worktrees` that cannot be removed, as a failed outcome, or null. Asking each
  * checkout before the first removal keeps every checkout when one would refuse.
  */
 async function firstRemovalRefusal(
+  repo: RepoPath,
   worktrees: readonly IsolationEnvironmentRow[]
 ): Promise<RemovalOutcome> {
   for (const env of worktrees) {
     try {
-      const blocker = (await checkoutExists(env.working_path))
-        ? await worktreeRemovalBlocker(toWorktreePath(env.working_path))
-        : null;
-      if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
+      await assertRemovable(repo, env);
     } catch (error) {
       return { kind: 'failed', envId: env.id, error };
     }
@@ -389,11 +390,17 @@ async function firstRemovalRefusal(
   return null;
 }
 
+/** Refuse a checkout `worktreeRemovalBlocker` says cannot be removed, forced or not. */
+async function assertRemovable(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
+  const blocker = await worktreeRemovalBlocker(repo, toWorktreePath(env.working_path));
+  if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
+}
+
 async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
+  await assertRemovable(repo, env);
   if (await checkoutExists(env.working_path))
     await removeWorktree(repo, toWorktreePath(env.working_path));
-  // An absent checkout Git still registers may be on storage that is only unmounted; it
-  // keeps the project rather than being pruned.
+  // Verification: the removal took the registration with it.
   if (await isWorktreeRegistered(repo, env.working_path)) {
     throw new Error('Checkout is still registered with Git');
   }

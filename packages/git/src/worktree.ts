@@ -326,21 +326,34 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
 
 /** Why `removeWorktree` would refuse a checkout, as `worktreeRemovalBlocker` predicts it. */
 export type WorktreeRemovalBlocker = {
-  kind: 'locked' | 'submodules' | 'uncommitted_changes';
+  kind: 'absent_but_registered' | 'locked' | 'submodules' | 'uncommitted_changes';
   message: string;
 };
 
 /**
- * What would make `git worktree remove` (without `--force`, as `removeWorktree` runs it)
- * refuse the checkout at `worktreePath`, or null when nothing it can foresee would: a lock,
- * an initialized submodule, or uncommitted or untracked work. A caller that removes several
- * checkouts asks this of each before removing the first, so one refusal removes none.
- * The submodule rule is Git's own (`validate_no_submodules`): a `modules` directory in the
- * worktree's administrative directory, or a gitlink in its index whose checkout is populated.
+ * What would keep the checkout at `worktreePath` from being removed from `repoPath`, or null
+ * when nothing that can be foreseen would. A checkout that is on disk is refused by `git
+ * worktree remove` (without `--force`, as `removeWorktree` runs it) when it is locked, holds
+ * an initialized submodule, or holds uncommitted or untracked work. One that is gone while Git
+ * still registers it may be on storage that is only unmounted, so it is refused rather than
+ * pruned. A caller that removes several checkouts asks this of each before removing the
+ * first, so one refusal removes none. The submodule rule is Git's own
+ * (`validate_no_submodules`): a `modules` directory in the worktree's administrative
+ * directory, or a gitlink in its index whose checkout is populated.
  */
 export async function worktreeRemovalBlocker(
+  repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<WorktreeRemovalBlocker | null> {
+  if (!(await checkoutOnDisk(worktreePath))) {
+    return (await isWorktreeRegistered(repoPath, worktreePath))
+      ? {
+          kind: 'absent_but_registered',
+          message:
+            'it is missing from disk but Git still registers it; its storage may be unmounted',
+        }
+      : null;
+  }
   const lock = await readWorktreeLock(worktreePath);
   if (lock)
     return {
@@ -355,6 +368,17 @@ export async function worktreeRemovalBlocker(
   if (await hasUncommittedChangesStrict(worktreePath))
     return { kind: 'uncommitted_changes', message: 'it has uncommitted or untracked changes' };
   return null;
+}
+
+/** Whether a checkout is on disk; an error other than its absence propagates. */
+function checkoutOnDisk(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
+  );
 }
 
 async function containsSubmodules(worktreePath: WorktreePath): Promise<boolean> {

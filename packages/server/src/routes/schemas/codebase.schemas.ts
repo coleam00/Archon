@@ -70,7 +70,7 @@ export const updateCodebaseBodySchema = z
 export const deleteCodebaseQuerySchema = z.object({
   force: z.enum(['true', 'false']).optional().openapi({
     description:
-      '`true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git would refuse to remove (locked, holding an initialized submodule, or holding uncommitted or untracked work) still keep the project. Without it such a request is refused with 409 and nothing is removed.',
+      '`true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git would refuse to remove (locked, holding an initialized submodule, holding uncommitted or untracked work, or missing from disk while Git still registers it) still keep the project. Without it such a request is refused with 409 and nothing is removed.',
   }),
 });
 
