@@ -6,7 +6,8 @@
  * at once, and otherwise the owner, a server or `workflow wake` does.
  */
 import { eventWaitRef } from '@archon/workflows/attention-queue';
-import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
+import { pausedEventWait, type WorkflowEventWaitContext } from '@archon/workflows/schemas/run-wait';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import {
@@ -19,7 +20,7 @@ import {
 import { readAttentionItem, type AttentionItemDeps } from './attention-items';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { RunActionForbiddenError, UserLookupFailedError } from './run-authorization';
+import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
 import type { WorkflowOperations } from './workflow-operations';
 
 export interface SignalDeps {
@@ -46,6 +47,69 @@ function waitOver(ref: string, why: string) {
   return refuse({ code: 'item_closed', message: `Event wait '${ref}' is over: ${why}.` });
 }
 
+type AttentionItemRead = Awaited<ReturnType<typeof readAttentionItem>>;
+
+/** Why `actor` may not signal `run`'s wait, or undefined when they may. */
+async function signalRefusedFor(deps: SignalDeps, run: WorkflowRun, actor: RunActor, ref: string) {
+  // Not knowing who asks is a failure to report, never a refusal.
+  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  try {
+    await deps.operations.assertRunActionAllowed(run, actor, 'signal');
+    return undefined;
+  } catch (error) {
+    if (error instanceof RunActionForbiddenError) return notPermitted(ref, error.message);
+    throw error;
+  }
+}
+
+/** Signal `wait`, the event wait `run` sits at and `ref` names. */
+async function signalWait(
+  deps: SignalDeps,
+  run: WorkflowRun,
+  wait: WorkflowEventWaitContext,
+  { ref, data }: z.infer<typeof signalEventWaitInputSchema>,
+  actor: RunActor
+) {
+  if (wait.signaledAt !== undefined) return waitOver(ref, 'it was already signaled');
+  if (Date.parse(wait.resumeAt) <= Date.now()) return waitOver(ref, 'it expired');
+  const refused = await signalRefusedFor(deps, run, actor, ref);
+  if (refused !== undefined) return refused;
+  const { signaled } = await deps.queue.store.signalWorkflowWait(run.id, wait, data);
+  if (signaled)
+    return {
+      ok: true as const,
+      result: { ref, action: 'signal' as const, runId: run.id, event: wait.event },
+    };
+  // The store pins the exact wait, so the run changed since the read: say how.
+  if ((await deps.queue.store.getWorkflowRun(run.id)) === null)
+    return refuse({
+      code: 'run_deleted',
+      message: `The run of event wait '${ref}' was deleted, so the wait takes no signal.`,
+    });
+  return waitOver(ref, 'it was signaled, expired or ended meanwhile');
+}
+
+/**
+ * Why a ref that is not its run's current event wait takes no signal, from what the read
+ * found; `current` is the run's event wait ref, when it sits at one.
+ */
+function notThisWait(read: AttentionItemRead, current: string | undefined, ref: string) {
+  switch (read.kind) {
+    case 'found':
+      return refuse({
+        code: 'not_event_wait',
+        message: `Item '${ref}' (${read.item.kind}) is not an event wait, so it takes no signal.`,
+      });
+    // A run deleted before the read leaves no row, so its ref reads as one never issued.
+    case 'unknown':
+      return unknownRef(ref);
+    case 'moved':
+      return itemMoved(ref, current ?? read.item.ref);
+    case 'none':
+      return current === undefined ? itemClosed(ref, read.closedAs) : itemMoved(ref, current);
+  }
+}
+
 /** Signal the event wait a ref names, with optional data as its payload. */
 const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], {
   input: signalEventWaitInputSchema,
@@ -61,54 +125,17 @@ const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], 
       'not_event_wait',
     ],
   },
-  run: async (deps, { ref, data }, actor) => {
+  run: async (deps, input, actor) => {
     // The read `get` makes, on the one resolver every ref-addressed operation reads through.
     // A healthy event wait is not a queue item, so it is read from the run the resolver
     // returns with the ref.
-    const read = await readAttentionItem(deps, ref);
+    const read = await readAttentionItem(deps, input.ref);
     const { run } = read;
-    const wait = run === undefined ? undefined : pausedEventWait(run);
     const current = run === undefined ? undefined : eventWaitRef(run);
-    if (run !== undefined && wait !== undefined && current === ref) {
-      if (wait.signaledAt !== undefined) return waitOver(ref, 'it was already signaled');
-      if (Date.parse(wait.resumeAt) <= Date.now()) return waitOver(ref, 'it expired');
-      // Not knowing who asks is a failure to report, never a refusal.
-      if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
-      try {
-        await deps.operations.assertRunActionAllowed(run, actor, 'signal');
-      } catch (error) {
-        if (error instanceof RunActionForbiddenError) return notPermitted(ref, error.message);
-        throw error;
-      }
-      const { signaled } = await deps.queue.store.signalWorkflowWait(run.id, wait, data);
-      if (!signaled) {
-        // The store pins the exact wait, so the run changed since the read: say how.
-        if ((await deps.queue.store.getWorkflowRun(run.id)) === null)
-          return refuse({
-            code: 'run_deleted',
-            message: `The run of event wait '${ref}' was deleted, so the wait takes no signal.`,
-          });
-        return waitOver(ref, 'it was signaled, expired or ended meanwhile');
-      }
-      return {
-        ok: true,
-        result: { ref, action: 'signal' as const, runId: run.id, event: wait.event },
-      };
-    }
-    switch (read.kind) {
-      case 'found':
-        return refuse({
-          code: 'not_event_wait',
-          message: `Item '${ref}' (${read.item.kind}) is not an event wait, so it takes no signal.`,
-        });
-      // A run deleted before the read leaves no row, so its ref reads as one never issued.
-      case 'unknown':
-        return unknownRef(ref);
-      case 'moved':
-        return itemMoved(ref, current ?? read.item.ref);
-      case 'none':
-        return current === undefined ? itemClosed(ref, read.closedAs) : itemMoved(ref, current);
-    }
+    const wait = run === undefined ? undefined : pausedEventWait(run);
+    if (run !== undefined && wait !== undefined && current === input.ref)
+      return signalWait(deps, run, wait, input, actor);
+    return notThisWait(read, current, input.ref);
   },
 });
 

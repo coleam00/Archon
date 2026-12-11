@@ -20,6 +20,12 @@ export function eventWaitLine(
   return `Waiting for event '${wait.event}' until ${wait.resumeAt}; signal it with: ${signalWaitCommand(CLI_WORKFLOW_SURFACE, ref)}`;
 }
 
+/** Print `run`'s event wait line under `Wait:`, when it sits at an event wait. */
+export function printEventWaitLine(run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>): void {
+  const line = eventWaitLine(run);
+  if (line !== undefined) console.log(`  Wait:   ${line}`);
+}
+
 type EventWaitEntries = typeof eventWaitOperationEntries;
 
 /** What each event-wait operation prints. */
