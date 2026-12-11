@@ -579,10 +579,14 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
+    // Only a daemon on this Linux host can leave root-owned files. Docker Desktop on
+    // macOS and Windows runs in a VM whose shares already map writes to the host user,
+    // and a Mac uid means nothing to that VM.
+    const owner = process.platform === 'linux' ? currentHostIdentity() : undefined;
     const summary = await applyOverlayChanges(
       this.docker,
       { volume, hostRoot: workspacePath, image },
-      currentHostIdentity()
+      owner
     );
     log.info(
       { envId, filesApplied: summary.filesApplied, filesDeleted: summary.filesDeleted },

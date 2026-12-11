@@ -335,11 +335,13 @@ describe('apply script — ownership', () => {
   /**
    * A `chown` stand-in on PATH (a script, never a copied system binary) that logs
    * each call's arguments and exits `chownExit`, plus a uid map file with `map`.
+   * `rootShowsAsUid0` adds an `ls` stand-in that lists every path as owned by 0:0,
+   * the way Docker Desktop for Linux shows the host user on its shares.
    */
   function ownership(
     root: string,
     map: string,
-    chownExit = 0
+    { chownExit = 0, rootShowsAsUid0 = false } = {}
   ): { env: NodeJS.ProcessEnv; args: string[]; log: string } {
     const bin = join(root, 'bin');
     const log = join(root, 'chown.log');
@@ -350,6 +352,10 @@ describe('apply script — ownership', () => {
       `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit ${chownExit}\n`
     );
     chmodSync(join(bin, 'chown'), 0o755);
+    if (rootShowsAsUid0) {
+      writeFileSync(join(bin, 'ls'), `#!/bin/sh\necho 'drwx------ 2 0 0 64 Jan 1 00:00 x'\n`);
+      chmodSync(join(bin, 'ls'), 0o755);
+    }
     writeFileSync(uidMap, map);
     return {
       env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` },
@@ -394,22 +400,31 @@ describe('apply script — ownership', () => {
 
   // Rootless: container root is already the operator on the host, and a host uid
   // inside the namespace would name a subordinate user.
-  test.skipIf(isWin)('under a remapped daemon apply lands everything and chowns nothing', () => {
-    const { root, upper, dest, ws } = makeDirs();
-    seedChanges(upper, dest);
-    const own = ownership(root, ROOTLESS_MAP);
+  // Where root's writes already land as the host user, a host uid would name a
+  // subordinate user instead: rootless (remapped uid map) and Docker Desktop for
+  // Linux (host user shown as uid 0).
+  test.skipIf(isWin).each([
+    ['a remapped daemon', ROOTLESS_MAP, false],
+    ['a share that shows the host user as uid 0', HOST_ROOT_MAP, true],
+  ] as const)(
+    'under %s apply lands everything and chowns nothing',
+    (_case, map, rootShowsAsUid0) => {
+      const { root, upper, dest, ws } = makeDirs();
+      seedChanges(upper, dest);
+      const own = ownership(root, map, { rootShowsAsUid0 });
 
-    const { code, records } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
-    expect(code).toBe(0);
-    expect(records.map(r => r.tag).sort()).toEqual(['A', 'A', 'A', 'D', 'L', 'M']);
-    expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
-    expect(chownCalls(own.log)).toEqual([]);
-  });
+      const { code, records } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
+      expect(code).toBe(0);
+      expect(records.map(r => r.tag).sort()).toEqual(['A', 'A', 'A', 'D', 'L', 'M']);
+      expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
+      expect(chownCalls(own.log)).toEqual([]);
+    }
+  );
 
   test.skipIf(isWin)('a refused chown stops apply and is not reported as completed', () => {
     const { root, upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
-    const own = ownership(root, HOST_ROOT_MAP, 1);
+    const own = ownership(root, HOST_ROOT_MAP, { chownExit: 1 });
 
     const { code, records, stderr } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
     expect(code).toBe(3);

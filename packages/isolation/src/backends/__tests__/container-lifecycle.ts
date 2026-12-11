@@ -737,17 +737,33 @@ export function registerFinalizeTests() {
       seedContainerRow(store);
       const docker = fakeDocker(() => ({ stdout: 'A\ta.txt\0D\tb.txt\0', stderr: '' }));
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+      const summary = await backend.applyChanges('env-c');
+      expect(summary.filesApplied).toBe(1);
+      expect(summary.filesDeleted).toBe(1);
+    });
+
+    // Only a daemon on a Linux host can leave root-owned files; Docker Desktop on
+    // macOS and Windows already maps writes to the host user (#7602).
+    test.each([
+      ['linux', '1000:1001'],
+      ['darwin', ''],
+      ['win32', ''],
+    ] as const)('on %s applyChanges hands the walk %p as the owner', async (platform, owner) => {
+      const store = fakeStore();
+      seedContainerRow(store);
+      const docker = fakeDocker(() => ({ stdout: '', stderr: '' }));
+      const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
         uid: 1000,
         gid: 1001,
       });
+      const realPlatform = process.platform;
+      Object.defineProperty(process, 'platform', { value: platform });
       try {
-        const summary = await backend.applyChanges('env-c');
-        expect(summary.filesApplied).toBe(1);
-        expect(summary.filesDeleted).toBe(1);
-        // The walk hands what it writes to the user who ran Archon (#7602).
-        expect(docker.calls[0]?.slice(-2)).toEqual(['1000:1001', '/proc/self/uid_map']);
+        await backend.applyChanges('env-c');
+        expect(docker.calls[0]?.slice(-2)).toEqual([owner, '/proc/self/uid_map']);
       } finally {
+        Object.defineProperty(process, 'platform', { value: realPlatform });
         identity.mockRestore();
       }
     });

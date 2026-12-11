@@ -211,8 +211,9 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
  *
- * `owner` is the Archon user that what apply creates is handed to on a daemon
- * whose container root is host root; `undefined` where the host has no uids.
+ * `owner` is the Archon user that what apply creates is handed to where the
+ * daemon's root is the host's root (the walk decides; see buildWalkScript), or
+ * `undefined` for no hand-back.
  */
 export async function applyOverlayChanges(
   docker: DockerRunner,
@@ -403,16 +404,21 @@ MODE='${mode}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
-# Apply hands what it creates to the Archon user ($4, "uid:gid", empty where the
-# host has no uids), but only when this container's root IS host root: the first
-# line of the uid map ($5, /proc/self/uid_map) maps 0 to 0. Under a rootless or
-# userns-remapped daemon container root is already a mapped host user (the
-# operator, on rootless), and a host uid here would name a subordinate user, so
-# what apply writes keeps the mapping's owner.
+# Apply hands what it creates to the Archon user ($4, "uid:gid"; empty unless the
+# engine runs on Linux, see ContainerBackend.applyChanges) only where container root's writes
+# would otherwise not be that user's: the uid map ($5, /proc/self/uid_map) maps 0
+# to 0, so ids here are the daemon host's, AND the live root does not show as
+# uid 0. A rootless or userns-remapped daemon fails the first test, and Docker
+# Desktop for Linux, which shows the host user as uid 0 on its shares, fails the
+# second: there root's writes already land as the host user, and a host uid here
+# would name a subordinate user instead.
 OWNER=""
 if applying && [ -n "\${4-}" ]; then
   [ -r "\${5-}" ] || { printf 'ERR uid-map %s\\n' "\${5-}" >&2; exit 3; }
-  if awk 'NR==1{exit !($1==0 && $2==0)}' "$5"; then OWNER="$4"; fi
+  if awk 'NR==1{exit !($1==0 && $2==0)}' "$5" &&
+    ls -ldn "$ROOT" | awk 'NR==1{exit $3==0}'; then
+    OWNER="$4"
+  fi
 fi
 # -h: a symlink's own owner changes; the link is never followed.
 own() {

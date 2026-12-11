@@ -153,12 +153,15 @@ mount (read-only for the summary). The apply:
   stripped while the helper still owns the file, so it needs no `FOWNER`;
 - hands every file, directory and symlink it creates to **the user who ran Archon**
   (its host uid and gid, passed in by the engine) with `chown -h`, never following a
-  link, before reporting the path as applied. It does so only when the helper's
-  root is host root (its `/proc/self/uid_map` maps 0 to 0, as on a rootful daemon).
-  On a rootless or userns-remapped daemon container root is already a mapped host
-  user (the operator, on rootless) and a host uid would name a subordinate user, so
-  ownership is left to the mapping. The overlay cannot choose the owner. A refused
-  `chown` stops the apply at that path, as any failed write does;
+  link, before reporting the path as applied. It does so only where container root's
+  writes would otherwise be root's on the host: the engine runs on Linux, the
+  helper's `/proc/self/uid_map` maps 0 to 0, and the project root does not show as
+  uid 0 inside the helper. That is a native rootful daemon. Docker Desktop (whose
+  shares already map writes to the host user), rootless and userns-remapped daemons
+  (where a host uid would name a subordinate user) get no hand-back and keep the
+  owner their mapping gives. The overlay cannot choose the owner. Where the
+  hand-back runs, a refused `chown` stops the apply at that path, as any failed
+  write does;
 - **refuses** symlinks whose target escapes the project root (absolute-outside-root
   or a `..`-escaping relative target) — a secret-exfiltration / foothold vector —
   and lists them as skipped in the change summary so the approver sees the refusal.

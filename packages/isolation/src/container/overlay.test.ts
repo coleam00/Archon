@@ -116,10 +116,19 @@ describe('applyOverlayChanges', () => {
   });
 });
 
-/** The capability, network and privilege flags a helper's argv carries, in order. */
-function hardeningFlags(argv: string[]): string[] {
-  const flags = new Set(['--cap-drop', '--cap-add', '--network', '--security-opt']);
-  return argv.flatMap((arg, i) => (flags.has(arg) ? [arg, argv[i + 1] ?? ''] : []));
+/**
+ * The hardening options a helper's argv sets before the image, in either the
+ * `--flag value` or the `--flag=value` form, so no spelling slips past.
+ */
+function hardening(argv: string[]): Record<string, string[]> {
+  const options = argv.slice(0, argv.indexOf(TARGET.image));
+  const out: Record<string, string[]> = {};
+  options.forEach((arg, i) => {
+    const [flag = '', inline] = arg.split(/=(.*)/s);
+    if (!['--cap-add', '--cap-drop', '--network', '--security-opt'].includes(flag)) return;
+    (out[flag] ??= []).push(inline ?? options[i + 1] ?? '');
+  });
+  return out;
 }
 
 // Each helper drops every capability, then adds back only what its mode needs to
@@ -128,25 +137,24 @@ test.each([
   [
     'summary',
     (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
-    ['--cap-add', 'DAC_READ_SEARCH'],
+    ['DAC_READ_SEARCH'],
   ],
   [
     'apply',
     (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined),
-    ['--cap-add', 'DAC_OVERRIDE', '--cap-add', 'CHOWN'],
+    ['CHOWN', 'DAC_OVERRIDE'],
   ],
 ] as const)('the %s helper keeps only its own capabilities', async (_mode, operation, caps) => {
   const docker = fakeDocker({ stdout: '', stderr: '' });
   await operation(docker);
-  expect(hardeningFlags(docker.calls[0] ?? [])).toEqual([
-    '--cap-drop',
-    'ALL',
-    ...caps,
-    '--network',
-    'none',
-    '--security-opt',
-    'no-new-privileges',
-  ]);
+  const flags = hardening(docker.calls[0] ?? []);
+  flags['--cap-add']?.sort();
+  expect(flags).toEqual({
+    '--cap-drop': ['ALL'],
+    '--cap-add': [...caps],
+    '--network': ['none'],
+    '--security-opt': ['no-new-privileges'],
+  });
 });
 
 test.each([
