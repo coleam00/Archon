@@ -84,7 +84,7 @@ async function serveGitCredentials(
  * a start queued behind the slot the run released is admitted whoever started that run.
  * Each admitted run starts in its own detached `trigger execute` process.
  */
-async function afterRunEnded(
+export async function afterRunEnded(
   getHost: () => WorkflowHost | undefined,
   executorHost: string | undefined
 ): Promise<(runId: string, caused: readonly SourceReceiptAcceptance[]) => Promise<void>> {
@@ -166,7 +166,7 @@ async function afterRunEnded(
  * cannot be started leaves the starts pending for the next drain of their host (a run
  * end, a wake pass, `trigger drain`), and is logged.
  */
-export async function handOffToInstalledEngine(
+async function handOffToInstalledEngine(
   runId: string,
   causedHosts: readonly string[],
   executorHost: string | undefined,

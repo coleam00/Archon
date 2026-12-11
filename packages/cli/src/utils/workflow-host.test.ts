@@ -30,8 +30,16 @@ mock.module('@archon/paths', () => ({
     error: (fields: unknown) => logged.push({ level: 'error', fields }),
   }),
 }));
-const { handOffToInstalledEngine } = await import('./workflow-host');
-const { loadEngine } = await import('./engine-fingerprint');
+// The engine this process recorded loading: the fixture's, since this test runs from source.
+const realEngineFingerprint = await import('./engine-fingerprint');
+type LoadedEngine = import('./engine-fingerprint').LoadedEngine;
+let recorded: LoadedEngine | null = null;
+mock.module('./engine-fingerprint', () => ({
+  ...realEngineFingerprint,
+  loadedEngine: () => recorded,
+}));
+const { loadEngine } = realEngineFingerprint;
+const { afterRunEnded } = await import('./workflow-host');
 const { cliProgramArguments } = await import('./cli-program-arguments');
 
 const track = trackTempRoots();
@@ -58,6 +66,24 @@ async function stub(path: string): Promise<string> {
   return path;
 }
 
+// The hand-off reads nothing from the host; the callback only needs one to exist.
+const host = {} as import('@archon/core/workflows/host-store').WorkflowHost;
+
+/**
+ * End a run on `engine` through the CLI host's terminal-write callback, in a
+ * `trigger execute --host host` process, so `host` is the host its end drains.
+ */
+async function endRun(engine: LoadedEngine): Promise<void> {
+  recorded = engine;
+  const ended = await afterRunEnded(() => host, 'host');
+  await ended('run', []);
+}
+
+/** Install a new release over a real-file binary, as the quick installer does. */
+async function replace(file: string): Promise<void> {
+  await writeFile(file, '#!/bin/sh\n# 2.0\nexit 0\n');
+}
+
 beforeEach(async () => {
   launched.length = 0;
   logged.length = 0;
@@ -66,7 +92,7 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = await scratch();
 });
 
-describe('handOffToInstalledEngine', () => {
+describe('a run end on a replaced engine', () => {
   testOnPosixHost(
     'after a Homebrew upgrade, drains through the prefix link, not the deleted versioned file',
     async () => {
@@ -87,7 +113,7 @@ describe('handOffToInstalledEngine', () => {
       await rm(loadedFile);
       expect(engine.changed()).toBe(true);
 
-      await handOffToInstalledEngine('run', ['host'], undefined, engine);
+      await endRun(engine);
 
       expect(launched).toEqual([{ program: [link], args: ['trigger', 'drain', '--host', 'host'] }]);
       expect(await realpath(link)).toBe(installedFile);
@@ -96,30 +122,31 @@ describe('handOffToInstalledEngine', () => {
 
   testOnPosixHost('a real-file binary drains through the file it loaded', async () => {
     const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
-    await handOffToInstalledEngine('run', ['host'], undefined, loadEngine(file, true));
+    const engine = loadEngine(file, true);
+    await replace(file);
+    await endRun(engine);
     expect(launched.map(launch => launch.program)).toEqual([[file]]);
   });
 
   test('a source install drains through the runtime and cli.ts it runs', async () => {
-    await handOffToInstalledEngine('run', ['host'], undefined, loadEngine(process.execPath, false));
+    // A checkout's commit does not move under this test, so only its argv comes from the load.
+    const { programArguments } = loadEngine(process.execPath, false);
+    await endRun({ programArguments, changed: () => true });
     expect(launched).toEqual([
       { program: cliProgramArguments(), args: ['trigger', 'drain', '--host', 'host'] },
     ]);
     expect(launched[0]?.program[0]).toBe(process.execPath);
   });
 
-  test('a drain that cannot start is logged, and the other hosts still hand off', async () => {
+  testOnPosixHost('a drain that cannot start is logged', async () => {
+    const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
+    const engine = loadEngine(file, true);
+    await replace(file);
     launchFails = true;
-    await handOffToInstalledEngine(
-      'run',
-      ['a', 'b'],
-      undefined,
-      loadEngine(process.execPath, false)
-    );
-    expect(launched.map(launch => launch.args.at(-1))).toEqual(['a', 'b']);
+    await endRun(engine);
+    expect(launched).toHaveLength(1);
     expect(logged).toEqual([
-      { level: 'error', fields: expect.objectContaining({ hostId: 'a' }) },
-      { level: 'error', fields: expect.objectContaining({ hostId: 'b' }) },
+      { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
     ]);
   });
 });
