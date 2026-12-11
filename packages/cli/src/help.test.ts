@@ -218,7 +218,7 @@ describe('CLI help output', () => {
     expect(scoped).not.toContain('--dry-run');
   });
 
-  for (const sub of ['approve', 'reject', 'cleanup', 'reset-sessions', 'event']) {
+  for (const sub of ['cleanup', 'reset-sessions', 'event']) {
     it(`renders a non-empty Commands block for workflow ${sub} --help`, () => {
       const scoped = renderHelp('workflow', sub);
       expect(scoped).toContain(`workflow ${sub}`);
@@ -227,13 +227,12 @@ describe('CLI help output', () => {
     });
   }
 
-  it('renders --detach in workflow approve --help without leaking other subcommands', () => {
-    const scoped = renderHelp('workflow', 'approve');
-    expect(scoped).toContain('--detach');
-    // --reason belongs to reject, not approve.
-    expect(scoped).not.toContain('--reason');
-    // --follow belongs to logs, not approve.
-    expect(scoped).not.toContain('--follow');
+  it('names no approve, reject or respond: a pause is decided only by answer --ref', () => {
+    const workflowHelp = renderHelp('workflow');
+    for (const verb of ['approve', 'reject', 'respond'])
+      expect(workflowHelp).not.toContain(`workflow ${verb}`);
+    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
+    expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
   type Schema = Record<string, unknown>;
@@ -616,9 +615,6 @@ Commands:
                              Mark a run cancelled, stopping a live owner first
                              With --item: the item's pending, running or paused run; refuses when several are
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow respond <run-id> <decision> [text]
-                             Resolve a paused gate with any of its declared decisions
-                             ('approve'/'reject' are sugar for the dedicated commands)
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
@@ -758,14 +754,13 @@ Options:
   --spawn                    Open setup wizard in a new terminal window (for setup command)
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)
+  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --occurrence <id>          For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still
-                             paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer
-                             and attention label)
-  --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
+  --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
+                             occurrence (the 'occurrence' that 'workflow wait --json' reports)
+  --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
-  --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
+  --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
                              the resource when the workflow's resource is full, or the holds that keep the start

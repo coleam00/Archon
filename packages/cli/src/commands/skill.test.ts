@@ -62,7 +62,8 @@ describe('copyArchonSkill', () => {
     const content = BUNDLED_SKILL_FILES['operate/managing-runs.md'];
     expect(content).toContain('archon workflow cancel --run <run-id>');
     expect(content).toContain('archon workflow abandon <run-id>');
-    expect(content).toContain('archon workflow respond <run-id>');
+    expect(content).toContain('archon workflow answer --ref <ref>');
+    expect(content).not.toContain('archon workflow respond');
     expect(content).not.toContain('there is no `archon workflow cancel` CLI subcommand');
     expect(content).not.toContain('There is no separate `cancel` verb');
     expect(content).not.toContain('cancel via reject');

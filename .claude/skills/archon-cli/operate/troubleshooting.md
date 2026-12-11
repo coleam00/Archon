@@ -133,7 +133,7 @@ it. Artifact-based handoff remains the provider-independent path.
 
 A run is paused at a gate or an attention wait, but no message reached the conversation that started it.
 
-**Cause:** the platform could not deliver the pause notice. The run still waits. The failure is logged as `platform_message_send_failed` and recorded on the run as a `pause_notice_undelivered` event, which the console's run view shows. Answer the run by id: `archon workflow attention <run-id>` shows what it waits on, then `approve`, `reject` or `respond` for a gate, or `answer --occurrence <id>` for an attention wait (see `managing-runs.md`).
+**Cause:** the platform could not deliver the pause notice. The run still waits. The failure is logged as `platform_message_send_failed` and recorded on the run as a `pause_notice_undelivered` event, which the console's run view shows. Answer it by its ref: `archon workflow attention <run-id>` shows what it waits on and the ref, then `archon workflow answer --ref <ref>` decides a gate or an attention wait (see `managing-runs.md`).
 
 ### `MCP server connection failed: <server>`
 

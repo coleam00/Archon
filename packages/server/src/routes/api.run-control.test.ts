@@ -998,9 +998,6 @@ describe('authenticated web run-action actor forwarding', () => {
   const actions = [
     ['resume', 'resumeWorkflow'],
     ['abandon', 'abandonWorkflow'],
-    ['approve', 'approveWorkflow'],
-    ['reject', 'rejectWorkflow'],
-    ['respond', 'respondToWorkflow'],
   ] as const;
 
   for (const identity of ['session', 'proxy'] as const) {
@@ -1046,7 +1043,7 @@ describe('authenticated web run-action actor forwarding', () => {
               'Content-Type': 'application/json',
               'X-Archon-User': `${identity === 'session' ? 'ignored' : 'proxy'}-clicker`,
             },
-            body: JSON.stringify({ comment: 'LGTM', reason: 'Fix tests', decision: 'approve' }),
+            body: JSON.stringify({}),
           });
           expect(response.status).toBe(200);
           expect(operationSpy).toHaveBeenCalledTimes(1);
@@ -1123,11 +1120,13 @@ describe('starter or admin authorization on every HTTP run action', () => {
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
 
-  // `pause` has no HTTP route; its authorization is tested at the operation. `cancel` is an
-  // operator-table route, whose refusal of a caller the run's rule refuses the conformance
-  // suite proves. `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
+  // `pause` has no HTTP route; its authorization is tested at the operation. `approve`,
+  // `reject` and `respond` authorize a gate answer, which `/api/attention/answer` carries.
+  // `cancel` is an operator-table route; the conformance suite proves its refusal of a caller.
+  // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
+  const noRunRoute: readonly string[] = ['pause', 'approve', 'reject', 'respond', 'cancel'];
   const httpRunActions = [
-    ...RUN_ACTIONS.filter(action => action !== 'pause' && action !== 'cancel'),
+    ...RUN_ACTIONS.filter(action => !noRunRoute.includes(action)),
     'end-turn',
   ];
   for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
@@ -1159,11 +1158,9 @@ describe('starter or admin authorization on every HTTP run action', () => {
                 resumeAt: new Date().toISOString(),
                 payload: { secret: 'contents' },
               }
-            : action === 'respond'
-              ? { decision: 'custom', text: 'contents' }
-              : action === 'end-turn'
-                ? { stalls: [STALLED_CALL] }
-                : {};
+            : action === 'end-turn'
+              ? { stalls: [STALLED_CALL] }
+              : {};
         const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
           method: 'POST',
           headers: {

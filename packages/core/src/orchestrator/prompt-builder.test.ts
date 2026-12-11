@@ -605,24 +605,21 @@ describe('formatPausedGateSection', () => {
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 
-  test('asks for inspection and offers reject when legacy approval context is unusable', () => {
-    for (const approval of [undefined, null, {}, { nodeId: 'x' }, 'garbage']) {
+  test('asks for inspection and offers abandon when the approval context is unusable', () => {
+    for (const approval of [
+      undefined,
+      null,
+      {},
+      { nodeId: 'x' },
+      'garbage',
+      { nodeId: 'review', message: 'Choose', decisionsAuthored: true },
+    ]) {
       const section = formatPausedGateSection(pausedRun(approval));
       expect(section).toContain('missing or malformed');
       expect(section).toContain('archon workflow get run-abc');
-      expect(section).toContain('archon workflow reject run-abc <reason>');
-      expect(section).not.toContain('archon workflow approve');
+      expect(section).toContain('archon workflow abandon run-abc');
+      expect(section).not.toContain('--choose');
     }
-  });
-
-  test('offers only inspection when authored decisions are malformed', () => {
-    const section = formatPausedGateSection(
-      pausedRun({ nodeId: 'review', message: 'Choose', decisionsAuthored: true })
-    );
-    expect(section).toContain('missing or malformed');
-    expect(section).toContain('archon workflow get run-abc');
-    expect(section).not.toContain('archon workflow approve');
-    expect(section).not.toContain('archon workflow reject');
   });
 
   test('does not advertise a gate this build cannot resolve as approvable', () => {

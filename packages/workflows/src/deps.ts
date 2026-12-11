@@ -105,7 +105,7 @@ export interface IWorkflowPlatform {
   getStreamingMode(): 'stream' | 'batch';
   getPlatformType(): string;
   /**
-   * Optional: how an operator types a run operation (`resume <id>`, `approve <id>`) on
+   * Optional: how an operator types a run operation (`resume <id>`, `abandon <id>`) on
    * this surface. Absent means the CLI's `archon workflow <command>`: chat has no
    * commands that operate runs, so a chat surface names the CLI.
    */

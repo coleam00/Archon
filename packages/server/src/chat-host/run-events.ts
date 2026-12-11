@@ -87,7 +87,7 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
       };
     case 'approval_pending':
       // Only a gate pauses through `approval_pending`; one this build cannot read carries no
-      // decisions and no answer lines. A parent blocked on sub-runs pauses on a `children`
+      // decisions, no ref and no answer lines. A parent blocked on sub-runs pauses on a `children`
       // wait and emits none.
       return {
         type: 'approval_pending',
@@ -97,7 +97,10 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
         decisions: event.gate?.decisions ?? [],
         pauseId: event.pauseId,
         ...(event.gate !== undefined
-          ? { answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, event.gate) }
+          ? {
+              ref: event.gate.ref,
+              answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, event.gate),
+            }
           : {}),
       };
     case 'workflow_completed':

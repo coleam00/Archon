@@ -327,7 +327,7 @@ archon workflow run archon-deliver --adopt <run-id> "#42: the flaky test is out 
 
 ```bash
 archon workflow attention
-archon workflow respond <run-id> <choice> "why"                       # a paused run's question
+archon workflow answer --ref <ref> --choose <choice> --text "why"     # a paused run's question
 archon workflow answer --ref ask:<id> --choose <option> --text "why"   # an ask a finished run left on its item
 ```
 
