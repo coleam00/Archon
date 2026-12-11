@@ -171,7 +171,11 @@ async function pathExists(path: string): Promise<boolean> {
     await lstat(path);
     return true;
   } catch (error) {
-    if (isMissingPathError(error)) return false;
+    // ENOTDIR: the path runs through a regular file, so nothing exists at it. A sparse
+    // checkout can hold an ignored file at the name of a directory it excluded.
+    if (isMissingPathError(error) || (error as NodeJS.ErrnoException).code === 'ENOTDIR') {
+      return false;
+    }
     throw error;
   }
 }

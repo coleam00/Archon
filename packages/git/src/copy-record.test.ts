@@ -15,8 +15,9 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { hasUncommittedChangesStrict, readIndexHiding } from './branch';
 import { readUncommittedWork, recordUntrackedCopies } from './copy-record';
+import { removeWorktree } from './worktree';
 import * as exec from './exec';
-import { toWorktreePath } from './types';
+import { toRepoPath, toWorktreePath } from './types';
 
 const trackTempRoot = trackTempRoots();
 
@@ -201,6 +202,27 @@ describe('readIndexHiding', () => {
     });
     rmSync(join(worktree, 'README.md'));
     expect((await readIndexHiding(toWorktreePath(worktree))).flaggedFile).toBe(false);
+  });
+
+  test('a skipped file under a name a regular file now holds is absent, and the worktree goes', async () => {
+    const { repo } = copiedWorktree();
+    mkdirSync(join(repo, 'dir'));
+    writeFileSync(join(repo, 'dir', 'f'), 'tracked\n');
+    writeFileSync(join(repo, '.gitignore'), '.env\n/dir\n');
+    git(repo, 'add', '-f', '.gitignore', 'dir/f');
+    git(repo, 'commit', '-qm', 'dir');
+    const worktree = join(repo, '..', 'sparse');
+    git(repo, 'worktree', 'add', '-q', worktree, '-b', 'sparse');
+    git(worktree, 'sparse-checkout', 'set', '--no-cone', '/.gitignore');
+    writeFileSync(join(worktree, 'dir'), 'generated\n');
+    expect(git(worktree, 'ls-files', '-v', 'dir/f')).toStartWith('S ');
+    expect(git(worktree, 'status', '--porcelain')).toBe('');
+    const path = toWorktreePath(worktree);
+
+    expect(await hasUncommittedChangesStrict(path)).toBe(false);
+    expect(await readUncommittedWork(path)).toBe('none');
+    await removeWorktree(toRepoPath(repo), path);
+    expect(existsSync(worktree)).toBe(false);
   });
 
   test('a submodule alone leaves a clean status clean, for the strict read too', async () => {
