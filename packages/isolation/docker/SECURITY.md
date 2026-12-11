@@ -123,8 +123,18 @@ The overlay's upper layer is **attacker-controlled** (a compromised in-container
 agent chooses the filenames, whiteouts, symlink targets, and modes). The write-back
 walk script (`container/overlay.ts`) therefore treat it as hostile input even though the
 _approval_ step assumes a cooperative run. Both the summary and apply helpers run in
-throwaway containers with `--cap-drop ALL --network none --security-opt
-no-new-privileges` (defense-in-depth around the script logic), and the apply:
+throwaway containers with `--network none --security-opt no-new-privileges` and
+`--cap-drop ALL` (defense-in-depth around the script logic). Each adds back only
+what it needs to get past the host user's file modes, because on a rootful Linux
+daemon the helper's root is otherwise held to them:
+
+- the **summary** adds `DAC_READ_SEARCH`, so it can read a private (0700) project
+  folder; without it a changed file looks absent and is listed as added;
+- the **apply** adds `DAC_OVERRIDE`, to create, replace and delete in a folder owned
+  by the host user, and `CHOWN`, to give what it writes to that folder's owner.
+
+The helpers still see only the overlay volume (read-only) and the one project root
+mount (read-only for the summary). The apply:
 
 - decodes whiteout names and **rejects** empty / `.` / `..` / slash-containing names
   (a `.wh.` marker whose decoded name is empty would otherwise `rm -rf` the parent);
@@ -138,8 +148,17 @@ no-new-privileges` (defense-in-depth around the script logic), and the apply:
   distinguished from a planted real device by its major/minor;
 - a regular **setuid/setgid binary DOES land** as a normal file, but its
   setuid/setgid/sticky bits are **stripped** (`chmod u-s,g-s,o-t`) and it is copied by
-  **contents only** (no `cp -a`), dropping ownership and xattrs (incl. `security.*`
-  capability xattrs) — so the file arrives inert, not privilege-escalating;
+  **contents only** (no `cp -a`), dropping xattrs (incl. `security.*` capability
+  xattrs) — so the file arrives inert, not privilege-escalating. The bits are
+  stripped while the helper still owns the file, so it needs no `FOWNER`;
+- gives every file, directory and symlink it creates the **owner of the live project
+  root**, as the helper sees it, with `chown -h` (never following a link). That is
+  the host user on a rootful daemon, and uid 0 (no change) on a rootless daemon,
+  where a host uid would name a subordinate user. On Docker Desktop it is the owner
+  the share presents. The overlay cannot choose the owner. If Archon runs as a
+  different user than the folder's owner, applied files follow the folder. Before
+  writing anything the apply sets the root to the owner it already has, so a mount
+  that refuses `chown` fails with nothing changed;
 - **refuses** symlinks whose target escapes the project root (absolute-outside-root
   or a `..`-escaping relative target) — a secret-exfiltration / foothold vector —
   and lists them as skipped in the change summary so the approver sees the refusal.
@@ -164,11 +183,6 @@ only skipped entries still raises the write-back gate.
   amplification), not re-linked — a correctness-preserving divergence, not a bug.
 - The **SIGKILL grace** on `docker stop` (suspend) means a container killed at the
   grace deadline can under-report; the volume (the overlay) is unaffected.
-- **Applied file ownership.** The write-back apply runs as root in the helper
-  container, so, on a Linux rootful daemon, files it writes to the live root land
-  root-owned (usability caveat — the operator may need to `chown` them back). On
-  Docker Desktop (macOS/Windows) the VM maps writes to the host user, so this does
-  not arise there.
 
 ## Concurrency caveat
 

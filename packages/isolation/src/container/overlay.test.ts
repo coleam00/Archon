@@ -34,10 +34,6 @@ describe('summarizeOverlayChanges', () => {
     expect(joined).toContain('/tmp/ops:/lower:ro');
     expect(joined).toContain('archon-runner:test');
     expect(joined).toContain('--entrypoint bash');
-    // Defense-in-depth: the helper drops all caps, has no network, no new privileges.
-    expect(joined).toContain('--cap-drop ALL');
-    expect(joined).toContain('--network none');
-    expect(joined).toContain('--security-opt no-new-privileges');
   });
 
   test('caps each list at 200 entries and flags truncated with the true totalCount', async () => {
@@ -116,6 +112,31 @@ describe('applyOverlayChanges', () => {
     const summary = await applyOverlayChanges(docker, TARGET);
     expect(summary.warnings).toEqual(['skipped opaque dir foo/']);
   });
+});
+
+/** The capability, network and privilege flags a helper's argv carries, in order. */
+function hardeningFlags(argv: string[]): string[] {
+  const flags = new Set(['--cap-drop', '--cap-add', '--network', '--security-opt']);
+  return argv.flatMap((arg, i) => (flags.has(arg) ? [arg, argv[i + 1] ?? ''] : []));
+}
+
+// Each helper drops every capability, then adds back only what its mode needs to
+// get past the host user's file modes on a rootful daemon (#7602).
+test.each([
+  ['summary', summarizeOverlayChanges, ['--cap-add', 'DAC_READ_SEARCH']],
+  ['apply', applyOverlayChanges, ['--cap-add', 'DAC_OVERRIDE', '--cap-add', 'CHOWN']],
+] as const)('the %s helper keeps only its own capabilities', async (_mode, operation, caps) => {
+  const docker = fakeDocker({ stdout: '', stderr: '' });
+  await operation(docker, TARGET);
+  expect(hardeningFlags(docker.calls[0] ?? [])).toEqual([
+    '--cap-drop',
+    'ALL',
+    ...caps,
+    '--network',
+    'none',
+    '--security-opt',
+    'no-new-privileges',
+  ]);
 });
 
 test.each([summarizeOverlayChanges, applyOverlayChanges])(

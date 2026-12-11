@@ -24,6 +24,7 @@ import {
   readlinkSync,
   readdirSync,
   chmodSync,
+  statSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -61,7 +62,8 @@ function runScript(
   script: string,
   upper: string,
   other: string,
-  ws: string
+  ws: string,
+  env?: NodeJS.ProcessEnv
 ): { records: { tag: string; fields: string[] }[]; stdout: string; stderr: string; code: number } {
   let stdout = '';
   let stderr = '';
@@ -69,6 +71,7 @@ function runScript(
   try {
     stdout = execFileSync(bashPath, ['-c', script, 'archon-overlay', upper, other, ws], {
       encoding: 'utf8',
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
@@ -319,6 +322,80 @@ describe('apply script — C2 special files + setuid', () => {
     const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(dest, 'pipe'))).toBe(false);
     expect(records.some(r => r.tag === 'S' && r.fields[0] === 'pipe')).toBe(true);
+  });
+});
+
+describe('apply script — ownership', () => {
+  /**
+   * A `chown` stand-in on PATH: a script that logs each call's arguments and exits
+   * with `probeExit` for the probe (the one call without `-h`), 0 otherwise.
+   */
+  function stubChown(root: string, probeExit: number): { env: NodeJS.ProcessEnv; log: string } {
+    const bin = join(root, 'bin');
+    const log = join(root, 'chown.log');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'chown'),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ "$1" = -h ] || exit ${probeExit}\n`
+    );
+    chmodSync(join(bin, 'chown'), 0o755);
+    return { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }, log };
+  }
+
+  function ownerOf(path: string): string {
+    const { uid, gid } = statSync(path);
+    return `${uid}:${gid}`;
+  }
+
+  // On a rootful daemon the helper is root, so what it writes is root-owned unless
+  // handed to the project folder's owner (#7602).
+  test.skipIf(isWin)('everything apply creates is given the live root owner', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'added'), 'new');
+    writeFileSync(join(upper, 'modified'), 'new');
+    writeFileSync(join(dest, 'modified'), 'old');
+    mkdirSync(join(upper, 'dir'));
+    writeFileSync(join(upper, 'dir', 'inner'), 'new');
+    symlinkSync('added', join(upper, 'link'));
+    writeFileSync(join(upper, '.wh.deleted'), '');
+    writeFileSync(join(dest, 'deleted'), 'old');
+    const { env, log } = stubChown(root, 0);
+
+    const { code } = runScript(buildWalkScript('apply'), upper, dest, ws, env);
+    expect(code).toBe(0);
+    const owner = ownerOf(dest);
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    // The probe comes first, before any write.
+    expect(calls[0]).toBe(`${owner} ${dest}`);
+    expect(calls.slice(1).sort()).toEqual(
+      ['added', 'dir', 'dir/inner', 'link', 'modified'].map(p => `-h ${owner} ${dest}/${p}`)
+    );
+    expect(existsSync(join(dest, 'deleted'))).toBe(false);
+  });
+
+  test.skipIf(isWin)('a mount that refuses chown fails before anything is written', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'added'), 'new');
+    writeFileSync(join(upper, '.wh.deleted'), '');
+    writeFileSync(join(dest, 'deleted'), 'old');
+    const { env } = stubChown(root, 1);
+
+    const { code, records, stderr } = runScript(buildWalkScript('apply'), upper, dest, ws, env);
+    expect(code).toBe(3);
+    expect(stderr).toContain('ERR chown-probe');
+    expect(records).toEqual([]);
+    expect(existsSync(join(dest, 'added'))).toBe(false);
+    expect(existsSync(join(dest, 'deleted'))).toBe(true);
+  });
+
+  test('the summary never chowns', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    writeFileSync(join(upper, 'added'), 'new');
+    const { env, log } = stubChown(root, 1);
+    const { code, records } = runScript(buildWalkScript('summary'), upper, dest, ws, env);
+    expect(code).toBe(0);
+    expect(records).toEqual([{ tag: 'A', fields: ['added'] }]);
+    expect(existsSync(log)).toBe(false);
   });
 });
 
