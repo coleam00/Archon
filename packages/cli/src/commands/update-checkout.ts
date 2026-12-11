@@ -8,8 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
-import { shellCommand, tail } from './update-move';
+import { commandLines, shellCommand, tail } from './update-move';
 import type { SourceReport } from './update-report';
+
+/** The dependency install, with the Bun that runs this update, in the checkout. */
+const INSTALL = [process.execPath, 'install', '--frozen-lockfile'];
 
 /** The commit to move to, and for the upstream, where `fast-forward` fetches it from. */
 interface Target {
@@ -61,7 +64,7 @@ export class CheckoutMove implements Move {
   }
 
   command(args: string[], cwd?: string): string {
-    return shellCommand(['archon', ...args], process.platform, cwd);
+    return shellCommand(this.deps.archon(...args), process.platform, cwd);
   }
 
   async ready(): Promise<void> {
@@ -226,10 +229,7 @@ export class CheckoutMove implements Move {
   }
 
   private async install(): Promise<Date> {
-    const result = await this.deps.exec(
-      [process.execPath, 'install', '--frozen-lockfile'],
-      this.checkout
-    );
+    const result = await this.deps.exec(INSTALL, this.checkout);
     if (result.code !== 0)
       this.steps.fail('install', 'bun install --frozen-lockfile failed', tail(result));
     this.steps.record('install', 'done', 'dependencies installed');
@@ -248,12 +248,12 @@ export class CheckoutMove implements Move {
   }
 
   handSteps(): string[] {
-    return this.steps.passed('install') ? [] : ['bun install --frozen-lockfile'];
+    return this.steps.passed('install') ? [] : [shellCommand(INSTALL, process.platform)];
   }
 
   stoppedAfterChange(remaining: string[], holdNote: string): string {
     // The checkout moved: finish the update by hand before anything reopens starts.
-    return ` The checkout is at ${this.report.target?.slice(0, 12)}, but the update did not finish. Fix the failure, then run in the checkout: ${remaining.join('; ')}.${holdNote}`;
+    return ` The checkout is at ${this.report.target?.slice(0, 12)}, but the update did not finish. Fix the failure, then run in the checkout:${commandLines(remaining)}${holdNote.trimStart()}`;
   }
 
   updated(): string {

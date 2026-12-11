@@ -32,6 +32,8 @@ export const cliArgOptions: CliArgOptions = {
   throughput: { type: 'boolean' },
   events: { type: 'boolean' },
   watch: { type: 'boolean' },
+  // `workflow wake --watch --scheduled`: the installed wake job's own flag; only its watch records.
+  scheduled: { type: 'boolean' },
   // `workflow wake --sources <file>`: the sources file for this process; the wake job passes it.
   sources: { type: 'string' },
   event: { type: 'string' },

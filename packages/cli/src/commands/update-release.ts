@@ -23,6 +23,7 @@ import { downloadVerifiedAsset } from '../utils/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {
   errorText,
+  commandLines,
   shellCommand,
   tail,
   type Check,
@@ -122,7 +123,7 @@ export class ReleaseMove implements Move {
   }
 
   command(args: string[], cwd?: string): string {
-    return shellCommand([this.install.executable, ...args], this.platform, cwd);
+    return shellCommand(this.deps.archon(...args), this.platform, cwd);
   }
 
   private get tag(): string {
@@ -307,10 +308,13 @@ export class ReleaseMove implements Move {
     const { install, previous, platform } = this;
     const moveBack =
       platform === 'win32'
-        ? shellCommand(['Move-Item', '-Force', previous, install.executable], platform)
+        ? shellCommand(
+            ['Move-Item', '-LiteralPath', previous, '-Destination', install.executable, '-Force'],
+            platform
+          )
         : shellCommand(['mv', previous, install.executable], platform);
     const back = [moveBack, ...this.commands(`v${install.version}`).map(command => command.text)];
-    return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run in ${install.invokedFrom}: ${remaining.join('; ')}.${holdNote} To go back to v${install.version} instead, stop the archon processes that run it, then run: ${back.join('; ')}.`;
+    return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run in ${install.invokedFrom}:${commandLines(remaining)}${holdNote.trimStart()}${holdNote ? ' ' : ''}To go back to v${install.version} instead, stop the archon processes that run it, then run:${commandLines(back)}`;
   }
 
   updated(): string {

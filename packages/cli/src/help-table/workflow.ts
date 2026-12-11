@@ -175,6 +175,12 @@ export const workflowHelp: HelpGroup = {
             'Repeat serial passes every 5 seconds; drain execution on shutdown;\n' +
             'exit 75 when Archon is updated, for the supervisor to restart',
         },
+        {
+          spec: '--scheduled',
+          description:
+            "With --watch: set by the installed wake job's own command; only that\n" +
+            "watch writes the job's last-pass record. Not for use by hand",
+        },
         { spec: '--json', description: 'One JSON document per pass' },
         {
           spec: '--sources <file>',

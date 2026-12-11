@@ -107,6 +107,11 @@ export interface UpdateDeps {
   currentHold(): Promise<InstallHold | null>;
   runs(): Promise<LiveRuns>;
   wakeJob(): Promise<WakeJob>;
+  /**
+   * The engine installed now (`engineFingerprint`): the checkout's commit, or the binary's
+   * file identity. The wake job's watch records the one it loaded in each pass.
+   */
+  engine(): string | undefined;
   /** `archon serve`, when this home records one that runs. */
   services(): Promise<Restart[]>;
   /** The pack sources the install's trigger files name. */
@@ -160,18 +165,6 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     restart: [],
     message: '',
   };
-}
-
-/** Whether two paths name the same file, through any links; a path that does not resolve is compared as written. */
-function sameFile(a: string, b: string): boolean {
-  const real = (path: string) => {
-    try {
-      return realpathSync(path);
-    } catch {
-      return resolve(path);
-    }
-  };
-  return real(a) === real(b);
 }
 
 /**
@@ -253,7 +246,7 @@ class Update {
     } else if (mine)
       next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${lift}\`, then run \`${this.move.command(['update'])}\` again.`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
-    this.report.message = `Update stopped: ${reason}.${next}`;
+    this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
   }
 
@@ -282,14 +275,12 @@ class Update {
         'preflight',
         `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${move.command(['workflow', 'wake', 'schedule', 'install'])}, or remove it, then run the update again`
       );
-    if (this.wake.installed && !this.runsThis(this.wake))
+    // The restart is proven by the job's own record, so the record must already show the
+    // job's watch passing on the code this update replaces.
+    if (this.wake.installed && !this.passedOn(this.wake, deps.engine()))
       this.steps.fail(
         'preflight',
-        `the wake job of this home ${
-          this.wake.executable === null
-            ? `has no command Archon recorded (${this.wake.path})`
-            : `runs ${this.wake.command.slice(0, deps.archon().length).join(' ')}`
-        }, not the archon this update replaces, so its restart would not run the new code: install it from this archon with ${reinstall}, then run the update again`
+        `the wake job of this home has recorded no pass of its watch on the archon this update replaces, so the update could not tell that it restarts on the new code: a job installed by another copy of archon, or before this version, never records one; reinstall it from this archon with ${reinstall}, wait for its first pass in ${move.command(['workflow', 'wake', 'schedule', 'status'])}, then run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -485,36 +476,35 @@ class Update {
   }
 
   /**
-   * Whether the wake job runs the CLI this update replaces: its recorded command begins with
-   * the same files as `deps.archon()`. The job is keyed by the home, so another copy of
-   * Archon sharing the home can own it; that job would restart on that copy's code.
+   * Whether the job's record was written by its watch on `engine`. Only the watch the
+   * scheduler starts writes that record (`--scheduled`), and it names the engine it loaded,
+   * so a watch started by hand, or a job that runs another copy of archon, never matches.
    */
-  private runsThis(job: WakeJob): boolean {
-    if (!job.installed || job.executable === null) return false;
-    const { command } = job;
-    return this.deps
-      .archon()
-      .every((word, index) => command[index] !== undefined && sameFile(word, command[index]));
+  private passedOn(
+    job: WakeJob,
+    engine: string | undefined
+  ): job is Extract<WakeJob, { installed: true }> {
+    return (
+      job.installed && job.registered && engine !== undefined && job.lastPass?.engine === engine
+    );
   }
 
   /**
    * The wake job's watch exits when the engine it loaded changes (`engineFingerprint`: the
    * checkout's commit, or the binary's file identity), and its scheduler starts it again on
-   * the new code. A successful wake pass (`lastWakePass`), recorded after the change by a
-   * process other than the one before, proves it; a failed pass keeps the update waiting.
+   * the new code. A successful wake pass (`lastWakePass`) in a record of the job's watch on
+   * the new engine proves it; a failed pass keeps the update waiting.
    */
   private async wakeRestart(changedAt: Date): Promise<void> {
     const { deps, flags } = this;
     if (!this.wake.installed) return;
-    const before = this.wake.lastPass?.pid;
     const deadline = changedAt.getTime() + flags.restartSeconds * 1000;
     let seen = 'no wake pass from a restarted wake watch';
     for (;;) {
       const job = await deps.wakeJob();
       // A completed wake pass, not just any record: retention can record before the first one.
-      const pass =
-        job.installed && job.registered && this.runsThis(job) ? job.lastWakePass : undefined;
-      if (pass && pass.pid !== before && Date.parse(pass.at) >= changedAt.getTime()) {
+      const pass = this.passedOn(job, deps.engine()) ? job.lastWakePass : undefined;
+      if (pass) {
         if (pass.ok) {
           this.steps.record('wake-restart', 'done', `the wake job passes again as pid ${pass.pid}`);
           return;

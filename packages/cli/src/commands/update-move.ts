@@ -68,9 +68,19 @@ export function shellCommand(argv: string[], platform: NodeJS.Platform, cwd?: st
     ...args,
   ].join(' ');
   if (cwd === undefined) return run;
+  // A directory that cannot be entered stops the command before it runs: `-ErrorAction Stop`
+  // ends the PowerShell line, so `Pop-Location` runs only after a push that succeeded.
   return platform === 'win32'
-    ? `Push-Location ${shellWord(cwd, platform)}; ${run}; Pop-Location`
+    ? `Push-Location -LiteralPath ${shellWord(cwd, platform)} -ErrorAction Stop; try { ${run} } finally { Pop-Location }`
     : `(cd ${shellWord(cwd, platform)} && ${run})`;
+}
+
+/**
+ * Commands for an operator to paste, one per line: a command's own `;` (PowerShell's
+ * `Push-Location`) or a path's `.` never runs into the prose around it.
+ */
+export function commandLines(commands: readonly string[]): string {
+  return `${commands.map(command => `\n  ${command}`).join('')}\n`;
 }
 
 /** A step the dry run plans, or a check, with the command it runs and where. */
@@ -90,9 +100,10 @@ export interface Move {
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
   /**
-   * A command of the CLI being updated, as the report tells an operator to run it: `archon`
-   * in a checkout, the executable's own path on a release binary, in the platform's shell.
-   * `cwd` is named when the command must run somewhere else than where the update ran.
+   * A command of the CLI being updated, as the report tells an operator to run it: the argv
+   * the update runs it with (`UpdateDeps.archon`: Bun and the checkout's `cli.ts`, or the
+   * executable's own path), quoted for the platform's shell. `cwd` is named when the command
+   * must run somewhere else than where the update ran.
    */
   command(args: string[], cwd?: string): string;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */

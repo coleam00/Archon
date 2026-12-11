@@ -86,6 +86,8 @@ export function workflowWakeScheduleConfig(
       'workflow',
       'wake',
       '--watch',
+      // Marks the watch as the one this job started, the only one that writes its record.
+      '--scheduled',
       '--json',
       ...(sources ? ['--sources', resolve(sources)] : []),
     ],
@@ -195,16 +197,12 @@ export async function readWakeJob(
 ): Promise<WakeJob> {
   const installed = await inspectNativeSchedule(config, scheduler);
   if (!installed) return { installed: false };
-  const { path, registered, intervalSeconds } = installed;
+  const { path, registered, intervalSeconds, executable, executableMissing } = installed;
   const recorded = await readWakeLastPass(wakeLastPassPath(config));
   const scheduled: ScheduledExecutable =
-    installed.executable === null
-      ? { executable: null, executableMissing: false }
-      : {
-          executable: installed.executable,
-          executableMissing: installed.executableMissing,
-          command: installed.command,
-        };
+    executable === null
+      ? { executable, executableMissing: false }
+      : { executable, executableMissing };
   return {
     installed: true,
     path,

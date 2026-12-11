@@ -417,7 +417,6 @@ test('schedule status reports the installed interval and executable, and repairs
       lastRunAt: null,
       intervalSeconds: 30,
       executable,
-      command: [executable, 'workflow', 'wake', '--watch'],
       ...state,
     });
     const statusText = async (): Promise<string> => {
@@ -479,9 +478,13 @@ test.each([
       return [];
     });
     await withoutSleeps(async () => {
-      expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
-        0
-      );
+      expect(
+        await workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+          scheduled: true,
+        })
+      ).toBe(0);
     });
     expect(scan, what).toHaveBeenCalledTimes(1);
     expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
@@ -549,7 +552,7 @@ test('the wake job carries the sources file the installing shell names', () =>
       );
       // Resolved where install ran, since the job starts in ARCHON_HOME.
       expect(withSources?.slice(-2)).toEqual(['--sources', resolve('relative-sources.json')]);
-      expect(without?.slice(-4)).toEqual(['workflow', 'wake', '--watch', '--json']);
+      expect(without?.slice(-5)).toEqual(['workflow', 'wake', '--watch', '--scheduled', '--json']);
       expect(fromEnvFile).toEqual(without);
     } finally {
       await removeTempTree(home);
@@ -583,7 +586,11 @@ test('a watch following the wake job records its last pass, and status reports a
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
-          await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
+          await workflowContinuationCommand(host, 'wake', [], {
+            json: true,
+            watch: true,
+            scheduled: true,
+          })
         ).toBe(0);
       })
     );
@@ -606,7 +613,11 @@ test('a watch following the wake job records its last pass, and status reports a
     });
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
-        await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        await workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+          scheduled: true,
+        });
       })
     );
     inspect.mockResolvedValue({
@@ -695,7 +706,7 @@ test('the last-pass recorder writes one record at a time, each with the parts it
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
     wakeJobDefinition = definition;
-    const job = await withHome(home, undefined, async () => followedWakeJob(true));
+    const job = await withHome(home, undefined, async () => followedWakeJob(true, undefined));
     expect(job).toBeDefined();
     const started: WakeLastPass[] = [];
     const firstStarted = Promise.withResolvers<void>();
@@ -792,7 +803,11 @@ test('a watch runs run-file retention at its start and again after each interval
     let watching: Promise<number> | undefined;
     try {
       await withHome(home, undefined, async () => {
-        watching = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        watching = workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+          scheduled: true,
+        });
         // A loop that never waits ends the watch (its second pass stops it) before any hold.
         const release = await Promise.race([held.promise, watching.then(() => undefined)]);
         expect(release).toBeDefined();
@@ -847,8 +862,12 @@ test('a watch the job started that fails before its first pass records the failu
     wakeJobDefinition = definition;
     await withHome(home, undefined, async () => {
       expect(
-        await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }, () =>
-          Promise.reject(new Error('sources file is not valid JSON'))
+        await workflowContinuationCommand(
+          host,
+          'wake',
+          [],
+          { json: true, watch: true, scheduled: true },
+          () => Promise.reject(new Error('sources file is not valid JSON'))
         )
       ).toBe(1);
     });
@@ -897,6 +916,44 @@ test.each([
   }
 );
 
+test('only the watch the job started writes the job record, naming the engine it loaded', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-scheduled-'));
+  try {
+    const definition = join(home, 'job.plist');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    // Each watch ends after its first pass.
+    const watch = async (values: { json: true; watch: true; scheduled?: true }) => {
+      scan.mockImplementationOnce(async () => {
+        process.emit('SIGTERM');
+        return [];
+      });
+      return withHome(home, undefined, () =>
+        withoutSleeps(() => workflowContinuationCommand(host, 'wake', [], values))
+      );
+    };
+    const jobRecords = async () =>
+      (await readdir(join(home, 'schedules'))).filter(name => name.startsWith('workflow-wake-'));
+
+    // Started by hand with the job installed: it records apart, as every waker the job did not start.
+    expect(await watch({ json: true, watch: true })).toBe(0);
+    expect(await readdir(join(home, 'schedules'))).toEqual(['waker-watch.last-pass.json']);
+
+    expect(await watch({ json: true, watch: true, scheduled: true })).toBe(0);
+    const [record] = await jobRecords();
+    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'))).toMatchObject(
+      {
+        pid: process.pid,
+        engine: 'engine',
+        parts: { wake: { ok: true } },
+      }
+    );
+  } finally {
+    await removeTempTree(home);
+  }
+});
+
 test('a watch following the wake job stops when its sources file changes, and exits 0 after a failed pass', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));
   try {
@@ -925,6 +982,7 @@ test('a watch following the wake job stops when its sources file changes, and ex
           await workflowContinuationCommand(host, 'wake', [], {
             json: true,
             watch: true,
+            scheduled: true,
             sources,
           })
         ).toBe(0);
@@ -1659,7 +1717,11 @@ test('after the install env file rotates, the next run the wake job resumes gets
       withoutSleeps(async () => {
         replaceEnv(inherited);
         await loadCliEnv(home);
-        return workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        return workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+          scheduled: true,
+        });
       });
 
     expect(await watcher()).toBe(0);
@@ -1698,7 +1760,7 @@ test('a repo-scope env file created after the watch started is a change', async 
     const definition = join(root, 'job.xml');
     await writeFile(definition, 'job');
     wakeJobDefinition = definition;
-    const followed = await withHome(root, undefined, async () => followedWakeJob(true));
+    const followed = await withHome(root, undefined, async () => followedWakeJob(true, undefined));
     if (followed === undefined) throw new Error('the job was not followed');
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
@@ -1758,7 +1820,7 @@ test('a resumed run executing when the env file changes runs to its end before t
           host,
           'wake',
           [],
-          { json: true, watch: true },
+          { json: true, watch: true, scheduled: true },
           async () => observed.value
         );
         expect(runEnded).toBe(true);

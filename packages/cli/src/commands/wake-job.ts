@@ -1,10 +1,11 @@
 /**
- * What a `workflow wake --watch` started by the installed wake job knows about that job: the
- * job's definition file it follows, the sources and env files it loaded, and the record of
- * its passes.
- * The job discards the watch's output, so this record is what `wake schedule status` and
- * `trigger check` read. A watch started with no job installed follows nothing and records
- * nothing.
+ * What a `workflow wake --watch --scheduled` started by the installed wake job knows about
+ * that job: the job's definition file it follows, the sources and env files it loaded, and
+ * the record of its passes.
+ * The job discards the watch's output, so this record is what `wake schedule status`,
+ * `trigger check` and `archon update` read. Only the job's own command passes `--scheduled`,
+ * so only a watch the scheduler started writes the record: a watch started by hand follows
+ * nothing and records nothing here, even with the job installed.
  */
 import { statSync } from 'node:fs';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
@@ -19,6 +20,7 @@ import {
 import { createLogger } from '@archon/paths';
 import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
+import { engineFingerprint } from '../utils/engine-fingerprint';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -28,7 +30,8 @@ import { workflowWakeScheduleTarget } from './wake-schedule';
  * restarts the watcher on the new configuration. `env` is the install's env files as the watch
  * loaded them at boot: the continuations it resumes run in this process on that env, so an
  * edit to either file, such as a rotated credential, restarts the watcher to load it again.
- * `lastPass` is where each pass is recorded.
+ * `lastPass` is where each pass is recorded, and `engine` the engine this watch loaded
+ * (`engineFingerprint`), written into every pass.
  */
 export interface FollowedWakeJob {
   path: string;
@@ -36,6 +39,7 @@ export interface FollowedWakeJob {
   sources?: { path: string; identity: string | undefined };
   env: { path: string; identity: string | undefined }[];
   lastPass: string;
+  engine: string | undefined;
 }
 
 /** Which file is at `path` now; a file written again in its place is another one. */
@@ -45,14 +49,17 @@ function fileIdentity(path: string): string | undefined {
 }
 
 /**
- * The wake job's definition file, when the job is installed as this watch starts. Only
- * launchd stops a running watcher when its job is removed, so the watch stops itself once
- * that file is gone or is another file: `remove` deletes it, and an `install` after a
- * `remove` writes a new one, even before this watch next looks. A watch started with no job
- * installed has nothing to follow and never stops for this.
+ * The wake job's definition file, when the scheduler started this watch (`scheduled`) and the
+ * job is installed as it starts. Only launchd stops a running watcher when its job is
+ * removed, so the watch stops itself once that file is gone or is another file: `remove`
+ * deletes it, and an `install` after a `remove` writes a new one, even before this watch next
+ * looks. Any other watch has nothing to follow and never stops for this.
  */
-export function followedWakeJob(watch: boolean): FollowedWakeJob | undefined {
-  if (!watch) return undefined;
+export function followedWakeJob(
+  scheduled: boolean,
+  engine: string | undefined
+): FollowedWakeJob | undefined {
+  if (!scheduled) return undefined;
   const target = workflowWakeScheduleTarget();
   const path = nativeScheduleDefinition(target);
   const identity = path === undefined ? undefined : fileIdentity(path);
@@ -66,6 +73,7 @@ export function followedWakeJob(watch: boolean): FollowedWakeJob | undefined {
     // A file absent at boot has no identity, so creating it later is a change too.
     env: [user, repo].map(file => ({ path: file, identity: fileIdentity(file) })),
     lastPass: wakeLastPassPath(target),
+    engine,
   };
 }
 
@@ -173,6 +181,7 @@ export function lastPassRecorder(
       ...(lastFailure ? { lastFailure } : {}),
       ...(exited ? { lastExit: exited } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
+      ...(job.engine ? { engine: job.engine } : {}),
     };
     writing = writing.then(() => attempt(job.lastPass, pass));
     await writing;
@@ -185,7 +194,7 @@ export function lastPassRecorder(
  * healthy watcher wrote while every new one fails at start.
  */
 export async function recordWakeStartFailure(error: string): Promise<void> {
-  await lastPassRecorder(followedWakeJob(true))('observe', false, [error]);
+  await lastPassRecorder(followedWakeJob(true, engineFingerprint()))('observe', false, [error]);
 }
 
 /**

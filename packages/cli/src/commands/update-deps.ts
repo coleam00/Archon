@@ -21,6 +21,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { requireCliUserId } from '../utils/cli-user';
+import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
@@ -173,6 +174,7 @@ export async function connectUpdateDeps(
     },
     runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
+    engine: engineFingerprint,
     services: async () => readServices(),
     discoverSources,
     openForWrites,

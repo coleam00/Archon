@@ -14939,6 +14939,7 @@ export interface components {
           error: string;
         };
         sources?: string;
+        engine?: string;
       } | null;
       lastPassUnreadable: string | null;
     };

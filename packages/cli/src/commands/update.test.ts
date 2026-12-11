@@ -30,14 +30,15 @@ import { maintainedDescriptors } from '@archon/providers';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
+  recordWakePass,
   wakeLastPassPath,
+  wakerPassPath,
   writeWakeLastPass,
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
-import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import {
   updateFromCommandLine,
   updateInstall,
@@ -49,6 +50,7 @@ import {
 import { shellCommand } from './update-move';
 import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
 import { backupSqlite, readServices } from './update-deps';
+import { followedWakeJob, lastPassRecorder } from './wake-job';
 import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
 import { listLiveRuns } from './workflow-held-starts';
 
@@ -74,34 +76,50 @@ interface Install {
   wake: WakeJob;
 }
 
-/** The wake pass the wake job's new watch makes after the code changed; `null` makes none. */
-type Restarted = (at: string) => WakePass | null;
+/**
+ * A wake pass of the job's watch, with the engine that watch loaded (`old` or `new`); none in
+ * a record an older archon wrote.
+ */
+type WakePass = { pid: number; at: string; ok: boolean; engine: string | undefined };
+const pass = (pid: number, at: string, engine: string | undefined, ok = true): WakePass => ({
+  pid,
+  at,
+  ok,
+  engine,
+});
 
-/** A wake pass as `readWakeJob` reports it. */
-type WakePass = { pid: number; at: string; ok: boolean };
-const pass = (pid: number, at: string, ok = true): WakePass => ({ pid, at, ok });
+/** `job` with `recorded` as its watch's latest record, as `readWakeJob` reports it. */
+function withPass(job: WakeJob, recorded: WakePass): WakeJob {
+  if (!job.installed) return job;
+  const { engine, ...wake } = recorded;
+  return {
+    ...job,
+    lastPass: { at: wake.at, pid: wake.pid, ok: wake.ok, parts: {}, ...(engine && { engine }) },
+    lastWakePass: wake,
+  };
+}
 
 /**
  * A fake source install: git answers as git does, the engine deps answer from `install`, and
  * every command (with its directory) and dep call is recorded, so a test can say what was
  * and was not done.
  */
-/** A loaded wake job whose recorded command runs `archon`, with one pass from before the update. */
-function wakeJobOf(archon: string[], registered = true): WakeJob {
-  return {
-    installed: true,
-    path: '/home/job.plist',
-    registered,
-    intervalSeconds: 60,
-    executable: archon[0] ?? '',
-    executableMissing: false,
-    command: [...archon, 'workflow', 'wake', '--watch', '--json'],
-    lastPass: { at: '2026-12-09T09:59:00.000Z', pid: 100, ok: true, parts: {} },
-    lastWakePass: pass(100, '2026-12-09T09:59:00.000Z'),
-  };
+/** A wake job whose watch passed on `engine` before the update. */
+function wakeJobOf(registered = true, engine = 'old'): WakeJob {
+  return withPass(
+    {
+      installed: true,
+      path: '/home/job.plist',
+      registered,
+      intervalSeconds: 60,
+      executable: '/bin/archon',
+      executableMissing: false,
+    },
+    pass(100, '2026-12-09T09:59:00.000Z', engine)
+  );
 }
 
-function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at => pass(200, at)) {
+function fakeInstall(overrides: Partial<Install> = {}) {
   const install: Install = {
     dirty: '',
     upstream: true,
@@ -110,8 +128,7 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
     live: [0],
     failing: new Set(),
     backupVerdict: 'ok',
-    // The job runs the CLI the fake update runs (`deps.archon`).
-    wake: wakeJobOf(['bun', 'cli']),
+    wake: wakeJobOf(),
     ...overrides,
   };
   const ran: string[] = [];
@@ -171,6 +188,7 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
       return { live: Array.from({ length: live }, (_, index) => `r${index}`), paused: 0 };
     },
     wakeJob: async () => install.wake,
+    engine: () => (code.changed() ? 'new' : 'old'),
     services: async () => [{ kind: 'serve', pid: 42, port: 3090 }],
     discoverSources: async () => [{ source: '/packs/factory', cwd: '/projects/site' }],
     openForWrites: async () => {
@@ -212,10 +230,8 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
     sleep: async ms => {
       clock += ms;
       // The wake job's scheduler starts a new watch once the old one saw the new code.
-      if (code.changed() && install.wake.installed) {
-        const recorded = restarted(new Date(clock).toISOString());
-        if (recorded) install.wake = { ...install.wake, lastWakePass: recorded };
-      }
+      if (code.changed())
+        install.wake = withPass(install.wake, pass(200, new Date(clock).toISOString(), 'new'));
     },
     now: () => new Date(clock),
   };
@@ -387,7 +403,7 @@ describe('archon update on a source install', () => {
     const report = await update(deps, { waitMinutes: 2 });
     expect(report.ok).toBe(false);
     expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
-    expect(report.message).toContain('archon hold lift');
+    expect(report.message).toContain('`bun cli hold lift`');
     expect(install.hold?.setBy).toBe('updater');
     expect(ran.some(command => /cancel|abandon|merge --ff-only/.test(command))).toBe(false);
   });
@@ -402,8 +418,8 @@ describe('archon update on a source install', () => {
     expect(install.hold?.setBy).toBe('updater');
     expect(stepOf(report, 'doctor')?.status).toBe('failed');
     // The checkout moved: what is left to run is named before the lift, not the lift alone.
-    expect(report.message).toContain('run in the checkout: archon doctor.');
-    expect(report.message).toContain('archon hold lift');
+    expect(report.message).toContain('run in the checkout:\n  bun cli doctor\n');
+    expect(report.message).toContain('`bun cli hold lift`');
   });
 
   it('keeps its hold when a pack source does not validate', async () => {
@@ -425,10 +441,24 @@ describe('archon update on a source install', () => {
       argv[1] === 'install' ? { code: 1, stdout: '', stderr: 'lockfile' } : exec(argv, cwd, env);
     const report = await update(deps);
     expect(report.steps.at(-1)).toMatchObject({ name: 'install', status: 'failed' });
-    // Each retry is the argv the check ran, in the directory it ran in when that is not the checkout.
-    const validate = ['archon', 'validate', 'workflows', '--workflow-source', '/packs/factory'];
+    // Each retry is the argv the check ran (Bun and the checkout's CLI), in the directory it
+    // ran in when that is not the checkout.
+    const validate = ['bun', 'cli', 'validate', 'workflows', '--workflow-source', '/packs/factory'];
+    const bunInstall = shellCommand(
+      [process.execPath, 'install', '--frozen-lockfile'],
+      process.platform
+    );
     expect(report.message).toContain(
-      `bun install --frozen-lockfile; archon doctor; archon trigger check --json; archon validate workflows --json; ${shellCommand([...validate, '--json'], process.platform, '/projects/site')}; archon workflow wake schedule status.`
+      [
+        bunInstall,
+        'bun cli doctor',
+        'bun cli trigger check --json',
+        'bun cli validate workflows --json',
+        shellCommand([...validate, '--json'], process.platform, '/projects/site'),
+        'bun cli workflow wake schedule status',
+      ]
+        .map(command => `\n  ${command}`)
+        .join('')
     );
     expect(install.hold?.setBy).toBe('updater');
   });
@@ -455,8 +485,8 @@ describe('archon update on a source install', () => {
     expect(report.steps.at(-1)).toMatchObject({ name: 'backup', status: 'failed' });
     expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
     // The checkout did not move: lift, then run the update again.
-    expect(report.message).toContain('archon hold lift');
-    expect(report.message).toContain('run `archon update` again');
+    expect(report.message).toContain('`bun cli hold lift`');
+    expect(report.message).toContain('run `bun cli update` again');
     expect(install.hold?.setBy).toBe('updater');
   });
 
@@ -507,14 +537,14 @@ describe('archon update on a source install', () => {
 
   it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
     const { calls, deps } = fakeInstall({
-      wake: wakeJobOf(['bun', 'cli'], false),
+      wake: wakeJobOf(false),
     });
     const report = await update(deps);
     expect(report.steps).toEqual([
       expect.objectContaining({
         name: 'preflight',
         status: 'failed',
-        summary: expect.stringContaining('archon workflow wake schedule install'),
+        summary: expect.stringContaining('bun cli workflow wake schedule install'),
       }),
     ]);
     expect(calls).not.toContain('openForWrites');
@@ -687,7 +717,7 @@ describe('archon update on a quick-installer install', () => {
       failing: [],
       ...overrides,
     };
-    const fake = fakeInstall({ wake: wakeJobOf([executable]), ...install });
+    const fake = fakeInstall(install);
     const fetched: string[] = [];
     const probed: string[] = [];
     const ran: string[] = [];
@@ -926,12 +956,12 @@ describe('archon update on a quick-installer install', () => {
     expect(readFileSync(executable, 'utf8')).toBe(NEW);
     const previous = join(dir, 'archon.previous');
     const exe = run(executable);
-    expect(report.message).toContain(`run in /projects/site: ${exe} doctor.`);
+    expect(report.message).toContain(`run in /projects/site:\n  ${exe} doctor\n`);
     expect(report.message).toContain(`${exe} hold lift`);
     expect(report.message).toContain(
       shellCommand(
         process.platform === 'win32'
-          ? ['Move-Item', '-Force', previous, executable]
+          ? ['Move-Item', '-LiteralPath', previous, '-Destination', executable, '-Force']
           : ['mv', previous, executable],
         process.platform
       )
@@ -940,7 +970,7 @@ describe('archon update on a quick-installer install', () => {
     expect(report.message).toContain(
       `${exe} plugin update coleam00/Archon/plugins/forge-github@v0.19.0`
     );
-    expect(report.message).not.toMatch(/(^|[ :;] )archon (doctor|hold|provider|plugin)/);
+    expect(report.message).not.toMatch(/(^|\s)archon (doctor|hold|provider|plugin)/);
   });
 
   it('keeps its hold when a plugin does not update, and names the command', async () => {
@@ -957,41 +987,45 @@ describe('archon update on a quick-installer install', () => {
     expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(report.message).toContain(
-      `Fix the failure, then run in /projects/site: ${exe} provider add claude codex; ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0; ${exe} doctor;`
+      `Fix the failure, then run in /projects/site:\n  ${exe} provider add claude codex\n  ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0\n  ${exe} doctor\n`
     );
   });
 
-  it('refuses a wake job that runs another copy of archon for this home', async () => {
-    const { calls, dir, executable, deps } = fakeRelease(
-      {},
-      { wake: wakeJobOf(['/elsewhere/archon']) }
-    );
-    const report = await update(deps, executable);
-    expect(report.steps).toEqual([
-      expect.objectContaining({
-        name: 'preflight',
-        status: 'failed',
-        summary: expect.stringContaining(
-          'runs /elsewhere/archon, not the archon this update replaces'
-        ),
-      }),
-    ]);
-    expect(calls).not.toContain('openForWrites');
-    untouched(dir, executable);
-  });
+  it.each([
+    ['another copy of archon', 'elsewhere'],
+    ['an older archon', undefined],
+  ])(
+    'refuses a wake job whose record holds no pass of this archon: one of %s',
+    async (_, engine) => {
+      const wake = withPass(wakeJobOf(), pass(100, '2026-12-09T09:59:00.000Z', engine));
+      const { calls, dir, executable, deps } = fakeRelease({}, { wake });
+      const report = await update(deps, executable);
+      expect(report.steps).toEqual([
+        expect.objectContaining({
+          name: 'preflight',
+          status: 'failed',
+          summary: expect.stringContaining(
+            `has recorded no pass of its watch on the archon this update replaces`
+          ),
+        }),
+      ]);
+      expect(report.steps[0]?.summary).toContain(
+        `reinstall it from this archon with ${executable} workflow wake schedule remove, then ${executable} workflow wake schedule install`
+      );
+      expect(calls).not.toContain('openForWrites');
+      untouched(dir, executable);
+    }
+  );
 
-  it('does not count a wake pass from a job that runs another executable', async () => {
+  it('does not count a wake pass recorded on another engine', async () => {
     const { install, executable, deps } = fakeRelease();
     const read = deps.wakeJob;
     let reads = 0;
-    // After preflight the home's job is installed from another copy, whose watch passes.
+    // After preflight another copy's watch passes in the home's record.
     deps.wakeJob = async () =>
       ++reads === 1
         ? read()
-        : {
-            ...wakeJobOf(['/elsewhere/archon']),
-            lastWakePass: pass(300, deps.now().toISOString()),
-          };
+        : withPass(wakeJobOf(), pass(300, deps.now().toISOString(), 'elsewhere'));
     const report = await update(deps, executable);
     expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
     expect(report.hold.liftedByThisUpdate).toBe(false);
@@ -1016,11 +1050,22 @@ describe('archon update on a quick-installer install', () => {
       };
       const report = await update(deps, executable);
       if (!checked) throw new Error('the pack was not validated');
-      const retry = shellCommand(checked.argv, 'linux', checked.cwd);
-      expect(report.message).toContain(retry);
-      // Pasted into sh, the retry runs the same argv in the same directory.
+      // The retry as the report prints it: one of the commands it lists one per line.
+      const retry = report.message
+        .split('\n')
+        .find(line => line.includes('--workflow-source'))
+        ?.trim();
+      if (retry === undefined)
+        throw new Error(`no retry of the pack's check in: ${report.message}`);
+      // Pasted into sh, the retry runs the same argv in the same directory. The stub at the
+      // executable's path prints them; an empty PATH keeps any other archon from answering.
       writeFileSync(executable, '#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$@"\n', { mode: 0o755 });
-      const pasted = spawnSync('/bin/sh', ['-c', retry], { encoding: 'utf8' });
+      const pasted = spawnSync('/bin/sh', ['-c', retry], {
+        encoding: 'utf8',
+        env: { PATH: tempDir() },
+      });
+      expect(pasted.status, pasted.stderr).toBe(0);
+      expect(checked.argv[0]).toBe(executable);
       expect(pasted.stdout.trimEnd().split('\n')).toEqual([checked.cwd, ...checked.argv.slice(1)]);
     }
   );
@@ -1128,8 +1173,8 @@ describe('shellCommand', () => {
     expect(shellCommand(['/opt/my archon/archon', 'validate', "it's"], 'linux', '/p q')).toBe(
       "(cd '/p q' && '/opt/my archon/archon' validate 'it'\\''s')"
     );
-    expect(shellCommand(['C:\\Program Files\\archon.exe', 'doctor'], 'win32', 'C:\\p')).toBe(
-      "Push-Location 'C:\\p'; & 'C:\\Program Files\\archon.exe' doctor; Pop-Location"
+    expect(shellCommand(['C:\\Program Files\\archon.exe', 'doctor'], 'win32', "C:\\it's [1]")).toBe(
+      "Push-Location -LiteralPath 'C:\\it''s [1]' -ErrorAction Stop; try { & 'C:\\Program Files\\archon.exe' doctor } finally { Pop-Location }"
     );
     expect(shellCommand(['archon', "it's"], 'win32')).toBe("archon 'it''s'");
   });
@@ -1155,49 +1200,69 @@ describe('the wake job on the new code', () => {
     mkdirSync(join(archonHome, 'schedules'), { recursive: true });
     const record = (recorded: WakeLastPass) =>
       writeWakeLastPass(wakeLastPassPath(config), recorded);
-    await record(wakeRecord(100, '2026-12-09T09:59:00.000Z'));
-    return { read: () => readWakeJob(config, scheduler), record };
+    await record(wakeRecord(100, '2026-12-09T09:59:00.000Z', 'old'));
+    return { read: () => readWakeJob(config, scheduler), record, archonHome };
   }
 
-  /** A record as a watch writes it: `parts` names the loops that ran, a wake pass by default. */
+  /**
+   * A record as the job's watch writes it, naming the engine it loaded (none from an older
+   * archon); `parts` names the loops that ran, a wake pass by default.
+   */
   const wakeRecord = (
     pid: number,
     at: string,
+    engine: string | undefined,
     ok = true,
     parts: WakeLastPass['parts'] = { wake: { at, ok, errors: ok ? [] : ['wake failed'] } }
-  ): WakeLastPass => ({ at, pid, ok, parts });
+  ): WakeLastPass => ({ at, pid, ok, parts, ...(engine && { engine }) });
 
-  /** Update with the wake job's watch recording `next` after the code changed. */
-  async function updateWith(next: (at: string) => WakeLastPass) {
+  type ScratchJob = Awaited<ReturnType<typeof scratchWakeJob>>;
+
+  /** Update, with `next` run on each poll once the hold is set: what the watches write. */
+  async function updateWith(next: (at: string, job: ScratchJob) => Promise<void>) {
     const job = await scratchWakeJob();
     const { install, deps } = fakeInstall();
     deps.wakeJob = job.read;
-    // The scratch job was installed by this process, so it runs the CLI this process runs.
-    deps.archon = (...args) => [...scheduledCliProgramArguments(), ...args];
     const sleep = deps.sleep;
     deps.sleep = async ms => {
       await sleep(ms);
-      if (install.hold) await job.record(next(deps.now().toISOString()));
+      if (install.hold) await next(deps.now().toISOString(), job);
     };
     return { report: await update(deps), install };
   }
 
-  it('passes on a successful wake pass from a new process after the install', async () => {
-    const { report, install } = await updateWith(at => wakeRecord(200, at));
+  /** The job's watch records `recorded` on each poll. */
+  const records = (recorded: (at: string) => WakeLastPass) => (at: string, job: ScratchJob) =>
+    job.record(recorded(at));
+
+  it('passes on a successful wake pass of the job watch on the new engine', async () => {
+    const { report, install } = await updateWith(records(at => wakeRecord(200, at, 'new')));
     expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
     expect(install.hold).toBeNull();
   });
 
   it.each([
-    ['a failed wake pass from the new process', (at: string) => wakeRecord(200, at, false)],
-    ['a pass from the same process', (at: string) => wakeRecord(100, at)],
-    ['a pass from before the install', () => wakeRecord(200, '2026-12-09T09:00:00.000Z')],
+    ['a failed wake pass on the new engine', records(at => wakeRecord(200, at, 'new', false))],
+    ['a pass of the watch still on the old engine', records(at => wakeRecord(100, at, 'old'))],
     [
-      'a record from the new process before its first wake pass (retention only)',
-      (at: string) =>
-        wakeRecord(200, at, true, {
+      'a pass an older archon recorded, naming no engine',
+      records(at => wakeRecord(300, at, undefined)),
+    ],
+    [
+      'a record on the new engine before its first wake pass (retention only)',
+      records(at =>
+        wakeRecord(200, at, 'new', true, {
           retention: { at, ok: true, errors: [], runs: 0, bytes: 0, kept: [], unlocated: [] },
-        }),
+        })
+      ),
+    ],
+    [
+      // The job is installed and its definition matches; the scheduler started no new watch.
+      'passes of a watch started by hand on the new code',
+      async (_at: string, job: ScratchJob) => {
+        await lastPassRecorder(followedWakeJob(false, 'new'))('wake', true, []);
+        await recordWakePass('watch', true, [], wakerPassPath('watch', job.archonHome));
+      },
     ],
   ])('keeps the hold on %s', async (_, next) => {
     const { report, install } = await updateWith(next);

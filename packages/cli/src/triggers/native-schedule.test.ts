@@ -387,6 +387,7 @@ describe('an installed job across an upgrade', () => {
         'workflow',
         'wake',
         '--watch',
+        '--scheduled',
         '--json',
       ]);
     }
@@ -492,7 +493,6 @@ describe('systemd user timer', () => {
       intervalSeconds: 37,
       executable,
       executableMissing: false,
-      command: [executable, 'trigger', 'fire'],
     });
     await writeFile(log, 'ran\n');
     const ranAt = new Date('2026-11-18T08:00:00.000Z');
@@ -876,10 +876,11 @@ describe('workflow wake native schedule', () => {
         if (home === undefined) delete process.env.ARCHON_HOME;
         else process.env.ARCHON_HOME = home;
       }
-      expect(generated.programArguments.slice(-4)).toEqual([
+      expect(generated.programArguments.slice(-5)).toEqual([
         'workflow',
         'wake',
         '--watch',
+        '--scheduled',
         '--json',
       ]);
       // The executable by the link that outlives an upgrade, when there is one.
@@ -942,7 +943,7 @@ describe('workflow wake native schedule', () => {
     expect(definition).toContain('<Interval>PT1M</Interval>');
     expect(definition).toContain('<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>');
     expect(await readFile(join(schedules, `${label}.cmd`), 'utf8')).toContain(
-      '"workflow" "wake" "--watch" "--json") >nul 2>&1'
+      '"workflow" "wake" "--watch" "--scheduled" "--json") >nul 2>&1'
     );
     expect(await inspectNativeSchedule(job, win32)).toMatchObject({ path, registered: true });
 
