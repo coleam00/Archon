@@ -201,13 +201,12 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'signal',
       spec: 'workflow signal <full-run-id>',
-      description: 'Signal and wake an event wait; use --occurrence for an exact match',
+      description: 'Signal and wake an event wait, selected by its occurrence',
       scopedFlags: [
         { spec: '--event <name>', description: 'Required event name' },
-        { spec: '--occurrence <id>', description: 'Exact occurrence from metadata.wait.pauseId' },
         {
-          spec: '--resume-at <ISO timestamp>',
-          description: 'Legacy deadline selector; cannot distinguish equal-deadline occurrences',
+          spec: '--occurrence <id>',
+          description: 'Required occurrence from metadata.wait.pauseId',
         },
         { spec: '--data <JSON>', description: 'Optional signal payload' },
         { spec: '--json', description: 'Report signal and execution separately' },
@@ -239,7 +238,7 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'answer',
       spec: 'workflow answer --ref <ref>',
-      description: 'Answer a paused gate or attention wait, or an ask, by its ref',
+      description: 'Answer a paused attention wait, or an ask, by its ref',
     },
     {
       command: 'workflow',

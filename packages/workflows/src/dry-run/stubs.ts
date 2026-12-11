@@ -6,7 +6,6 @@ import { validateStructuredOutput } from '../structured-output';
 import { resolvedBodyNodes } from '../graph-plan';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
-  isGateNode,
   isHaltNode,
   isComposeFanOutNode,
   isLoopGroupNode,
@@ -366,7 +365,6 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
 function collectsStub(node: DagNode): boolean {
   // `include:` is no longer a DagNode member (#2486) — it never reaches this function.
   return !(
-    isGateNode(node) ||
     isWaitNode(node) ||
     isHaltNode(node) ||
     isWorkflowNode(node) ||

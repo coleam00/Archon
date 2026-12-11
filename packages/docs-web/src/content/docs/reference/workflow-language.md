@@ -83,7 +83,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Proj
 | `deprecated` | `{ message }` announces removal at every run start. See [Deprecating a workflow](#deprecating-a-workflow). |
 | `display` | What a person reads about the workflow, served by the pack graph (`GET /api/packs/{pack}/graph`, `archon pack graph`) and never read by the executor. `label` (required, up to 80 characters), `short` (up to 24), `blurb` (up to 300) and `story` (one sentence of up to 160, or `{ withChange, withoutChange }`, for a run whose outcome tells none). `outcomes` gives each value of the declared outcome (`returns.outcome`) an optional `label` and `story`. An ask option's words are its `label` in `returns.options`, not here. `phases` tells the workflow as numbered phases of cards (`{ title, text, icon, kind, covers }`, `covers` naming the steps by the ids their runs record). `marks` (`{ node, outcome, means }`), `results` (a name to a JSON pointer into the workflow's result) and `replaces` (a retired workflow whose runs a reader counts as this one's, with its own `loops`, `marks` and `results`) tell a reader how to read the workflow's runs. `icon`, `kind` and the names are slugs a reader gives its own meaning; `means` is `returns` (the run sent its item back) or `approves` (it passed it on). Words never stop a run: an unknown key is ignored, a malformed field is dropped, a missing or malformed `label` drops the whole block, and a field naming an outcome the workflow cannot end with or a step it does not have is dropped, each with a load warning; the workflow still loads and runs. `archon validate` warns on an in-flow stage of a pack, one of its steps, outcome values or asks-settled options with no words, and refuses a mark whose `means` is neither `returns` nor `approves` (in `marks` or a `replaces` entry's), a `results` pointer that does not reach a property the returns node's `output_format` declares, a `replaces` naming a workflow the pack still has, and a retired workflow that one stage or two name twice. |
 
-Some fields are retired. Workflow-level `interactive:` loads with a warning and has no effect. The old sequential `steps:` format fails to load, and so do workflow-level `modelReasoningEffort:` and `thinking:` on a workflow, node, tier or alias, with an error pointing at `effort:`. Workflow-level `evidence_policy:` also fails to load: it only checked that a file named `evidence.json` existed, so use a `bash:` or `script:` node that exits non-zero when a check must fail the run.
+Some fields are retired. Workflow-level `interactive:` fails to load; it had no effect since 0.12.0, and the pause it named is an [attention wait](#attention-waits). The old sequential `steps:` format fails to load, and so do workflow-level `modelReasoningEffort:` and `thinking:` on a workflow, node, tier or alias, with an error pointing at `effort:`. Workflow-level `evidence_policy:` also fails to load: it only checked that a file named `evidence.json` existed, so use a `bash:` or `script:` node that exits non-zero when a check must fail the run.
 
 ### Execution order
 
@@ -101,7 +101,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `script` | string | TypeScript/JavaScript (via `bun`) or Python (via `uv`): inline code or named reference. Packaged workflows resolve named scripts from their own `scripts/`, then the pack's `.shared/scripts/`; legacy workflows use shared script directories. Stdout captured as `$nodeId.output`. Requires `runtime: bun` or `runtime: uv`; for a named script the runtime must be the one its file's extension implies (`.ts`/`.js` for `bun`, `.py` for `uv`), or the workflow fails to load with an error naming the node, the file, and both runtimes (a name produced by a substitution is checked when the node runs, with the same error). Optional `deps` (uv only) and `timeout` (ms; without one the node runs until it exits); `on_timeout: skip` makes a timeout skipped instead of failed; optional `with:` binds upstream values by name into `INPUTS_<UPPER_SNAKE>` env vars. See [Binding values into command and script nodes](#binding-values-into-command-and-script-nodes). See [Script Nodes](/guides/script-nodes/) |
 | `loop` | object | Iterative AI prompt until a declared completion condition is met. Reaching `max_iterations` unmet fails the node, or completes it with the last output under `on_exhausted: complete`. See [Loop Nodes](/guides/loop-nodes/) |
 | `loop_group` | object | Multi-node sub-DAG body repeated per iteration until a declared completion condition is met. Takes `on_exhausted` like `loop`. See [Cross-Node Loops](/guides/loop-nodes/#cross-node-loops-with-loop_group) |
-| `approval` | object | **Deprecated.** Use `wait: { attention: <message>, form: approval }` instead. See [Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates) |
+
 | `wait` | object | Durably pauses the run until a time, bounded external event, or an answer to an attention wait. See [Durable waits](#durable-waits) |
 | `cancel` | string | Terminates the workflow run with a reason string. Uses existing cancellation plumbing. In-flight parallel nodes are stopped |
 | `include` | string | Name of another workflow whose nodes are inlined into this DAG at load time as a namespaced sub-DAG. Optional `with:` (named inputs → the block's `$INPUTS.<name>`) and, to fan the composed body out over a runtime list **inside this run**, `fan_out`. See [Composing Another Workflow](#composing-another-workflow-with-include) and [Fanning out a composed block](#fanning-out-a-composed-block-inside-the-run-include--fan_out) |
@@ -230,7 +230,7 @@ nodes:
 
 `synthesize` forks the exact provider session produced by `scope`; the parallel lenses do not change that ancestry. The source must be a transitively upstream command, prompt, or plain `loop:` node, and the consumer must be a command or prompt node. The source may be an `include:` node: the reference then names the node the included workflow returns (its `returns:` node, or its first sink when it declares none), exactly as `$<includeId>.output` does. That node must be a command, prompt, or plain `loop:` node, or the workflow fails to load with both ids named. An include with `fan_out:` runs one instance per item and has no single session, so it is not a source. Inside a `loop_group` body, the source takes one of two forms:
 
-- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks the point the group is reached with: the newest completed resumer of that source upstream of the group, or the source itself (see [Chains of resumers](#chains-of-resumers)); each later owner turn forks the owner's own last completed turn, so the branch carries every completed turn while a failed or rejected attempt never enters it. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits, and the deprecated interactive gates and terminal body approvals, restore its provider-tagged cursor. A missing cursor snapshot, a lost session, or a provider that hands back the session it was asked to fork fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, but no cursor is persisted for it, so the first owner turn after it forks that point again. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
+- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks the point the group is reached with: the newest completed resumer of that source upstream of the group, or the source itself (see [Chains of resumers](#chains-of-resumers)); each later owner turn forks the owner's own last completed turn, so the branch carries every completed turn while a failed or rejected attempt never enters it. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits restore its provider-tagged cursor. A missing cursor snapshot, a lost session, or a provider that hands back the session it was asked to fork fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, but no cursor is persisted for it, so the first owner turn after it forks that point again. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
 - **An upstream node in the same body**: each iteration's consumer forks that iteration's session of the source. It never continues an earlier iteration's branch. A nested group's pause between the source and the consumer resumes within the paused iteration, which re-runs the source, so the consumer forks the re-run source. A terminal body attention wait compares the question on the first answer and may ask again in the same iteration; after one re-ask, it accepts the next answer even if the question changes again. Once an answer is accepted, `until_bash` determines whether the group completes or starts the next iteration. See [Same-iteration sessions](/guides/loop-nodes/#same-iteration-sessions).
 
 Scalar `context: shared` is only for ambient session threading through a sequential layer. It is rejected on a node in a structurally parallel layer because there is no single unambiguous ambient lineage there. Use named resume as above, or add dependencies to serialize the nodes. This remains a structural rule when sibling `when:` conditions appear mutually exclusive: Archon constructs the parallel layer before evaluating those conditions.
@@ -306,7 +306,7 @@ The session is the node's own:
 - A parallel layer, `fresh_context: true` on the loop, and the start of a composed block do not reset it. Nodes that run side by side each continue their own session.
 - A default-context node after it in a sequential layer still forks its session, as it would any node's. Set that node to `context: fresh` if it should start clean.
 
-Every round writes its session under the item, so a later run, or a [failure resume](/guides/loop-nodes/#resume) that restarts mid-loop, continues the newest round. A pause inside the loop (an attention wait, a durable wait, an approval) keeps the cursor, and the next round continues it.
+Every round writes its session under the item, so a later run, or a [failure resume](/guides/loop-nodes/#resume) that restarts mid-loop, continues the newest round. A pause inside the loop (an attention wait or a durable wait) keeps the cursor, and the next round continues it.
 
 A recorded session that ran on another provider or model than the node now resolves to is not continued. The node starts fresh, the run records a `node_session_not_continued` event with `reason: provider_changed` or `model_changed` and both pairs, and posts a notice naming them. A provider without `sessionFork` continues between rounds but starts fresh across runs, with `reason: no_fork`. Sessions are kept one per provider, and a store may record their time to the second, so two providers' sessions can tie as the newest; neither is then provably the last, and the node starts fresh with `reason: ambiguous`. A provider without `sessionResume` cannot use `same`: `archon validate workflows` reports it as an error for the provider the node resolves to, and a run refuses to start before any node runs. A failed lookup runs the node fresh and posts a notice.
 
@@ -579,8 +579,7 @@ than you asked. Declare the shape you are branching on instead:
 ```
 
 Unaffected: `bash:` and `script:` producers keep whole-output comparison
-(`when: "$check.output == 'true'"`) because their stdout is author-controlled and exact by
-construction, and so do deprecated `approval:` captures (typed by whoever answered) and `workflow:` sub-run
+(`when: "$check.output == 'true'"`) because their stdout is author-controlled and exact by construction, and so do `workflow:` sub-run
 results (the callee owns that contract). A scalar field access (`$analyze.output.status`) is
 allowed.
 
@@ -952,11 +951,11 @@ curl -X POST http://localhost:3090/api/workflows/runs/<run-id>/signal \
 
 Use a Better Auth session cookie instead of `X-Archon-User` when browser authentication is enabled. The header is only for a trusted reverse proxy or loopback client; an auth-disabled local install can omit it. The event name must match the run's open wait. The signal and its audit event are committed together; duplicate or wrong-run signals do nothing.
 
-The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself: a foreground `archon workflow run` and the child started by `--detach` stay alive through the wait and re-execute the run when its deadline arrives, so a CLI-only install needs no server. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due waits without a server; a running `archon serve` performs the same scan automatically. The same scan continues a gate or attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume <run-id>`. The `/signal` endpoint above requires the server; [`archon workflow signal`](/reference/cli/#workflow-signal) signals the same exact event occurrence from the CLI.
+The process that owns the run enforces a `duration_ms`/`until`/`event` deadline itself: a foreground `archon workflow run` and the child started by `--detach` stay alive through the wait and re-execute the run when its deadline arrives, so a CLI-only install needs no server. If the owner has exited, [`archon workflow wake`](/reference/cli/#workflow-wake) resumes due waits without a server; a running `archon serve` performs the same scan automatically. The same scan continues an attention wait that was answered without being resumed, for example through `--json`. A run can always be advanced by hand with `archon workflow resume <run-id>`. The `/signal` endpoint above requires the server; [`archon workflow signal`](/reference/cli/#workflow-signal) signals the same exact event occurrence from the CLI.
 
-Read `metadata.wait.pauseId` from the run and pass it as `occurrence` (`--occurrence` in the CLI). A stale occurrence cannot signal a later wait, even when event and deadline repeat. `resumeAt` (`--resume-at`) remains accepted for compatibility; without an occurrence it cannot distinguish waits with the same event and deadline. When both selectors are supplied, both must match. Persisted waits without a `pauseId` can still be signaled by deadline and remain resumable. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
+Read `metadata.wait.pauseId` from the run and pass it as `occurrence` (`--occurrence` in the CLI); it is the one selector and is required. A stale occurrence cannot signal a later wait, even when event and deadline repeat. An event wait an older version recorded without a `pauseId` cannot be signaled and is not continued on its deadline: attention lists it as needing the operator, who abandons it. Slot release and automatic continuation also check `pauseId`, a fresh UUID for each new deadline wait.
 
-A wait may be the sole terminal sink in a `loop_group` body. Archon then escalates the persisted cursor to the group and rechecks the group's completion condition after the wait completes. `max_iterations` still bounds uninterrupted autonomous iterations, but continuing past a terminal `attention` wait (an answer, or a resume of a wait from before answers) permits one fresh iteration even after that bound; each further probe needs another answer. The next iteration reads the answer as `$LOOP_PREV.<wait-id>.output`. A non-terminal body wait, or a non-terminal deprecated `approval:` gate, is rejected because resuming a partial iteration would otherwise require replaying already-completed sibling work. A terminal `attention` wait is read past for the group's output, so `$group.output` is the work the wait depends on; see [Pausing to ask inside the body](/guides/loop-nodes/#pausing-to-ask-inside-the-body). Waits below more than one nested `loop_group` boundary are not supported.
+A wait may be the sole terminal sink in a `loop_group` body. Archon then escalates the persisted cursor to the group and rechecks the group's completion condition after the wait completes. `max_iterations` still bounds uninterrupted autonomous iterations, but continuing past a terminal `attention` wait (an answer) permits one fresh iteration even after that bound; each further probe needs another answer. The next iteration reads the answer as `$LOOP_PREV.<wait-id>.output`. A non-terminal body wait is rejected because resuming a partial iteration would otherwise require replaying already-completed sibling work. A terminal `attention` wait is read past for the group's output, so `$group.output` is the work the wait depends on; see [Pausing to ask inside the body](/guides/loop-nodes/#pausing-to-ask-inside-the-body). Waits below more than one nested `loop_group` boundary are not supported.
 
 Durable waits are not supported in container-isolated workflows. The server cannot reconstruct the CLI-owned container context needed for an automatic continuation, so Archon rejects this combination before creating the run. Automatic quota-window continuation is likewise skipped for container runs.
 
@@ -1101,8 +1100,7 @@ Declare either ceiling or both. A malformed block, including a misspelt key, is 
 so a typo never silently means "no ceiling".
 
 **What counts.** One work unit is one started attempt of a `prompt:`/`command:` node or a
-`bash:`/`script:` node. Each retry is another attempt, and so is each approval `on_reject`
-rework. Approval gates, waits and `cancel:` nodes do no work and consume nothing. Spend is the
+`bash:`/`script:` node. Each retry is another attempt. Waits and `cancel:` nodes do no work and consume nothing. Spend is the
 cost the provider reports for each AI attempt; `bash:` and `script:` nodes cost nothing.
 
 **Refusal.** Before an attempt starts, the engine checks the ceilings. Once a ceiling is
@@ -1118,8 +1116,7 @@ by the cost of the attempts that were already running when the ceiling was cross
 `max_spend_usd`, every node that can call a provider must resolve to one whose
 `costReporting` capability is true. Otherwise the run is refused at start, before any node
 runs, and `archon validate workflows` reports the same error. Every such node counts,
-including one on a `when:` branch the run may not take and an approval gate's `on_reject`
-rework turn. The refusal names the node and its provider.
+including one on a `when:` branch the run may not take. The refusal names the node and its provider.
 
 **Unknown cost is not zero.** With `max_spend_usd`, every AI attempt must also report a
 complete cost. The run fails as soon as one does not, before later work starts:
@@ -1165,7 +1162,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 **What happens on resume:**
 
 1. The CLI / orchestrator takes the run it was named, loads its `node_completed` events and private addressable-session handles, then transitions the row back to `running`.
-2. Completed nodes are skipped; only failed and not-yet-run nodes are executed. Failed nodes are retried when the failures are what stopped the run: resuming a **failed** run, or continuing after a provider-limit pause or a released source. A run that paused at a node that waits on purpose (an attention, time or event wait, an approval gate, or a child it is blocked on) instead replays the failures from before that pause when it continues, so a node the run had already moved past does not run again.
+2. Completed nodes are skipped; only failed and not-yet-run nodes are executed. Failed nodes are retried when the failures are what stopped the run: resuming a **failed** run, or continuing after a provider-limit pause or a released source. A run that paused at a node that waits on purpose (an attention, time or event wait, or a child it is blocked on) instead replays the failures from before that pause when it continues, so a node the run had already moved past does not run again.
 3. You receive a platform message like: `Resuming workflow — skipping 3 already-completed node(s).`
 
 **Crashed servers / orphaned runs**: Archon does **not** auto-fail `running` rows on server startup, because that would kill workflows actively executing in another process (CLI, adapter). If a server crash leaves a row stuck as `running`, it remains visible in the console run list. To continue it, run `archon workflow resume <run-id>`: it resumes the run when no owner answers for it on this host, and refuses, naming the owner, when one does. Do not cancel or abandon it before resuming: both mark it `cancelled`, which cannot be resumed.
@@ -1195,9 +1192,9 @@ The rule: while a run holds a live unknown outcome, nothing continues it by itse
 - The node is never retried, whatever its `retry.on_error` says.
 - When a node fails over a live unknown outcome it owns, the walk it ran in starts nothing more: no queued node of the same layer and no later layer, an `always_run` node or one with `trigger_rule: all_done` included. At the top level Archon fails the run right then with stop reason `outcome_unknown`, and nodes still running beside it are stopped, as at any run end. Inside a `loop_group` body or a composed fan-out instance, the body or instance ends there and its aggregate fails over it.
 - A node owns its own record and the records of what ran under it: the body of the `loop_group` it is, and the instances of the composed fan-out it is. Another node's record does not stop its walk. So a node that fails ordinarily while an instance of a running `join: all_done` fan-out holds such a failure records an ordinary failure (stop reason `node_error`), and a resume by hand past an ordinary failure still reaches the uncertain node and runs it again.
-- A pause that a parallel `wait:` or gate of the same pass published does not survive: the pass fails the run, not leaves it paused.
-- Every claim that would continue the run by itself is refused while the run holds a live unknown outcome anywhere: a timed or event wait coming due, an answered gate or wait, a source release, and a parent continued after the child it waited on. A run whose sibling's source is unreadable is failed instead of released. A node that fails this way after a provider usage limit fails the run before it waits.
-- A process can stop between storing such a failure and failing the run (a crash, a kill, a full disk), leaving the run paused at a parallel wait, gate or source release. The next continuation pass that comes due for it fails it with stop reason `outcome_unknown`, as its pass would have, but only while the run still carries that pass's claim. A run left failed with a scheduled resume, which an older binary wrote, has the schedule dropped instead.
+- A pause that a parallel `wait:` of the same pass published does not survive: the pass fails the run, not leaves it paused.
+- Every claim that would continue the run by itself is refused while the run holds a live unknown outcome anywhere: a timed or event wait coming due, an answered attention wait, a source release, and a parent continued after the child it waited on. A run whose sibling's source is unreadable is failed instead of released. A node that fails this way after a provider usage limit fails the run before it waits.
+- A process can stop between storing such a failure and failing the run (a crash, a kill, a full disk), leaving the run paused at a parallel wait or source release. The next continuation pass that comes due for it fails it with stop reason `outcome_unknown`, as its pass would have, but only while the run still carries that pass's claim. A run left failed with a scheduled resume, which an older binary wrote, has the schedule dropped instead.
 - `archon workflow attention` lists the failed run as `stopped`, naming the nodes whose outcome is unknown, also when it is a child run or has no item, until it is resumed or abandoned. A new run on its item does not close it.
 
 The operator decides what happens next: check what the node did, then resume the run with `archon workflow resume <run-id>`, which runs the failed node again when the pass reaches it, or discard it with `archon workflow abandon <run-id>`. The unknown outcome never refuses a resume by hand; the usual admission checks (the item, the run limit, a busy resource) still apply. Only that resume by hand runs an uncertain node again: a continuation by itself never does, and a join it recomputes gets back the failure its own join absorbed instead of running that instance again.
@@ -1295,7 +1292,7 @@ The resolved provider must declare `sessionResume: true` in its capabilities, an
 `persist_session` applies to `command:` and `prompt:` nodes only. Other node types skip it:
 
 - **`bash:` / `script:`**: never invoke a provider, so the field is meaningless. Setting it produces a parse warning (shown by `archon validate workflows`) and is ignored.
-- **`wait:` / `cancel:` / deprecated `approval:`**: the same. No AI call, no session to persist.
+- **`wait:` / `cancel:`**: the same. No AI call, no session to persist.
 - **`loop:` / `loop_group:`**: have their own per-iteration session threading. Cross-run persistence isn't wired for them in this release; the field is warn-and-dropped on loop and loop_group nodes. Use a `prompt:` node if you need cross-run memory.
 
 When a workflow-level `persist_sessions: true` is combined with any of these node types, the capability check and persistence logic both skip the non-applicable nodes: no false validation errors, no silent runtime mistakes.
@@ -1643,7 +1640,7 @@ Properties worth knowing:
 
 - **Observation, not a ledger.** Entries of a type are ordered by `producedAt` ascending, with ties broken by content path. Each listing freezes the artifacts and metadata observed when it was written; it is not an execution history or a completion-order log, and re-running the same node owner overwrites its sidecar. An agent attempt sees artifacts published **before that attempt started**. Concurrent siblings have no publication-order guarantee; declare `depends_on` to order a producer ahead of its consumer. A plain `loop`'s `until_bash` runs after its agent work, and a `loop_group`'s runs after its body, so each sees the typed artifacts published during that iteration.
 - **Failures stay visible.** `errors` lists every record the read could not turn into an artifact (malformed or foreign-run sidecar, unsafe path, missing or unreadable content). A corrupt sidecar has no trustworthy type, so it never disappears into an empty type list. An absent key means no matching readable metadata; `runId` lets a consumer reject a listing handed to it out of scope.
-- **Everywhere an invocation runs.** The path is delivered in `bash:` and `script:` nodes (as both `$TYPED_ARTIFACTS_FILE` and the `TYPED_ARTIFACTS_FILE` environment variable), agent prompts, loop attempts, and deprecated `approval.on_reject` rework prompts. A prompt that references it in a context with no listing fails rather than substituting an empty string. Dry-run preview/body contexts without listings substitute an empty string, so they cannot detect a reference made from a context that never receives a listing. Executed dry-run `until_bash` probes receive fresh listing files under disposable simulation storage when their outputs are authored or executed. Generated data makes observation paths unavailable; see [fixture execution](/reference/cli/#workflow-test).
+- **Everywhere an invocation runs.** The path is delivered in `bash:` and `script:` nodes (as both `$TYPED_ARTIFACTS_FILE` and the `TYPED_ARTIFACTS_FILE` environment variable), agent prompts and loop attempts. A prompt that references it in a context with no listing fails rather than substituting an empty string. Dry-run preview/body contexts without listings substitute an empty string, so they cannot detect a reference made from a context that never receives a listing. Executed dry-run `until_bash` probes receive fresh listing files under disposable simulation storage when their outputs are authored or executed. Generated data makes observation paths unavailable; see [fixture execution](/reference/cli/#workflow-test).
 
 Successful bash stdout is retained by default on the completed run as a bounded audit preview in `node_completed.data.node_output`. Output over 32 KiB (32,768 UTF-8 bytes) ends with a truncation marker, and the event also includes `node_output_truncated: true` plus `node_output_original_bytes`. Because stdout is persisted, never print secrets or credentials from bash nodes. This preview is separate from `output_type`: declaring `output_type` opts into a best-effort file sidecar that may contain the full output and is not required for ordinary bash audit retention.
 
@@ -2342,7 +2339,7 @@ and then removed from the definition, so nothing can fall back to an outer file'
 
 | Field | Composed behaviour |
 |---|---|
-| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes that reach a provider: agent and loop nodes, `loop_group` nodes, and an approval gate's rework turn. `persist_sessions` goes only to agent nodes outside a `loop_group` body that are not `context: same`, so a rework turn never gets it. A `bash:`, `script:` or other node that takes no AI turn gets none of them. A node's own value always wins. `archon validate` judges this same collapsed graph; a finding about a field that travelled tells you to change it at workflow level. |
+| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes that reach a provider: agent and loop nodes, and `loop_group` nodes. `persist_sessions` goes only to agent nodes outside a `loop_group` body that are not `context: same`. A `bash:`, `script:` or other node that takes no AI turn gets none of them. A node's own value always wins. `archon validate` judges this same collapsed graph; a finding about a field that travelled tells you to change it at workflow level. |
 | `requires` | **Unions** into the composing workflow, so a missing capability refuses the run at invocation instead of failing mid-block. |
 | `inputs`, `returns` | **Consumed** by composition: `inputs:` validates the caller's `with:`, `returns:` selects `$includeId.output`. |
 | `returns.outcome` | **Owned by the workflow being run.** An included workflow's declaration does not propagate to its composer. A top-level composer may declare its own outcome in its own `returns:`; an include alias is rebound before that contract is validated. |
@@ -2479,7 +2476,7 @@ value can go: a `command:` or `script:` node's `with:` value that is exactly
 `$INPUTS.<name>`, a `workflow:` node's or nested include's `with:`, the
 `INPUTS_<UPPER_SNAKE>` env var of a `bash:` or `script:` node or a `loop:` or `loop_group:`
 `until_bash:` check, and an AI node's prompt or command body. Any other surface that names the input, such as `when:`, `systemPrompt:`, a
-`loop:` prompt, or an approval message, is substituted at load, so it is a load error that
+`loop:` prompt, or an attention message, is substituted at load, so it is a load error that
 names the node and field.
 
 The second exception is `{ outputs }` with an optional `if_unreadable`: only a script
@@ -2744,7 +2741,7 @@ write. The REST run list, detail, and dashboard JSON expose both beside `status`
 CLI, console, chat, and adapter result surfaces show a non-null outcome separately from
 execution status. A foreground CLI execution handoff reports only its observed status, omitting
 the outcome and usage; its zero exit does not prove completion. Use `archon workflow wait <run-id>`
-to await a terminal or gate transition and `archon workflow get <run-id>` to inspect the current result.
+to await a terminal transition or a pause and `archon workflow get <run-id>` to inspect the current result.
 See [CLI handoff behavior](/reference/cli/#workflow-run-name-message). When no outcome is set, result
 surfaces retain the normal status-only presentation. A dry run reports the same values as nullable
 `completedOutcome` and `authoredOutcome` (the boolean form only), set only when the simulation
@@ -3999,7 +3996,7 @@ order, plus a tally that always agrees with the slots. Each slot is one of:
 | `failed` | a child run exists and failed |
 | `not_started` | no child run exists for this item; the slot's `error` is the refusal, its only record |
 | `cancelled_by_engine` | the engine cancelled the child: a fan-out cancel or a failed start-time precondition |
-| `cancelled_by_workflow` | the child's own workflow ended it: a `cancel:` node or a rejected approval gate |
+| `cancelled_by_workflow` | the child's own workflow ended it: a `cancel:` node, or, on a run from before 0.20, a rejected approval gate |
 | `cancelled_out_of_band` | an operator, or a conversation reset, cancelled the child |
 | `cancelled_unattributed` | the child was cancelled before cancellation reasons were recorded, so who cancelled it cannot be told |
 
@@ -4063,8 +4060,7 @@ within one fan-out.
 
 #### Children that pause
 
-A fan-out child may pause like any run: at a `wait:` node, or at a deprecated `approval:`
-gate or interactive loop. It stays paused as its own run and its own queue item, and nothing cancels it for
+A fan-out child may pause like any run: at a `wait:` node. It stays paused as its own run and its own queue item, and nothing cancels it for
 pausing. Its siblings keep running to their own terminal states.
 
 - **The parent waits.** Once no more children can start, the parent pauses on a `children`
@@ -4270,8 +4266,7 @@ What you get, compared with the `workflow:` fan-out above:
 Two hard limits, both enforced at load time before any upstream node can spend:
 
 - **No suspension inside the complete block closure.** The parent has no durable per-item
-  pause cursor, so a block containing a `wait:` node, a deprecated `approval:` node or
-  interactive `loop:`/`loop_group:`, or a nested workflow that can pause is rejected. Put the pause in
+  pause cursor, so a block containing a `wait:` node or a nested workflow that can pause is rejected. Put the pause in
   the parent around the node, or invoke the block 1:1. When items may pause, use a
   `workflow:` node with `fan_out:` instead: each item is its own run and may pause and be
   answered on its own (see [Children that pause](#children-that-pause)).
@@ -4600,7 +4595,7 @@ Workflow-level `modelReasoningEffort:` has been removed: a workflow that sets it
 
 ### Web Execution Mode
 
-A workflow started from the Web UI runs in the background in a worker conversation, and its output appears in the run view. A run that pauses at a `wait: attention` node, or at a deprecated approval or interactive loop gate, pauses durably however it was started. The console's [Needs you](/guides/workflow-triggers/#find-runs-needing-your-input) page lists readable runs, and the CLI answers them by run id. If stored run data is unreadable, the console shows a repair advisory instead of answer controls; browser and chat notices are not sent. Operator logs provide safe run IDs for repair, as described in the linked guide. The same holds for a `--detach` launch and a trigger start.
+A workflow started from the Web UI runs in the background in a worker conversation, and its output appears in the run view. A run that pauses at a `wait: attention` node pauses durably however it was started. The console's [Needs you](/guides/workflow-triggers/#find-runs-needing-your-input) page lists readable runs, and the CLI answers them by run id. If stored run data is unreadable, the console shows a repair advisory instead of answer controls; browser and chat notices are not sent. Operator logs provide safe run IDs for repair, as described in the linked guide. The same holds for a `--detach` launch and a trigger start.
 
 ### Provider Validation
 
@@ -4624,18 +4619,13 @@ A key Archon does not recognise is dropped, and the workflow still loads and run
 WARNING [parse_warning] Node 'plan': unknown key 'contxt' will be ignored.
 ```
 
-A key that belongs to a different node type is a load error naming the node, the key and the node types that support it, because the node would silently not do what the key says. That covers `runtime:` and `deps:` off a `script:` node; `timeout:` off `bash:`, `script:`, `loop:` and `loop_group:`; `on_timeout:` off `bash:` and `script:`; `with:` off `command:`, `script:`, `include:` and `workflow:`; `input:` and `isolation:` off `workflow:`; and `fan_out:` off `workflow:` and `include:`. A loop setting such as `until_bash:`, `max_iterations:` or `interactive:` at the top level of a node, instead of inside `loop:` or `loop_group:`, is a load error too. A node-level `interactive: true` reads like a pause and is not one:
+A key that belongs to a different node type is a load error naming the node, the key and the node types that support it, because the node would silently not do what the key says. That covers `runtime:` and `deps:` off a `script:` node; `timeout:` off `bash:`, `script:`, `loop:` and `loop_group:`; `on_timeout:` off `bash:` and `script:`; `with:` off `command:`, `script:`, `include:` and `workflow:`; `input:` and `isolation:` off `workflow:`; and `fan_out:` off `workflow:` and `include:`. A loop setting such as `until_bash:` or `max_iterations:` at the top level of a node, instead of inside `loop:` or `loop_group:`, is a load error too.
 
-```text
-Node 'plan': 'interactive' is only honoured inside 'loop:' or 'loop_group:';
-  at the top level nothing reads it. Nothing on this node pauses. To ask
-  for an answer, add a 'wait: { attention: <message> }' node; to ask on each iteration
-  of a loop, use a 'loop_group' whose body ends in one.
-```
+`approval:` on a node, and `interactive:` on a node, a `loop:`, a `loop_group:` or the workflow, fail to load wherever they appear: the old approval gate and interactive loops were removed in 0.20. The error names the replacement, a `wait: { attention: <message>, form: approval }` node (at the end of a `loop_group` body for a loop), plus a `cancel:` node with `when: "$<id>.output.decision == 'reject'"` where a reject should end the run. See [The removed approval gate](/guides/approval-nodes/#the-removed-approval-gate).
 
 An AI field on a node that runs no AI, such as `model:` on a `bash:` node, only warns.
 
-The check covers the workflow root, every node, the nested config blocks (`wait:`, the deprecated `approval:` and `approval.on_reject:`, `retry:`, `loop:`, `loop_group:`, `pi:`, each `agents:` entry, `worktree:`, `container:`) and every node in a `loop_group` body. Three blocks are exempt: `output_format:` is free-form JSON Schema, `sandbox:` passes every key it does not list, including those inside `network:` and `filesystem:`, to Claude unchanged, and `hooks:` already rejects an unknown key as an error.
+The check covers the workflow root, every node, the nested config blocks (`wait:`, `retry:`, `loop:`, `loop_group:`, `pi:`, each `agents:` entry, `worktree:`, `container:`) and every node in a `loop_group` body. Three blocks are exempt: `output_format:` is free-form JSON Schema, `sandbox:` passes every key it does not list, including those inside `network:` and `filesystem:`, to Claude unchanged, and `hooks:` already rejects an unknown key as an error.
 
 Dropped-key warnings appear in `archon validate workflows`, inline in `archon workflow list` (`parseWarnings` in `--json`), on stderr before `archon workflow run` starts, in chat `/workflow list`, and as a marker in the console's workflow picker. Every run that starts also records them as a `workflow_parse_warnings` event, which `archon workflow get <run-id> --verbose` shows. Chat and the console post them to the conversation at run start on a best-effort basis.
 
@@ -4654,7 +4644,7 @@ The field never changes execution. Every run start announces, on each surface th
 
 ## Variable Substitution
 
-Prompts, command files, `bash:` bodies and `script:` bodies can use workflow variables such as `$ARGUMENTS` (the run's message), `$ARTIFACTS_DIR`, `$WORKFLOW_ID`, `$BASE_BRANCH` and `$STATE_DIR`, and node output references such as `$nodeId.output.field`. The [Variable Reference](/reference/variables/) lists every variable, the substitution order, and the deprecated `$LOOP_USER_INPUT` and `$REJECTION_REASON`. An attention wait's answer replaces both: `$<wait-id>.output.text`, read as `$LOOP_PREV.<wait-id>.output.text` in the next loop iteration.
+Prompts, command files, `bash:` bodies and `script:` bodies can use workflow variables such as `$ARGUMENTS` (the run's message), `$ARTIFACTS_DIR`, `$WORKFLOW_ID`, `$BASE_BRANCH` and `$STATE_DIR`, and node output references such as `$nodeId.output.field`. The [Variable Reference](/reference/variables/) lists every variable and the substitution order. An attention wait's answer is `$<wait-id>.output.text`, read as `$LOOP_PREV.<wait-id>.output.text` in the next loop iteration.
 
 ## Testing a workflow
 
@@ -4668,17 +4658,3 @@ For multi-round routes, `fixture.iteration-stubs` supplies a nonempty sequence p
 
 [Build your first workflow](/getting-started/first-workflow/) walks through all three. After a run, `archon workflow get <run-id>`, `archon workflow logs <run-id>` and `archon workflow artifacts <run-id>` show what each node did and wrote.
 
-## Deprecated node fields
-
-These fields remain accepted during their compatibility window. They keep their existing behavior; Archon does not rewrite them into attention waits. No removal release is promised here.
-
-<!-- node-deprecations:start -->
-| Field | Deprecated since | Replacement |
-| --- | --- | --- |
-| `loop.interactive` | 0.10.0 | `'loop.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'.` |
-| `loop_group.interactive` | 0.10.0 | `'loop_group.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'.` |
-| `approval` | 0.12.0 | `'approval:' is deprecated. Write 'wait: { attention: <message>, form: approval }' instead; the next node reads '$<id>.output.decision' and '$<id>.output.text'. A legacy reject cancels the run, while an attention wait continues with decision 'reject', so add a 'cancel:' node with when: "$<id>.output.decision == 'reject'" where rejecting should end the run.` |
-| `approval.decisions` | 0.12.0 | `'approval.decisions' is deprecated. Write 'wait: { attention: <message>, form: select, options: <the same decisions> }' instead; the output is the same {decision, text}.` |
-| `approval.capture_response` | 0.10.0 | `'approval.capture_response' is deprecated. An attention wait always records the answer; the next node reads '$<id>.output.text'.` |
-| `approval.on_reject` | 0.10.0 | `'approval.on_reject' and '$REJECTION_REASON' are deprecated. Write 'wait: { attention: <message>, form: approval }' followed by a rework node with when: "$<id>.output.decision == 'reject'" that reads '$<id>.output.text'. To repeat the rework, write a 'loop_group' whose body ends in the wait; the rework node comes first and reads '$LOOP_PREV.<id>.output.text'.` |
-<!-- node-deprecations:end -->

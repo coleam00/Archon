@@ -4,14 +4,7 @@ import { snapshotBodySessionCursorAncestry } from '../../pause';
 import { readRunStatusAtBoundary } from '../../run-control';
 import { nodeInvocationKey, parseNodeInvocationKey } from '../../../node-record-reader';
 import type { NodeInvocation } from '../../../schemas/node-execution';
-import type {
-  ApprovalContext,
-  DagNode,
-  LoopGateRunMetadata,
-  LoopGroupNode,
-  NodeOutput,
-  WorkflowWaitContext,
-} from '../../../schemas';
+import type { DagNode, LoopGroupNode, NodeOutput, WorkflowWaitContext } from '../../../schemas';
 import {
   bodySessionCursorsSchema,
   bodySessionCursorAncestrySchema,
@@ -21,7 +14,6 @@ import {
 import {
   definedOutputPaths,
   isWorkflowWaitContext,
-  isApprovalContext,
   isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
@@ -45,27 +37,20 @@ import {
   type LoopGroupState,
 } from './loop-group-state';
 import { groupUntilBash } from './until-bash';
-import {
-  checkLoopCompletion,
-  loopCompletedNotice,
-  signaledCompletion,
-} from '../../loop-completion';
+import { checkLoopCompletion, loopCompletedNotice } from '../../loop-completion';
 import { restorePreviousIteration } from './previous-iteration';
 
 interface ResumeShape {
-  loopGateMeta: ApprovalContext | undefined;
   loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
   ownerInvocationKey: string;
   restoredAncestry: BodySessionCursorAncestry | undefined;
   /** A wait recorded for this node id, whatever its owner or shape. */
   rawLoopWait: boolean;
-  isLegacyInteractiveLoopResume: boolean;
-  isEscalatedGateResume: boolean;
   isEscalatedWaitResume: boolean;
 }
 
 /**
- * Detect loop resume (mirrors executeLoopNode); see {@link LoopGroupResume} for the shapes.
+ * Detect loop resume; see {@link LoopGroupResume} for the shapes.
  * Records the iteration the pause already started in `progress` before any restoration
  * that can reject the persisted pause, so that failure reports it.
  */
@@ -77,57 +62,38 @@ export function readLoopGroupResume(
   progress: LoopGroupProgress,
   interrupted: InterruptedIteration | undefined
 ): LoopGroupResume {
-  const { loopGateMeta, ownerInvocationKey, enclosingPauseFrame } = readPausedInvocation(
-    ctx,
-    node,
-    stepName
-  );
+  const { ownerInvocationKey, enclosingPauseFrame } = readPausedInvocation(ctx, node, stepName);
   progress.lastStartedIteration = enclosingPauseFrame?.iteration ?? 0;
-  const shape = detectResumeShape(ctx, node, loopGateMeta, ownerInvocationKey);
-  const { loopOwnedWaitMeta, isLegacyInteractiveLoopResume, isEscalatedWaitResume } = shape;
-  const isLoopResume =
-    isLegacyInteractiveLoopResume || shape.isEscalatedGateResume || isEscalatedWaitResume;
-  const resumeIteration = loopGateMeta?.iteration ?? loopOwnedWaitMeta?.iteration ?? 0;
-  if (isLoopResume) progress.lastStartedIteration = resumeIteration;
+  const shape = detectResumeShape(ctx, node, ownerInvocationKey);
+  const { loopOwnedWaitMeta, isEscalatedWaitResume } = shape;
+  const resumeIteration = loopOwnedWaitMeta?.iteration ?? 0;
+  if (isEscalatedWaitResume) progress.lastStartedIteration = resumeIteration;
   const bodySessionCursors = restoreBodySessionCursors(node, bodyNodes, {
     ...shape,
-    isLoopResume,
     enclosingPauseFrame,
   });
   // Leaf rows already own prior spend; only its completeness proof carries into this segment.
-  progress.usage.costPartial = hasIncompleteGroupCost(ctx, loopGateMeta, ownerInvocationKey);
+  progress.usage.costPartial = hasIncompleteGroupCost(ctx, ownerInvocationKey);
   const { startIteration, restoredIteration, interruptedRound } = startOf(
-    { ...shape, isLoopResume, resumeIteration, enclosingPauseFrame, interrupted },
-    node,
+    { ...shape, resumeIteration, enclosingPauseFrame, interrupted },
     progress
   );
-  const loopGateRunMeta = (ctx.workflowRun.metadata ?? {}) as LoopGateRunMetadata;
-  const feedbackGiven = loopGateRunMeta.loop_feedback_given === true;
-  // max_iterations bounds autonomous work. An explicit answer authorizes one fresh iteration
-  // even after that bound: resuming an attention wait (which did no work while paused), or
-  // feedback on this group's interactive gate. A bare approve on that gate does not.
-  const answered =
-    (isEscalatedWaitResume && loopOwnedWaitMeta?.kind === 'attention') ||
-    (isLegacyInteractiveLoopResume && feedbackGiven);
+  // max_iterations bounds autonomous work. An answer authorizes one fresh iteration even
+  // after that bound: resuming an attention wait, which did no work while paused.
+  const answered = isEscalatedWaitResume && loopOwnedWaitMeta?.kind === 'attention';
   // The limit is at least the round the run reached: an answer authorized that round, so a
   // failed or killed round re-runs, and a finished one reports the limit it ran under.
   // Round + 1 still starts above it and needs a fresh answer.
   const maxIterations = Math.max(node.loop_group.max_iterations, interruptedRound?.iteration ?? 0);
   return {
-    loopGateMeta,
     loopOwnedWaitMeta,
-    isLegacyInteractiveLoopResume,
-    isEscalatedGateResume: shape.isEscalatedGateResume,
     isEscalatedWaitResume,
-    isLoopResume,
     bodySessionCursors,
     bodySessionCursorAncestry: withOwnCursors(ctx, shape.ownerInvocationKey, bodySessionCursors),
     interruptedRound,
     resumeIteration: restoredIteration,
     startIteration,
-    feedbackGiven,
     iterationLimit: answered ? Math.max(maxIterations, startIteration) : maxIterations,
-    loopUserInput: isLegacyInteractiveLoopResume ? (loopGateRunMeta.loop_user_input ?? '') : '',
   };
 }
 
@@ -137,22 +103,20 @@ export function readLoopGroupResume(
  * stopped in.
  */
 function startOf(
-  shape: Pick<ResumeShape, 'restoredAncestry'> & {
-    isLoopResume: boolean;
+  shape: Pick<ResumeShape, 'restoredAncestry' | 'isEscalatedWaitResume'> & {
     resumeIteration: number;
     enclosingPauseFrame: { iteration: number } | undefined;
     interrupted: InterruptedIteration | undefined;
   },
-  node: LoopGroupNode,
   progress: LoopGroupProgress
 ): {
   startIteration: number;
   restoredIteration: number;
   interruptedRound: LoopGroupResume['interruptedRound'];
 } {
-  const { isLoopResume, resumeIteration, enclosingPauseFrame, interrupted } = shape;
+  const { isEscalatedWaitResume, resumeIteration, enclosingPauseFrame, interrupted } = shape;
   const paused = { restoredIteration: resumeIteration, interruptedRound: undefined };
-  if (isLoopResume) return { ...paused, startIteration: resumeIteration + 1 };
+  if (isEscalatedWaitResume) return { ...paused, startIteration: resumeIteration + 1 };
   if (shape.restoredAncestry !== undefined || enclosingPauseFrame !== undefined) {
     return {
       ...paused,
@@ -162,9 +126,7 @@ function startOf(
   }
   if (interrupted === undefined) return { ...paused, startIteration: 1 };
   progress.lastStartedIteration = interrupted.iteration;
-  // An interactive group's gate follows the completion check, so a finished round re-runs.
-  const done =
-    interrupted.exhausted || (interrupted.finished && node.loop_group.interactive !== true);
+  const done = interrupted.exhausted || interrupted.finished;
   return {
     startIteration: done ? interrupted.iteration + 1 : interrupted.iteration,
     restoredIteration: interrupted.iteration,
@@ -191,19 +153,15 @@ export async function completeInterruptedRound(
   return completeResumedIteration(run, roundResult, rawIterationOutput);
 }
 
-function hasIncompleteGroupCost(
-  ctx: RunLayersContext,
-  gate: ApprovalContext | undefined,
-  ownerInvocationKey: string
-): boolean {
-  const savedExecution = [gate?.execution, ctx.unfinishedInvocations?.get(ownerInvocationKey)].find(
-    saved =>
-      saved !== undefined &&
-      saved.runId === ctx.workflowRun.id &&
-      saved.node.kind === 'loop_group' &&
-      nodeInvocationKey(saved.path, saved.invocation.loopPath) === ownerInvocationKey
+function hasIncompleteGroupCost(ctx: RunLayersContext, ownerInvocationKey: string): boolean {
+  const saved = ctx.unfinishedInvocations?.get(ownerInvocationKey);
+  return (
+    saved !== undefined &&
+    saved.runId === ctx.workflowRun.id &&
+    saved.node.kind === 'loop_group' &&
+    nodeInvocationKey(saved.path, saved.invocation.loopPath) === ownerInvocationKey &&
+    attemptSpend(saved).kind === 'unavailable'
   );
-  return savedExecution !== undefined && attemptSpend(savedExecution).kind === 'unavailable';
 }
 
 /** Every enclosing invocation needs a frame, even when it owns no sessions. */
@@ -220,20 +178,17 @@ function withOwnCursors(
 function detectResumeShape(
   ctx: RunLayersContext,
   node: LoopGroupNode,
-  loopGateMeta: ApprovalContext | undefined,
   ownerInvocationKey: string
 ): ResumeShape {
   const rawWait = ctx.workflowRun.metadata?.wait;
   const loopWaitMeta = isWorkflowWaitContext(rawWait) ? rawWait : undefined;
   const loopOwnedWaitMeta = loopWaitMeta?.owner === 'loop_group' ? loopWaitMeta : undefined;
-  const rawAncestry =
-    loopGateMeta?.bodySessionCursorAncestry ?? loopOwnedWaitMeta?.bodySessionCursorAncestry;
+  const rawAncestry = loopOwnedWaitMeta?.bodySessionCursorAncestry;
   const restoredAncestry =
     rawAncestry === undefined ? undefined : bodySessionCursorAncestrySchema.parse(rawAncestry);
   const matchesOwnerInvocation =
     restoredAncestry === undefined || Object.hasOwn(restoredAncestry, ownerInvocationKey);
   return {
-    loopGateMeta,
     loopOwnedWaitMeta,
     ownerInvocationKey,
     restoredAncestry,
@@ -242,41 +197,27 @@ function detectResumeShape(
       rawWait !== null &&
       'nodeId' in rawWait &&
       rawWait.nodeId === node.id,
-    isLegacyInteractiveLoopResume:
-      matchesOwnerInvocation &&
-      loopGateMeta?.type === 'interactive_loop' &&
-      loopGateMeta.nodeId === node.id,
-    isEscalatedGateResume:
-      matchesOwnerInvocation &&
-      loopGateMeta?.type === 'approval' &&
-      loopGateMeta.nodeId === node.id &&
-      loopGateMeta.bodyGateId !== undefined,
     isEscalatedWaitResume: matchesOwnerInvocation && loopOwnedWaitMeta?.nodeId === node.id,
   };
 }
 
-/** This invocation's identity, and the persisted gate and the gate or wait frame for it, if any. */
+/** This invocation's identity, and the paused wait's frame for it, if any. */
 function readPausedInvocation(
   ctx: RunLayersContext,
   node: LoopGroupNode,
   stepName: string
 ): {
-  loopGateMeta: ApprovalContext | undefined;
   ownerInvocationKey: string;
   enclosingPauseFrame: { groupId: string; iteration: number } | undefined;
 } {
-  const rawApproval = ctx.workflowRun.metadata?.approval;
-  const loopGateMeta = isApprovalContext(rawApproval) ? rawApproval : undefined;
   const ownerInvocationKey = nodeInvocationKey(stepName, ctx.loopGroupPath);
   return {
-    loopGateMeta,
     ownerInvocationKey,
     enclosingPauseFrame: enclosingPauseFrameOf(
       ctx,
       node,
       stepName,
-      loopGateMeta?.execution?.invocation.loopPath ??
-        waitPauseLoopPath(ctx.workflowRun.metadata?.wait),
+      waitPauseLoopPath(ctx.workflowRun.metadata?.wait),
       ownerInvocationKey
     ),
   };
@@ -299,7 +240,7 @@ function waitPauseLoopPath(rawWait: unknown): NodeInvocation['loopPath'] | undef
   return [...ownerLoopPath, { groupId: rawWait.nodeId, iteration: rawWait.iteration }];
 }
 
-/** The paused gate's or wait's loop-path frame for THIS group invocation, when it paused inside it. */
+/** The paused wait's loop-path frame for THIS group invocation, when it paused inside it. */
 function enclosingPauseFrameOf(
   ctx: RunLayersContext,
   node: LoopGroupNode,
@@ -326,10 +267,7 @@ function enclosingPauseFrameOf(
 function restoreBodySessionCursors(
   node: LoopGroupNode,
   bodyNodes: readonly DagNode[],
-  shape: ResumeShape & {
-    isLoopResume: boolean;
-    enclosingPauseFrame: { iteration: number } | undefined;
-  }
+  shape: ResumeShape & { enclosingPauseFrame: { iteration: number } | undefined }
 ): Map<string, SessionCursor> | undefined {
   if (sourcesResumedWithin(node).size === 0 && !bodyNodes.some(n => isNodeContextSame(n.context)))
     return undefined;
@@ -349,7 +287,7 @@ function restoreBodySessionCursors(
   }
   const restoredOwnerCursors = shape.restoredAncestry?.[shape.ownerInvocationKey];
   if (
-    !shape.isLoopResume &&
+    !shape.isEscalatedWaitResume &&
     restoredOwnerCursors === undefined &&
     shape.enclosingPauseFrame === undefined
   ) {
@@ -371,38 +309,10 @@ function restoreBodySessionCursors(
   return bodySessionCursors;
 }
 
-/** The cursors the resumed pause itself recorded, before ancestry snapshots existed. */
-function pausedBodySessionCursors(shape: ResumeShape & { isLoopResume: boolean }): unknown {
-  if (!shape.isLoopResume || shape.restoredAncestry !== undefined) return undefined;
-  return shape.isEscalatedWaitResume
-    ? shape.loopOwnedWaitMeta?.bodySessionCursors
-    : shape.loopGateMeta?.bodySessionCursors;
-}
-
-/**
- * Finalize-on-approve (#2074), shared with `loop`. The group records the result through
- * its own execution like any other completion, and its body sessions are published by
- * the caller on every completion, so there is no group session to checkpoint here.
- */
-export async function finalizeGroupOnBareApprove(
-  run: LoopGroupRun
-): Promise<LoopGroupBodyResult | undefined> {
-  const { resume } = run;
-  const signaled = await signaledCompletion(
-    run.ctx,
-    run.node,
-    resume.isLoopResume ? resume.loopGateMeta : undefined,
-    resume.feedbackGiven
-  );
-  if (signaled === undefined) return undefined;
-  return {
-    state: 'completed',
-    output: signaled.output,
-    ...run.progress.usage,
-    ...(signaled.structuredOutput !== undefined
-      ? { structuredOutput: signaled.structuredOutput }
-      : {}),
-  };
+/** The cursors the resumed wait itself recorded, before ancestry snapshots existed. */
+function pausedBodySessionCursors(shape: ResumeShape): unknown {
+  if (!shape.isEscalatedWaitResume || shape.restoredAncestry !== undefined) return undefined;
+  return shape.loopOwnedWaitMeta?.bodySessionCursors;
 }
 
 /**
@@ -494,18 +404,14 @@ export function restoreLoopPrevOutputs(run: LoopGroupRun): Map<string, NodeOutpu
 }
 
 /**
- * #2707 step 3: an escalated gate-terminated-body resume might already be
- * "done" — the human's answer, just reconstructed (the SAME restoration
- * #2748 built for $LOOP_PREV, now also finding the gate's own resolution
- * thanks to the namespaced write-path fix), may satisfy the group's own
- * until_bash. The legacy interactive_loop resume always advances blindly to
- * iteration+1; that would be WRONG here — it would silently start a whole new
- * iteration (re-running the body's pre-gate work) while ignoring an answer
- * that already meant "stop". Re-run the same completion check the normal
- * per-iteration path runs, fed from the reconstructed data instead of a
- * fresh runLayers call — decision (b) settled that resume re-enters at the
- * iteration boundary, so the pre-gate body nodes' already-produced outputs are
- * safe to reuse as-is; only the gate's own answer needed reconstructing.
+ * #2707 step 3: an escalated wait-terminated-body resume might already be "done" — the
+ * answer, just reconstructed (the same restoration #2748 built for $LOOP_PREV), may
+ * satisfy the group's own until_bash. Advancing blindly to iteration+1 would start a
+ * whole new iteration (re-running the body's pre-wait work) while ignoring an answer that
+ * already meant "stop". Re-run the same completion check the normal per-iteration path
+ * runs, fed from the reconstructed data instead of a fresh runLayers call: resume
+ * re-enters at the iteration boundary, so the pre-wait body nodes' already-produced
+ * outputs are safe to reuse as-is.
  *
  * Not complete returns undefined: startIteration is already iteration+1, so the
  * iterations proceed into a genuinely fresh one, exactly as for any other resume.
@@ -515,7 +421,7 @@ export async function completeEscalatedResume(
   currentBodyOutputs: Map<string, NodeOutput> | undefined
 ): Promise<LoopGroupBodyResult | undefined> {
   const { resume, bodyNodes } = run;
-  if (!(resume.isEscalatedGateResume || resume.isEscalatedWaitResume)) return undefined;
+  if (!resume.isEscalatedWaitResume) return undefined;
   if (currentBodyOutputs === undefined) return undefined;
   const terminalNode = findLoopGroupTerminalSuspendNode(bodyNodes);
   if (terminalNode === undefined || !currentBodyOutputs.has(terminalNode.id)) return undefined;
@@ -584,9 +490,6 @@ function resumedUntilBash(
         },
       ],
     },
-    // Only the legacy interactive gate carries a user input, and it applies to the
-    // iteration after the paused one; this check re-runs the paused one.
-    loopUserInput: '',
     loopPrevOutput: loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
   });
 }
@@ -622,18 +525,16 @@ export function initialLoopGroupState(
 }
 
 /**
- * On interactive resume, restore the cursor persisted at pause time so
- * fresh_context: false continues the pre-pause conversation (mirrors executeLoopNode).
- * The provider tag must be restored WITH the session id (#1992) — metadata from a
- * pre-tag pause lacks it, and restoring an untagged cursor could thread the session
- * into a different provider on resume, so those legacy pauses restore fresh instead.
+ * On a wait resume, restore the cursor persisted at pause time so fresh_context: false
+ * continues the pre-pause conversation. The provider tag must be restored WITH the
+ * session id (#1992) — a pause that lacks it restores fresh, so an untagged cursor is
+ * never threaded into a different provider.
  */
 function resumedSequentialSession(resume: LoopGroupResume): SequentialSessionCursor | undefined {
-  const { loopGateMeta, loopOwnedWaitMeta } = resume;
-  const resumedLoopSessionId = loopGateMeta?.sessionId ?? loopOwnedWaitMeta?.sessionId;
-  const resumedLoopSessionProvider =
-    loopGateMeta?.sessionProvider ?? loopOwnedWaitMeta?.sessionProvider;
-  return resume.isLoopResume &&
+  const { loopOwnedWaitMeta } = resume;
+  const resumedLoopSessionId = loopOwnedWaitMeta?.sessionId;
+  const resumedLoopSessionProvider = loopOwnedWaitMeta?.sessionProvider;
+  return resume.isEscalatedWaitResume &&
     typeof resumedLoopSessionId === 'string' &&
     typeof resumedLoopSessionProvider === 'string'
     ? { sessionId: resumedLoopSessionId, provider: resumedLoopSessionProvider }

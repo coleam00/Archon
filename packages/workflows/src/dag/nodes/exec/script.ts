@@ -128,8 +128,6 @@ function substituteScript(
     ctx.docsDir,
     ctx.issueContext,
     undefined,
-    undefined,
-    undefined,
     {
       shellSafe: true,
       stateDir: ctx.stateDir,
@@ -193,9 +191,7 @@ function scriptEnvironment(
       workflowId: workflowRun.id,
       baseBranch: ctx.baseBranch,
       userMessage: workflowRun.user_message,
-      loopUserInput: ctx.bodyLoopUserInput ?? '',
       loopPrevOutput: '',
-      rejectionReason: '',
       issueContext: ctx.issueContext,
       adoptedRunDir: currentAdoptedRunDir(),
       ...listings,

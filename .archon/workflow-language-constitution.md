@@ -69,7 +69,7 @@ A fan-out child that pauses stays paused as its own run, waiting for an answer l
 
 | Feature | Verdict | Why |
 |---------|---------|-----|
-| `wait: attention` forms (which replace the deprecated `approval:` nodes), `trigger_rule`, `retry:` | ✅ admitted | Pure governance — the engine must see them to pause, validate answers, join, and re-run |
+| `wait: attention` forms (which replaced the `approval:` node, removed in 0.20), `trigger_rule`, `retry:` | ✅ admitted | Pure governance — the engine must see them to pause, validate answers, join, and re-run |
 | `loop:` / `loop_group:` | ✅ admitted | Iteration structure the engine must own for events, gates, and cost accounting |
 | `include:` (load-time inlining, [#2121](https://github.com/coleam00/Archon/issues/2121)) | ✅ admitted | Textual composition, zero new runtime semantics — the engine sees a flat DAG |
 | Named `output_format` schemas | ✅ admitted | A pack-local resource name resolves to a schema mapping at load time. The engine needs that mapping to validate structured output and downstream references. |

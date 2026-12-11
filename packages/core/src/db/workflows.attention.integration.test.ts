@@ -20,9 +20,11 @@ afterAll(async () => {
 test('attention rows are unpaged, include originless triggered runs and blocked parents, and exclude machine-owned pauses', async () => {
   const userId = crypto.randomUUID();
   await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', [userId]);
-  const gate = { nodeId: 'review', message: 'Approve?', pauseId: 'pause' };
   const waitingSince = '2026-10-01T00:00:00.000Z';
   const wait = { owner: 'node' as const, nodeId: 'hold', waitingSince };
+  const ask = (message: string, pauseId: string) => ({
+    wait: { ...wait, kind: 'attention', message, pauseId },
+  });
   async function paused(
     metadata: Record<string, unknown>,
     startedAt = '2026-10-01T00:00:00.000Z'
@@ -38,17 +40,20 @@ test('attention rows are unpaged, include originless triggered runs and blocked 
     );
     return run.id;
   }
-  const old = await paused({ approval: gate });
-  const action = await paused({ wait: { ...wait, kind: 'attention', message: 'Rotate key' } });
+  const old = await paused(ask('Approve?', 'pause'));
+  const action = await paused(ask('Rotate key', 'rotate'));
   const parent = await paused({
-    approval: { ...gate, type: 'child_workflow', childRunId: action },
+    wait: { ...wait, kind: 'children', pauseId: 'sub', childRunIds: [action] },
   });
-  await paused({ approval: { ...gate, resolved: 'approved' } });
-  await paused({ wait: { ...wait, kind: 'time', resumeAt: '2026-10-02T00:00:00.000Z' } });
+  await paused({ wait: { ...ask('Approve?', 'answered').wait, answer: { text: 'yes' } } });
+  await paused({
+    wait: { ...wait, kind: 'time', pauseId: 'timer', resumeAt: '2026-10-02T00:00:00.000Z' },
+  });
   await paused({
     wait: {
       ...wait,
       kind: 'event',
+      pauseId: 'event',
       event: 'deploy.done',
       resumeAt: '2026-10-02T00:00:00.000Z',
     } satisfies WorkflowWaitContext,
@@ -75,7 +80,7 @@ test('attention rows are unpaged, include originless triggered runs and blocked 
   }
 });
 
-test('unreadable origins are reported beside valid gates without changing stored data', async () => {
+test('unreadable origins are reported beside valid pauses without changing stored data', async () => {
   const valid = await workflows.createWorkflowRun({ workflow_name: 'valid', user_message: '' });
   const bad: string[] = [];
   for (const origin of ['private-origin-sentinel-not-json', '[]']) {
@@ -91,7 +96,16 @@ test('unreadable origins are reported beside valid gates without changing stored
     await db.query(
       "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1, started_at = $3 WHERE id = $2",
       [
-        JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?' } }),
+        JSON.stringify({
+          wait: {
+            owner: 'node',
+            nodeId: 'review',
+            kind: 'attention',
+            pauseId: 'review-1',
+            waitingSince: '2026-10-01T00:00:00.000Z',
+            message: 'Approve?',
+          },
+        }),
         id,
         new Date(Date.UTC(2026, 9, 2, 0, 0, ids.length - index)).toISOString(),
       ]
@@ -126,6 +140,16 @@ test.each([
   { approval: { nodeId: '', message: 'empty address' } },
   { approval: { nodeId: 'review', message: 'unknown reason', type: 'future' } },
   { approval: { nodeId: 'child', message: 'missing pointer', type: 'child_workflow' } },
+  {
+    wait: {
+      owner: 'node',
+      nodeId: 'deploy',
+      kind: 'event',
+      event: 'deploy.done',
+      waitingSince: '2026-10-01T00:00:00.000Z',
+      resumeAt: '2026-10-02T00:00:00.000Z',
+    },
+  },
 ])('unreadable paused records stay visible for repair: %j', async metadata => {
   const run = await workflows.createWorkflowRun({ workflow_name: 'repair', user_message: '' });
   await db.query(
@@ -141,18 +165,16 @@ test.each([
   }
 });
 
-test.each(
-  ['child_workflow', 'fan_out'].flatMap(type =>
-    [
-      { status: 'paused', nested: false },
-      { status: 'running', nested: false },
-      { status: 'running', nested: true },
-    ].map(scenario => ({ type, ...scenario }))
-  )
-)('batch attention contains unreadable descendants: %j', async ({ type, nested, status }) => {
+test.each([
+  { status: 'paused', nested: false },
+  { status: 'running', nested: false },
+  { status: 'running', nested: true },
+])('batch attention contains unreadable descendants: %j', async ({ nested, status }) => {
   const { listAttentionQueue } = await import('@archon/workflows/attention-queue');
   const ids: string[] = [];
-  async function paused(approval: Record<string, unknown>) {
+  const waitingSince = '2026-10-01T00:00:00.000Z';
+  const ask = { kind: 'attention', message: 'Approve?', pauseId: 'review-1' };
+  async function paused(wait: Record<string, unknown>) {
     const run = await workflows.createWorkflowRun({
       workflow_name: 'mixed-tree',
       user_message: '',
@@ -160,14 +182,17 @@ test.each(
     ids.push(run.id);
     await db.query(
       "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-      [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?', ...approval } }), run.id]
+      [JSON.stringify({ wait: { owner: 'node', nodeId: 'review', waitingSince, ...wait } }), run.id]
     );
     return run;
   }
-  const blocked = (childRunId: string) =>
-    type === 'child_workflow' ? { type, childRunId } : { type, childRunIds: [childRunId] };
-  const valid = await paused({});
-  const child = await paused({});
+  const blocked = (childRunId: string) => ({
+    kind: 'children',
+    pauseId: 'sub-1',
+    childRunIds: [childRunId],
+  });
+  const valid = await paused(ask);
+  const child = await paused(ask);
   await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
     'private-origin-sentinel-not-json',
     child.id,
@@ -176,7 +201,7 @@ test.each(
     status,
     child.id,
   ]);
-  const badPaused = status === 'paused' ? child : await paused({});
+  const badPaused = status === 'paused' ? child : await paused(ask);
   if (badPaused !== child) {
     await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
       'private-origin-sentinel-not-json',
@@ -238,11 +263,13 @@ test('batch attention preserves unexpected descendant read failures', async () =
     "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
     [
       JSON.stringify({
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'child',
-          message: 'Waiting',
-          type: 'child_workflow',
-          childRunId: 'unavailable',
+          kind: 'children',
+          pauseId: 'child-1',
+          waitingSince: '2026-10-01T00:00:00.000Z',
+          childRunIds: ['unavailable'],
         },
       }),
       run.id,
@@ -284,7 +311,18 @@ test('a row that does not read or decode fails neither the due scan nor the rest
     );
     return run.id;
   };
-  const gate = await paused(JSON.stringify({ approval: { nodeId: 'review', message: 'Ship?' } }));
+  const gate = await paused(
+    JSON.stringify({
+      wait: {
+        owner: 'node',
+        nodeId: 'review',
+        kind: 'attention',
+        pauseId: 'review-1',
+        waitingSince: '2026-10-01T00:00:00.000Z',
+        message: 'Approve?',
+      },
+    })
+  );
   const due = await paused(
     JSON.stringify({
       wait: {

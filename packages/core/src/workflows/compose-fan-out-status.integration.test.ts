@@ -72,7 +72,7 @@ test('composed fan-out preserves an unsupported persisted parent status after in
     };
     const fail = spyOn(store, 'failWorkflowRun');
     const complete = spyOn(store, 'completeWorkflowRun');
-    const pause = spyOn(store, 'pauseWorkflowRun');
+    const pause = spyOn(store, 'pauseWorkflowRunForWait');
     const deps: WorkflowDeps = {
       store,
       providers: providerRegistry,

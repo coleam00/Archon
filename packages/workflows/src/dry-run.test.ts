@@ -539,7 +539,6 @@ describe('dry-run outcomes and trace', () => {
         loop_group: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
       },
     ],
-    ['approval', { id: 'n', approval: { message: 'ok?' } }],
     ['wait', { id: 'n', wait: { duration_ms: 1 } }],
     ['workflow', { id: 'n', workflow: 'other' }],
     ['cancel', { id: 'n', cancel: 'stop' }],

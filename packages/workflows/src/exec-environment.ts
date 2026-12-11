@@ -20,9 +20,7 @@ export interface ExecNodeEnvironmentContext {
   workflowId: string;
   baseBranch: string;
   userMessage: string;
-  loopUserInput: string;
   loopPrevOutput: string;
-  rejectionReason: string;
   issueContext?: string;
   adoptedRunDir?: string | undefined;
   /**
@@ -155,9 +153,7 @@ export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
       workflowId: '',
       baseBranch: '',
       userMessage: '',
-      loopUserInput: '',
       loopPrevOutput: '',
-      rejectionReason: '',
       typedArtifactsFile: '',
       nodeOutcomesFile: '',
       nodeExecution: null,

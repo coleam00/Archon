@@ -21,7 +21,6 @@ import type {
 import {
   completeEscalatedResume,
   completeInterruptedRound,
-  finalizeGroupOnBareApprove,
   initialLoopGroupState,
   readLoopGroupResume,
   restoreLoopPrevOutputs,
@@ -33,9 +32,8 @@ import { releasePausedIterationScratch } from '../../node-scratch';
 import { exhaustLoop } from '../../loop-completion';
 
 /**
- * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until a
- * completion condition (`until` signal in the iteration's output, and/or
- * `until_bash` exit code) or `max_iterations`.
+ * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until its
+ * `until_bash` completion check passes or `max_iterations` is reached.
  *
  * Mirrors {@link executeLoopNode} at subgraph granularity: each iteration runs the body's
  * topological layers via {@link runLayers} against a fresh scoped `nodeOutputs` map. The
@@ -140,7 +138,7 @@ async function recordGroupResult(
       break;
     case 'running': {
       const suspensionPoint = result.suspensionPoint;
-      // A deferred body gate or terminal wait leaves the group running with its usage.
+      // A deferred terminal wait leaves the group running with its usage.
       if (suspensionPoint === undefined) return runningGroupOutput(execution, result);
       lifecycle = { status: 'suspended', point: suspensionPoint };
       break;
@@ -185,13 +183,7 @@ function runningGroupOutput(
 }
 
 function releasePausedIteration({ ctx, node, resume }: LoopGroupRun): Promise<void> {
-  return releasePausedIterationScratch(
-    ctx,
-    node,
-    resume.resumeIteration,
-    // The legacy interactive gate's execution is the group's own, which is still running.
-    resume.isEscalatedGateResume ? resume.loopGateMeta?.execution?.invocation.id : undefined
-  );
+  return releasePausedIterationScratch(ctx, node, resume.resumeIteration);
 }
 
 async function executeLoopGroupBody(
@@ -245,19 +237,14 @@ async function executeLoopGroupBody(
 async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
   const { ctx, node, resume, progress } = run;
 
-  const finalized = await finalizeGroupOnBareApprove(run);
-  if (finalized !== undefined) {
-    await releasePausedIteration(run);
-    return finalized;
-  }
   if (resume.isEscalatedWaitResume) {
     const waiting = await resumeTerminalWait(run);
     if (waiting !== undefined) return waiting;
+    // A loop resume never walks the iteration it paused in again, so the invocations that
+    // iteration left suspended are settled here rather than at dispatch.
+    await releasePausedIteration(run);
   }
-  // A loop resume never walks the iteration it paused in again, so the invocations that
-  // iteration left suspended are settled here rather than at dispatch.
-  if (resume.isLoopResume) await releasePausedIteration(run);
-  const loopPrevOutputs = resume.isLoopResume
+  const loopPrevOutputs = resume.isEscalatedWaitResume
     ? restoreLoopPrevOutputs(run)
     : await restoreInterruptedPrev(run);
   const resumedCompletion =

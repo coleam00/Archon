@@ -63,7 +63,6 @@ mock.module('@archon/paths/canonical-path', () => ({
 mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   ensureArchonWorkspacesPath: mock(() => Promise.resolve('/home/test/.archon/workspaces')),

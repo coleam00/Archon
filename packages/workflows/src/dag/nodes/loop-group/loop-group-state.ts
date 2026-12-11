@@ -1,9 +1,7 @@
 import type { NodeExecutionResult } from '../../../node-record-serialization';
 import type { NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
-  ApprovalContext,
   DagNode,
-  GateNode,
   LoopGroupNode,
   NodeOutput,
   SessionCursor,
@@ -12,7 +10,6 @@ import type {
 } from '../../../schemas';
 import {
   isWorkflowWaitContext,
-  isGateNode,
   loopGroupOutputNodes,
   loopGroupSoleTerminalSink,
 } from '../../../schemas';
@@ -25,7 +22,7 @@ export type LoopGroupBodyResult = NodeExecutionResult &
     | { state: 'failed'; loopIterations: number; failureProvider?: string }
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
-    suspensionPoint?: 'approval' | 'wait';
+    suspensionPoint?: 'wait';
     /** The iteration limit the group ran out at; set only when it exhausted. */
     maxIterations?: number;
     /** Owner branches a completed group's export gave up (`resolveGroupExport`). */
@@ -47,29 +44,19 @@ export interface InterruptedIteration {
 }
 
 /**
- * Where a loop group starts. Four resume shapes are recognized:
- *  - the ORIGINAL interactive_loop gate (group.interactive + gate_message).
- *  - a body terminal gate paused under THIS group, with bodyGateId naming
- *    the leaf gate. `$LOOP_USER_INPUT` does not apply to this shape — the human's
- *    text flows via the ordinary $LOOP_PREV.<gateId>.output.text channel instead,
- *    like any other body node's output — so `loopUserInput` stays scoped to the
- *    legacy shape.
- *  - a body terminal wait this group owns.
+ * Where a loop group starts. Two resume shapes are recognized:
+ *  - a body terminal wait this group owns; its answer flows to the next iteration via
+ *    `$LOOP_PREV.<waitId>.output`, like any other body node's output.
  *  - a group that failed or was interrupted outside any pause (`interruptedRound`):
  *    earlier rounds stay done and the rounds already used count against max_iterations.
  *    max_iterations is raised to the round the run reached, which an answer authorized.
  *    A round whose body did not finish runs again in full, with `$LOOP_PREV` read from
  *    the round before. A round whose body finished re-runs only its completion check and
- *    the group goes on to the next round, unless the group is interactive: its gate
- *    follows that check and was never reached, so the round re-runs in full.
+ *    the group goes on to the next round.
  */
 export interface LoopGroupResume {
-  loopGateMeta: ApprovalContext | undefined;
   loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
-  isLegacyInteractiveLoopResume: boolean;
-  isEscalatedGateResume: boolean;
   isEscalatedWaitResume: boolean;
-  isLoopResume: boolean;
   /** Set only for the failure or kill shape; `done` means the round does not run again. */
   interruptedRound: (InterruptedIteration & { done: boolean }) | undefined;
   /** Named owner sessions of body nodes that resume a session context; undefined when none do. */
@@ -78,9 +65,7 @@ export interface LoopGroupResume {
   /** The iteration the run paused, failed or was interrupted in. */
   resumeIteration: number;
   startIteration: number;
-  feedbackGiven: boolean;
   iterationLimit: number;
-  loopUserInput: string;
 }
 
 /** What one loop group execution holds fixed across its iterations. */
@@ -135,14 +120,14 @@ export interface LoopGroupState {
 }
 
 /**
- * Only a sole terminal gate or wait can resume through its enclosing group.
+ * Only a sole terminal wait can resume through its enclosing group.
  * The loader rejects other placements, which have no unambiguous owner.
  */
 export function findLoopGroupTerminalSuspendNode(
   bodyNodes: readonly DagNode[]
-): GateNode | WaitNode | undefined {
+): WaitNode | undefined {
   const sink = loopGroupSoleTerminalSink(bodyNodes);
-  return sink !== undefined && (isGateNode(sink) || sink.kind === 'wait') ? sink : undefined;
+  return sink?.kind === 'wait' ? sink : undefined;
 }
 
 /** An iteration's output: the first completed, non-empty one among its output nodes. */
@@ -177,16 +162,5 @@ export async function ownsTerminalWait(
     wait.nodeId === run.node.id &&
     wait.bodyWaitId === bodyWaitId &&
     wait.iteration === iteration
-  );
-}
-
-/** Whether the staged container pause is this group's terminal body gate in `iteration`. */
-export function ownsStagedGate(run: LoopGroupRun, iteration: number, bodyGateId: string): boolean {
-  const selected = run.ctx.containerPause?.selected;
-  return (
-    selected?.kind === 'gate' &&
-    selected.context.nodeId === run.node.id &&
-    selected.context.bodyGateId === bodyGateId &&
-    selected.context.iteration === iteration
   );
 }

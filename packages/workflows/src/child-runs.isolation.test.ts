@@ -762,8 +762,9 @@ nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
   - id: gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
     depends_on: [implement]
   - id: wrap-up
     prompt: "summarize"
@@ -842,7 +843,7 @@ nodes:
     // Approve the child and resume it in its OWN worktree, the way the CLI does —
     // with a resolver injected, since the surface builds one per dispatch. The
     // child's completion fires the parent auto-resume hook in-process.
-    store.approveGate(gatedChild!.id);
+    store.answerWait(gatedChild!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(gatedChild!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -891,8 +892,9 @@ nodes:
     bash: |
       printf '%s' "$BASE_BRANCH"
   - id: gate
-    approval:
-      message: "approve the sub-run"
+    wait:
+      attention: "approve the sub-run"
+      form: approval
     depends_on: [work]
 `
     );
@@ -980,7 +982,7 @@ nodes:
     // Approve the child and resume it the way the approving surface does. The child's
     // completion fires the in-process parent auto-resume, which re-enters executeWorkflow
     // with nothing but what the run itself recorded.
-    store.approveGate(child!.id);
+    store.answerWait(child!.id);
     store.runs.get(child!.id)!.user_id = 'user-child';
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     expect(hydrated).not.toBeNull();

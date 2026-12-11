@@ -7,7 +7,7 @@ import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
-  approval,
+  pauseAtAttention,
   create,
   running,
   rejection,
@@ -229,7 +229,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         workflow_name: 'needle',
       });
       await harness.backdate(second.id, { started_at: new Date('2026-01-02T00:00:00.000Z') });
-      await store.pauseWorkflowRun(second.id, approval);
+      await pauseAtAttention(store, second.id);
       await create(store, { workflow_name: 'other' });
       const listed = await store.listWorkflowRuns({
         codebaseId: CONFORMANCE_CODEBASE_ID,

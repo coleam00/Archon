@@ -170,7 +170,6 @@ function buildRunOptions(
     stubsInitPath: values['stubs-init'] as string | undefined,
     defaultStubs: values['default-stubs'] as boolean | undefined,
     execCode: values['exec-code'] as boolean | undefined,
-    pauseAtGates: values['pause-at-gates'] as boolean | undefined,
     // Raw `name=value` assignments; parsed at the invocation gate (#2554).
     inputs: values.input as string[] | undefined,
     inputFiles,

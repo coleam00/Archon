@@ -120,7 +120,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   };
   const held = {
     ...base,
-    kind: 'awaiting_response',
+    kind: 'attention',
     ref: 'run-1:pause-1',
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },

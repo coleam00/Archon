@@ -43,7 +43,7 @@ const dryRunTraceBaseSchema = z.object({
   resolvedText: z.string().optional(),
   output: z.string().optional(),
   iteration: z.number().int().positive().optional(),
-  /** Present for nodes that take an AI turn; absent for bash/script/approval/cancel. */
+  /** Present for nodes that take an AI turn; absent for bash/script/wait/cancel. */
   resolution: dryRunResolutionSchema.optional(),
   /**
    * For a `context: { resume }` node: the source it names, the node whose session it

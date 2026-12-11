@@ -84,11 +84,9 @@ nodes:
     bash: echo executed >> before-count; echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve?
+      form: approval
   - id: after
     depends_on: [review]
     bash: echo finished > result.txt

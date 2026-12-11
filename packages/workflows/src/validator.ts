@@ -228,16 +228,16 @@ function resolveInvocations(
       providers: validation.providers,
       persistSessions: workflow.persist_sessions === true,
     },
-    ({ node, invoked, resolved, persistSessionsDefault }) => {
+    ({ node, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
-          validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
+          validation.issues.push(missingProviderIssue(node.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
           // A warning, not an error: a workflow may be written before its provider is
           // installed, and a save must still accept it. A run and a dry run refuse it.
           validation.issues.push(
-            missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
+            missingProviderIssue(node.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
           );
         } else if (resolved.error instanceof InstallModelError) {
           pushInstallModelIssue(validation, resolved.error);
@@ -254,13 +254,13 @@ function resolveInvocations(
           providerConflictKey(providerConflict) !== providerConflictKey(workflowConflict))
       ) {
         validation.issues.push({
-          ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
-          nodeId: invoked.id,
+          ...providerConflictIssue(`Node '${node.id}'`, providerConflict),
+          nodeId: node.id,
         });
       }
       if (provider !== undefined) {
         invocations.set(node, {
-          node: invoked,
+          node,
           provider,
           effort,
           effortOrigin,

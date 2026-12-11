@@ -12,7 +12,6 @@ import {
   resolveScriptExecAuthoring,
   scriptExecAuthoringSchema,
 } from './exec-node';
-import { type DecisionOption, type GateNode, getApprovalDecisions } from './gate-node';
 import type { HaltNode } from './halt-node';
 import {
   type ComposeFanOutNode,
@@ -165,18 +164,6 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       // Same as the bash builder (#2453) — the node certifies its own stdout.
       ...definedFields(data, ['output_format']),
     }) satisfies ExecNode,
-  approval: data => {
-    const approval = selectedField(data.approval, 'approval');
-    return {
-      ...executableFields(data),
-      ...definedFields(data, ['retry']),
-      kind: 'gate',
-      message: approval.message,
-      decisions: gateDecisions(approval),
-      decisionsAuthored: approval.decisions !== undefined,
-      captureResponse: approval.capture_response ?? false,
-    } as GateNode;
-  },
   wait: data => {
     const wait = selectedField(data.wait, 'wait');
     return {
@@ -268,31 +255,3 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       ...definedFields(data, ['timeout']),
     }) satisfies LoopNode,
 };
-
-/**
- * Two mechanisms, mutually exclusive (enforced by validateApprovalNode): legacy
- * 'on_reject' synthesizes a 'reject' decision carrying a 'rework' continuation —
- * dag-executor's existing reject-resume path (a synthetic AI re-prompt with a
- * max-attempts counter) stays byte-identical, reading from this same synthesized shape
- * (#2707 step 1's "grow-then-deprecate": nothing breaks by rename). A gate with no
- * 'on_reject' AND an explicitly authored 'approval.decisions:' uses the new mechanism —
- * see GateNode.decisionsAuthored's doc for why THAT exact field (not merely "no
- * on_reject") is the mode signal: no pre-PR workflow can have authored 'decisions:', so
- * every already-authored gate — including a bare one, or one only setting
- * capture_response — is unaffected regardless of on_reject.
- */
-function gateDecisions(approval: NonNullable<DagNodeFields['approval']>): DecisionOption[] {
-  if (approval.on_reject === undefined) return getApprovalDecisions(approval);
-  return [
-    { id: 'approve' },
-    {
-      id: 'reject',
-      rework: {
-        prompt: approval.on_reject.prompt,
-        ...(approval.on_reject.max_attempts !== undefined
-          ? { maxAttempts: approval.on_reject.max_attempts }
-          : {}),
-      },
-    },
-  ];
-}

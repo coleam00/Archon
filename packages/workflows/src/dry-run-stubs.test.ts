@@ -122,7 +122,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       name: 'parent',
       nodes: [
         { id: 'review', include: 'review-block' },
-        { id: 'approve', approval: { message: 'approve' }, depends_on: ['review'] },
+        { id: 'approve', wait: { attention: 'approve', form: 'approval' }, depends_on: ['review'] },
         { id: 'stop', cancel: 'stop', depends_on: ['approve'] },
       ],
     });

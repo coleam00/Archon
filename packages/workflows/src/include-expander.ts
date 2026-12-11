@@ -391,7 +391,7 @@ function expandComposeFanOut(
   if (suspensionPaths.length > 0) {
     const details = suspensionPaths.map(path => `'${path.id}' (${path.reason})`).join(', ');
     throw new IncludeExpansionError(
-      `Node '${node.id}': composed fan-out block '${node.include}' contains unsupported suspension-capable path${suspensionPaths.length === 1 ? '' : 's'} ${details}. Composed fan-out is currently limited to deterministic, non-interactive bodies because the parent has no durable per-item pause cursor. Put gates and waits before or after the fan-out, use governed child runs, or follow #2810 for interactive instance support.`
+      `Node '${node.id}': composed fan-out block '${node.include}' contains unsupported suspension-capable path${suspensionPaths.length === 1 ? '' : 's'} ${details}. Composed fan-out is currently limited to deterministic, non-interactive bodies because the parent has no durable per-item pause cursor. Put waits before or after the fan-out, use governed child runs, or follow #2810 for interactive instance support.`
     );
   }
   warnDroppedWorkflowLevelFields({ id: node.id, kind: 'include', include: node.include }, child);

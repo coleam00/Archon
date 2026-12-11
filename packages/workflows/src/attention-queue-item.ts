@@ -5,7 +5,6 @@
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import { itemWaitAboutSchema } from './schemas/item-wait';
-import { approvalDecisionConfigSchema } from './schemas/gate-node';
 import {
   attentionFormSchema,
   attentionLabelsSchema,
@@ -74,7 +73,7 @@ const itemBase = {
   /** 1, plus one for every label write since the item opened. */
   revision: z.number().int().positive(),
   labels: attentionLabelsSchema,
-  /** When the item opened: the pause, or the raised stall; null when it records no time (gates). */
+  /** When the item opened: the pause, or the raised stall; null when it records no time. */
   pausedAt: z.string().datetime().nullable(),
 };
 
@@ -108,16 +107,6 @@ const attentionItemSchema = z
     askedIn: z.object({ runId: z.string(), workflow: z.string() }).optional(),
   })
   .meta({ id: 'AttentionQueueAttentionItem' });
-
-const awaitingResponseItemSchema = z
-  .object({
-    kind: z.literal('awaiting_response'),
-    ...itemBase,
-    run: answerableRunSchema,
-    message: z.string(),
-    decisions: z.array(approvalDecisionConfigSchema),
-  })
-  .meta({ id: 'AttentionQueueAwaitingResponseItem' });
 
 const usageLimitItemSchema = z
   .object({
@@ -362,14 +351,14 @@ const unreadTriggerFilesItemSchema = z
 
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
- * `answer`; `awaiting_response` is a gate, answered by ref with one of its `decisions`;
- * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
+ * `answer`; `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
  * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
  * computed backoff for a rate limit) and needs no answer; `stalled`, which takes no answer,
  * is one provider stream of a running run whose open tool calls or background work made no
  * progress past the configured threshold: the work goes on, and nothing ends it by itself,
  * so someone ends the turn, stops the named call, or keeps waiting; `unreadable` is a paused run
- * nothing can describe, which someone has to look at and resume or abandon; `owner_lost`
+ * nothing can describe or will continue, which someone has to look at and resume or abandon
+ * (only abandon, for one an older version paused at a shape this build removed); `owner_lost`
  * is a run, a sub-run included, that needs a process to move and whose owner this process
  * can prove gone, on any item or none: a running run or a paused parent its finished sub-runs
  * released (`resume` or `abandon` moves it), a pending sub-run (`abandon` moves it), or a
@@ -398,13 +387,12 @@ const unreadTriggerFilesItemSchema = z
  * (`unreadTriggerFilesItems`), each refusing only the starts it would make, which takes no
  * answer and closes once each file is fixed or removed.
  *
- * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
+ * `run` is the run that holds the item. A usage-limit wait, a stall and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
  * it, and its `ref` is all that names it.
  */
 const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   attentionItemSchema,
-  awaitingResponseItemSchema,
   usageLimitItemSchema,
   stalledItemSchema,
   unreadableItemSchema,
@@ -430,7 +418,6 @@ export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
  */
 export const attentionQueueItemVariants = {
   attention: attentionItemSchema,
-  awaiting_response: awaitingResponseItemSchema,
   usage_limit: usageLimitItemSchema,
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,

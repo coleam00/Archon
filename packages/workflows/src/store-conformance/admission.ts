@@ -20,7 +20,8 @@ import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
-  approval,
+  attentionAnswer,
+  pauseAtAttention,
   wait,
   schedule,
   running,
@@ -104,12 +105,12 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       });
       expect((await store.getWorkflowRun(id))?.status).toBe('failed');
     });
-    const gateCursor: PauseCursor = { kind: 'pause', nodeId: 'review', pauseId: 'first' };
+    const gateCursor: PauseCursor = { kind: 'pause', nodeId: 'ask', pauseId: 'ask-1' };
     const admitPaused = async (intent: ResourceStartIntent): Promise<string> => {
       expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
       const id = intent.launch.run.id;
       await store.claimPendingWorkflowRun(id);
-      await store.pauseWorkflowRun(id, approval);
+      await pauseAtAttention(store, id);
       return id;
     };
     const end = async (id: string): Promise<void> => {
@@ -118,14 +119,10 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
     };
     const drain = (): ReturnType<IWorkflowStore['drainResourceStarts']> =>
       store.drainResourceStarts({ resource: 'resource', hostId: 'host' });
-    const answeredCursor = {
-      kind: 'answered' as const,
-      nodeId: approval.nodeId,
-      pauseId: 'first',
-    };
-    /** Answers the gate and makes the continuation host's claim of the answered pause. */
+    const answeredCursor = { kind: 'answered' as const, nodeId: 'ask', pauseId: 'ask-1' };
+    /** Answers the wait and makes the continuation host's claim of the answered pause. */
     const claimAnswered = async (id: string): Promise<WorkflowRun> => {
-      await store.resolveApprovalGate(id, { approval: { ...approval, resolved: 'approved' } }, []);
+      await store.answerAttentionWait(id, attentionAnswer('use-main'));
       return store.resumeWorkflowRun(id, answeredCursor);
     };
     test('capacity is read at each admission and a lower one ends no holder', async () => {
@@ -253,6 +250,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         ...notDue,
         kind: 'event',
         event: 'ready',
+        pauseId: 'ready-1',
       };
       const pauseAt = async (
         pause: 'answered' | 'due' | 'signaled' | 'not-due'
@@ -262,13 +260,9 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         const id = intent.launch.run.id;
         await store.claimPendingWorkflowRun(id);
         if (pause === 'answered') {
-          await store.pauseWorkflowRun(id, approval);
+          await pauseAtAttention(store, id);
           await store.releasePausedRunSlot(id, gateCursor);
-          await store.resolveApprovalGate(
-            id,
-            { approval: { ...approval, resolved: 'approved' } },
-            []
-          );
+          await store.answerAttentionWait(id, attentionAnswer('use-main'));
           return id;
         }
         const pending = pause === 'due' ? wait : pause === 'signaled' ? event : notDue;
@@ -277,6 +271,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
           kind: 'wait',
           nodeId: pending.nodeId,
           resumeAt: pending.resumeAt,
+          ...(pending.pauseId !== undefined ? { pauseId: pending.pauseId } : {}),
         });
         // A signal leaves the deadline in the future; the run is ready all the same.
         if (pause === 'signaled')
@@ -416,7 +411,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
     test('capacity waiters keep their refusal order and block a failed run resume', async () => {
       const first = await admitPaused(start());
       await claimAnswered(first);
-      await store.pauseWorkflowRun(first, approval);
+      await pauseAtAttention(store, first);
       await harness.backdate(first, {
         started_at: new Date('2020-01-01'),
         active_phase_started_at: new Date('2022-01-01'),
@@ -491,7 +486,9 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
     });
     for (const kind of ['time', 'event'] as const) {
       for (const owner of ['node', 'loop_group'] as const) {
-        for (const legacy of [false, true]) {
+        // Only a time wait continues without a pause id; an event wait without one is
+        // reported for the operator and never continued.
+        for (const legacy of kind === 'time' ? [false, true] : [false]) {
           test(`a delayed deadline release cannot remove a later occurrence with the same deadline (${kind}, ${owner}, legacy=${legacy})`, async () => {
             const intent = start();
             expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
@@ -699,7 +696,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         blocker: { kind: 'run', id },
       });
       const plain = await running(store);
-      await store.pauseWorkflowRun(plain.id, approval);
+      await pauseAtAttention(store, plain.id);
       expect(await store.releasePausedRunSlot(plain.id, gateCursor)).toEqual({ released: false });
       expect((await store.getWorkflowRun(plain.id))?.status).toBe('paused');
     });

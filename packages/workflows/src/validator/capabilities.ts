@@ -109,7 +109,6 @@ export function validateProviderCapabilities(
       ]),
     });
   }
-  // Named by the authored node, as run start names it: a gate, not its rework turn.
   const spendProblem = spendCeilingCapabilityProblem(
     validation.budget,
     node.id,

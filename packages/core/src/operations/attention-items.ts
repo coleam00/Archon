@@ -33,9 +33,9 @@ import { itemAct } from './item-act';
 import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
 import {
   AttentionAnswerInvalidError,
-  expectedGateForOccurrence,
+  expectedPauseForOccurrence,
   RecommendationRefusedError,
-  StaleGateAnswerError,
+  StalePauseAnswerError,
   type AttentionAnswerRequest,
   type WorkflowOperations,
 } from './workflow-operations';
@@ -49,23 +49,16 @@ export interface AttentionItemDeps {
         'getItemAsk' | 'answerItemAsk' | 'withdrawItemAsk' | 'withdrawItemWaits' | 'getStartReceipt'
       >;
   };
-  operations: Pick<
-    WorkflowOperations,
-    'answerWorkflow' | 'respondToWorkflow' | 'assertRunActionAllowed'
-  >;
+  operations: Pick<WorkflowOperations, 'answerWorkflow' | 'assertRunActionAllowed'>;
 }
 
-type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>;
+type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
 
-// The kinds an answer moves; every other variant takes no answer.
-const {
-  attention: _ask,
-  awaiting_response: _gate,
-  ...takesNoAnswerVariants
-} = attentionQueueItemVariants;
+// The kind an answer moves; every other variant takes no answer.
+const { attention: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
 
 /**
- * An item that is open but takes no answer: every kind but a question and a gate. Each closes
+ * An item that is open but takes no answer: every kind but a question. Each closes
  * by what its own kind names (its event, a new run, a waker, a drain, a resume or abandon),
  * never by an answer, and nothing withdraws it but an overdue wait's own `wait:` ref.
  */
@@ -92,14 +85,8 @@ export type AttentionItemAnswerResult =
   | { kind: 'not_permitted'; reason: string }
   /** The run that left the ask was deleted, so nobody may answer it. */
   | { kind: 'run_deleted' }
-  /**
-   * A gate takes one of its decisions and has no recommendation to accept; an answered ask
-   * keeps its answer, so a different one is refused.
-   */
-  | {
-      kind: 'refused';
-      reason: 'gate_has_no_recommendation' | 'gate_takes_one_decision' | 'already_answered';
-    }
+  /** An answered ask keeps its answer, so a different one is refused. */
+  | { kind: 'refused'; reason: 'already_answered' }
   /** The ask already has this answer: nothing changed. */
   | { kind: 'unchanged'; item: AskQueueItem }
   /**
@@ -115,12 +102,8 @@ export type AttentionItemAnswerResult =
   | {
       kind: 'answered';
       item: Answerable;
-      /** The gate was rejected with no rework path, so its run is cancelled. */
-      cancelled: boolean;
       /** True when a continuation host continues the run from this answer by itself. */
       continues: boolean;
-      /** What the cancellation of a rejected gate could not clean up, when anything. */
-      cleanupWarnings?: string[];
     };
 
 /**
@@ -287,14 +270,14 @@ export async function answerAttentionItem(
   if (verdict.kind === 'takes_no_answer') return verdict;
   // An ask is answered by its id above, and every other kind that takes an answer is a pause
   // its run holds.
-  if (!isHeldByRun(item) || (item.kind !== 'attention' && item.kind !== 'awaiting_response'))
+  if (!isHeldByRun(item) || item.kind !== 'attention')
     throw new Error(`Attention item ${item.ref} takes an answer but no run holds it`);
   if (verdict.kind !== 'allowed') return refusedBy(verdict);
   try {
     return await answerHeldItem(deps, item, verdict.run, answer, actor, via);
   } catch (error) {
     // The run left the pause between the read above and the answer: say where it is now.
-    if (!(error instanceof StaleGateAnswerError)) throw error;
+    if (!(error instanceof StalePauseAnswerError)) throw error;
     const again = await readAttentionQueueItemByRef(deps.queue, ref);
     return again.kind === 'moved' ? again : { kind: 'none' };
   }
@@ -310,26 +293,11 @@ async function answerHeldItem(
   via: RecordSurface
 ): Promise<AttentionItemAnswerResult> {
   const { id, occurrence } = item.run;
-  const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
+  const origin = { via, expectedPause: expectedPauseForOccurrence(holder, occurrence) };
   // Judged on the run as it was answered: a host may already have continued it afterwards.
   const continues = continuablePause(holder) !== undefined;
-  if (item.kind === 'attention') {
-    await deps.operations.answerWorkflow(id, answer, actor, origin);
-    return { kind: 'answered', item, cancelled: false, continues };
-  }
-  if ('recommended' in answer) return { kind: 'refused', reason: 'gate_has_no_recommendation' };
-  const [decision, ...rest] = answer.choose;
-  if (decision === undefined || rest.length > 0)
-    return { kind: 'refused', reason: 'gate_takes_one_decision' };
-  const result = await deps.operations.respondToWorkflow(id, decision, answer.text, actor, origin);
-  const cleanupWarnings = 'cleanupWarnings' in result ? result.cleanupWarnings : undefined;
-  return {
-    kind: 'answered',
-    item,
-    cancelled: 'cancelled' in result && result.cancelled === true,
-    continues,
-    ...(cleanupWarnings !== undefined && cleanupWarnings.length > 0 ? { cleanupWarnings } : {}),
-  };
+  await deps.operations.answerWorkflow(id, answer, actor, origin);
+  return { kind: 'answered', item, continues };
 }
 
 /** What reading the item a ref names found. */

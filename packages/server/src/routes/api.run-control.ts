@@ -96,7 +96,7 @@ const signalWorkflowWaitRoute = createRoute({
   path: '/api/workflows/runs/{runId}/signal',
   tags: ['Workflows'],
   summary:
-    'Signal an external event awaited by a paused workflow run; use occurrence for an exact match',
+    'Signal an external event awaited by a paused workflow run, selected by its occurrence',
   request: {
     params: z.object({ runId: z.string() }),
     body: {

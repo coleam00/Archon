@@ -103,9 +103,9 @@ describe('DAG output ref validation', () => {
 
   it.each([
     [
-      'nested output paths in approval messages',
-      `name: nested-approval-output
-description: Nested structured output in a gate
+      'nested output paths in attention messages',
+      `name: nested-attention-output
+description: Nested structured output in an attention wait
 nodes:
   - id: review
     prompt: Review the proposal
@@ -120,8 +120,8 @@ nodes:
           required: [action, text]
       required: [proposal]
   - id: gate
-    approval:
-      message: |
+    wait:
+      attention: |
         Proposed: $review.output.proposal.action
         $review.output.proposal.text
     depends_on: [review]
@@ -221,7 +221,7 @@ nodes:
 `,
       [/unknown node/i, 'analyize'],
     ],
-    // bash: (like script/cancel/approval.message/until_bash) is substituted at
+    // bash: (like script/cancel/wait.attention/until_bash) is substituted at
     // runtime, so a dangling ref there silently resolves to '' — it must be caught
     // at load time, same as prompt/when refs.
     [
@@ -239,7 +239,7 @@ nodes:
     ],
     // A script node stands in for the other code/text surfaces the scan covers.
     [
-      'a dangling script/cancel/approval.message/until_bash ref',
+      'a dangling script/cancel/wait.attention/until_bash ref',
       `name: script-unknown-ref
 description: Script node with a dangling output ref
 nodes:
@@ -291,19 +291,6 @@ nodes:
     when: "$caller.status == 'ok'"
 `,
       ["field 'when'", '$caller.status'],
-    ],
-    [
-      'a dangling approval.on_reject.prompt ref',
-      `name: bad-rejection-ref
-description: dangling rejection prompt ref
-nodes:
-  - id: gate
-    approval:
-      message: Approve?
-      on_reject:
-        prompt: "Revise $caller.output"
-`,
-      ["field 'approval.on_reject.prompt'", '$caller.output'],
     ],
     // The scan reads the body verbatim, so a real (unknown) ref in prose and a
     // fenced example are both live; the prose one is reported first.

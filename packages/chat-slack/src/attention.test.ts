@@ -123,75 +123,6 @@ test('a stall posts the node and its open tools without controls', async () => {
   expect(buttons()).toEqual([]);
 });
 
-test('a gate posts to the destination with its decisions and answers by its ref', async () => {
-  const conversationId = await notify({
-    type: 'gate',
-    ...paused,
-    gateType: 'approval',
-    message: 'Ship it?',
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
-  });
-  expect(conversationId).toBe('C9:msg-1');
-  expect(slack.posts[0]).toMatchObject({ channel: 'C9', text: expect.stringContaining('deploy') });
-  expect(JSON.stringify(blocksOf(0))).toContain('Needs attention');
-  expect(buttons().map(element => element.text.text)).toEqual(['Approve', 'Reject']);
-
-  runAction.mockResolvedValueOnce({
-    status: 'done',
-    result: { kind: 'answered', resumed: true },
-  });
-  await click(button('Approve'));
-  expect(sent()).toEqual({
-    action: 'answer',
-    ref: 'run-1:p1',
-    sender: { platformUserId: 'U1' },
-    choose: ['approve'],
-  });
-  const settled = JSON.stringify(slack.updates.at(-1));
-  expect(settled).toContain('Chose approve by <@U1>');
-  expect(settled).toContain('Ship it?');
-  expect(settled).not.toContain('actions');
-});
-
-test('a gate rejection that ended the run settles as rejected and cancelled', async () => {
-  await notify({
-    type: 'gate',
-    ...paused,
-    gateType: 'approval',
-    message: 'Ship it?',
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
-  });
-  runAction.mockResolvedValueOnce({
-    status: 'done',
-    result: { kind: 'answered', resumed: false, cancelled: true },
-  });
-  await click(button('Reject'));
-  expect(sent()).toMatchObject({ action: 'answer', ref: 'run-1:p1', choose: ['reject'] });
-  expect(JSON.stringify(slack.updates.at(-1))).toContain('Rejected by <@U1> (cancelled)');
-});
-
-test('an interactive loop gate replies through a modal as approval with feedback', async () => {
-  await notify({
-    type: 'gate',
-    ...paused,
-    gateType: 'interactive_loop',
-    message: 'Review the draft',
-    decisions: [{ id: 'approve' }, { id: 'reject' }],
-  });
-  await click(button('Reply'));
-  expect(slack.opened[0]).toMatchObject({ trigger_id: 'trigger' });
-  expect(runAction).not.toHaveBeenCalled();
-  await submit('Tighten the intro');
-  expect(sent()).toEqual({
-    action: 'answer',
-    ref: 'run-1:p1',
-    sender: { platformUserId: 'U1' },
-    choose: ['approve'],
-    text: 'Tighten the intro',
-  });
-  expect(JSON.stringify(slack.updates.at(-1))).toContain('Answered by <@U1>');
-});
-
 test('a message wait answers its text through a modal', async () => {
   await notify(wait('message'));
   await click(button('Answer'));
@@ -274,43 +205,6 @@ test('an answer to a notice the plugin no longer remembers still settles it', as
   ]);
   expect(slack.posts).toEqual([]);
 });
-
-test('a wait without a pause id offers resume', async () => {
-  await notify({ ...wait('select', [{ id: 'eu' }]), pauseId: undefined });
-  expect(buttons().map(element => element.text.text)).toEqual(['Resume', 'Cancel']);
-  await click(button('Resume'));
-  expect(sent()).toEqual({ action: 'resume', runId: 'run-1', sender: { platformUserId: 'U1' } });
-});
-
-for (const [name, result, note] of [
-  [
-    'refused',
-    {
-      kind: 'resumed',
-      resumed: false,
-      refusal: { kind: 'item_held', message: 'Another run holds the item' },
-    },
-    'not resumed: Another run holds the item',
-  ],
-  [
-    'waiting for capacity',
-    { kind: 'resumed', resumed: false, waitingForCapacity: true },
-    'waiting for capacity',
-  ],
-] as const) {
-  test(`a resume that did not continue (${name}) settles as attempted, with its reason`, async () => {
-    await notify({ ...wait('select', [{ id: 'eu' }]), pauseId: undefined });
-    runAction.mockResolvedValueOnce({ status: 'done', result });
-    await click(button('Resume'));
-    const update = slack.updates.at(-1);
-    // The fallback text and the section blocks both carry the outcome.
-    const shown = JSON.stringify(update);
-    expect(shown).toContain('Resume attempted by <@U1>');
-    expect(shown).toContain(note);
-    expect(shown).not.toContain('Resumed by');
-    expect(shown).not.toContain('recorded');
-  });
-}
 
 const outcomes: [string, ChatRunActionResponse, 'ephemerals' | 'posts'][] = [
   ['forbidden', { status: 'forbidden', message: 'Only the starter may act' }, 'ephemerals'],
@@ -461,24 +355,17 @@ function shownTexts(): string[] {
 test.each([2, 40])(
   "a notice shows each of the host's %s answer lines whole, in its blocks",
   async count => {
-    const decisions = Array.from({ length: count }, (_, i) => ({ id: `choice-${String(i)}` }));
-    const answerLines = decisions.map(
+    const options = Array.from({ length: count }, (_, i) => ({ id: `choice-${String(i)}` }));
+    const answerLines = options.map(
       ({ id }) =>
         `${id}: \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--text <text>]\``
     );
-    await notify({
-      type: 'gate',
-      ...paused,
-      gateType: 'approval',
-      message: 'Pick one',
-      decisions,
-      answerLines,
-    });
+    await notify({ ...wait('select', options), message: 'Pick one', answerLines });
     const shown = shownTexts();
     for (const line of answerLines)
       expect(shown.some(text => text.split('\n').includes(line))).toBe(true);
-    // The controls still fit beside the lines.
-    expect(buttons()).toHaveLength(count);
+    // The controls, each option and Cancel, still fit beside the lines.
+    expect(buttons()).toHaveLength(count + 1);
   }
 );
 

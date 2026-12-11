@@ -77,7 +77,6 @@ mock.module('@archon/paths/canonical-path', () => ({
   canonicalPath: mockCanonicalPath,
 }));
 mock.module('@archon/paths', () => ({
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   expandTilde: mockExpandTilde,
   isDocker,

@@ -17,12 +17,7 @@ import {
   type ContainerRunContext,
   type OverlayChangeSummary,
 } from '../container-context';
-import {
-  attentionOccurrence,
-  readWorkflowWaitContext,
-  type WorkflowAttentionWaitContext,
-} from '../schemas/workflow-run';
-import { isApprovalContext } from '../schemas';
+import { readWorkflowWaitContext, type WorkflowAttentionWaitContext } from '../schemas/workflow-run';
 import { attentionNotification } from './nodes/wait/wait';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
@@ -218,32 +213,19 @@ type WriteBackDecision = (typeof WRITE_BACK_OPTIONS)[number]['id'];
  * The write-back decision recorded for a run waiting on one: `apply`, `discard`, or
  * undefined while none is recorded. The only reader of what resolves write-back.
  *
- * It reads the write-back attention wait's own answer and NEVER the run-wide
- * `approval_response`: a stale value from an earlier approval node must not apply the
- * overlay, and a bare `workflow resume` carries no decision.
+ * It reads the write-back attention wait's own answer, so a bare `workflow resume`
+ * carries no decision.
  */
 function recordedWriteBackDecision(
   metadata: Record<string, unknown>
 ): WriteBackDecision | undefined {
   if (metadata.pending_writeback === undefined) return undefined;
   const wait = readWorkflowWaitContext(metadata.wait);
-  if (
-    wait?.kind === 'attention' &&
-    wait.owner === 'node' &&
-    wait.nodeId === WRITEBACK_GATE_NODE_ID
-  ) {
-    const answer = wait.answer;
-    if (answer === undefined || !('decision' in answer)) return undefined;
-    return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
-  }
-  // A run paused at the legacy `type:'writeback'` approval gate before write-back became
-  // an attention wait still resolves through approve and reject. Issue 7494 removes this
-  // branch with those verbs.
-  const approval = isApprovalContext(metadata.approval) ? metadata.approval : undefined;
-  if (approval?.type !== 'writeback') return undefined;
-  if (approval.resolved === 'approved') return 'apply';
-  if (approval.resolved === 'rejected') return 'discard';
-  return undefined;
+  if (wait?.kind !== 'attention' || wait.owner !== 'node' || wait.nodeId !== WRITEBACK_GATE_NODE_ID)
+    return undefined;
+  const answer = wait.answer;
+  if (answer === undefined || !('decision' in answer)) return undefined;
+  return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
 }
 
 /**
@@ -451,7 +433,7 @@ async function raiseWriteBackWait(
   await deps.store.updateWorkflowRun(runId, {
     metadata: { pending_writeback: { envId: containerCtx.envId } },
   });
-  const wait: WorkflowAttentionWaitContext = {
+  const wait: WorkflowAttentionWaitContext & { pauseId: string } = {
     owner: 'node',
     nodeId: WRITEBACK_GATE_NODE_ID,
     kind: 'attention',
@@ -491,7 +473,7 @@ async function raiseWriteBackWait(
         conversationId,
         runId,
         WRITEBACK_GATE_NODE_ID,
-        attentionOccurrence(wait),
+        wait.pauseId,
         WRITEBACK_GATE_NODE_ID,
         attentionNotification(platform, runId, wait)
       );

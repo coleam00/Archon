@@ -14,7 +14,7 @@ export type RunStatus = Exclude<components['schemas']['WorkflowRun']['status'], 
 
 export const statusLabel: Record<RunStatus, string> = {
   running: 'Running',
-  paused: 'Waiting for approval',
+  paused: 'Paused',
   failed: 'Failed',
   completed: 'Completed',
   cancelled: 'Cancelled',

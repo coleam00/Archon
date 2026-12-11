@@ -102,9 +102,12 @@ if (mode === 'relay' || mode === 'relay-answer') {
       await Bun.sleep(25);
     }
     const paused = await store.getWorkflowRun(childRunId);
-    const gate = paused && runAttention(paused);
-    if (gate?.kind !== 'awaiting_response') throw new Error('The child is not at its gate');
-    const answeredRunId = await runCli(['answer', '--ref', gate.ref, '--choose', 'approve'], false);
+    const question = paused && runAttention(paused);
+    if (question?.kind !== 'attention') throw new Error('The child is not at its attention wait');
+    const answeredRunId = await runCli(
+      ['answer', '--ref', question.ref, '--choose', 'approve'],
+      false
+    );
     if (answeredRunId !== childRunId) throw new Error('The answer named a different run');
     const continuedRunId = await runCli(['resume', childRunId]);
     if (continuedRunId !== childRunId) throw new Error('The resume continued a different run');
@@ -200,7 +203,7 @@ description: Nested detached owner fixture
 worktree:
   enabled: false
 nodes:
-${mode === 'nested-answer' ? '  - id: review\n    approval:\n      message: Continue?\n' : ''}  - id: hold
+${mode === 'nested-answer' ? '  - id: review\n    wait:\n      attention: Continue?\n      form: approval\n' : ''}  - id: hold
 ${mode === 'nested-answer' ? '    depends_on: [review]\n' : ''}    runtime: bun
     script: hold
 `

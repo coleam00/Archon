@@ -315,7 +315,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
               ? null
               : {
                   questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' || question.kind === 'awaiting_response'
+                    question.kind === 'attention'
                       ? [{ message: question.message }]
                       : []
                   ),

@@ -2,7 +2,6 @@ import { RESUME_EXPORT_MARKER } from '../dag/resume-lineage';
 import type {
   AgentNode,
   DagNode,
-  GateNode,
   IncludeDirective,
   WaitNode,
   WorkflowNode,
@@ -14,7 +13,6 @@ import {
   isLoopNode,
   isLoopGroupNode,
   loopGroupSoleTerminalSink,
-  isGateNode,
   isWaitNode,
   isWorkflowNode,
   isIncludeDirective,
@@ -464,17 +462,14 @@ function checkLoopGroupBody(node: DagNode | IncludeDirective, scope: DagScope): 
   if (workflowInBody) {
     return `loop_group '${node.id}' body: 'workflow' (sub-run) is not supported inside a loop_group body`;
   }
-  // A gate or wait pauses the enclosing loop only as the body's sole terminal sink
-  // (#2707 step 3). Anywhere else its resume would replay or skip sibling work, and a
-  // gate's answer would be silently ignored.
+  // A wait pauses the enclosing loop only as the body's sole terminal sink (#2707 step
+  // 3). Anywhere else its resume would replay or skip sibling work.
   const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
   const misplacedPause = node.loop_group.nodes.find(
-    (n): n is GateNode | WaitNode =>
-      !isIncludeDirective(n) && (isWaitNode(n) || isGateNode(n)) && n !== soleSink
+    (n): n is WaitNode => !isIncludeDirective(n) && isWaitNode(n) && n !== soleSink
   );
   if (misplacedPause) {
-    const kind = misplacedPause.kind === 'gate' ? 'approval' : 'wait';
-    return `loop_group '${node.id}' body: ${kind} node '${misplacedPause.id}' must be the body's sole terminal sink`;
+    return `loop_group '${node.id}' body: wait node '${misplacedPause.id}' must be the body's sole terminal sink`;
   }
   const nestedWaitGroup = node.loop_group.nodes.find(
     n => !isIncludeDirective(n) && isLoopGroupNode(n) && hasDurableWait(n)

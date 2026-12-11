@@ -15,16 +15,7 @@ test('auto-resume propagates a published-pause error without failing the success
   const workflow = resolveWorkflow({
     name: run.workflow_name,
     description: 'Parent',
-    nodes: [
-      {
-        id: 'review',
-        kind: 'gate',
-        message: 'Review',
-        decisions: [{ id: 'approve' }],
-        decisionsAuthored: false,
-        captureResponse: false,
-      },
-    ],
+    nodes: [{ id: 'review', kind: 'wait', wait: { attention: 'Review', form: 'approval' } }],
   });
   const cause = new WorkflowExecutionHandoffError(
     run.id,

@@ -112,8 +112,8 @@ Declaring more than one is fine and means "whichever fires first ends it".
                             # until_bash or until_field. Neither is required alone.
 ```
 
-`interactive`, `gate_message`, and `signal_completes` still load but are deprecated;
-see [Legacy interactive loops](#legacy-interactive-loops-deprecated).
+`interactive` was removed in 0.20, and a loop that sets it fails to load; see
+[Interactive loops were removed](#interactive-loops-were-removed).
 
 ### `prompt`
 
@@ -128,7 +128,6 @@ substitution:
 | `$DOCS_DIR` | Documentation directory path (default: `docs/`) |
 | `$WORKFLOW_ID` | Current workflow run ID |
 | `$nodeId.output` | Output from upstream nodes |
-| `$LOOP_USER_INPUT` | Deprecated. The approve comment from a [legacy interactive loop](#legacy-interactive-loops-deprecated) gate, on the first iteration after the resume only. In a `loop_group`, read the answer to a terminal attention wait as `$LOOP_PREV.<wait-id>.output.text` instead. |
 | `$LOOP_PREV_OUTPUT` | Cleaned output of the previous loop iteration. Empty string on the first iteration. Useful for `fresh_context: true` loops that need to reference what the previous pass produced or why it failed. |
 
 `$USER_MESSAGE` is particularly important for `fresh_context: true` loops —
@@ -198,9 +197,8 @@ declared completion channel, the node **fails** (not succeeds), unless it sets
 [`on_exhausted: complete`](#on_exhausted). Either way the bound prevents runaway loops
 from burning tokens indefinitely.
 
-Only an explicit answer runs an iteration past the bound: a comment on a legacy
-[interactive gate](#interactive-and-gate_message), or an accepted answer to a `loop_group`'s
-[terminal attention wait](#pausing-to-ask-inside-the-body).
+Only an explicit answer runs an iteration past the bound: an accepted answer to a
+`loop_group`'s [terminal attention wait](#pausing-to-ask-inside-the-body).
 Each accepted answer permits one more iteration, and each further iteration needs
 another accepted answer. A changed question can pause again in the same iteration.
 
@@ -318,9 +316,7 @@ The skip means the script does not run on an iteration another channel already
 completed, so a check that *mutates* state each time it runs — a counter, an append,
 a cursor — advances once fewer than it would have. The completion verdict is unaffected either way (the
 channels are OR'd), and the loop ends on that same iteration, so
-nothing observable differs. A [legacy interactive loop](#legacy-interactive-loops-deprecated)
-is the exception: it can gate on a completed iteration and run another one when
-approved with text, and that iteration's `until_bash` then sees state one increment behind.
+nothing observable differs.
 
 Prefer a `until_bash` that only *reads* state — `test`, `grep`, a test suite — and
 let a `bash:` node inside the loop own any mutation.
@@ -596,7 +592,7 @@ Now the only way out is a passing suite.
 
 ### Asking for an answer between iterations
 
-Apart from the deprecated `interactive` mode, a `loop:` node does not pause. To ask a
+A `loop:` node does not pause. To ask a
 question after each pass and feed the answer into the next one, use a [`loop_group`](#cross-node-loops-with-loop_group) whose body
 ends in a `wait: attention` node. See
 [Pausing to ask inside the body](#pausing-to-ask-inside-the-body).
@@ -708,7 +704,7 @@ nodes:
 - A body node that **fails** fails the whole group immediately with that node's
   error (no further iterations run) — same semantics as a failed node in a
   top-level DAG. Runnable cleanup still runs, including independent branches inside
-  nested groups. After a body failure, gates, waits, and interactive loops are
+  nested groups. After a body failure, waits are
   skipped, even with `trigger_rule: all_done`. Nested groups containing interactions
   run their body once, then skip their interaction and further iterations. This applies at any depth
   and preserves the original failure without creating an attention item.
@@ -770,9 +766,7 @@ resuming in the middle of an iteration would replay or skip sibling work. The gr
 compares the question on the first answer, with the one-reask bound described above.
 If it asks again, the iteration stays paused; otherwise, if `until_bash` does not
 pass, the next iteration
-starts with the accepted answer available. A deprecated `approval:` gate is accepted
-in the same place; see
-[Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates).
+starts with the accepted answer available.
 
 A pause asks about the work; it is not the work. When the sink is an attention wait,
 the iteration's output is read from the nodes the wait depends on, so `$group.output`
@@ -1074,8 +1068,7 @@ Suspension and failure have different recovery rules:
   iteration resolve to the prior iteration's real body outputs, restored from
   the persisted run history — the same as an un-paused next iteration would
   have seen.
-- **Named owners after suspension**: terminal body waits and the deprecated
-  interactive and approval gates persist private owner cursors independently of the ambient
+- **Named owners after suspension**: terminal body waits persist private owner cursors independently of the ambient
   cursor. The next iteration continues each owner even with `fresh_context: true`.
   Missing or invalid owner state fails restoration. A wait that suspends again retains
   the same snapshot.
@@ -1085,8 +1078,7 @@ Suspension and failure have different recovery rules:
 - **Failure resume** (`archon workflow resume <id>` after a crash/failure): the group
   resumes in the iteration it stopped in, read from the run's body-node history. An
   iteration whose body did not finish re-runs in full. One whose body finished re-runs
-  only its completion check, then the group goes on to the next iteration; in an
-  interactive group it re-runs in full, because its gate was never reached. Earlier
+  only its completion check, then the group goes on to the next iteration. Earlier
   iterations stay done, and `$LOOP_PREV.*` reads the last completed one, restored the
   same way as after a pause; if its history or full output cannot be restored, the
   resume fails. Iterations already used count
@@ -1113,63 +1105,23 @@ Suspension and failure have different recovery rules:
 Nested `loop_group` inside a `loop_group` body is supported by construction
 (the body is a normal `nodes` array), but is not hardened in v1.
 
-## Legacy interactive loops (deprecated)
+## Interactive loops were removed
 
-`interactive: true` with `gate_message` on a `loop:` or `loop_group:`, the
-`$LOOP_USER_INPUT` variable, and `signal_completes` still load and run unchanged, but the
-loader warns once per workflow file, naming every node that uses them. Rewrite each one as
-a `loop_group` whose body ends in a `wait: attention` node:
+`interactive: true` on a `loop:` or `loop_group:`, with `gate_message`,
+`signal_completes` and the `$LOOP_USER_INPUT` variable, was removed in 0.20. A loop
+that sets `interactive` fails to load, and the error names the replacement: a
+`loop_group` whose body ends in a `wait: attention` node.
 
-| Legacy | Replacement |
+| Removed | Replacement |
 |---|---|
 | `interactive: true` + `gate_message` | a terminal `wait: { attention: <message>, form: approval }` in the body (or another [form](/reference/workflow-language/#attention-waits)) |
 | `$LOOP_USER_INPUT` | `$LOOP_PREV.<wait-id>.output.text` |
 | approve with no comment to finalize | `until_bash` that checks the answer, e.g. `decision=$ask.output.decision; [ "$decision" = "approve" ]` |
 | `signal_completes: true` | a `when:` on the wait so it pauses only when the work needs an answer, with `until_bash` deciding completion from the work |
 
-See [Pausing to ask inside the body](#pausing-to-ask-inside-the-body) for both patterns and
-[Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates) for
-the other legacy pauses.
-
-### `interactive` and `gate_message`
-
-Runs already paused at a legacy loop gate stay answerable as before. The gate message
-starts with a status line naming the completion channel that ended the iteration
-(`✅ Completion condition met via ...`), or `⚠️ No completion condition met in this
-iteration`, followed by an excerpt of the output and the `gate_message`.
-
-- On a completed iteration, approving with no comment finalizes the node from the
-  output already computed, with no re-run. Approving with a comment runs another
-  iteration with the comment as `$LOOP_USER_INPUT`.
-- On an iteration that did not complete, both forms run another iteration. On the final
-  iteration (`max_iterations`), only a comment runs one more; approving with no comment
-  fails the node with `max_iterations`, or under `on_exhausted: complete` completes it
-  with the paused iteration's text output. A structured payload from that iteration is
-  not kept on this path, so `$loop.output.<field>` is empty.
-
-The rule is the same on every surface: `archon workflow answer --ref <ref> --choose approve
-[--text <comment>]`, `POST /api/attention/answer` (omit `text` to finalize), and the
-console. A chat message that asks the agent to approve passes your words as the text, so it
-iterates; see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
-`.metadata.approval.completionSignaled` from `archon workflow get <id> --json` before it
-decides. The answer records the decision without resuming; `archon serve`,
-`archon workflow wake`, or `archon workflow resume` then continues the run.
-
-A paused interactive loop resumes from the prompt template captured at the gate, so
-editing the YAML or command file does not change a run that is already paused. The first
-iteration after the resume sees the gated iteration's output as `$LOOP_PREV_OUTPUT`, and
-`until_bash` sees it as `LOOP_PREV_OUTPUT`. A `loop:` node paused by an earlier Archon
-release did not record that output, so its first resumed iteration sees both as empty.
-
-### `signal_completes` — autonomous completion
-
-By default a legacy interactive loop gates even on an iteration that met its completion
-condition. `signal_completes: true` completes the node on that iteration instead, so the
-gate appears only on iterations that did not complete. Without `interactive: true` the
-flag has no effect, and the load warnings (`archon validate`) say to remove it. Replace
-the interactive shape with a terminal wait whose `when:` skips it on success, as in the
-second example under
-[Pausing to ask inside the body](#pausing-to-ask-inside-the-body).
+See [Pausing to ask inside the body](#pausing-to-ask-inside-the-body)
+for both patterns. A run an older version paused at an interactive loop gate is not
+continued; see [The removed approval gate](/guides/approval-nodes/#the-removed-approval-gate).
 
 ## See Also
 

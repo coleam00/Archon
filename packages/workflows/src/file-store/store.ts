@@ -350,8 +350,6 @@ export async function createFileWorkflowStore(
         if (held) throw new ResumeCheckoutHeldError(run.id, run.status, held.id);
         return { ...recovered, ...checkout };
       }),
-    pauseWorkflowRun: (id, approval, extra, event) =>
-      write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>
       write([id], view => view.pauseWorkflowRunForWait(id, wait, pause)),
     releaseRunForUnreadableSource: (id, release, beforePublish) =>
@@ -362,14 +360,6 @@ export async function createFileWorkflowStore(
       write([id], view => view.pauseWorkflowRunForOperator(id, claimId)),
     clearWorkflowWaitContext: (id, wait, completion) =>
       write([id], view => view.clearWorkflowWaitContext(id, wait, completion)),
-    resolveApprovalGate: (id, metadata, events, expected) =>
-      write([id], view => view.resolveApprovalGate(id, metadata, events, expected)),
-    resolveAndCancelApprovalGate: async (id, events, cancellation, expected) =>
-      write(
-        [id],
-        view => view.resolveAndCancelApprovalGate(id, events, cancellation, expected),
-        await observedRun(id)
-      ),
     completeWorkflowRun: async (id, completion, metadata, result) =>
       write(
         [id],

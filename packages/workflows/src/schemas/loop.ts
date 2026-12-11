@@ -5,11 +5,10 @@
  *  - `loop:`           — intra-node iteration: repeats a single inline `prompt` per iteration.
  *  - `loop_group:`     — cross-node iteration: repeats a `nodes:` sub-DAG body per iteration.
  *
- * `loopControlSchema` carries the fields both need (completion gate, iteration cap,
- * session reset, interactive gate). Each variant extends it with its body shape.
+ * `loopControlSchema` carries the fields both need (completion check, iteration cap,
+ * session reset). Each variant extends it with its body shape.
  */
 import { z } from 'zod';
-import { deprecatedField } from './field-deprecation';
 import { isValidCommandName } from '../command-validation';
 
 /**
@@ -41,8 +40,7 @@ const isNonBlank = (value: string): boolean => value.trim().length > 0;
  * broken at runtime rather than merely untidy — `bash -c "   "` exits 0, so a blank
  * `until_bash` completes on iteration 1.
  */
-export const loopControlSchema = z
-  .object({
+export const loopControlSchema = z.object({
     /** Maximum iterations allowed; reaching it unmet fails the node unless `on_exhausted`. */
     max_iterations: z.number().int().positive("'loop.max_iterations' must be a positive integer"),
     /**
@@ -63,37 +61,7 @@ export const loopControlSchema = z
       .string()
       .refine(isNonBlank, "'loop.until_bash' must be a non-blank shell script")
       .optional(),
-    /** When true, pause between iterations for user input, answered with `archon workflow answer --ref`. */
-    interactive: deprecatedField(z.boolean().optional(), {
-      since: '0.10.0',
-      kind: 'legacy_pause',
-      shape: 'interactive_loop',
-      subject: path =>
-        `'${path.join('.')}' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated.`,
-      replacement:
-        'Write a ' +
-        "'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration " +
-        "reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at " +
-        "'$<id>.output'.",
-    }),
-    /** Message shown to user when paused (required when interactive is true). */
-    gate_message: z.string().optional(),
-    /**
-     * When true, a met completion channel completes the node immediately —
-     * even on the first iteration of a fresh interactive loop — instead of gating.
-     * No effect on non-interactive loops (completion already ends them). Default false.
-     */
-    signal_completes: z.boolean().optional(),
-  })
-  .superRefine((data, ctx) => {
-    if (data.interactive === true && !data.gate_message) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "interactive loop requires 'loop.gate_message' (non-empty string)",
-        path: ['gate_message'],
-      });
-    }
-  });
+});
 
 export type LoopControl = z.infer<typeof loopControlSchema>;
 

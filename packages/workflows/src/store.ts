@@ -14,13 +14,12 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { ExpectedApprovalGate, LiveRunStatus } from './schemas/workflow-run';
+import type { LiveRunStatus } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
   RunCompletedOutcome,
   WorkflowRunStatus,
-  ApprovalContext,
   WorkflowAttentionWaitContext,
   WorkflowWaitContext,
   WorkflowNodeSession,
@@ -41,8 +40,6 @@ import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './stor
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
-  GatePauseEventInput,
-  GateResolutionEvent,
   NodeStateEventInput,
   ObservabilityEventInput,
   WorkflowEventInput,
@@ -179,20 +176,6 @@ export interface IWorkflowStore
     streamId: string,
     calls: import('./schemas/workflow-run').ToolCallAttention[]
   ): Promise<boolean>;
-  /** Resolve an open paused gate and commit its audit events atomically; a CAS loser writes nothing. */
-  resolveApprovalGate(
-    id: string,
-    metadata: Record<string, unknown>,
-    events: GateResolutionEvent[],
-    expectedGate?: ExpectedApprovalGate
-  ): Promise<{ resolved: boolean }>;
-  /** Resolve, cancel and commit gate plus terminal events atomically; reports telemetry after a winning commit. */
-  resolveAndCancelApprovalGate(
-    id: string,
-    events: GateResolutionEvent[],
-    cancellation: WorkflowCancellationEventDetails,
-    expectedGate?: ExpectedApprovalGate
-  ): Promise<{ resolved: boolean }>;
   /**
    * Atomically cancel resumable runs matching conversation_id or parent_conversation_id; return their pre-cancellation rows.
    * Invoke assertMayCancel on the locked snapshot before any write; a thrown refusal aborts the transaction.
@@ -541,7 +524,7 @@ export interface IWorkflowStore
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
    * Return at most `limit` due continuations, defaulting to 25: time waits past their
-   * deadline, signaled event waits, due quota resumes, and answered gates and attention
+   * deadline, signaled event waits with a pause id, due quota resumes, answered attention
    * waits (`answeredPauseContinuation`), and runs released for an unreadable source
    * (`readSourceRelease`). Timed ones come earliest first, answered pauses after.
    */
@@ -700,18 +683,6 @@ export interface IWorkflowStore
     error: string,
     options?: WorkflowRunFailureOptions
   ): Promise<WorkflowRunFailure>;
-  /**
-   * Pause a running run for human review, stamping the approval context. Optional
-   * `extraMetadata` is folded into the SAME atomic metadata write. `event` is committed with the pause, so a decision
-   * cannot be followed by a stale node_suspended row and the pause reaches the event
-   * feed; every executor gate pause supplies one.
-   */
-  pauseWorkflowRun(
-    id: string,
-    approvalContext: ApprovalContext,
-    extraMetadata?: Record<string, unknown>,
-    event?: GatePauseEventInput
-  ): Promise<void>;
   /**
    * Claim-checked release from running to paused for unreadable source; status/claim losers write nothing.
    * Atomically writes source_release (store-minted releaseId/releasedAt), continuation_retry_at, and source_released.

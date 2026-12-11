@@ -26,7 +26,7 @@ import { writeNodeArtifact } from '../artifacts-index';
 import { safeSendMessage } from '../platform-messages';
 import { reportedCostUsd } from '@archon/provider-contract';
 import { getLog } from './log';
-import { incrementalLoopUsage, sumTokenUsage } from './usage';
+import { sumTokenUsage } from './usage';
 import { RunSourceUnreadableError, settleSequentially, settledValuesOrThrow } from './node-source';
 import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
@@ -313,7 +313,7 @@ async function suppressFailedLoopInteraction(
   ctx: RunLayersContext,
   node: DagNode
 ): Promise<LayerNodeResult | undefined> {
-  if (node.kind === 'gate' || node.kind === 'wait') {
+  if (node.kind === 'wait') {
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
@@ -605,14 +605,10 @@ async function aggregateLayerResults(
 // summed here and ONLY here. Terminal telemetry does not read this: it
 // folds the persisted node events (getDagResumeSnapshot) across segments.
 function addNodeUsage(ctx: RunLayersContext, { nodeId, output }: LayerNodeResult): void {
-  const execution = output.execution;
-  const prior =
-    execution === undefined ? undefined : ctx.loopUsageBaselines?.get(execution.invocation.id);
-  const usage = incrementalLoopUsage(output, prior);
   ctx.totalCostPartial ||= output.costPartial;
-  if (usage.costUsd !== undefined) {
+  if (output.costUsd !== undefined) {
     // Checked at the single aggregation point, so one bad node costs only its own contribution.
-    const cost = reportedCostUsd(usage.costUsd);
+    const cost = reportedCostUsd(output.costUsd);
     if (cost !== undefined) {
       ctx.totalCostUsd = (ctx.totalCostUsd ?? 0) + cost;
     } else {
@@ -622,9 +618,9 @@ function addNodeUsage(ctx: RunLayersContext, { nodeId, output }: LayerNodeResult
   ctx.totalTokensUnknown ||= output.tokensUnknown === true;
   if (ctx.totalTokensUnknown) {
     ctx.totalTokens = undefined;
-  } else if (usage.tokens !== undefined) {
+  } else if (output.tokens !== undefined) {
     ctx.totalTokens = sumTokenUsage(
-      [...(ctx.totalTokens !== undefined ? [ctx.totalTokens] : []), usage.tokens],
+      [...(ctx.totalTokens !== undefined ? [ctx.totalTokens] : []), output.tokens],
       { nodeId }
     );
   }

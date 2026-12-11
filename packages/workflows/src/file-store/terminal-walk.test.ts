@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { getRunArtifactsDirForRoot } from '@archon/paths/archon-paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '../store';
-import { approval } from '../store-conformance/fixtures';
+import { pauseAtAttention } from '../store-conformance/fixtures';
 import { getTerminalRecord } from '../terminal-record';
 import { createFileWorkflowStore } from './store';
 
@@ -37,11 +37,6 @@ const writers = {
     paused: false,
     write: (s: IWorkflowStore, id: string) => s.cancelFanOutRun(id, 'fan_out_sibling'),
   },
-  reject: {
-    paused: true,
-    write: (s: IWorkflowStore, id: string) =>
-      s.resolveAndCancelApprovalGate(id, [], { step_name: 'review' }),
-  },
   reset: {
     paused: true,
     write: (s: IWorkflowStore, _id: string, conversationId: string) =>
@@ -63,7 +58,7 @@ describe('file-store terminal writers walk artifacts outside the store lock', ()
     await store.claimPendingWorkflowRun(run.id);
     const outputRoot = join(home, 'workspaces', 'owner', name);
     await store.updateWorkflowRun(run.id, { output_root: outputRoot });
-    if (paused) await store.pauseWorkflowRun(run.id, approval);
+    if (paused) await pauseAtAttention(store, run.id);
     const artifacts = getRunArtifactsDirForRoot(outputRoot, run.id);
     await mkdir(join(artifacts, 'evidence', 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(artifacts, 'report.md'), 'report');

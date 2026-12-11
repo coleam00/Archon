@@ -428,7 +428,8 @@ function baselineSpend(spend: NodeExecutionMetadata['spend']): NodeExecutionMeta
     : spend;
 }
 
-// Configuration failures and interrupted continuations can report carried gate spend.
+// Configuration failures and interrupted continuations of a loop an older version paused
+// at its interactive gate can report carried gate spend.
 // A later cumulative report replaces that baseline, leaving paid interrupted attempts.
 function replaceLoopBaseline(
   fold: DagUsageFold,

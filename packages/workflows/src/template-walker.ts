@@ -3,7 +3,6 @@ import type {
   ComposeFanOutNode,
   DagNode,
   ExecNode,
-  GateNode,
   LoopGroupNode,
   LoopNode,
   WaitNode,
@@ -17,7 +16,6 @@ import {
   isBindingDirectiveShape,
   isComposeFanOutNode,
   isExecNode,
-  isGateNode,
   isHaltNode,
   isIncludeDirective,
   isLoopGroupNode,
@@ -57,8 +55,6 @@ export type TemplateSlotName =
   | 'loop.until_bash'
   | 'loop.compiled_prompt'
   | 'loop_group.until_bash'
-  | 'approval.message'
-  | 'approval.on_reject.prompt'
   | 'cancel.reason'
   | 'wait.until'
   | 'wait.event'
@@ -106,8 +102,6 @@ export const SLOT_SPEC = {
   'loop.until_bash': { surface: 'shell', outputReference: true },
   'loop.compiled_prompt': { surface: 'prompt', outputReference: true },
   'loop_group.until_bash': { surface: 'shell', outputReference: true },
-  'approval.message': { surface: 'prompt', outputReference: true },
-  'approval.on_reject.prompt': { surface: 'prompt', outputReference: true },
   'cancel.reason': { surface: 'prompt', outputReference: true },
   'wait.until': { surface: 'value', outputReference: true },
   'wait.event': { surface: 'value', outputReference: true },
@@ -184,8 +178,7 @@ function walk(node: DagNode, callbacks: WalkCallbacks, prefix = '', recursive = 
   else if (isLoopGroupNode(node)) {
     walkLoopGroup(node, emit);
     if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
-  } else if (isGateNode(node)) walkGate(node, emit);
-  else if (isHaltNode(node))
+  } else if (isHaltNode(node))
     emit.slot('cancel.reason', 'cancel', node.reason, value => (node.reason = value));
   else if (isWaitNode(node)) walkWait(node, emit);
   else if (isWorkflowNode(node) || isComposeFanOutNode(node)) walkComposition(node, emit);
@@ -334,20 +327,6 @@ function walkLoopGroupBodies(node: LoopGroupNode, callbacks: WalkCallbacks, pref
   for (const [index, body] of node.loop_group.nodes.entries())
     if (!isIncludeDirective(body))
       walk(body, callbacks, `${prefix}loop_group.nodes.${index}.`, true);
-}
-
-function walkGate(node: GateNode, emit: SlotEmitter): void {
-  emit.slot('approval.message', 'approval.message', node.message, value => (node.message = value));
-  for (const decision of node.decisions) {
-    const rework = decision.rework;
-    if (rework !== undefined)
-      emit.slot(
-        'approval.on_reject.prompt',
-        'approval.on_reject.prompt',
-        rework.prompt,
-        value => (rework.prompt = value)
-      );
-  }
 }
 
 function walkWait(node: WaitNode, emit: SlotEmitter): void {

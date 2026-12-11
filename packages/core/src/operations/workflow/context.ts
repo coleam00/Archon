@@ -31,8 +31,6 @@ export interface WorkflowOperationsDeps {
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
-    | 'resolveApprovalGate'
-    | 'resolveAndCancelApprovalGate'
     | 'answerAttentionWait'
     | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'

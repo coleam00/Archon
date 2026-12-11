@@ -18,7 +18,6 @@ import type {
 } from '@archon/core/services/run-attention-watch';
 import {
   displayedRunOutcome,
-  isApprovalContext,
   isScheduledWorkflowResume,
   isWorkflowWaitContext,
   readRunStopReason,
@@ -31,6 +30,7 @@ import {
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
+  unreadableRunLines,
 } from '@archon/workflows/attention-text';
 import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
 import type {
@@ -187,13 +187,7 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Ru
   } as const;
 }
 
-/**
- * One human-readable line naming the run and what it needs.
- *
- * `awaiting_response` deliberately names TWO runs when they differ: a parent blocked on
- * a sub-run wakes on the child's gate, and the address in the value is the whole
- * reason the caller can act on it.
- */
+/** One human-readable line naming the run and what it needs. */
 export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): string {
   switch (result.kind) {
     case 'deadline':
@@ -222,14 +216,6 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
       ].join('\n');
     case 'terminal':
       return `Run ${watchedRunId} ${attention.status}.`;
-    case 'awaiting_response':
-      return [
-        attention.respondTo.runId === watchedRunId
-          ? `Run ${watchedRunId} is waiting for a response at gate '${attention.respondTo.nodeId}'.`
-          : `Run ${watchedRunId} is blocked on sub-run ${attention.respondTo.runId}, which is waiting ` +
-            `for a response at gate '${attention.respondTo.nodeId}'.`,
-        ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
-      ].join('\n');
     case 'attention':
       return [
         `Run ${watchedRunId} needs attention: ${attention.message}`,
@@ -244,7 +230,10 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
         `${attention.resumeAt}.`
       );
     case 'unreadable':
-      return `Run ${watchedRunId} needs a look: ${attention.detail}.`;
+      return [
+        `Run ${attention.runId}:`,
+        ...unreadableRunLines(CLI_WORKFLOW_SURFACE, attention),
+      ].join('\n');
   }
 }
 
@@ -575,14 +564,13 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 
 /**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
- * it: an interactive loop's completion, an event or time wait, an answered attention wait,
- * and a failed run's scheduled resume.
+ * it: an event or time wait, an answered attention wait, and a failed run's scheduled
+ * resume.
  */
 function printRunPauseLines(run: WorkflowRun): void {
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
-  // Any gate or wait beside an operator pause is history.
+  // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
-  printLoopGateLine(run);
   printWaitLines(run);
   const scheduledResume = run.metadata.scheduled_resume;
   if (
@@ -592,24 +580,6 @@ function printRunPauseLines(run: WorkflowRun): void {
   ) {
     console.log(
       `  Resume: scheduled for ${scheduledResume.resumeAt} (attempt ${String(scheduledResume.attempt)}/${String(scheduledResume.maxAttempts)})`
-    );
-  }
-}
-
-function printLoopGateLine(run: WorkflowRun): void {
-  // Paused interactive-loop gate: one honest line so a human (or an agent parsing
-  // the plain output) sees whether any declared completion condition completed
-  // the paused iteration (#2074). --json already carries the full metadata.approval.
-  const gateMeta = run.metadata.approval;
-  if (
-    run.status === 'paused' &&
-    !isWorkflowWaitContext(run.metadata.wait) &&
-    isApprovalContext(gateMeta) &&
-    gateMeta.type === 'interactive_loop'
-  ) {
-    const completionMet = gateMeta.completionSignaled === true ? 'yes' : 'no';
-    console.log(
-      `  Gate:   awaiting approval — completion condition met: ${completionMet} (iteration ${String(gateMeta.iteration ?? '?')})`
     );
   }
 }

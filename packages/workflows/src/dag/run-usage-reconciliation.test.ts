@@ -19,19 +19,16 @@ import {
 import { executeDagWorkflow } from '../dag-executor';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { inspectResumableRun } from '../run-resume';
-import { finishNodeExecution } from '../node-execution';
-import { serializeNodeStateRecord } from '../node-record-serialization';
-import { nodeExecutionMetadataSchema } from '../schemas/node-execution';
 import { USAGE_METRICS } from '../schemas/run-usage-report';
 import { serializeRunUsage } from '../schemas/run-usage';
 import { countedUsage, foldUsageHistory } from '../dag-usage-fold';
 import { buildRunUsageReport } from '../run-usage-report';
-import type { DagNode } from '../schemas';
+import { dagNodeSchema, type DagNode } from '../schemas';
 import type { RunChildWorkflowFn } from './child-run';
 import { runUsageMismatch, type RunUsageFigures } from './usage';
 
 type Shape = 'agent' | 'loop' | 'loop_group' | 'workflow';
-type CompletionPath = 'natural' | 'gate' | 'resume';
+type CompletionPath = 'natural' | 'pause' | 'resume';
 
 /** Σ of every spend the mocked provider and child run reported, paid failures included. */
 let truth = { input: 0, output: 0, costUsd: 0 };
@@ -80,11 +77,9 @@ const runChildWorkflow = mock<RunChildWorkflowFn>(async () => {
   };
 });
 
-function subjectNode(shape: Shape, path: CompletionPath): DagNode {
-  const gate = path === 'gate' ? { interactive: true, gate_message: 'Review.' } : {};
-  // A gated loop completes on its first iteration, so a bare approve finalizes it; any
-  // other loop completes on its second (LOOP_PREV_OUTPUT is empty only on the first).
-  const until_bash = path === 'gate' ? 'true' : 'test -n "$LOOP_PREV_OUTPUT"';
+function subjectNode(shape: Shape): DagNode {
+  // A loop completes on its second iteration (LOOP_PREV_OUTPUT is empty only on the first).
+  const until_bash = 'test -n "$LOOP_PREV_OUTPUT"';
   switch (shape) {
     case 'agent':
       return {
@@ -102,7 +97,6 @@ function subjectNode(shape: Shape, path: CompletionPath): DagNode {
           until_bash,
           max_iterations: 5,
           fresh_context: false,
-          ...gate,
         },
         depends_on: [],
       };
@@ -114,7 +108,6 @@ function subjectNode(shape: Shape, path: CompletionPath): DagNode {
           until_bash,
           max_iterations: 5,
           fresh_context: false,
-          ...gate,
           nodes: [
             {
               id: 'work',
@@ -131,26 +124,23 @@ function subjectNode(shape: Shape, path: CompletionPath): DagNode {
   }
 }
 
-/** A gate node follows shapes that cannot gate themselves. */
+/** On the pause path an attention wait follows the subject. */
 function workflowNodes(shape: Shape, path: CompletionPath): DagNode[] {
-  const gateNode = path === 'gate' && (shape === 'agent' || shape === 'workflow');
-  const nodes: DagNode[] = [subjectNode(shape, path)];
-  if (gateNode) {
-    nodes.push({
-      id: 'review',
-      kind: 'gate',
-      message: 'Ship?',
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
-      captureResponse: false,
-      decisionsAuthored: false,
-      depends_on: ['subject'],
-    });
+  const nodes: DagNode[] = [subjectNode(shape)];
+  if (path === 'pause') {
+    nodes.push(
+      dagNodeSchema.parse({
+        id: 'review',
+        wait: { attention: 'Ship?', form: 'approval' },
+        depends_on: ['subject'],
+      }) as DagNode
+    );
   }
   nodes.push({
     id: 'down',
     kind: 'agent',
     source: { kind: 'inline', prompt: 'DOWNSTREAM' },
-    depends_on: [gateNode ? 'review' : 'subject'],
+    depends_on: [path === 'pause' ? 'review' : 'subject'],
     retry: { max_attempts: 1, delay_ms: 1 },
   });
   return nodes;
@@ -166,8 +156,8 @@ function sharedStore(): MockWorkflowStore & { setRunning(): void } {
   store.getDagResumeSnapshot.mockImplementation(async id =>
     foldDagResumeSnapshot(persistedEvents(store), id)
   );
-  const pause = store.pauseWorkflowRun.getMockImplementation();
-  store.pauseWorkflowRun.mockImplementation(async (...args) => {
+  const pause = store.pauseWorkflowRunForWait.getMockImplementation();
+  store.pauseWorkflowRunForWait.mockImplementation(async (...args) => {
     status = 'paused';
     await pause?.(...args);
   });
@@ -225,15 +215,15 @@ describe('usage reconciles across node shape × completion path', () => {
 
   // agent × natural and agent × resume are reconciled in run-layers-usage.test.ts.
   const cells: [Shape, CompletionPath][] = [
-    ['agent', 'gate'],
+    ['agent', 'pause'],
     ['loop', 'natural'],
-    ['loop', 'gate'],
+    ['loop', 'pause'],
     ['loop', 'resume'],
     ['loop_group', 'natural'],
-    ['loop_group', 'gate'],
+    ['loop_group', 'pause'],
     ['loop_group', 'resume'],
     ['workflow', 'natural'],
-    ['workflow', 'gate'],
+    ['workflow', 'pause'],
     ['workflow', 'resume'],
   ];
 
@@ -253,34 +243,24 @@ describe('usage reconciles across node shape × completion path', () => {
       if (path !== 'natural') {
         failDownstream = false;
         let run = makeWorkflowRun(runId);
-        if (path === 'gate') {
-          const approval = store.pauseWorkflowRun.mock.calls[0]?.[1];
-          if (approval === undefined) throw new Error('the gate did not pause');
+        if (path === 'pause') {
+          const wait = store.pauseWorkflowRunForWait.mock.calls[0]?.[1];
+          if (wait === undefined) throw new Error('the wait did not pause');
+          // Answered as `archon workflow answer` leaves it: the run resumes past the wait.
           run = makeWorkflowRun(runId, {
             metadata: {
-              approval: { ...approval, resolved: 'approved' },
-              loop_user_input: '',
-              loop_feedback_given: false,
+              wait: {
+                ...wait,
+                answer: { decision: 'approve', text: '' },
+                answeredVia: 'cli',
+                answeredAt: new Date().toISOString(),
+              },
             },
           });
           store.setRunning();
-          if (approval.execution !== undefined) {
-            // A gate node's approval is written as core's gate resolution writes it.
-            const execution = nodeExecutionMetadataSchema.parse(approval.execution);
-            const event = serializeNodeStateRecord(
-              finishNodeExecution(
-                execution,
-                { status: 'completed' },
-                { output: { text: '' }, diagnostics: { approvalDecision: 'approve' } }
-              )
-            );
-            await store.createWorkflowEvent(event);
-          }
         }
         const inspection = await inspectResumableRun(deps, run);
         if (!inspection) throw new Error('run is not resumable');
-        // An interactive loop's pause legitimately disagrees with the fold until approval
-        // (a recorded gap); only the final pass is judged here.
         mockLogFn.mockClear();
         await executeDagWorkflow(
           dagOptions({
@@ -305,32 +285,6 @@ describe('usage reconciles across node shape × completion path', () => {
       expect(mismatchLogs()).toEqual([]);
     }
   );
-
-  it('reports a paid interactive loop suspension as measured execution without inventing totals', async () => {
-    scriptProvider();
-    const store = sharedStore();
-    const runId = 'run-paid-loop-suspension';
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: { name: 'paid-loop-suspension', nodes: workflowNodes('loop', 'gate') },
-        workflowRun: makeWorkflowRun(runId),
-      })
-    );
-
-    const fold = foldUsageHistory(persistedEvents(store), runId);
-    const result = buildRunUsageReport({ id: runId, metadata: {} }, fold);
-    expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
-    for (const metric of USAGE_METRICS) {
-      expect(result.coverage[metric]).toEqual({
-        state: 'unknown',
-        recordedNodes: 1,
-        expectedNodes: 1,
-        gaps: [{ reason: 'total_unavailable' }],
-      });
-    }
-  });
 
   it('excludes a loop command failure before provider dispatch from the measured population', async () => {
     scriptProvider();

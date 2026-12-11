@@ -1,31 +1,28 @@
 import { childBlockLines } from '@archon/workflows/attention-text';
 import { recordSurfaceSchema, type RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
-  isApprovalContext,
-  isGateResolved,
-  legacyOccurrenceStep,
   pausedAttentionWait,
   runAttention,
   workflowWaitStepName,
 } from '@archon/workflows/schemas/workflow-run';
-import type {
-  ApprovalContext,
-  ExpectedApprovalGate,
-  RunAttention,
-  WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
-import type { RunActor } from '../run-authorization';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { getLog, type OperationContext } from './context';
+
+/** The pause an answer is meant for: the wait's step and its occurrence. */
+export interface ExpectedPause {
+  nodeId: string;
+  pauseId: string;
+}
 
 /**
  * Where an answer came from, recorded with it for audit. `via` names the surface the
  * answer arrived through: `cli`, `api`, `attention_tool`, or a chat platform's id. Nothing
- * routes, restricts or branches on it, and it never names who answered. `expectedGate`
+ * routes, restricts or branches on it, and it never names who answered. `expectedPause`
  * refuses an answer meant for an earlier pause of the same run.
  */
-export interface GateAnswerOrigin {
+export interface AnswerOrigin {
   via: RecordSurface;
-  expectedGate?: ExpectedApprovalGate;
+  expectedPause?: ExpectedPause;
 }
 
 /**
@@ -50,27 +47,27 @@ export class ChildRunRedirectError extends Error {
   }
 }
 
-const LOST_GATE_MESSAGE = (runId: string): string =>
-  `Workflow run ${runId} was already resolved or is no longer paused at the expected gate.`;
+const LOST_PAUSE_MESSAGE = (runId: string): string =>
+  `Workflow run ${runId} was already answered or is no longer paused at the expected pause.`;
 
 /**
  * An answer named an occurrence that is not the run's open one. Typed so a surface can
  * report it as a conflict rather than a server failure.
  */
-export class StaleGateAnswerError extends Error {
+export class StalePauseAnswerError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'StaleGateAnswerError';
+    this.name = 'StalePauseAnswerError';
   }
 }
 
 /** The refusal for an answer whose occurrence is not the run's open one, naming the one it is at now. */
-export function staleGateError(runId: string, current: WorkflowRun | null): StaleGateAnswerError {
+function stalePauseError(runId: string, current: WorkflowRun | null): StalePauseAnswerError {
   const attention = current ? runAttention(current) : null;
-  return new StaleGateAnswerError(
-    attention?.kind === 'awaiting_response' || attention?.kind === 'attention'
-      ? `${LOST_GATE_MESSAGE(runId)} It is now awaiting occurrence '${attention.occurrence}'.`
-      : `${LOST_GATE_MESSAGE(runId)} It is not awaiting an answer now.`
+  return new StalePauseAnswerError(
+    attention?.kind === 'attention'
+      ? `${LOST_PAUSE_MESSAGE(runId)} It is now awaiting occurrence '${attention.occurrence}'.`
+      : `${LOST_PAUSE_MESSAGE(runId)} It is not awaiting an answer now.`
   );
 }
 
@@ -78,136 +75,59 @@ export function staleGateError(runId: string, current: WorkflowRun | null): Stal
  * The checks every answer passes before anything else judges it: the surface id is
  * well formed, and a named occurrence is the run's open one. The occurrence goes first
  * so an answer prepared for an earlier pause is reported as stale, not as an invalid
- * decision for a gate its sender never saw. For a gate it is the TypeScript form of the
- * store's compare-and-swap predicate (`unresolvedGateClause`), which still decides a race
- * after this read; `workflows.resume-cas.integration.test.ts` runs both on the same gates.
- * Read-only, so the CLI's detached pre-flight runs it too.
+ * answer for a pause its sender never saw. The store checks the occurrence again as it
+ * commits. Read-only, so the CLI's detached pre-flight runs it too.
  */
-export function assertAnswerAdmissible(run: WorkflowRun, origin: GateAnswerOrigin): void {
+export function assertAnswerAdmissible(run: WorkflowRun, origin: AnswerOrigin): void {
   recordSurfaceSchema.parse(origin.via);
-  const expected = origin.expectedGate;
+  const expected = origin.expectedPause;
   if (expected === undefined) return;
   const open = openPause(run);
-  const matches =
-    open !== undefined &&
-    open.nodeId === (typeof expected === 'string' ? expected : expected.nodeId) &&
-    (open.pauseId ?? null) === (typeof expected === 'string' ? null : expected.pauseId);
-  if (!matches) throw staleGateError(run.id, run);
+  if (open?.nodeId !== expected.nodeId || open.pauseId !== expected.pauseId)
+    throw stalePauseError(run.id, run);
 }
 
-/**
- * A gate's answer records its surface only, so a declared answerer is refused there
- * rather than accepted and dropped.
- */
-export function assertGateTakesNoAnswerer(run: WorkflowRun, actor: RunActor): void {
-  if (actor.kind === 'operator' && actor.declared !== undefined)
-    throw new Error(
-      `The answerer is recorded on attention waits only; run ${run.id} is paused at a gate. Answer it without a declared answerer.`
-    );
-}
-
-/**
- * The unanswered gate or attention wait a run is paused at, by the identity an expected
- * occurrence names: the gate's node, or the wait's step, plus its `pauseId` if it has one.
- */
-function openPause(run: WorkflowRun): { nodeId: string; pauseId?: string } | undefined {
+/** The unanswered attention wait a run is paused at, by its step and `pauseId`. */
+function openPause(run: WorkflowRun): ExpectedPause | undefined {
   const wait = pausedAttentionWait(run);
-  if (wait !== undefined)
-    return wait.answer === undefined
-      ? { nodeId: workflowWaitStepName(wait), pauseId: wait.pauseId }
-      : undefined;
-  const gate = run.metadata.approval;
-  return run.status === 'paused' && isApprovalContext(gate) && !isGateResolved(gate)
-    ? gate
+  return wait?.answer === undefined && wait?.pauseId !== undefined
+    ? { nodeId: workflowWaitStepName(wait), pauseId: wait.pauseId }
     : undefined;
 }
 
 /**
- * The expected gate for an occurrence id as run-attention reports it: a gate's `pauseId`,
- * or `legacy:<nodeId>` for a gate paused before pause identities existed. The prefix is
- * Archon's own token, minted by `runAttention`, not user text.
+ * The expected pause for an occurrence id as run-attention reports it: the wait the run
+ * is paused at now, with that occurrence. An occurrence that is not the wait's own
+ * `pauseId` (an earlier pause, or an id this build no longer mints) is refused as stale.
  */
-export function expectedGateForOccurrence(
-  run: WorkflowRun,
-  occurrence: string
-): ExpectedApprovalGate {
-  const legacyStep = legacyOccurrenceStep(occurrence);
-  if (legacyStep !== undefined) return legacyStep;
+export function expectedPauseForOccurrence(run: WorkflowRun, occurrence: string): ExpectedPause {
   const wait = pausedAttentionWait(run);
-  const approval = run.metadata.approval;
-  const nodeId =
-    wait !== undefined
-      ? workflowWaitStepName(wait)
-      : isApprovalContext(approval)
-        ? approval.nodeId
-        : '';
-  return { nodeId, pauseId: occurrence };
+  return { nodeId: wait === undefined ? '' : workflowWaitStepName(wait), pauseId: occurrence };
 }
 
 /**
  * A lost compare-and-swap for a named occurrence remains a conflict even when the
  * diagnostic lookup cannot read the current pause.
  */
-export async function lostGateError(
+export async function lostPauseError(
   ctx: OperationContext,
   runId: string,
-  expected: ExpectedApprovalGate | undefined
+  expected: ExpectedPause
 ): Promise<Error> {
-  if (expected === undefined) return new Error(LOST_GATE_MESSAGE(runId));
   let current: WorkflowRun | null;
   try {
     current = await ctx.store.getWorkflowRun(runId);
   } catch (err) {
-    getLog().warn({ err, runId }, 'operations.workflow_gate_occurrence_lookup_failed');
-    return new StaleGateAnswerError(LOST_GATE_MESSAGE(runId));
+    getLog().warn(
+      { err, runId, pauseId: expected.pauseId },
+      'operations.workflow_pause_occurrence_lookup_failed'
+    );
+    return new StalePauseAnswerError(LOST_PAUSE_MESSAGE(runId));
   }
-  return staleGateError(runId, current);
-}
-
-/**
- * The text a gate decision carries, or undefined when it carries none. Whitespace-only
- * text is absent; explicit text is kept verbatim.
- */
-export function answerText(text: string | undefined): string | undefined {
-  return text !== undefined && text.trim().length > 0 ? text : undefined;
+  return stalePauseError(runId, current);
 }
 
 /** The text an operation failure reports on every surface. */
 export function workflowOperationErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The message for a gate `runAttention` could not read. Shared by approve and
- * reject so a corrupt row explains itself the same way at both entry points.
- */
-export function unreadableGateMessage(
-  run: WorkflowRun,
-  attention: Extract<RunAttention, { kind: 'unreadable' }>,
-  approval: ApprovalContext | undefined
-): string {
-  switch (attention.reason) {
-    case 'malformed_gate':
-      return 'Workflow run is paused but missing approval context.';
-    case 'unrecognized_gate_type':
-      // Shares this conclusion with approveWorkflow/rejectWorkflow's own exhaustive
-      // switches (#2489) so a --detach precheck success can never diverge from what
-      // resolution actually does — see isRecognizedSuspendReason's doc comment.
-      return `Run ${run.id} has an unrecognized gate type '${String(approval?.type)}'. This Archon build cannot resolve it.`;
-    default:
-      // A block pointer with nothing to follow, or a chain the reader gave up on.
-      // Never a redirect naming '<unknown>' — that is a command nobody can run.
-      return `Run ${run.id} cannot be resolved: ${attention.detail}.`;
-  }
-}
-
-export function usageLimitNotAGateMessage(
-  run: WorkflowRun,
-  attention: Extract<RunAttention, { kind: 'usage_limit' }>
-): string {
-  return (
-    `Run ${run.id} is not at a gate: it hit a provider usage or rate limit and tries again ` +
-    `by itself at ${attention.resumeAt}. Resume it to try sooner, or cancel or abandon it ` +
-    'to stop it.'
-  );
 }

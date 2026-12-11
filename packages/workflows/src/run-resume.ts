@@ -3,6 +3,7 @@ import type { PriorRunUsage } from './dag-executor';
 import type { WorkflowDeps } from './deps';
 import type { WorkflowRun, WorkflowRunNodeSession } from './schemas';
 import { readPauseCause } from './schemas';
+import { removedPauseRefusal } from './schemas/run-attention';
 import { isAutomaticClaim } from './unknown-outcome';
 import type {
   CheckoutClaimedRun,
@@ -27,7 +28,8 @@ export interface ResumableRunInspection {
 
 /**
  * Why a run resumes. `continue_after_wait` continues a run that paused at a node that
- * waits on purpose: an attention, time or event wait, an approval gate, or children it is
+ * waits on purpose: an attention, time or event wait (or an approval gate an older version
+ * recorded, cause `gate`), or children it is
  * blocked on; or one an operator paused at a node boundary. The run had moved past any node that failed before that pause, so those
  * failures replay. `retry_failed` covers everything else, where the failures are what
  * stopped the run: a failed run an operator resumes, a provider-limit pause, a released
@@ -101,6 +103,10 @@ export async function hydrateResumableRun(
   priorUsage: PriorRunUsage;
   priorNodeSessions: readonly WorkflowRunNodeSession[];
 }> {
+  // A pause an older version recorded in a shape this build removed is the operator's to
+  // abandon: refused before anything claims the run, whoever asks (`removedPauseRefusal`).
+  const removed = removedPauseRefusal(candidate);
+  if (removed !== undefined) throw new Error(removed);
   const inspection = await inspectResumableRun(deps, candidate);
   const { priorCompletedNodes, priorUsage } = inspection;
   // Every row is forwarded: `restoreRunState` keeps the ones whose node, or whose

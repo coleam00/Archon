@@ -1,21 +1,12 @@
 import type { DagNode, IncludeDirective, LoopGroupNode } from '../schemas';
 import {
-  isGateNode,
-  isInteractiveSink,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
-  isNodeContextResume,
   isWaitNode,
   loopGroupSoleTerminalSink,
 } from '../schemas';
-import {
-  KNOWN_DAG_NODE_KEYS,
-  KNOWN_NODE_NESTED_KEYS,
-  nodeFieldDeprecations,
-} from '../schemas/dag-node';
+import { KNOWN_DAG_NODE_KEYS, KNOWN_NODE_NESTED_KEYS } from '../schemas/dag-node';
 import type { NestedKeySpec } from '../schemas/dag-node';
-import type { DeprecatedField, LegacyPauseShape } from '../schemas/field-deprecation';
 import {
   KNOWN_WORKFLOW_KEYS,
   KNOWN_WORKFLOW_NESTED_KEYS,
@@ -77,7 +68,7 @@ function pushUnknownKeyWarning(
 /**
  * Warn about keys Zod silently stripped from a nested config object, recursing
  * through the sub-objects `spec` describes. `keyPath` is the dotted prefix that
- * locates the key inside the node (e.g. `approval.on_reject.`).
+ * locates the key inside the node (e.g. `loop_group.`).
  */
 function collectUnknownConfigKeys(
   raw: unknown,
@@ -226,7 +217,7 @@ export function collectConditionalJoinWarnings(
 /**
  * Loop-group sink-shape warnings, judged against the EXPANDED node graph (#2756).
  *
- * Both checks below read resolved nodes only — `depends_on` edges and node kinds —
+ * The check below reads resolved nodes only — `depends_on` edges and node kinds —
  * never the raw YAML, so they describe the graph the executor will run rather than
  * what the author typed. That is the point: an `include:` is a legal `loop_group`
  * body entry, and before expansion it is an opaque target name no sink check can
@@ -238,8 +229,7 @@ export function collectConditionalJoinWarnings(
  */
 export function collectLoopGroupSinkWarnings(
   nodes: readonly (DagNode | IncludeDirective)[],
-  warnings: string[],
-  enclosingOwnerSessions = false
+  warnings: string[]
 ): void {
   for (const node of nodes) {
     if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
@@ -247,40 +237,10 @@ export function collectLoopGroupSinkWarnings(
     // An `include:` is already gone from the body here — expansion replaced it with the
     // block's namespaced nodes, which is what makes a composed terminal sink visible to
     // these checks at all. The body type still admits one, so it stays a participant in
-    // the sink count and is never itself classified as a gate or an interactive sink.
+    // the sink count and is never itself classified as a pause.
     const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
-    const hasOwnerSessions =
-      enclosingOwnerSessions ||
-      node.loop_group.nodes.some(n => !isIncludeDirective(n) && isNodeContextResume(n.context));
-
     collectTerminalPauseCompletionWarning(node, soleSink, warnings);
-
-    // Interactive plain loops and ambient-only nested groups can pause
-    // without stopping THIS group (#2753) — a bare gate sink is excluded here since
-    // that case is already correctly handled above (and by #2707 step 3 at runtime);
-    // this covers a sink whose own pause is trapped one level down instead.
-    if (
-      soleSink !== undefined &&
-      !isIncludeDirective(soleSink) &&
-      !isGateNode(soleSink) &&
-      isInteractiveSink(soleSink) &&
-      !(hasOwnerSessions && isLoopGroupNode(soleSink))
-    ) {
-      const message =
-        `Node '${node.id}': this loop_group's terminal sink ('${soleSink.id}') is itself an ` +
-        'interactive loop/loop_group — a pause inside it does not escalate to stop ' +
-        "this loop_group's own iteration (#2753). The outer loop can run further iterations " +
-        'while an answer to the inner pause is still pending. Only a gate or wait node ' +
-        'directly as the terminal sink correctly stops the enclosing loop_group ' +
-        '(#2707 step 3).';
-      warnings.push(message);
-      getLog().debug(
-        { id: node.id, sinkId: soleSink.id, warning: message },
-        'loop_group_nested_pause_not_escalated'
-      );
-    }
-
-    collectLoopGroupSinkWarnings(node.loop_group.nodes, warnings, hasOwnerSessions);
+    collectLoopGroupSinkWarnings(node.loop_group.nodes, warnings);
   }
 }
 
@@ -289,7 +249,7 @@ function collectTerminalPauseCompletionWarning(
   soleSink: DagNode | IncludeDirective | undefined,
   warnings: string[]
 ): void {
-  // A gate or attention wait that is the body's sole terminal sink (any other
+  // An attention wait that is the body's sole terminal sink (any other
   // placement is a load error in `validateDagStructure`). The group's own
   // 'until_bash' is the completion channel, and it either reads the pause's
   // '$<id>.output' or it doesn't. If it doesn't, the answer is recorded but never
@@ -301,7 +261,8 @@ function collectTerminalPauseCompletionWarning(
   if (
     soleSink !== undefined &&
     !isIncludeDirective(soleSink) &&
-    (isGateNode(soleSink) || (isWaitNode(soleSink) && soleSink.wait.attention !== undefined)) &&
+    isWaitNode(soleSink) &&
+    soleSink.wait.attention !== undefined &&
     soleSink.when === undefined
   ) {
     const untilBash = node.loop_group.until_bash;
@@ -329,130 +290,6 @@ function collectTerminalPauseCompletionWarning(
 }
 
 /**
- * `signal_completes` only changes how a legacy interactive loop gates, so without
- * `interactive: true` it does nothing. The warning says to remove the line rather than
- * add `interactive`, which is itself a deprecated legacy pause field.
- */
-export function collectSignalCompletesWithoutInteractiveWarnings(
-  node: DagNode | IncludeDirective,
-  id: string,
-  warnings: string[]
-): void {
-  // An include directive has no loop shape of its own, and discovery parses and warns
-  // on the include target by itself.
-  if (isIncludeDirective(node)) return;
-  const mode =
-    isLoopNode(node) && node.loop.signal_completes === true && node.loop.interactive !== true
-      ? 'loop'
-      : isLoopGroupNode(node) &&
-          node.loop_group.signal_completes === true &&
-          node.loop_group.interactive !== true
-        ? 'loop_group'
-        : undefined;
-  if (mode !== undefined) {
-    const message =
-      `Node '${id}': '${mode}.signal_completes' has no effect without '${mode}.interactive: true'. ` +
-      'A loop that is not interactive already completes when its completion condition is met. ' +
-      'Remove the line.';
-    warnings.push(message);
-    getLog().debug({ id, warning: message }, 'signal_completes_without_interactive_ignored');
-  }
-
-  if (isLoopGroupNode(node)) {
-    for (const bodyNode of node.loop_group.nodes) {
-      if (!isIncludeDirective(bodyNode))
-        collectSignalCompletesWithoutInteractiveWarnings(bodyNode, bodyNode.id, warnings);
-    }
-  }
-}
-
-function legacyPauseShapes(node: DagNode, raw: unknown): LegacyPauseShape[] {
-  const shapes: LegacyPauseShape[] = [];
-  if (isGateNode(node)) {
-    // Read the raw key: an authored `capture_response: false` is still the legacy key.
-    const rawApproval =
-      raw !== null && typeof raw === 'object'
-        ? (raw as Record<string, unknown>).approval
-        : undefined;
-    const capturesResponse =
-      rawApproval !== null &&
-      typeof rawApproval === 'object' &&
-      (rawApproval as Record<string, unknown>).capture_response !== undefined;
-    if (node.decisionsAuthored) shapes.push('decisions');
-    else if (node.decisions.some(decision => decision.rework !== undefined))
-      shapes.push('on_reject');
-    else shapes.push('approval');
-    if (capturesResponse) shapes.push('capture_response');
-  }
-  if (
-    (isLoopNode(node) && node.loop.interactive !== undefined) ||
-    (isLoopGroupNode(node) && node.loop_group.interactive !== undefined)
-  )
-    shapes.push('interactive_loop');
-  return shapes;
-}
-
-/**
- * One warning per legacy pause shape per workflow file, naming every node that
- * uses it and the attention form that replaces it (#4042). The shapes keep running
- * unchanged; the warning only tells the author how to rewrite.
- *
- * Resolved and raw node arrays share index order (Zod arrays preserve it), so they are
- * zipped by position, recursing into loop_group bodies. An include directive is skipped:
- * discovery parses its target file on its own, and warns there.
- */
-export function collectLegacyPauseWarnings(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  rawNodes: readonly unknown[],
-  warnings: string[]
-): void {
-  const fields = nodeFieldDeprecations();
-  type WarningGroup = { nodeIds: string[]; byField: Map<DeprecatedField, string[]> };
-  const groups = new Map<LegacyPauseShape, WarningGroup>();
-  const visit = (
-    body: readonly (DagNode | IncludeDirective)[],
-    rawBody: readonly unknown[]
-  ): void => {
-    body.forEach((node, i) => {
-      if (isIncludeDirective(node)) return;
-      for (const shape of legacyPauseShapes(node, rawBody[i])) {
-        const field = fields.find(
-          field =>
-            field.metadata.shape === shape &&
-            (shape !== 'interactive_loop' ||
-              field.path[0] === (isLoopNode(node) ? 'loop' : 'loop_group'))
-        );
-        if (field === undefined) throw new Error(`Missing legacy pause deprecation: ${shape}`);
-        const group: WarningGroup = groups.get(shape) ?? { nodeIds: [], byField: new Map() };
-        group.nodeIds.push(node.id);
-        group.byField.set(field, [...(group.byField.get(field) ?? []), node.id]);
-        groups.set(shape, group);
-      }
-      if (isLoopGroupNode(node)) {
-        const rawGroup = (rawBody[i] as Record<string, unknown> | undefined)?.loop_group;
-        const rawGroupBody =
-          rawGroup !== null && typeof rawGroup === 'object'
-            ? (rawGroup as Record<string, unknown>).nodes
-            : undefined;
-        visit(node.loop_group.nodes, Array.isArray(rawGroupBody) ? rawGroupBody : []);
-      }
-    });
-  };
-  visit(nodes, rawNodes);
-
-  for (const [shape, { nodeIds, byField }] of groups) {
-    const guidance = [...byField].map(([field, ids]) => {
-      const label =
-        ids.length === 1 ? `Node '${ids[0]}'` : `Nodes ${ids.map(id => `'${id}'`).join(', ')}`;
-      return `${label}: ${field.message}`;
-    });
-    const message = `${guidance.join(' ')} It keeps running as before until rewritten.`;
-    warnings.push(message);
-    getLog().debug({ shape, nodeIds, warning: message }, 'legacy_pause_deprecated');
-  }
-}
-
-/**
  * Detect unknown workflow-level keys, and unknown keys inside the nested
  * workflow-level configs (#2213)
  */
@@ -463,7 +300,6 @@ export function collectUnknownWorkflowKeys(
 ): void {
   const workflowLabel = `Workflow '${workflowName}'`;
   for (const key of Object.keys(raw)) {
-    if (key === 'interactive') continue; // deprecated, warned by parseWorkflow
     if (!KNOWN_WORKFLOW_KEYS.has(key)) {
       const hint = KNOWN_DAG_NODE_KEYS.has(key)
         ? ` ('${key}' is valid on individual nodes, not at workflow level.)`

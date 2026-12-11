@@ -3,29 +3,23 @@
  * reader of that fact: attention, the resume hooks, the continuation cursor and the
  * abandon-strand detector all go through `readChildBlock`.
  */
-import { isApprovalContext } from './approval-context';
 import { pauseContextsAreHistory } from './pause-cause';
 import { isTerminalRunStatus, type WorkflowRunStatus } from './run-status';
 import { readWorkflowWaitContext } from './run-wait';
 
 /** What a run blocked on children waits for. A `workflow:` node's one child is a list of one. */
-export type ChildBlock =
-  | {
-      kind: 'block';
-      nodeId: string;
-      childRunIds: readonly string[];
-      /** Fan-out items with no child yet because the `max_parallel` window is full. */
-      unspawnedItems: number;
-    }
-  /** A legacy gate that names no child to follow: a corrupt row, never a state to wait on. */
-  | { kind: 'malformed'; nodeId: string; detail: string };
+export interface ChildBlock {
+  nodeId: string;
+  childRunIds: readonly string[];
+  /** Fan-out items with no child yet because the `max_parallel` window is full. */
+  unspawnedItems: number;
+}
 
 /**
- * The children a paused run is blocked on, if it is. A `children` wait is the record the
- * engine writes. A `child_workflow` or `fan_out` approval gate is the record older builds
- * wrote; it is read so a run paused on one still resumes when its children finish. Neither
- * describes the pause once an operator paused the run or its source was released
- * (`pauseContextsAreHistory`).
+ * The children a paused run is blocked on, if it is: its `children` wait. It does not
+ * describe the pause once an operator paused the run or its source was released
+ * (`pauseContextsAreHistory`). A sub-run block an older version recorded as an approval
+ * gate is not read; `runAttention` reports such a run.
  */
 export function readChildBlock(run: {
   status: WorkflowRunStatus;
@@ -34,40 +28,9 @@ export function readChildBlock(run: {
   if (run.status !== 'paused' || run.metadata === undefined) return undefined;
   if (pauseContextsAreHistory({ status: run.status, metadata: run.metadata })) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
-  if (wait?.kind === 'children') {
-    return {
-      kind: 'block',
-      nodeId: wait.nodeId,
-      childRunIds: wait.childRunIds,
-      unspawnedItems: wait.unspawnedItems ?? 0,
-    };
-  }
-  const gate = run.metadata.approval;
-  if (!isApprovalContext(gate)) return undefined;
-  if (gate.type === 'child_workflow') {
-    return gate.childRunId === undefined || gate.childRunId === ''
-      ? {
-          kind: 'malformed',
-          nodeId: gate.nodeId,
-          detail: `blocked on a sub-run at node '${gate.nodeId}' but the child run id is missing`,
-        }
-      : { kind: 'block', nodeId: gate.nodeId, childRunIds: [gate.childRunId], unspawnedItems: 0 };
-  }
-  if (gate.type === 'fan_out') {
-    return gate.childRunIds === undefined || gate.childRunIds.length === 0
-      ? {
-          kind: 'malformed',
-          nodeId: gate.nodeId,
-          detail: `blocked on fan-out sub-runs at node '${gate.nodeId}' but no child run ids are recorded`,
-        }
-      : {
-          kind: 'block',
-          nodeId: gate.nodeId,
-          childRunIds: gate.childRunIds,
-          unspawnedItems: gate.unspawnedItems ?? 0,
-        };
-  }
-  return undefined;
+  return wait?.kind === 'children'
+    ? { nodeId: wait.nodeId, childRunIds: wait.childRunIds, unspawnedItems: wait.unspawnedItems ?? 0 }
+    : undefined;
 }
 
 /**
@@ -79,8 +42,7 @@ export function isRunBlockedOnChild(
   run: { status: WorkflowRunStatus; metadata?: Record<string, unknown> },
   childRunId: string
 ): boolean {
-  const block = readChildBlock(run);
-  return block?.kind === 'block' && block.childRunIds.includes(childRunId);
+  return readChildBlock(run)?.childRunIds.includes(childRunId) === true;
 }
 
 /**
@@ -90,7 +52,7 @@ export function isRunBlockedOnChild(
  * start. `childStatus` returns undefined for a missing row.
  */
 export function isChildBlockReleased(
-  block: Extract<ChildBlock, { kind: 'block' }>,
+  block: ChildBlock,
   childStatus: (childRunId: string) => WorkflowRunStatus | undefined
 ): boolean {
   const finished = block.childRunIds.filter(id => {

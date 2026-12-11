@@ -4,7 +4,7 @@ import {
   isExecNode,
   LOOP_GROUP_NODE_AI_FIELDS,
   INCLUDE_NODE_IGNORED_FIELDS,
-  GATE_AND_HALT_IGNORED_FIELDS,
+  HALT_IGNORED_FIELDS,
   KNOWN_DAG_NODE_KEYS,
   WAIT_NODE_IGNORED_FIELDS,
   BASH_NODE_AI_FIELDS,
@@ -167,7 +167,6 @@ describe('dagNodeSchema — ExecNode', () => {
         nodes: [{ id: 'review', prompt: 'Review this.' }],
       },
     },
-    approval: { approval: { message: 'Continue?' } },
     wait: { wait: { duration_ms: 1 } },
     cancel: { cancel: 'Stop.' },
     script: { script: 'console.log("hi")', runtime: 'bun' },
@@ -265,22 +264,6 @@ describe('dagNodeSchema — ExecNode', () => {
       max_iterations: 3,
     });
     expect(misplacedOnLoop.success).toBe(false);
-
-    const bodyInteractiveError = validationError(
-      dagNodeSchema.safeParse({
-        id: 'outer',
-        loop_group: {
-          until_bash: 'false',
-          max_iterations: 1,
-          nodes: [{ id: 'check', prompt: 'check it', interactive: true }],
-        },
-      })
-    );
-    const message = bodyInteractiveError.issues.map(i => i.message).join(' | ');
-    expect(bodyInteractiveError.issues[0]?.path).toEqual(['loop_group', 'nodes', 0, 'interactive']);
-    expect(message).toContain('is only honoured inside');
-    expect(bodyInteractiveError.issues[0]).toMatchObject({ params: { nodeId: 'check' } });
-    expect(message).toContain('wait: { attention: <message> }');
   });
 
   test('validates with against the exec owner after script mode is selected', () => {
@@ -365,13 +348,13 @@ describe('BASH_NODE_AI_FIELDS', () => {
   test('excludes output_format, which exec nodes now enforce (#2453)', () => {
     expect(BASH_NODE_AI_FIELDS).not.toContain('output_format');
     for (const list of [
-      GATE_AND_HALT_IGNORED_FIELDS,
+      HALT_IGNORED_FIELDS,
       INCLUDE_NODE_IGNORED_FIELDS,
       WAIT_NODE_IGNORED_FIELDS,
     ]) {
       for (const field of BASH_NODE_AI_FIELDS) expect(list).toContain(field);
     }
-    expect(GATE_AND_HALT_IGNORED_FIELDS).toContain('output_format');
+    expect(HALT_IGNORED_FIELDS).toContain('output_format');
     expect(LOOP_GROUP_NODE_AI_FIELDS).toContain('output_format');
     expect(INCLUDE_NODE_IGNORED_FIELDS).toContain('output_format');
     expect(WAIT_NODE_IGNORED_FIELDS).not.toContain('output_format');

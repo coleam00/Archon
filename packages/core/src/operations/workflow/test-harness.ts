@@ -43,17 +43,6 @@ export const mockCancelResumableRunsForConversation = mock<
 >(() => Promise.resolve([]));
 export const mockFindChildRuns = mock<IWorkflowStore['findChildRuns']>(() => Promise.resolve([]));
 export const mockGetRunAncestry = mock<IWorkflowStore['getRunAncestry']>(() => Promise.resolve([]));
-// CAS gate resolvers (#2113): default to "won the race". Tests that simulate a
-// concurrent loser override with mockResolvedValueOnce({ resolved: false }).
-// resolveApprovalGate = stay-paused resolution (approve, reject stage-rework);
-// resolveAndCancelApprovalGate = atomic resolve + cancel (reject terminal paths).
-export const mockResolveApprovalGate = mock<IWorkflowStore['resolveApprovalGate']>(() =>
-  Promise.resolve({ resolved: true })
-);
-export const mockResolveAndCancelApprovalGate = mock<
-  IWorkflowStore['resolveAndCancelApprovalGate']
->(() => Promise.resolve({ resolved: true }));
-
 export const mockDeleteWorkflowNodeSessions = mock<IWorkflowStore['deleteWorkflowNodeSessions']>(
   () => Promise.resolve({ deleted: 0 })
 );
@@ -81,12 +70,10 @@ export const mockLogger = {
   debug: mock(() => undefined),
   trace: mock(() => undefined),
 };
-export const mockCaptureApprovalResolved = mock(() => undefined);
 // The rest stays real: run scratch release loads `@archon/git`, which reads its paths here.
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...realPaths,
-  captureApprovalResolved: mockCaptureApprovalResolved,
   createLogger: mock(() => mockLogger),
 }));
 
@@ -99,12 +86,9 @@ export const {
   describeAbandonOwner,
   assertAnswerable,
   ChildRunRedirectError,
-  expectedGateForOccurrence,
-  StaleGateAnswerError,
+  expectedPauseForOccurrence,
+  StalePauseAnswerError,
 } = await import('../workflow-operations');
-// The gate resolution `respondToWorkflow` delegates to, which the attention answer reaches.
-export const { assertApprovable } = await import('./approve');
-export const { assertRejectable } = await import('./reject');
 export const { isRunOwnedByThisProcess, probeRunOwner } = await import(
   '../../services/run-live-owner'
 );
@@ -152,8 +136,6 @@ export const store: WorkflowOperationsDeps['store'] = {
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   findChildRuns: mockFindChildRuns,
   getRunAncestry: mockGetRunAncestry,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
@@ -173,22 +155,7 @@ export const operationsDeps: WorkflowOperationsDeps = {
   reclaimContainerEnv: mockReclaimContainerEnv,
   releaseRunResources: mockReleaseRunResources,
 };
-const gateContext = (await import('./context')).createOperationContext(operationsDeps);
-const gates = { approve: await import('./approve'), reject: await import('./reject') };
-export const approveWorkflow = (
-  ...args: Parameters<typeof gates.approve.approveWorkflow> extends [unknown, ...infer Rest]
-    ? Rest
-    : never
-): ReturnType<typeof gates.approve.approveWorkflow> =>
-  gates.approve.approveWorkflow(gateContext, ...args);
-export const rejectWorkflow = (
-  ...args: Parameters<typeof gates.reject.rejectWorkflow> extends [unknown, ...infer Rest]
-    ? Rest
-    : never
-): ReturnType<typeof gates.reject.rejectWorkflow> =>
-  gates.reject.rejectWorkflow(gateContext, ...args);
 export const {
-  respondToWorkflow,
   getWorkflowStatus,
   resumeWorkflow,
   abandonWorkflow,
@@ -213,10 +180,14 @@ export function makePausedRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun
     completed_outcome: null,
     user_message: 'test',
     metadata: {
-      approval: {
+      wait: {
+        owner: 'node',
         nodeId: 'review',
+        kind: 'attention',
+        waitingSince: '2026-01-01T00:00:00.000Z',
         message: 'Please review',
-        type: 'approval',
+        pauseId: 'pause-1',
+        form: 'approval',
       },
     },
     active_phase_started_at: null,

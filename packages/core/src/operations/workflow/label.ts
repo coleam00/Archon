@@ -15,8 +15,8 @@ import type { RunActor } from '../run-authorization';
 import type { OperationContext } from './context';
 import {
   assertAnswerAdmissible,
-  expectedGateForOccurrence,
-  lostGateError,
+  expectedPauseForOccurrence,
+  lostPauseError,
 } from './answer-admission';
 
 /** A label write on an attention wait: the occurrence it is for, keys to set and keys to remove. */
@@ -37,7 +37,7 @@ export interface AttentionLabelResult {
 /**
  * The occurrence of the open attention wait a label write lands on, refusing every
  * state where it cannot: a malformed write, a stale occurrence (named first, like an
- * answer's), a gate, a blocked parent, or a wait already answered. Only `wait: attention`
+ * answer's), a blocked parent, or a wait already answered. Only `wait: attention`
  * pauses carry labels. Read-only, so a surface can check before it writes.
  */
 export function assertLabelable(
@@ -53,7 +53,7 @@ export function assertLabelable(
   if (both !== undefined) throw new Error(`Label '${both}' is both set and unset.`);
   assertAnswerAdmissible(run, {
     via,
-    expectedGate: expectedGateForOccurrence(run, request.occurrence),
+    expectedPause: expectedPauseForOccurrence(run, request.occurrence),
   });
   const wait = pausedAttentionWait(run);
   if (wait === undefined) {
@@ -62,20 +62,14 @@ export function assertLabelable(
       throw new Error(
         `Run ${run.id} is paused waiting on sub-run ${attention.childRunIds.join(', ')}. Label the sub-run's item instead.`
       );
-    throw new Error(
-      attention?.kind === 'awaiting_response'
-        ? `Run ${run.id} is paused at a gate. Only attention waits carry labels.`
-        : `Run ${run.id} is not paused at an attention wait (status '${run.status}').`
-    );
+    throw new Error(`Run ${run.id} is not paused at an attention wait (status '${run.status}').`);
   }
   if (wait.answer !== undefined)
     throw new Error(
       `Run ${run.id}'s attention wait was already answered and is awaiting continuation.`
     );
   if (wait.pauseId === undefined)
-    throw new Error(
-      `Run ${run.id} paused at an attention wait before pause identities existed; it takes no labels.`
-    );
+    throw new Error(`Run ${run.id}'s attention wait has no pause identity; it takes no labels.`);
   return wait.pauseId;
 }
 
@@ -101,7 +95,7 @@ export async function labelAttentionWait(
     via,
   });
   if (!result.labeled)
-    throw await lostGateError(ctx, run.id, expectedGateForOccurrence(run, occurrence));
+    throw await lostPauseError(ctx, run.id, expectedPauseForOccurrence(run, occurrence));
   return {
     runId: run.id,
     occurrence,

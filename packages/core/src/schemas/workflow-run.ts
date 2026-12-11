@@ -3,17 +3,12 @@
  */
 import { z } from '@hono/zod-openapi';
 
-const signalWorkflowWaitFields = z.object({
+/** A signal names the event wait it is for by its event and its occurrence (`pauseId`). */
+export const signalWorkflowWaitRequestSchema = z.object({
   event: z.string().min(1),
-  occurrence: z.string().min(1).optional(),
-  resumeAt: z.iso.datetime().optional(),
+  occurrence: z.string().min(1),
   payload: z.unknown().optional(),
 });
-
-export const signalWorkflowWaitRequestSchema = z.union([
-  signalWorkflowWaitFields.required({ occurrence: true }),
-  signalWorkflowWaitFields.required({ resumeAt: true }),
-]);
 
 export type SignalWorkflowWaitRequest = z.infer<typeof signalWorkflowWaitRequestSchema>;
 

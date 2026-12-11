@@ -33,7 +33,7 @@ function attentionMessageRenderer(
     render: text => {
       const { before, after } = nodeTemplateReferences(text, ctx);
       const referenceTokens = loopScopeTokens(
-        { loopPrevOutputs: undefined, loopUserInput: '' },
+        { loopPrevOutputs: undefined },
         'prompt'
       ).map(token => ({
         pattern: token.pattern,

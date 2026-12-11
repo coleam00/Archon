@@ -72,9 +72,6 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),
         requestOperatorPause: (...args) => operationWorkflowDb.requestOperatorPause(...args),
-        resolveApprovalGate: (...args) => operationWorkflowDb.resolveApprovalGate(...args),
-        resolveAndCancelApprovalGate: (...args) =>
-          operationWorkflowDb.resolveAndCancelApprovalGate(...args),
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         labelAttentionWait: (...args) => operationWorkflowDb.labelAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>

@@ -236,7 +236,8 @@ describe('node record serializers', () => {
       ['accounting', 'invocation', 'spend', 'tokens', 'cost_usd'].sort()
     );
     expect(readNodeRecordEvent(event)).toBeUndefined();
-    const withBaseline = serializeDeferredNodeUsage(source, source.spend);
+    // An older version carried a loop's spend across its interactive gate; that row still reads.
+    const withBaseline = { ...event, data: { ...event.data, loopBaseline: source.spend } };
     expect(
       readDeferredNodeUsageEvent({
         ...withBaseline,

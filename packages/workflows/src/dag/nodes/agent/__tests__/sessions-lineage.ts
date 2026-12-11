@@ -212,11 +212,17 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     );
   });
 
+  /**
+   * An answered attention wait does not end its loop by itself: the loop ends when its
+   * check reads the answer, as a workflow would write it.
+   */
+  const APPROVED = 'test $pause.output.decision = approve';
+
   /** `implement`, `fix`, a group whose nested group's owner resumes `implement`, `report`. */
   function nestedOwner(withOuterApproval: boolean): DagNode[] {
-    const loop = (nodes: unknown[]) => ({
+    const loop = (nodes: unknown[], untilBash = 'exit 1') => ({
       max_iterations: 1,
-      until_bash: 'exit 1',
+      until_bash: untilBash,
       on_exhausted: 'complete',
       nodes,
     });
@@ -226,15 +232,26 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       parsed({
         id: 'outer',
         depends_on: ['fix'],
-        loop_group: loop([
-          {
-            id: 'inner',
-            loop_group: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'implement' } }]),
-          },
-          ...(withOuterApproval
-            ? [{ id: 'pause', depends_on: ['inner'], approval: { message: 'Continue?' } }]
-            : []),
-        ]),
+        loop_group: loop(
+          [
+            {
+              id: 'inner',
+              loop_group: loop([
+                { id: 'owner', prompt: 'owner', context: { resume: 'implement' } },
+              ]),
+            },
+            ...(withOuterApproval
+              ? [
+                  {
+                    id: 'pause',
+                    depends_on: ['inner'],
+                    wait: { attention: 'Continue?', form: 'approval' },
+                  },
+                ]
+              : []),
+          ],
+          withOuterApproval ? APPROVED : undefined
+        ),
       }),
       prompt('report', ['outer'], 'implement'),
     ];
@@ -258,7 +275,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   });
 
   /** `s`, a one-round group with `body`, then `report` resuming `s` after it. */
-  function aroundGroup(body: unknown[], maxIterations = 1): DagNode[] {
+  function aroundGroup(body: unknown[], maxIterations = 1, untilBash = 'exit 1'): DagNode[] {
     return [
       prompt('s'),
       parsed({
@@ -266,7 +283,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
         depends_on: ['s'],
         loop_group: {
           max_iterations: maxIterations,
-          until_bash: 'exit 1',
+          until_bash: untilBash,
           on_exhausted: 'complete',
           nodes: body,
         },
@@ -276,15 +293,15 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   }
 
   /**
-   * Run `nodes` until its body approval pauses, approve it, and resume in a new executor
+   * Run `nodes` until its body approval wait pauses, approve it, and resume in a new executor
    * from what the first pass recorded: its metadata, folded event log and session rows.
    */
   async function approveAndResume(nodes: DagNode[]): Promise<void> {
     const first = createEscalationStore('addressable-run');
     await fixture.runAddressableWorkflow(nodes, first);
     const metadata = JSON.parse(JSON.stringify(first.getState().metadata));
-    expect(metadata.approval).toBeDefined();
-    metadata.approval.resolved = 'approved';
+    expect(metadata.wait?.kind).toBe('attention');
+    metadata.wait.answer = { decision: 'approve', text: '' };
     const snapshot = await foldDagResumeSnapshot(persistedEvents(first), 'addressable-run');
     const rows = first.upsertWorkflowRunNodeSession.mock.calls.map(([row]) =>
       sessionRow(row.node_id, row.provider_session_id)
@@ -307,10 +324,18 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   it("exports an owner's session when its group completes after an approval resumed it", async () => {
     mockSessionPerPrompt();
     await approveAndResume(
-      aroundGroup([
-        { id: 'owner', prompt: 'owner', context: { resume: 's' } },
-        { id: 'pause', depends_on: ['owner'], approval: { message: 'Continue?' } },
-      ])
+      aroundGroup(
+        [
+          { id: 'owner', prompt: 'owner', context: { resume: 's' } },
+          {
+            id: 'pause',
+            depends_on: ['owner'],
+            wait: { attention: 'Continue?', form: 'approval' },
+          },
+        ],
+        1,
+        APPROVED
+      )
     );
 
     expect(resumedBy('owner')).toEqual([]);

@@ -116,7 +116,7 @@ nodes:
     output_format: { type: object, properties: { round: { type: number } }, required: [round] }
 `;
 
-// Reader with result_of that pauses at an approval gate and resumes.
+// Reader with result_of that pauses at an attention wait and resumes.
 export const RESUMES_NULL = `name: resumes-null
 description: Reader with result_of that pauses and resumes.
 mutates_checkout: false
@@ -125,8 +125,9 @@ inputs:
 returns: after
 nodes:
   - id: gate
-    approval:
-      message: please approve
+    wait:
+      attention: please approve
+      form: approval
   - id: after
     depends_on: [gate]
     bash: |

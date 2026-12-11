@@ -1,10 +1,11 @@
 // @archon-test-isolated
 import { WorkflowExecutionHandoffError } from '../engine-port';
 import * as nodeEventWrite from '../node-event-write';
+import * as pauseModule from './pause';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { describe, it, expect, afterEach, beforeEach, mock, spyOn } from 'bun:test';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { dagNodeSchema, isApprovalContext, isWorkflowWaitContext } from '../schemas';
+import { dagNodeSchema, isWorkflowWaitContext } from '../schemas';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
@@ -25,8 +26,6 @@ import {
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import type { IWorkflowStore } from '../store';
-import { finishNodeExecution } from '../node-execution';
-import { serializeNodeStateRecord } from '../node-record-serialization';
 import { createFileWorkflowStore } from '../file-store/store';
 import * as sourceLoader from '../workflow-source/load';
 import {
@@ -130,7 +129,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     return store;
   }
 
-  it.each(['approval', 'wait', 'writeback', 'unresolved'] as const)(
+  it.each(['wait', 'writeback', 'unresolved'] as const)(
     '%s cannot be resumed until suspension has finished',
     async kind => {
       const store = await createFileWorkflowStore({ root: join(wbTestDir, 'store') });
@@ -154,7 +153,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         await store.updateWorkflowRun(run.id, {
           metadata: {
             pending_writeback: { envId: 'env-x' },
-            approval: { type: 'writeback', nodeId: '__writeback__', message: '' },
+            wait: wbWait(),
           },
         });
       }
@@ -176,11 +175,6 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         expect((await store.resumeWorkflowRun(run.id)).status).toBe('running');
         order.push('successor');
       };
-      const pause = store.pauseWorkflowRun.bind(store);
-      store.pauseWorkflowRun = async (...args) => {
-        await pause(...args);
-        await resumePublishedPause();
-      };
       const pauseForWait = store.pauseWorkflowRunForWait.bind(store);
       store.pauseWorkflowRunForWait = async (...args) => {
         await pauseForWait(...args);
@@ -193,23 +187,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         workflow: {
           name: 'ordering',
           nodes:
-            kind === 'approval'
-              ? [
-                  {
-                    id: 'review',
-                    kind: 'gate',
-                    message: 'Review',
-                    decisions: [{ id: 'approve' }, { id: 'reject' }],
-                    decisionsAuthored: false,
-                    captureResponse: false,
-                  },
-                ]
-              : kind === 'wait'
-                ? [dagNodeSchema.parse({ id: 'delay', wait: { duration_ms: 60_000 } })]
-                : [{ id: 'a', kind: 'exec', runtime: 'sh', script: 'echo hi' }],
+            kind === 'wait'
+              ? [dagNodeSchema.parse({ id: 'delay', wait: { duration_ms: 60_000 } })]
+              : [{ id: 'a', kind: 'exec', runtime: 'sh', script: 'echo hi' }],
         },
-        priorCompletedNodes:
-          kind === 'approval' || kind === 'wait' ? undefined : new Map([['a', { output: 'out' }]]),
+        priorCompletedNodes: kind === 'wait' ? undefined : new Map([['a', { output: 'out' }]]),
         execContext: CONTAINER_EXEC,
         containerCtx: { envId: 'env-x', writeBack: 'approve', backend },
       });
@@ -249,9 +231,9 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   }
 
   const reviewNode = (id = 'review') =>
-    dagNodeSchema.parse({ id, approval: { message: 'Review' } });
+    dagNodeSchema.parse({ id, wait: { attention: 'Review', form: 'approval' } });
 
-  it('releases unreadable source instead of publishing a same-layer approval', async () => {
+  it('releases unreadable source instead of publishing a same-layer attention wait', async () => {
     const { options, backend, store, run } = await realPauseFixture([
       reviewNode(),
       dagNodeSchema.parse({ id: 'check', runtime: 'bun', script: 'check' }),
@@ -270,19 +252,16 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     const fault = spyOn(sourceLoader, 'assertWorkflowSourceIntegrity').mockRejectedValue(
       new WorkflowSourceUnavailableError(join(wbTestDir, 'capture'), new Error('read denied'))
     );
-    const head = await store.getWorkflowEventHead();
     try {
       expect(await executeDagWorkflow(options)).toEqual({ kind: 'source_release', released: true });
     } finally {
       fault.mockRestore();
     }
     const released = await store.getWorkflowRun(run.id);
-    expect(released?.metadata.approval).toBeUndefined();
+    expect(released?.metadata.wait).toBeUndefined();
     expect(released?.metadata.source_release).toBeDefined();
     expect(backend.suspend).not.toHaveBeenCalled();
     expect(backend.prepareSuspend).toHaveBeenCalledTimes(1);
-    const page = await store.readWorkflowEventsAfter(head, { limit: 100 });
-    expect(page.events.some(({ event }) => event.event_type === 'approval_pending')).toBe(false);
   });
 
   it('joins an active peer before stopping or publishing, and does not admit the next layer', async () => {
@@ -370,96 +349,68 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     );
   }
 
-  it.each(['gate', 'interactive group', 'interactive loop', 'wait'] as const)(
-    'nested %s pauses stop before completion checks or another iteration',
-    async kind => {
-      const leaf =
-        kind === 'gate'
-          ? { id: 'review', approval: { message: 'Review' } }
-          : kind === 'wait'
-            ? { id: 'delay', wait: { duration_ms: 60_000 } }
-            : { id: 'work', prompt: 'Work' };
-      const inner =
-        kind === 'interactive loop'
-          ? {
-              id: 'inner',
-              loop: {
-                prompt: 'Work',
-                until_bash: 'false',
-                max_iterations: 2,
-                interactive: true,
-                gate_message: 'Continue?',
-              },
-            }
-          : {
-              id: 'inner',
-              loop_group: {
-                nodes: [leaf],
-                until_bash: 'false',
-                max_iterations: 2,
-                ...(kind === 'interactive group'
-                  ? { interactive: true, gate_message: 'Continue?' }
-                  : {}),
-              },
-            };
-      const outer = dagNodeSchema.parse({
-        id: 'outer',
-        loop_group: { nodes: [inner], until_bash: 'exit 0', max_iterations: 2 },
-      });
-      const { options, backend, store, run } = await realPauseFixture([outer]);
-      answerUntilBashInContainer();
-      let previousWait: unknown;
-      if (kind === 'wait') {
-        await executeDagWorkflow({
-          ...options,
-          execContext: { kind: 'host' },
-          containerCtx: undefined,
-        });
-        previousWait = (await store.getWorkflowRun(run.id))?.metadata.wait;
-        options.workflowRun = await store.resumeWorkflowRun(run.id);
-        options.priorCompletedNodes = (
-          await store.getDagResumeSnapshot(run.id)
-        ).completedNodeOutputs;
-      }
-      const head = await store.getWorkflowEventHead();
-      await executeDagWorkflow(options);
-      expect(backend.suspend).toHaveBeenCalledTimes(1);
-      const paused = await store.getWorkflowRun(run.id);
-      expect(paused?.status).toBe('paused');
-      const page = await store.readWorkflowEventsAfter(head, { limit: 100 });
-      expect(page.events.filter(({ event }) => event.event_type === 'node_failed')).toHaveLength(0);
-      expect(
-        page.events.filter(
-          ({ event }) =>
-            event.event_type === 'loop_iteration_completed' && event.step_name === 'outer'
-        )
-      ).toHaveLength(0);
-      expect(
-        page.events.filter(
-          ({ event }) =>
-            event.event_type === 'node_completed' &&
-            ['outer', 'outer.inner'].includes(event.step_name ?? '')
-        )
-      ).toHaveLength(0);
-      if (kind === 'wait') {
-        expect(paused?.metadata.wait).toEqual(previousWait);
-        expect(paused?.metadata.wait).toMatchObject({
-          kind: 'time',
-          nodeId: 'inner',
-          bodyWaitId: 'delay',
-          iteration: 1,
-        });
-        expect(
-          page.events.some(
-            ({ event }) =>
-              event.event_type === 'node_suspended' && event.step_name === 'outer.inner.delay'
-          )
-        ).toBe(true);
-      } else {
-        expect(paused?.metadata.approval).toMatchObject({ nodeId: 'inner', iteration: 1 });
-      }
-    }
-  );
+  it('a nested wait pause stops before completion checks or another iteration', async () => {
+    const outer = dagNodeSchema.parse({
+      id: 'outer',
+      loop_group: {
+        nodes: [
+          {
+            id: 'inner',
+            loop_group: {
+              nodes: [{ id: 'delay', wait: { duration_ms: 60_000 } }],
+              until_bash: 'false',
+              max_iterations: 2,
+            },
+          },
+        ],
+        until_bash: 'exit 0',
+        max_iterations: 2,
+      },
+    });
+    const { options, backend, store, run } = await realPauseFixture([outer]);
+    answerUntilBashInContainer();
+    await executeDagWorkflow({
+      ...options,
+      execContext: { kind: 'host' },
+      containerCtx: undefined,
+    });
+    const previousWait = (await store.getWorkflowRun(run.id))?.metadata.wait;
+    options.workflowRun = await store.resumeWorkflowRun(run.id);
+    options.priorCompletedNodes = (await store.getDagResumeSnapshot(run.id)).completedNodeOutputs;
+    const head = await store.getWorkflowEventHead();
+    await executeDagWorkflow(options);
+    expect(backend.suspend).toHaveBeenCalledTimes(1);
+    const paused = await store.getWorkflowRun(run.id);
+    expect(paused?.status).toBe('paused');
+    const page = await store.readWorkflowEventsAfter(head, { limit: 100 });
+    expect(page.events.filter(({ event }) => event.event_type === 'node_failed')).toHaveLength(0);
+    expect(
+      page.events.filter(
+        ({ event }) =>
+          event.event_type === 'loop_iteration_completed' && event.step_name === 'outer'
+      )
+    ).toHaveLength(0);
+    expect(
+      page.events.filter(
+        ({ event }) =>
+          event.event_type === 'node_completed' &&
+          ['outer', 'outer.inner'].includes(event.step_name ?? '')
+      )
+    ).toHaveLength(0);
+    expect(paused?.metadata.wait).toEqual(previousWait);
+    expect(paused?.metadata.wait).toMatchObject({
+      kind: 'time',
+      nodeId: 'inner',
+      bodyWaitId: 'delay',
+      iteration: 1,
+    });
+    expect(
+      page.events.some(
+        ({ event }) =>
+          event.event_type === 'node_suspended' && event.step_name === 'outer.inner.delay'
+      )
+    ).toBe(true);
+  });
 
   it.each([false, true])('stages a held child pause (fan-out=%s)', async fanOut => {
     const child = dagNodeSchema.parse({
@@ -499,19 +450,14 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         });
       }
       const head = await store.getWorkflowEventHead();
-      const pause = store.pauseWorkflowRun.bind(store);
-      store.pauseWorkflowRun = async (...args) => {
+      const pause = store.pauseWorkflowRunForWait.bind(store);
+      store.pauseWorkflowRunForWait = async (...args) => {
         await pause(...args);
         await store.resumeWorkflowRun(run.id);
       };
-      const failure = new Error('transcript write failed');
-      const original = nodeEventWrite.recordDerivedExecution;
-      const derived = spyOn(nodeEventWrite, 'recordDerivedExecution').mockImplementation(
-        async (...args) => {
-          if ('lifecycle' in args[1] && args[1].lifecycle.status === 'suspended') throw failure;
-          return original(...args);
-        }
-      );
+      // The pause notice is sent after the pause is published.
+      const failure = new Error('notice write failed');
+      const derived = spyOn(pauseModule, 'sendPauseNotice').mockRejectedValue(failure);
       try {
         await expect(executeDagWorkflow(options)).rejects.toMatchObject({
           name: WorkflowExecutionHandoffError.name,
@@ -555,13 +501,13 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(await store.getWorkflowRunStatus(run.id)).toBe('running');
   });
 
-  it('only publishes one of two competing gates', async () => {
+  it('only publishes one of two competing attention waits', async () => {
     const { options, backend, store, run } = await realPauseFixture([
       reviewNode('one'),
       reviewNode('two'),
     ]);
-    const pause = mock(store.pauseWorkflowRun.bind(store));
-    store.pauseWorkflowRun = pause;
+    const pause = mock(store.pauseWorkflowRunForWait.bind(store));
+    store.pauseWorkflowRunForWait = pause;
     await executeDagWorkflow(options);
     expect(pause).toHaveBeenCalledTimes(1);
     expect(backend.suspend).toHaveBeenCalledTimes(1);
@@ -640,113 +586,27 @@ describe('executeDagWorkflow -- container write-back gate', () => {
           .filter(event => event.event_type === 'node_suspended')
           .map(event => event.step_name)
       ).toEqual(['winner']);
-      expect((await store.getWorkflowRun(run.id))?.metadata.approval).toMatchObject({
+      expect((await store.getWorkflowRun(run.id))?.metadata.wait).toMatchObject({
         nodeId: 'winner',
       });
     }
   );
 
-  it('records only the selected loop-group terminal gate as suspended', async () => {
-    const { options, store, run } = await realPauseFixture(
-      ['selected', 'deferred'].map(id =>
-        dagNodeSchema.parse({
-          id,
-          loop_group: {
-            until_bash: 'false',
-            max_iterations: 1,
-            nodes: [{ id: 'review', approval: { message: 'Review' } }],
-          },
-        })
-      )
-    );
-    await executeDagWorkflow(options);
-    const approval = (await store.getWorkflowRun(run.id))?.metadata.approval;
-    if (!isApprovalContext(approval)) throw new Error('Missing approval context');
-    expect(approval).toMatchObject({ bodyGateId: 'review', iteration: 1 });
-    const selected = approval.nodeId;
-    const events = await store.listWorkflowEvents(run.id);
-    expect(
-      events
-        .filter(event => event.event_type === 'node_suspended')
-        .map(event => event.step_name)
-        .sort()
-    ).toEqual([selected, `${selected}.review`]);
-    expect(
-      events.find(event => event.step_name === selected && event.event_type === 'node_suspended')
-        ?.data
-    ).toMatchObject({ suspend_point: 'approval' });
-  });
-
-  it('keeps deferred loop spend durable and selected loop spend on its gate', async () => {
-    const query = async function* () {
-      yield { type: 'agent_message_chunk' as const, text: 'Done.' };
-      yield { type: 'result' as const, sessionId: 'loop-session', cost: 0.25 };
-    };
-    mockSendQueryDag.mockImplementationOnce(query).mockImplementationOnce(query);
-    answerUntilBashInContainer();
-    const { options, store, run } = await realPauseFixture(
-      ['one', 'two'].map(id =>
-        dagNodeSchema.parse({
-          id,
-          loop: {
-            prompt: 'Work',
-            until_bash: 'true',
-            max_iterations: 2,
-            interactive: true,
-            gate_message: 'Continue?',
-          },
-        })
-      )
-    );
-    await executeDagWorkflow(options);
-    expect((await store.getDagResumeSnapshot(run.id)).costUsd).toBe(0.25);
-    const metadata = (await store.getWorkflowRun(run.id))?.metadata;
-    expect(metadata?.total_cost_usd).toBe(0.5);
-    expect(metadata?.approval).toMatchObject({ signaledCostUsd: 0.25 });
-  });
-
-  async function approveGate(store: IWorkflowStore, runId: string): Promise<void> {
-    const approval = (await store.getWorkflowRun(runId))?.metadata.approval;
-    if (!isApprovalContext(approval) || approval.pauseId === undefined)
-      throw new Error('missing approval');
-    const completion =
-      approval.execution === undefined
-        ? []
-        : [
-            serializeNodeStateRecord(
-              finishNodeExecution(
-                approval.execution,
-                { status: 'completed' },
-                { output: { text: '' }, diagnostics: { approvalDecision: 'approve' } }
-              )
-            ),
-          ];
-    expect(
-      await store.resolveApprovalGate(
-        runId,
-        { approval: { ...approval, resolved: 'approved' } },
-        completion,
-        { nodeId: approval.nodeId, pauseId: approval.pauseId }
-      )
-    ).toEqual({ resolved: true });
-  }
-
-  /** Answer the write-back wait as `archon workflow answer` does: the run stays paused. */
-  async function answerWriteBackWait(
+  /** Answer the paused attention wait as `archon workflow answer` does: the run stays paused. */
+  async function answerWait(
     store: IWorkflowStore,
     runId: string,
-    apply: boolean
+    nodeId: string,
+    decision: string
   ): Promise<void> {
-    const paused = await store.getWorkflowRun(runId);
-    expect(paused?.metadata.approval).toBeUndefined();
-    const wait = paused?.metadata.wait;
+    const wait = (await store.getWorkflowRun(runId))?.metadata.wait;
     if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
-      throw new Error('missing write-back wait');
-    expect(wait).toMatchObject({ owner: 'node', nodeId: '__writeback__', form: 'select' });
+      throw new Error('missing attention wait');
+    expect(wait).toMatchObject({ owner: 'node', nodeId });
     expect(
       await store.answerAttentionWait(runId, {
         pauseId: wait.pauseId,
-        answer: { decision: apply ? 'apply' : 'discard', text: '' },
+        answer: { decision, text: '' },
         answeredVia: 'cli',
         answeredAt: new Date().toISOString(),
       })
@@ -779,8 +639,14 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         }));
       }
       await executeDagWorkflow(options);
-      if (kind === 'approval') await approveGate(store, run.id);
-      else await answerWriteBackWait(store, run.id, kind === 'approved writeback');
+      if (kind === 'approval') await answerWait(store, run.id, 'review', 'approve');
+      else
+        await answerWait(
+          store,
+          run.id,
+          '__writeback__',
+          kind === 'approved writeback' ? 'apply' : 'discard'
+        );
       const resumed = await store.resumeWorkflowRun(run.id);
       await executeDagWorkflow({
         ...options,
@@ -847,7 +713,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     const store = await runGate({ backend });
     expect(backend.finalize).toHaveBeenCalledTimes(1);
     expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     expect(backend.suspend).not.toHaveBeenCalled();
   });
 
@@ -884,11 +750,6 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     releaseMarker.resolve();
     await gate;
-    // No legacy `type:'writeback'` approval gate is raised or written.
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
-    for (const [, update] of store.updateWorkflowRun.mock.calls) {
-      expect(update.metadata?.approval).toBeUndefined();
-    }
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
     const [, wait, pause] = store.pauseWorkflowRunForWait.mock.calls[0];
     expect(wait).toMatchObject({
@@ -1024,32 +885,27 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     });
     const store = await runGate({ backend, writeBack: 'auto' });
     expect(backend.applyChanges).toHaveBeenCalledTimes(1);
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  // A legacy `type:'writeback'` approval gate, as runs paused before write-back became an
-  // attention wait carry it. These runs still resolve through approve and reject (#7494).
-  const wbApproval = (resolved: 'approved' | 'rejected' | null) => ({
+  // The write-back attention wait as `archon workflow answer` leaves it: answered, still paused.
+  const wbWait = (decision?: 'apply' | 'discard') => ({
+    owner: 'node' as const,
     nodeId: '__writeback__',
+    kind: 'attention' as const,
+    form: 'select' as const,
+    options: [{ id: 'apply' }, { id: 'discard' }],
+    pauseId: 'wb-pause',
+    waitingSince: '2026-12-10T00:00:00.000Z',
     message: 'review',
-    type: 'writeback' as const,
-    resolved,
-  });
-
-  it('resume after approve → CLAIMS then applies overlay, marks resolved, completes', async () => {
-    const backend = makeWritebackBackend({
-      applyChanges: mock(async () => ({ filesApplied: 3, filesDeleted: 1, warnings: [] })),
-    });
-    const store = await runGate({
-      backend,
-      runMetadata: { pending_writeback: { envId: 'env-x' }, approval: wbApproval('approved') },
-    });
-    // R2-F4: the apply is claimed BEFORE the live root is mutated.
-    expect(store.claimWriteback).toHaveBeenCalledTimes(1);
-    expect(backend.applyChanges).toHaveBeenCalledTimes(1);
-    expect(backend.finalize).not.toHaveBeenCalled(); // resume path skips re-inspection
-    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+    ...(decision
+      ? {
+          answer: { decision, text: '' },
+          answeredVia: 'cli',
+          answeredAt: '2026-12-10T00:01:00.000Z',
+        }
+      : {}),
   });
 
   // R2-F4 — a failed apply RELEASES the claim (so `workflow resume` can retry) and
@@ -1068,7 +924,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     store.getWorkflowRun = mock(() =>
       Promise.resolve(
         makeWorkflowRun('wb-run', {
-          metadata: { pending_writeback: { envId: 'env-x' }, approval: wbApproval('approved') },
+          metadata: { pending_writeback: { envId: 'env-x' }, wait: wbWait('apply') },
         })
       )
     );
@@ -1097,7 +953,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  // A stateful store that accumulates metadata from updateWorkflowRun / pauseWorkflowRun,
+  // A stateful store that accumulates metadata from updateWorkflowRun,
   // so an apply-throw test can inspect the FINAL run metadata — the exact input the CLI
   // teardown's `hasUnresolvedWriteback` reads to decide preserve-vs-destroy.
   function statefulGateStore(initialMeta: Record<string, unknown>): {
@@ -1152,7 +1008,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   it('apply-throw in approve mode leaves an unresolved write-back (teardown preserves)', async () => {
     const { store, metadata } = statefulGateStore({
       pending_writeback: { envId: 'env-x' },
-      approval: wbApproval('approved'),
+      wait: wbWait('apply'),
     });
     const backend = makeWritebackBackend({
       applyChanges: mock(async () => {
@@ -1169,7 +1025,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   it('resume after approve with a held claim and no resolution fails for reconciliation', async () => {
     const { store, metadata } = statefulGateStore({
       pending_writeback: { envId: 'env-x' },
-      approval: wbApproval('approved'),
+      wait: wbWait('apply'),
     });
     store.claimWriteback = mock(async () => ({ claimed: false }));
     const backend = makeWritebackBackend();
@@ -1185,7 +1041,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   it('resume after an apply whose resolution was recorded completes without a second apply', async () => {
     const { store, metadata } = statefulGateStore({
       pending_writeback: { envId: 'env-x' },
-      approval: wbApproval('approved'),
+      wait: wbWait('apply'),
       writeback_apply_claimed: true,
       writeback_resolved: true,
       writeback_outcome: 'applied',
@@ -1222,36 +1078,6 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     await expect(runGateWithStore(store, backend, 'auto')).rejects.toThrow(/read-only/);
     expect(metadata.pending_writeback).toBeDefined(); // marker set before the throw
     expect(wouldPreserve(metadata)).toBe(true);
-  });
-
-  it('resume after reject → discards overlay (live root untouched), completes', async () => {
-    const backend = makeWritebackBackend();
-    const store = await runGate({
-      backend,
-      runMetadata: { pending_writeback: { envId: 'env-x' }, approval: wbApproval('rejected') },
-    });
-    expect(backend.discardChanges).toHaveBeenCalledTimes(1);
-    expect(backend.applyChanges).not.toHaveBeenCalled();
-    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
-  // The write-back attention wait as `archon workflow answer` leaves it: answered, still paused.
-  const wbWait = (decision?: 'apply' | 'discard') => ({
-    owner: 'node' as const,
-    nodeId: '__writeback__',
-    kind: 'attention' as const,
-    form: 'select' as const,
-    options: [{ id: 'apply' }, { id: 'discard' }],
-    pauseId: 'wb-pause',
-    waitingSince: '2026-12-10T00:00:00.000Z',
-    message: 'review',
-    ...(decision
-      ? {
-          answer: { decision, text: '' },
-          answeredVia: 'cli',
-          answeredAt: '2026-12-10T00:01:00.000Z',
-        }
-      : {}),
   });
 
   it.each([
@@ -1297,7 +1123,6 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       runMetadata: {
         pending_writeback: { envId: 'env-x' },
         wait: wbWait(),
-        approval_response: 'approved', // stale from a prior approval node — must be ignored
       },
     });
     expect(backend.applyChanges).not.toHaveBeenCalled();
@@ -1308,10 +1133,10 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   // H1 — FAIL CLOSED. A bare `archon workflow resume` (no decision) reaches the still-open
-  // gate: it must RE-PAUSE, never apply.
-  // The re-raised gate shows a fresh inspection, never a summary an earlier binary
+  // write-back wait: it must RE-PAUSE, never apply.
+  // The re-raised wait shows a fresh inspection, never a summary an earlier binary
   // persisted: an old summary listed an escaping symlink as a planned link.
-  it('resume with an UNRESOLVED legacy gate raises the write-back wait (fail closed), does NOT apply', async () => {
+  it('resume at an unanswered write-back wait shows a fresh inspection, does NOT apply', async () => {
     const backend = makeWritebackBackend({
       finalize: mock(async () => ({
         requiresApproval: true,
@@ -1343,58 +1168,17 @@ describe('executeDagWorkflow -- container write-back gate', () => {
             truncated: false,
           },
         },
-        approval: wbApproval(null), // gate raised but not yet decided
+        wait: wbWait(),
       },
     });
     expect(backend.applyChanges).not.toHaveBeenCalled();
     expect(backend.discardChanges).not.toHaveBeenCalled();
     expect(backend.finalize).toHaveBeenCalledTimes(1);
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
-    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1); // re-raised as a wait
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1); // re-raised
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     const messages = platform.sendMessage.mock.calls.map(([, message]) => message).join('\n');
     expect(messages).toContain('! `leak` (`escaping-symlink`)');
     expect(messages).not.toContain('@ `leak`');
-  });
-
-  // H1 — a STALE run-wide approval_response from an earlier mid-DAG approval node must
-  // NOT auto-apply the write-back gate; only the gate's own approval.resolved counts.
-  it('stale top-level approval_response does NOT apply the write-back overlay', async () => {
-    const backend = makeWritebackBackend({
-      finalize: mock(async () => ({
-        requiresApproval: true,
-        changeSummary: {
-          added: ['x'],
-          modified: [],
-          deleted: [],
-          symlinks: [],
-          skipped: [],
-          totalCount: 1,
-          truncated: false,
-        },
-      })),
-    });
-    const store = await runGate({
-      backend,
-      runMetadata: {
-        pending_writeback: {
-          envId: 'env-x',
-          summary: {
-            added: ['x'],
-            modified: [],
-            deleted: [],
-            symlinks: [],
-            skipped: [],
-            totalCount: 1,
-            truncated: false,
-          },
-        },
-        approval: wbApproval(null),
-        approval_response: 'approved', // stale from a prior gate — must be ignored
-      },
-    });
-    expect(backend.applyChanges).not.toHaveBeenCalled();
-    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1); // re-raised, not applied
   });
 
   it.each([false, true])('ordinary pause survives suspension failure=%s', async fails => {
@@ -1411,7 +1195,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         workflowRun: makeWorkflowRun('ordinary'),
         workflow: {
           name: 'ordinary',
-          nodes: [dagNodeSchema.parse({ id: 'review', approval: { message: 'Review' } })],
+          nodes: [reviewNode()],
         },
         execContext: CONTAINER_EXEC,
         containerCtx: { envId: 'env-x', writeBack: 'approve', backend },
@@ -1420,7 +1204,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(result).toMatchObject({ kind: 'container_pause' });
     expect(backend.suspend).toHaveBeenCalledTimes(1);
     expect(backend.finalize).not.toHaveBeenCalled();
-    expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     const events = persistedEvents(store);
@@ -1481,9 +1265,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         })
       );
       expect(result).toMatchObject({ kind: 'container_pause' });
-      expect(
-        kind === 'ordinary' ? store.pauseWorkflowRun : store.pauseWorkflowRunForWait
-      ).toHaveBeenCalledTimes(1);
+      expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
       expect(store.createWorkflowEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           event_type: 'workflow_cleanup_warning',

@@ -1,23 +1,12 @@
 import { loopBodyAdmission } from '../../../interaction-admission';
 import {
-  buildHonestGateMessage,
   checkLoopCompletion,
-  completionEndsLoop,
   loopCompletedNotice,
-  sendLoopGateNotice,
   stopStatusBetweenIterations,
   type CompletionResult,
 } from '../../loop-completion';
-import {
-  runOrStagePause,
-  pauseGateRespectingExternalTransition,
-  snapshotBodySessionCursorAncestry,
-} from '../../pause';
-import { finishNodeExecution, executionMetadata } from '../../../node-execution';
-import { serializeNodeStateRecord, serializeNodeOutput } from '../../../node-record-serialization';
-import { recordDerivedExecution } from '../../../node-event-write';
-import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../schemas';
-import { canSuspend, isGateNode } from '../../../schemas';
+import type { NodeOutput, WaitNode } from '../../../schemas';
+import { canSuspend } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
@@ -32,7 +21,6 @@ import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   findLoopGroupTerminalSuspendNode,
-  ownsStagedGate,
   ownsTerminalWait,
   logGroupIterationEventError,
   loopGroupIterationOutput,
@@ -48,13 +36,13 @@ interface BodyRun {
   scopedNodeOutputs: Map<string, NodeOutput>;
   /** The previous iteration's body outputs, as this iteration's $LOOP_PREV.* read them. */
   prevSnapshot: Map<string, NodeOutput> | undefined;
-  terminalSuspendNode: GateNode | WaitNode | undefined;
+  terminalSuspendNode: WaitNode | undefined;
 }
 
 /**
  * Run one loop-group iteration. Returns the group's result when the iteration ends the
- * group — a stop, a body failure, a suspension, completion or an interactive gate — and
- * undefined when the group goes on to the next iteration.
+ * group — a stop, a body failure, a suspension or completion — and undefined when the
+ * group goes on to the next iteration.
  */
 export async function runLoopGroupIteration(
   run: LoopGroupRun,
@@ -62,7 +50,6 @@ export async function runLoopGroupIteration(
   i: number
 ): Promise<LoopGroupBodyResult | undefined> {
   const { ctx, node } = run;
-  const group = node.loop_group;
   const iterationStart = Date.now();
 
   const stopped = await stopBeforeIteration(run, state, i);
@@ -73,8 +60,8 @@ export async function runLoopGroupIteration(
   await runLayers(body.iterCtx);
   addIterationUsage(run, body.iterCtx, i);
 
-  // A body approval/cancel node may have paused or cancelled the run mid-iteration.
-  // `paused` is tolerated (a sibling gate in the same iteration layer) — mirror
+  // A body wait/cancel node may have paused or cancelled the run mid-iteration.
+  // `paused` is tolerated (a sibling wait in the same iteration layer) — mirror
   // executeLoopNode's between-iteration tolerance — but a terminal/cancelled state
   // means the loop must stop now, skipping snapshot/completion handling for this
   // iteration. Re-check before proceeding.
@@ -97,7 +84,7 @@ export async function runLoopGroupIteration(
   }
   // Carry the body's final sequential session into the next iteration (unless
   // fresh_context forces a reset, handled by seeding undefined). Taken
-  // before handling the terminal gate below: its pause persists this
+  // before handling the terminal wait below: its pause persists this
   // cursor, and a cursor from before the paused iteration would resume without
   // that iteration's turns (#3532).
   state.lastSequentialSession = body.iterCtx.lastSequentialSession;
@@ -130,30 +117,7 @@ export async function runLoopGroupIteration(
   const completionDetected = completionChecks.some(check => check.completed);
   recordIterationCompleted(run, i, duration, completionDetected);
 
-  // Local: a group's first run is one not resumed from its own interactive gate.
-  const interactiveFirstRun = group.interactive === true && !run.resume.isLoopResume;
-  if (
-    completionEndsLoop({
-      completionDetected,
-      interactiveFirstRun,
-      signalCompletes: group.signal_completes === true,
-    })
-  ) {
-    return completeLoopGroup(run, state, i);
-  }
-
-  // Interactive gate — pause after an iteration that did not complete (or, when
-  // interactiveFirstRun && !signalCompletes, an iteration that DID complete — the honest
-  // status line + persisted completion state (#2074) let a bare approve finalize it).
-  if (group.interactive && group.gate_message) {
-    const honestMessage = buildHonestGateMessage(
-      completionChecks,
-      state.lastOutput,
-      group.gate_message
-    );
-    return pauseAtGroupGate(run, state, i, { honestMessage, completionDetected });
-  }
-  return undefined;
+  return completionDetected ? completeLoopGroup(run, state, i) : undefined;
 }
 
 /**
@@ -210,14 +174,11 @@ function recordIterationStarted(run: LoopGroupRun, i: number): void {
 function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): BodyRun {
   const { ctx, node, bodyNodes, resume } = run;
   const group = node.loop_group;
-  // This iteration's $LOOP_PREV.* outputs and $LOOP_USER_INPUT reply, which every body
-  // node resolves through iterCtx.loopBodyScopes. On iteration 1 loopPrevOutputs is
-  // empty → $LOOP_PREV refs resolve to ''; $LOOP_USER_INPUT is '' except on the first
-  // resumed iteration of an interactive loop.
+  // This iteration's $LOOP_PREV.* outputs, which every body node resolves through
+  // iterCtx.loopBodyScopes. On iteration 1 loopPrevOutputs is empty → $LOOP_PREV refs
+  // resolve to ''.
   const prevSnapshot = state.loopPrevOutputs ?? new Map<string, NodeOutput>();
-  const userInputForIter =
-    resume.isLoopResume && i === resume.startIteration ? resume.loopUserInput : '';
-  const iterScope = loopBodyScope(bodyNodes, prevSnapshot, userInputForIter, ctx.artifactsDir);
+  const iterScope = loopBodyScope(bodyNodes, prevSnapshot, ctx.artifactsDir);
   const iterBodyLayers = planGraph(bodyNodes).layers;
 
   // Fresh scoped output map per iteration. Seed it read-only with the outer DAG's
@@ -230,12 +191,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     providerLimitDeadline: ctx.providerLimitDeadline,
     toolAttention: ctx.toolAttention,
     containerPause: ctx.containerPause,
-    bodyGateOwner:
-      terminalSuspendNode && isGateNode(terminalSuspendNode)
-        ? { nodeId: node.id, bodyGateId: terminalSuspendNode.id, iteration: i }
-        : undefined,
     unfinishedInvocations: ctx.unfinishedInvocations,
-    loopUsageBaselines: ctx.loopUsageBaselines,
     deps: ctx.deps,
     platform: ctx.platform,
     conversationId: ctx.conversationId,
@@ -293,8 +249,8 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     // Thread the loop-level session cursor: fresh_context (or the loop's true first
     // iteration) starts fresh; otherwise carry the prior iteration's last sequential
     // session forward so a body AI node resumes the prior iteration's conversation.
-    // Gate on the literal i === 1 (not startIteration): on interactive resume the
-    // first processed iteration must continue the restored pre-pause session.
+    // Check the literal i === 1 (not startIteration): on a wait resume the first
+    // processed iteration must continue the restored pre-pause session.
     ...bodySessionContext(ctx, node, resume),
     lastSequentialSession: group.fresh_context || i === 1 ? undefined : state.lastSequentialSession,
     getReportedBoundaryErrors: ctx.getReportedBoundaryErrors,
@@ -305,13 +261,6 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     stepNamePrefix: run.bodyStepNamePrefix,
     loopGroupPath: [...ctx.loopGroupPath, { groupId: node.id, iteration: i }],
     fanOutPath: ctx.fanOutPath,
-    // Deliver this iteration's approval-gate free-text to body exec: nodes via env
-    // (#2115, #2725). Script bodies use this as their ONLY channel (their loop scope leaves
-    // the literal token alone, unsafe to splice into TS/Python source). Bash bodies get
-    // it as a SECOND channel — their loop scope shell-quotes the literal
-    // "$LOOP_USER_INPUT" token into the script source; this env var covers indirect reads
-    // (${LOOP_USER_INPUT}, printenv, env) that splice can't reach.
-    bodyLoopUserInput: userInputForIter,
     loopPrevOutputs: prevSnapshot,
     loopBodyScopes: [...ctx.loopBodyScopes, iterScope],
   };
@@ -405,26 +354,16 @@ async function suspendedBody(
     ...run.progress.usage,
     loopIterations: i,
   };
-  if (staged) {
-    const suspensionPoint = await stagedSuspensionPoint(run, i, body.terminalSuspendNode);
-    return { ...running, ...(suspensionPoint !== undefined ? { suspensionPoint } : {}) };
-  }
+  if (staged) return { ...running, ...(await ownedSuspension(run, i, body.terminalSuspendNode)) };
   if (postBodyStatus !== 'paused') return undefined;
   const { terminalSuspendNode, scopedNodeOutputs } = body;
   if (terminalSuspendNode) {
     const suspendOutput = scopedNodeOutputs.get(terminalSuspendNode.id);
-    // Still running means the terminal gate or wait either suspended this group or was
+    // Still running means the terminal wait either suspended this group or was
     // deferred behind a sibling that holds the paused slot. Either way the iteration
     // stops here; only a suspension this group owns is marked as one.
-    if (suspendOutput === undefined || suspendOutput.state === 'running') {
-      const suspensionPoint = await ownedSuspensionPoint(
-        run,
-        i,
-        terminalSuspendNode,
-        suspendOutput
-      );
-      return { ...running, ...(suspensionPoint !== undefined ? { suspensionPoint } : {}) };
-    }
+    if (suspendOutput === undefined || suspendOutput.state === 'running')
+      return { ...running, ...(await ownedSuspension(run, i, terminalSuspendNode)) };
   }
   if (run.bodyNodes.some(n => canSuspend(n) && scopedNodeOutputs.get(n.id)?.state === 'running')) {
     return running;
@@ -432,27 +371,14 @@ async function suspendedBody(
   return undefined;
 }
 
-/** The suspension this group owns when its terminal gate or wait is the staged container pause. */
-async function stagedSuspensionPoint(
+/** The suspension point this group owns, when its terminal wait is the pause that stopped it. */
+async function ownedSuspension(
   run: LoopGroupRun,
   i: number,
-  terminal: GateNode | WaitNode | undefined
-): Promise<'approval' | 'wait' | undefined> {
-  if (terminal === undefined) return undefined;
-  if (isGateNode(terminal)) return ownsStagedGate(run, i, terminal.id) ? 'approval' : undefined;
-  return (await ownsTerminalWait(run, i, terminal.id)) ? 'wait' : undefined;
-}
-
-async function ownedSuspensionPoint(
-  run: LoopGroupRun,
-  i: number,
-  terminalSuspendNode: GateNode | WaitNode,
-  suspendOutput: NodeOutput | undefined
-): Promise<'approval' | 'wait' | undefined> {
-  if (isGateNode(terminalSuspendNode)) {
-    return suspendOutput?.execution?.lifecycle.status === 'suspended' ? 'approval' : undefined;
-  }
-  return (await ownsTerminalWait(run, i, terminalSuspendNode.id)) ? 'wait' : undefined;
+  terminal: WaitNode | undefined
+): Promise<{ suspensionPoint?: 'wait' }> {
+  if (terminal === undefined) return {};
+  return (await ownsTerminalWait(run, i, terminal.id)) ? { suspensionPoint: 'wait' } : {};
 }
 
 /**
@@ -494,7 +420,7 @@ function iterationUntilBash(
   untilBash: string,
   iteration: { body: BodyRun; prevIterationOutput: string }
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
-  const { ctx, resume } = run;
+  const { ctx } = run;
   // Resolve this group's own cross-iteration refs against the snapshot captured
   // before its body ran. `loopPrevOutputs` now contains the CURRENT iteration, so
   // using it here would collapse `$LOOP_PREV` into `$node.output` semantics. Only
@@ -512,7 +438,6 @@ function iterationUntilBash(
       nodeOutputs: iteration.body.scopedNodeOutputs,
       loopBodyScopes: [...ctx.loopBodyScopes, ownScope],
     },
-    loopUserInput: i === resume.startIteration ? resume.loopUserInput : '',
     loopPrevOutput: iteration.prevIterationOutput,
   });
 }
@@ -573,88 +498,4 @@ export async function completeLoopGroup(
       ? { structuredOutput: state.lastStructuredOutput }
       : {}),
   };
-}
-
-async function pauseAtGroupGate(
-  run: LoopGroupRun,
-  state: LoopGroupState,
-  i: number,
-  gate: { honestMessage: string; completionDetected: boolean }
-): Promise<LoopGroupBodyResult> {
-  const { ctx, node, resume } = run;
-  const { deps, workflowRun } = ctx;
-  const { honestMessage, completionDetected } = gate;
-  await ctx.interactionAdmission?.beforeInteraction();
-  const failure = ctx.interactionAdmission?.failure();
-  if (failure !== undefined)
-    return {
-      state: 'skipped',
-      output: '',
-      cause: { kind: 'upstream_failed', origin: failure },
-      ...run.progress.usage,
-      loopIterations: i,
-    };
-  const suspended = finishNodeExecution(
-    run.execution,
-    { status: 'suspended', point: 'interactive_loop' },
-    {
-      output: { text: state.lastOutput, structured: state.lastStructuredOutput },
-      ...run.progress.usage,
-      diagnostics: { loopIterations: i },
-    }
-  );
-  const approvalContext: ApprovalContext = {
-    execution: executionMetadata(suspended),
-    nodeId: node.id,
-    message: honestMessage,
-    type: 'interactive_loop',
-    iteration: i,
-    // Persist the body's session cursor so a resumed fresh_context: false loop
-    // continues the pre-pause conversation (restored into the cursor on resume).
-    // The provider tag rides along so the restore never threads the session into
-    // a different provider (#1992). null = this pause has no cursor to restore.
-    sessionId: state.lastSequentialSession?.sessionId ?? null,
-    sessionProvider: state.lastSequentialSession?.provider ?? null,
-    ...(resume.bodySessionCursors !== undefined
-      ? { bodySessionCursors: Object.fromEntries(resume.bodySessionCursors) }
-      : {}),
-    ...snapshotBodySessionCursorAncestry(resume.bodySessionCursorAncestry),
-    // Signal state for finalize-on-bare-approve (#2074). The structured payload
-    // rides along (#2637) so the finalize attaches it like a natural completion.
-    completionSignaled: completionDetected,
-    signaledOutput: completionDetected ? state.lastOutput : null,
-    signaledStructuredOutput: completionDetected ? (state.lastStructuredOutput ?? null) : null,
-    // NO `signaledTokens` — a loop_group gate has no consumer for it. The body's
-    // own `<groupId>.<nodeId>` rows already persisted this iteration's usage before
-    // the pause, so the group's bare-approve finalize deliberately writes no `tokens`.
-    // Only the plain `loop` gate carries it.
-  };
-  return runOrStagePause(
-    ctx,
-    async () => {
-      const paused = await pauseGateRespectingExternalTransition(
-        deps,
-        workflowRun.id,
-        approvalContext,
-        { event: serializeNodeStateRecord(suspended), boundary: ctx.containerPause }
-      );
-      if (!paused)
-        return {
-          state: 'running',
-          output: state.lastOutput,
-          ...run.progress.usage,
-          loopIterations: i,
-        };
-      await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
-      await sendLoopGateNotice(ctx, node, {
-        stepName: run.stepName,
-        approval: paused,
-        iteration: i,
-        honestMessage,
-        completionDetected,
-      });
-      return { ...serializeNodeOutput(suspended), loopIterations: i };
-    },
-    () => ({ state: 'running', output: state.lastOutput, ...run.progress.usage, loopIterations: i })
-  );
 }

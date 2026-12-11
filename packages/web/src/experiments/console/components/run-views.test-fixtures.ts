@@ -152,8 +152,8 @@ export function activeRuns() {
       runId: bareRun.id,
       nodeId: 'hold',
       message: 'Rotate the key',
-      occurrence: 'legacy:hold',
-      ref: `${bareRun.id}:legacy:hold`,
+      occurrence: 'p-hold',
+      ref: `${bareRun.id}:p-hold`,
       form: 'message',
       options: [],
     },
@@ -162,6 +162,7 @@ export function activeRuns() {
       nodeId: 'hold',
       message: 'Rotate the key',
       waitingSince: '2026-10-12T00:00:00.000Z',
+      pauseId: 'p-hold',
     },
   };
   return {

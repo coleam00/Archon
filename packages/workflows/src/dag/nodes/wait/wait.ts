@@ -20,7 +20,6 @@ import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
-  attentionOccurrence,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -101,7 +100,12 @@ function staleAnswer(
   persisted: WorkflowNodeWaitContext,
   render: (text: string) => string
 ): DiscardedAnswer | undefined {
-  if (persisted.kind !== 'attention' || persisted.answer === undefined) return undefined;
+  if (
+    persisted.kind !== 'attention' ||
+    persisted.answer === undefined ||
+    persisted.pauseId === undefined
+  )
+    return undefined;
   if (persisted.reaskedFrom !== undefined) return undefined;
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
@@ -131,7 +135,7 @@ function staleAnswer(
     { workflowRunId: ctx.workflowRun.id, nodeId: node.id, changedDependencies: changed },
     'dag.wait_answer_discarded_stale_question'
   );
-  return { occurrence: attentionOccurrence(persisted), changed };
+  return { occurrence: persisted.pauseId, changed };
 }
 
 /** One invocation of a wait node: what it resumes, when it runs, and its execution record. */
@@ -292,8 +296,7 @@ function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean 
   if (context.kind === 'event' && context.signaledAt !== undefined) return true;
   if (context.kind !== 'attention') return pass.now.getTime() >= Date.parse(context.resumeAt);
   // An answered attention wait completes with its answer. A bare `resume` completes only a
-  // message-form wait, with empty text, which keeps waits paused before answers existed
-  // continuable; any other form pauses again until it is answered.
+  // message-form wait, with empty text; any other form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&
     (context.answer !== undefined || attentionForm(context) === 'message')
@@ -330,16 +333,21 @@ async function pauseWait(
           : { kind: 'continued' },
         ctx.containerPause
       );
-      if (paused && context.kind === 'attention') {
+      if (paused && context.kind === 'attention' && context.pauseId !== undefined) {
         await sendPauseNotice(
           deps,
           platform,
           ctx.conversationId,
           workflowRun.id,
           node.id,
-          attentionOccurrence(context),
+          context.pauseId,
           stepNamePrefix + node.id,
-          attentionNotification(platform, workflowRun.id, context, pass.discarded)
+          attentionNotification(
+            platform,
+            workflowRun.id,
+            { ...context, pauseId: context.pauseId },
+            pass.discarded
+          )
         );
       }
       if (paused && stagedOutput !== undefined) return stagedOutput;
@@ -447,7 +455,7 @@ function attentionOutput(
 export function attentionNotification(
   surface: WorkflowCommandSurface,
   runId: string,
-  wait: WorkflowAttentionWaitContext,
+  wait: WorkflowAttentionWaitContext & { pauseId: string },
   discarded?: DiscardedAnswer
 ): string {
   const answer = pauseAnswerLines(surface, openAttention(runId, wait));

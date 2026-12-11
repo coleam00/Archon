@@ -383,7 +383,7 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
 }
 
 interface FixtureOptions {
-  wait?: 'event' | 'timer' | 'attention' | 'approval';
+  wait?: 'event' | 'timer' | 'attention';
   fail?: boolean;
   mintFailure?: boolean;
   git?: boolean;
@@ -410,7 +410,6 @@ const WAIT_BODY: Record<NonNullable<FixtureOptions['wait']>, string> = {
   attention: '      attention: Decide\n      form: message',
   event: '      event: ready\n      deadline_ms: 60000',
   timer: '      duration_ms: 1000',
-  approval: '',
 };
 
 /** The `push` node's script; see {@link FixtureOptions.push}. */
@@ -449,11 +448,9 @@ function pushScript(f: Fixture, push: NonNullable<FixtureOptions['push']>): stri
 function appWorkflow(f: Fixture, options: FixtureOptions): string {
   const check = bashCredentialCheck(f.deliveryMode);
   const scriptCheck = scriptCredentialCheck(f.deliveryMode, f.mintedFile);
-  let pause = '';
-  if (options.wait === 'approval')
-    pause = '  - id: pause\n    depends_on: [bash]\n    approval: { message: Go on? }\n';
-  else if (options.wait)
-    pause = `  - id: pause\n    depends_on: [bash]\n    wait:\n${WAIT_BODY[options.wait]}\n`;
+  const pause = options.wait
+    ? `  - id: pause\n    depends_on: [bash]\n    wait:\n${WAIT_BODY[options.wait]}\n`
+    : '';
   const refuse = options.fail
     ? '  - id: refuse\n    depends_on: [bash]\n    bash: test -f allow\n'
     : '';
@@ -791,23 +788,6 @@ test('an attention answer by ref, then resume, initializes App auth for the resu
   expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
 });
 
-test('an approval answered by ref, then resumed, gets a source serving its push and gh', async () => {
-  const f = await fixture({ wait: 'approval', push: 'live', ai: false });
-  expect((await runForeground(f)).status).toBe(0);
-  const paused = row(f);
-  expect(paused?.status).toBe('paused');
-  if (!paused) throw new Error('Fixture run missing');
-  const { approval } = JSON.parse(paused.metadata) as { approval: { pauseId: string } };
-  const ref = `${paused.id}:${approval.pauseId}`;
-  const approved = await cliRoute(f, ['workflow', 'answer', '--ref', ref, '--choose', 'approve']);
-  expect(approved.status, approved.output).toBe(0);
-  const resumed = await cliRoute(f, ['workflow', 'resume', paused.id]);
-  expect(resumed.status, resumed.output).toBe(0);
-  expect(row(f)?.status).toBe('completed');
-  expect(markers(f)).toBe('bash\nscript\n');
-  expectPushedAsApp(f);
-});
-
 test('a dead credential source fails the push and gh with their reasons, never the operator', async () => {
   const f = await fixture({ push: 'dead' });
   const result = await runForeground(f);
@@ -823,12 +803,12 @@ test('a dead credential source fails the push and gh with their reasons, never t
 test('cold signal preflights configuration before mutation, then admits with bot credentials', async () => {
   const f = await fixture({ wait: 'event', push: 'live' });
   const paused = await pausedRun(f);
-  const { resumeAt } = (JSON.parse(paused.metadata) as { wait: { resumeAt: string } }).wait;
+  const { pauseId } = (JSON.parse(paused.metadata) as { wait: { pauseId: string } }).wait;
   const signal = () =>
     runWorkflowContinuation(
       routeContext(f, ['workflow', 'signal', paused.id], {
         event: 'ready',
-        'resume-at': resumeAt,
+        occurrence: pauseId,
         json: true,
       }),
       'signal'

@@ -681,7 +681,7 @@ Commands:
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
+  workflow signal <full-run-id> Signal and wake an event wait, selected by its occurrence
   workflow cancel --run <run-id> | --project <project> --item <key>
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
@@ -690,7 +690,7 @@ Commands:
                              Mark a run cancelled, stopping a live owner first
                              With --item: the item's pending, running or paused run; refuses when several are
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
+  workflow answer --ref <ref> Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
   workflow reset-sessions <workflow-name>
@@ -824,7 +824,6 @@ Options:
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
   --exec-code                Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.
                              Explicit stubs suppress bodies, not probes; default is no code execution.
-  --pause-at-gates           Stop a dry-run at approval gates instead of auto-approving
   --providers <ids>          Add comma-separated maintained providers, skipping the setup provider question
   --spawn                    Open setup wizard in a new terminal window (for setup command)
   --quiet, -q                Log warnings and errors only (the default except for serve)
@@ -834,7 +833,7 @@ Options:
   --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
                              occurrence (the 'occurrence' that 'workflow wait --json' reports)
   --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
+                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked)
   --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,

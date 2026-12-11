@@ -93,8 +93,9 @@ export const attentionAnsweringRunSchema = z.object({
 export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
 
 /**
- * An attention wait paused before answers existed has only `waitingSince` and `message`:
- * no `pauseId`, it reads as the `message` form, and only `resume` continues it. A newer
+ * An attention wait an older version paused before answers existed has only
+ * `waitingSince` and `message`, with no `pauseId`: this build does not continue it, and
+ * `runAttention` reports it for the operator to abandon. A newer
  * wait carries its occurrence, its form, resolved options and recommendation, and once
  * answered, the answer with the surface it came through, when, and who answered when
  * that is known (`attentionAnswererSchema`). `labels` holds the
@@ -392,13 +393,19 @@ export function pendingScheduledResume(
 
 export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeAt: string }>;
 
-/** The validated deadline-bearing wait for a paused run, if it has one. */
+/**
+ * The validated deadline-bearing wait for a paused run, if it has one. An event wait an
+ * older version recorded without a `pauseId` is not one: nothing continues it on its
+ * deadline, and `runAttention` reports it for the operator. A time wait without one
+ * still continues, since nothing selects it.
+ */
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
-  return wait !== undefined && 'resumeAt' in wait ? wait : undefined;
+  if (wait === undefined || !('resumeAt' in wait)) return undefined;
+  return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }
 
 /**

@@ -286,8 +286,6 @@ export function resolveValueTemplate(
     ctx.docsDir,
     ctx.issueContext,
     undefined,
-    undefined,
-    undefined,
     {
       stateDir: ctx.stateDir,
       inputs: runInputs,
@@ -785,8 +783,6 @@ export function aiConfigTextResolver(
       ctx.baseBranch,
       ctx.docsDir,
       ctx.issueContext,
-      undefined,
-      undefined,
       undefined,
       {
         stateDir: ctx.stateDir,
