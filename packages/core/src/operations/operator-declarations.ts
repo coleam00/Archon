@@ -129,6 +129,44 @@ export const operatorDeclarations = {
       failure: 'Failed to label the attention item',
     },
   },
+  run_cancel: {
+    name: 'run_cancel',
+    cli: {
+      command: ['workflow', 'cancel'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The run to cancel, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose pending or running run to cancel',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: cancel each pending or running run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope:
+        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/cancel',
+      summary: 'Cancel a pending or running run, by run id or by item',
+      names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
+      failure: 'Failed to cancel the run',
+    },
+  },
   capacityList: {
     name: 'capacityList',
     cli: {

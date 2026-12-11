@@ -25,6 +25,7 @@ import {
   type TableDeps,
 } from './operation';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
+import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -59,6 +60,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  runOperationsConformance,
   capacityConformance,
   homeBackupConformance,
 ];
@@ -82,13 +84,15 @@ export function coreSurface<T extends OperationTable>(
 
 /**
  * Run every fixture suite against the surface `connect` builds over one scratch install.
- * `surface` names it in the test titles.
+ * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
+ * can carry, such as a caller named on an HTTP request; they run over the same install.
  */
 export function runOperatorConformance(
   surface: string,
   connect: (
     install: ConformanceInstall
-  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>
+  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
+  ownFixtures: readonly ((host: ConformanceHost) => void)[] = []
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -161,6 +165,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
@@ -200,6 +205,6 @@ export function runOperatorConformance(
       if (open !== undefined) await removeTempTree(open.home);
     });
 
-    for (const fixtures of FIXTURES) fixtures(host);
+    for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);
   });
 }
