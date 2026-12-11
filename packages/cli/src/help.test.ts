@@ -182,14 +182,15 @@ describe('help shows only flags the command accepts', () => {
     }
   });
 
-  it('the help printed after a refusal does not offer the refused flag again', () => {
-    for (const [argv, values, refused] of [
-      [['workflow', 'attention'], { watch: true, as: 'x' }, 'as'],
-      [['workflow', 'answer'], { ref: 'x', occurrence: 'y' }, 'occurrence'],
-    ] as const) {
-      expect(rejectFlags(argv, values)).toContain(`--${refused} does not apply`);
-      expect([...optionBlocks(argv, values).values()].flat()).not.toContain(refused);
-    }
+  it('attention --watch is its own mode: its help omits the list flags it refuses', () => {
+    const argv = ['workflow', 'attention'];
+    const overview = [...optionBlocks(argv).values()].flat();
+    const watch = { watch: true };
+    const refused = overview.filter(flag => !acceptedOf(argv, watch).includes(flag));
+    expect(refused).toEqual(expect.arrayContaining(['sort', 'count-by', 'since']));
+    for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
+    const shown = [...optionBlocks(argv, watch).values()].flat();
+    for (const flag of refused) expect(shown).not.toContain(flag);
   });
 
   it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {

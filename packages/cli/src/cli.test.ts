@@ -959,6 +959,23 @@ describe('flags a command does not read (#7443)', () => {
     }
   });
 
+  it.each([
+    [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
+    [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
+  ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
+    try {
+      const result = await captureCli([...argv, '--cwd', root], { ARCHON_HOME: root });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${refused} does not apply`);
+      const options = result.stdout.slice(result.stdout.indexOf('\nOptions'));
+      expect(options).toContain('\n  --');
+      expect(options).not.toContain(`\n  ${refused} `);
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
   it('refuses workflow run --inputs before the store or a provider is touched', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-stray-flag-'));
     const initialized: string[] = [];

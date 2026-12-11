@@ -198,6 +198,18 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow wake schedule install': ['interval'],
 };
 
+/**
+ * Command modes a flag selects within a path, each with every flag it reads. `attention
+ * --watch` streams the queue, so it reads the scope flags but no list shape (`--sort`,
+ * `--count-by`) and no window (`--since`): the stream starts now.
+ */
+const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>> = {
+  'workflow attention': {
+    selectedBy: 'watch',
+    flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after'],
+  },
+};
+
 /** The flags one operation reads besides the global flags: its input flags and the operation flags. */
 export function operationFlags(cli: CliAddress): readonly string[] {
   return [...Object.keys(cli.input), ...OPERATION_FLAGS];
@@ -215,8 +227,9 @@ export type CommandMode =
  * The mode `archon <positionals>` with these flags runs: the one decision of which flags an
  * invocation accepts, which the dispatch guard enforces and the help test checks help
  * against. The operation argv selects, chosen as dispatch chooses it (`operationOf`), or else
- * the command mode of the longest declared path argv's first four positionals begin with; a
- * path lists every flag it reads, and inherits none from a shorter path. Undefined when the
+ * the command mode of the longest declared path argv's first four positionals begin with, or
+ * the mode a flag selects within it (`FLAG_MODES`); a path lists every flag it reads, and
+ * inherits none from a shorter path. Undefined when the
  * command itself is undeclared: that is refused as an unknown command.
  */
 export function modeOf(
@@ -233,8 +246,15 @@ export function modeOf(
   for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
     const path = positionals.slice(0, depth).join(' ');
     const flags = Object.hasOwn(COMMAND_FLAGS, path) ? COMMAND_FLAGS[path] : undefined;
-    if (flags !== undefined)
-      return { kind: 'command', path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };
+    if (flags === undefined) continue;
+    const flagMode = Object.hasOwn(FLAG_MODES, path) ? FLAG_MODES[path] : undefined;
+    if (flagMode !== undefined && values[flagMode.selectedBy] !== undefined)
+      return {
+        kind: 'command',
+        path: `${path} --${flagMode.selectedBy}`,
+        flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
+      };
+    return { kind: 'command', path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };
   }
   return undefined;
 }
