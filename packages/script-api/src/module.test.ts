@@ -469,6 +469,9 @@ export const nothing = runResult('run-1').result.value;
 export const rulings: string[] = (item()?.answers ?? []).flatMap(answer =>
   answer.kind === 'ruling' && answer.withdrawn === null ? [answer.text] : []
 );
+export const cost: number | null | undefined = item()?.spend.usd;
+export const coverage: number | null | undefined = item()?.spend.coverage.usd.expectedNodes;
+export const source: string | undefined = item()?.spend.coverage.usd.gaps[0]?.reason;
 `
   );
   const program = ts.createProgram([script, declaration], {
