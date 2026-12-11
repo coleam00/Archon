@@ -233,8 +233,8 @@ When a workflow runs in a Slack thread, Archon also:
   The card and its fallback text also list the CLI command for each decision,
   `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`;
   use it to include text with a decision. A parent blocked on its sub-runs gets a card with
-  no decisions: its message names the `archon workflow attention <child-run-id>` command
-  that shows how to answer each child
+  no decisions: its message names the child runs, and `archon workflow attention <child-run-id>`
+  shows how to answer each one
 - If approval details cannot be loaded, posts an **Approval details unavailable**
   notice naming the run instead of decision buttons or response commands. Check
   the run status before responding

@@ -455,3 +455,20 @@ test.each([2, 40])(
     expect(buttons()).toHaveLength(count);
   }
 );
+
+test('a long description is cut, never the command line after it', async () => {
+  const options = Array.from({ length: 40 }, (_, i) => ({
+    id: `check-${String(i)}`,
+    does: i === 0 ? 'x'.repeat(4000) : 'Runs this check.',
+  }));
+  // The host's shape: a choice's description on its own line, its command indented under it.
+  const commands = options.map(
+    ({ id }) =>
+      `  \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--choose <id>]… [--text <text>]\``
+  );
+  const answerLines = options.flatMap(({ id, does }, i) => [`${id}: ${does}`, commands[i] ?? '']);
+  await notify({ ...wait('multi_select', options), answerLines });
+  const shown = shownTexts();
+  for (const command of commands)
+    expect(shown.some(text => text.split('\n').includes(command))).toBe(true);
+});

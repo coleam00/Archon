@@ -68,8 +68,9 @@ const withDoes = (choice: PauseAnswerChoice, does: string | undefined): PauseAns
 /**
  * Every way to answer `pause`, unspelled. A gate takes one of its accepted decisions. A
  * wait takes what its form accepts: text for a message, one option for approval and
- * select, one or more for multi_select; the reserved `other` option needs text, and a
- * recommendation can be accepted as it is. A wait paused before answers existed (a legacy
+ * select, one or more for multi_select (one command per option, each naming it first); the
+ * reserved `other` option needs text, and an approval or select wait's recommendation can
+ * be accepted as it is. A wait paused before answers existed (a legacy
  * occurrence) takes no answer; it resumes.
  */
 export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] {
@@ -94,41 +95,25 @@ export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] 
         ];
   const other = (option: AttentionOption): boolean =>
     pause.other === true && option.id === OTHER_ATTENTION_OPTION.id;
+  const optionChoice = (option: AttentionOption, more: string): PauseAnswerChoice =>
+    withDoes(
+      {
+        label: optionName(option),
+        command: answer(
+          `--choose ${option.id}${more} ${other(option) ? '--text <text>' : '[--text <text>]'}`
+        ),
+      },
+      optionDoes(option)
+    );
   switch (pause.form) {
     case 'message':
       return [{ label: 'Answer', command: answer('--text <your answer>') }];
     case 'approval':
     case 'select':
-      return [
-        ...recommended,
-        ...pause.options.map(option =>
-          withDoes(
-            {
-              label: optionName(option),
-              command: answer(
-                `--choose ${option.id} ${other(option) ? '--text <text>' : '[--text <text>]'}`
-              ),
-            },
-            optionDoes(option)
-          )
-        ),
-      ];
+      return [...recommended, ...pause.options.map(option => optionChoice(option, ''))];
     case 'multi_select':
-      return [
-        ...recommended,
-        {
-          label: 'Choose one or more',
-          does: pause.options
-            .map(option => {
-              const does = optionDoes(option);
-              const name = optionName(option);
-              const named = does === undefined ? name : `${name}: ${does}`;
-              return other(option) ? `${named} (needs --text)` : named;
-            })
-            .join('; '),
-          command: answer('--choose <id> [--choose <id>]… [--text <text>]'),
-        },
-      ];
+      // One complete command per option, so each line stays short and whole.
+      return pause.options.map(option => optionChoice(option, ' [--choose <id>]…'));
   }
 }
 
@@ -143,12 +128,16 @@ export function pauseAnswerCommands(
   }));
 }
 
-/** Every way to answer `pause` as one text line each, commands spelled for `surface`. */
+/**
+ * Every way to answer `pause` as text lines, commands spelled for `surface`: what a choice
+ * does on a line of its own, then its command, indented under it. A description has no
+ * length bound and a surface may cut a long line, so a command never shares one.
+ */
 export function pauseAnswerLines(
   surface: WorkflowCommandSurface,
   pause: AnswerablePause
 ): string[] {
-  return pauseAnswerCommands(surface, pause).map(
-    ({ label, does, command }) => `${label}: ${does === undefined ? '' : `${does} `}\`${command}\``
+  return pauseAnswerCommands(surface, pause).flatMap(({ label, does, command }) =>
+    does === undefined ? [`${label}: \`${command}\``] : [`${label}: ${does}`, `  \`${command}\``]
   );
 }

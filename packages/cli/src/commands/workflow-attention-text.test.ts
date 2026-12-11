@@ -73,7 +73,7 @@ test('the single read prints the whole message, and an ask without a recommendat
 test.each([
   ['message', 'archon workflow answer --ref run-1:occ-7 --text <your answer>'],
   ['approval', 'archon workflow answer --ref run-1:occ-7 --choose merge'],
-  ['multi_select', 'archon workflow answer --ref run-1:occ-7 --choose <id> [--choose <id>]'],
+  ['multi_select', 'archon workflow answer --ref run-1:occ-7 --choose merge [--choose <id>]'],
 ] as const)('a %s ask names the command that answers its form', (form, answer) => {
   const { recommendation: _, ...unadvised } = ask;
   expect(opened({ ...unadvised, form })).toContain(answer);

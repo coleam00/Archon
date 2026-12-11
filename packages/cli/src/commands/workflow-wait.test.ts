@@ -147,8 +147,12 @@ describe('workflowWaitCommand', () => {
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain(`Run ${FULL_ID} needs attention: Which checks?`);
-    expect(printed).toContain('Choose one or more: lint; Tests (test)');
-    expect(printed).toContain(`archon workflow answer --ref ${FULL_ID}:pause-7 --choose <id>`);
+    expect(printed).toContain(
+      `archon workflow answer --ref ${FULL_ID}:pause-7 --choose lint [--choose <id>]`
+    );
+    expect(printed).toContain(
+      `Tests (test): \`archon workflow answer --ref ${FULL_ID}:pause-7 --choose test [--choose <id>]`
+    );
     expect(printed).not.toContain('workflow resume');
   });
 
@@ -178,7 +182,7 @@ describe('workflowWaitCommand', () => {
       'Accept the recommendation: merge (high confidence). Review is ready.'
     );
     expect(printed).toContain(
-      `Merge it (merge): Squash-merges the pull request. \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
+      `Merge it (merge): Squash-merges the pull request.\n  \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
     );
   });
 

@@ -93,7 +93,7 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
       };
     case 'approval_pending':
       // A parent paused on its sub-runs takes no answer: no decisions and no answer lines.
-      // `applyRunDetails` points its message at the children instead.
+      // Its message names the children (`applyRunDetails` spells a single child's command).
       return {
         type: 'approval_pending',
         runId,
@@ -149,23 +149,19 @@ function applyRunDetails(
   platforms: ReadonlyMap<string, WorkflowCommandSurface>
 ): void {
   const approval = run.metadata.approval;
-  const children =
+  if (
     routed.type === 'approval_pending' &&
     isApprovalContext(approval) &&
+    approval.type === 'child_workflow' &&
+    approval.childRunId &&
     approval.nodeId === routed.nodeId &&
     approval.pauseId === routed.pauseId
-      ? approval.type === 'child_workflow' && approval.childRunId
-        ? [approval.childRunId]
-        : approval.type === 'fan_out'
-          ? (approval.childRunIds ?? [])
-          : []
-      : [];
-  if (routed.type === 'approval_pending' && children.length > 0) {
+  ) {
     const surface = platforms.get(platform);
     if (!surface) throw new Error(`Chat platform ${platform} is unavailable`);
     routed.message = new ChildRunRedirectError(
       run.id,
-      children,
+      [approval.childRunId],
       routed.nodeId,
       'approve'
     ).messageFor(surface);

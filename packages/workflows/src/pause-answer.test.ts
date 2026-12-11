@@ -125,9 +125,19 @@ describe('pauseAnswerChoices', () => {
     ]);
   });
 
-  test('a multi_select takes one or more options in one command', () => {
-    expect(commands(wait({ form: 'multi_select' }))).toEqual([
-      'answer --ref r:p --choose <id> [--choose <id>]… [--text <text>]',
+  test('a multi_select offers one complete command per option, each taking more', () => {
+    expect(
+      commands(
+        wait({
+          form: 'multi_select',
+          options: [{ id: 'a', does: 'x'.repeat(4000) }, { id: 'other' }],
+          other: true,
+          recommendation: { option: 'a', why: 'Refused for this form.' },
+        })
+      )
+    ).toEqual([
+      'answer --ref r:p --choose a [--choose <id>]… [--text <text>]',
+      'answer --ref r:p --choose other [--choose <id>]… --text <text>',
     ]);
   });
 

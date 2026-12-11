@@ -641,7 +641,7 @@ describe('workflowRunCommand — progress rendering', () => {
     },
     {
       form: 'multi_select',
-      command: 'archon workflow answer --ref run-ask:ask-1 --choose <id> [--choose <id>]',
+      command: 'archon workflow answer --ref run-ask:ask-1 --choose email [--choose <id>]',
     },
   ] as const)('answers an attention $form by its ref', async ({ form, command }) => {
     const text = await runPauseFixture({
