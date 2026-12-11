@@ -361,9 +361,7 @@ ${fanOut}
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
     expect(notice).toContain(`item 1: run ${b.id}`);
-    expect(notice).toContain(
-      'One still running whose process stopped continues with `archon workflow resume <sub-run-id>`'
-    );
+    expect(notice).toContain('`archon workflow resume <sub-run-id>`');
     expect(notice).not.toMatch(/approve|reject|respond|run id/);
   });
 

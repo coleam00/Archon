@@ -5,8 +5,8 @@
  * Real SQLite; every command runs in this process.
  */
 import { describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { printedAnswers } from '@archon/workflows/test-utils';
 import { route } from '../test-support/cli-route';
@@ -250,6 +250,36 @@ describe('a parent blocked on sub-runs', () => {
     await answer(fixture, second);
     await fixture.cli(route.wake, ['workflow', 'wake']);
     expect(runs(fixture).map(run => run.status)).toEqual(['completed', 'completed', 'completed']);
+  });
+
+  test('a fan-out parent read from outside its project names a lookup that finds its sub-runs', async () => {
+    const fixture = await fixtureWithWorkflows('fan-out-elsewhere');
+    await fixture.cli(route.run, ['workflow', 'run', 'ask-fan', '--no-worktree']);
+    const [first, second] = expectBlockedOn(fixture, 'ask-fan');
+    if (first === undefined || second === undefined) throw new Error('Expected two sub-runs');
+    // A directory that is no project: `get` reads a run by its full id from anywhere.
+    const elsewhere = join(dirname(fixture.projectRoot), 'elsewhere');
+    mkdirSync(elsewhere);
+    const text = await fixture.cli(route.get, [
+      'workflow',
+      'get',
+      parentOf(fixture, 'ask-fan'),
+      '--cwd',
+      elsewhere,
+    ]);
+    // Follow the lookup the block names for a caller outside the project.
+    const lookup = /`archon workflow (attention --all)`/.exec(text)?.[1];
+    expect(lookup).toBe('attention --all');
+    const listed = await fixture.cli(route.attention, [
+      'workflow',
+      ...(lookup ?? '').split(' '),
+      '--cwd',
+      elsewhere,
+    ]);
+    const refs = new Set(printedAnswers(listed).map(({ ref }) => ref));
+    expect([...refs].sort()).toEqual(
+      [await refOf(fixture, first), await refOf(fixture, second)].sort()
+    );
   });
 
   test('a sub-run held at an approval gate is answered by its ref with only its own decisions', async () => {

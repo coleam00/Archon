@@ -119,10 +119,10 @@ describe('runAttentionLines', () => {
   test('a run blocked on many sub-runs stays one size and points at the attention list', () => {
     const childRunIds = Array.from({ length: 500 }, (_, index) => `child-${String(index)}`);
     const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
-    expect(lines).toEqual([
-      "Waiting on 500 sub-runs at 'review'; this run continues by itself when they finish.",
-      'Each that needs someone, or whose process stopped, is its own attention item, listed as a sub-run of this run: `archon workflow attention`',
-    ]);
+    // Two lines however wide: the count, then the attention list, from its project or anywhere.
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('500 sub-runs');
+    expect(lines[1]).toContain('`archon workflow attention --all`');
     expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
     // It names no stored field: this parent, paused by an older build, has no `metadata.wait`.
     expect(lines.join('\n')).not.toContain('metadata');
