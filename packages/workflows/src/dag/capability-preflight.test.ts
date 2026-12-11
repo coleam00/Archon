@@ -756,10 +756,14 @@ describe('providerInvocation', () => {
     gate: { id: 'gate', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } },
     halt: { id: 'halt', cancel: 'stop' },
     wait: { id: 'wait', wait: { duration_ms: 10 } },
-    loop: { id: 'loop', loop: { prompt: 'work', until: 'DONE', max_iterations: 2 } },
+    loop: { id: 'loop', loop: { prompt: 'work', until_bash: 'true', max_iterations: 2 } },
     loop_group: {
       id: 'loop_group',
-      loop_group: { max_iterations: 2, until: 'DONE', nodes: [{ id: 'body', prompt: 'work' }] },
+      loop_group: {
+        max_iterations: 2,
+        until_bash: 'true',
+        nodes: [{ id: 'body', prompt: 'work' }],
+      },
     },
     workflow: { id: 'workflow', workflow: 'child' },
     compose_fan_out: {
@@ -858,7 +862,10 @@ describe('assertRunCapabilities — session capability on the resolved provider'
 
   it('does not give a loop_group body the workflow-level persist_sessions default', () => {
     const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
-    const group = { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: body } };
+    const group = {
+      id: 'group',
+      loop_group: { until_bash: 'true', max_iterations: 2, nodes: body },
+    };
     expect(assert([group], true)).not.toThrow();
     expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(
       "Node 'top' has persist_session: true"

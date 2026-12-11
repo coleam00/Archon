@@ -40,7 +40,11 @@ import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {
   const node = dagNodeSchema.parse({
     id: 'grp',
-    loop_group: { max_iterations: 2, until: 'DONE', nodes: [{ id: 'work', prompt: 'Work.' }] },
+    loop_group: {
+      max_iterations: 2,
+      until_bash: 'false',
+      nodes: [{ id: 'work', prompt: 'Work.' }],
+    },
   });
   if (node.kind !== 'loop_group') throw new Error('Expected loop group');
   const execution = startNodeExecution({

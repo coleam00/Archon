@@ -120,7 +120,7 @@ describe('expandWorkflowIncludes — composed fan-out deferral (#2512)', () => {
         id: 'pause',
         loop: {
           prompt: 'iterate',
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 2,
           interactive: true,
           gate_message: 'Continue?',

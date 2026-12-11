@@ -91,7 +91,7 @@ describe('run credential preflight', () => {
           model: 'openai/gpt',
           loop_group: {
             max_iterations: 2,
-            until: 'done',
+            until_bash: 'true',
             nodes: [
               { id: 'inner', prompt: 'c' },
               {
@@ -99,7 +99,7 @@ describe('run credential preflight', () => {
                 provider: 'claude',
                 loop_group: {
                   max_iterations: 2,
-                  until: 'done',
+                  until_bash: 'true',
                   nodes: [{ id: 'leaf', prompt: 'd' }],
                 },
               },
@@ -1091,7 +1091,7 @@ test('an unset default permits deterministic nodes and explicitly selected AI no
         id: 'group',
         loop_group: {
           max_iterations: 1,
-          until: 'done',
+          until_bash: 'true',
           nodes: [
             { id: 'shell', bash: 'true' },
             { id: 'ai', provider: 'codex', prompt: 'explicit' },

@@ -283,7 +283,7 @@ This describes the deprecated shapes for runs and workflows that still use them.
   `approve` and `reject` work only when declared. Every decision completes the
   gate with `{ decision, text }` and never cancels by itself.
 - **Interactive loop gates** pause after each iteration. Approving with text runs
-  another iteration with the text as `$LOOP_USER_INPUT`. When a completion signal
+  another iteration with the text as `$LOOP_USER_INPUT`. When a completion channel
   already fired on that iteration, approving without text finalizes the loop.
 - An `approval:` gate inside a `loop_group` body must be its sole terminal sink,
   like a wait.

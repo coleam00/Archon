@@ -356,7 +356,7 @@ describe('TokenUsage axis seam guard', () => {
   it('loop gate round-trips every axis it claims, pause to resume', async () => {
     // Writer: the gate persists the loop's cumulative usage whole.
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Pass one. <promise>APPROVED</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Pass one.' };
       yield { type: 'result', sessionId: 'axis-loop-sid', tokens: AXIS_SPECIMEN };
     });
     const loopNodes: DagNode[] = [
@@ -366,7 +366,7 @@ describe('TokenUsage axis seam guard', () => {
         loop: {
           fresh_context: false,
           prompt: 'Refine.',
-          until: 'APPROVED',
+          until_bash: 'true',
           max_iterations: 10,
           interactive: true,
           gate_message: 'Review.',
@@ -536,7 +536,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       loop_group: {
         max_iterations: 1,
         fresh_context: true,
-        until: 'DONE',
+        until_bash: 'true',
         nodes: [
           {
             id: 'inner',

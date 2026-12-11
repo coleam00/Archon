@@ -164,7 +164,7 @@ describe('executeDagWorkflow -- approval node', () => {
         loop: {
           fresh_context: false,
           prompt: 'Refine.',
-          until: 'APPROVED',
+          until_bash: 'false',
           max_iterations: 3,
           interactive: true,
           gate_message: 'Review.',
@@ -177,7 +177,7 @@ describe('executeDagWorkflow -- approval node', () => {
         id: 'refine',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 3,
           interactive: true,
           gate_message: 'Review.',
@@ -1073,7 +1073,7 @@ describe('executeDagWorkflow -- approval node', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Refine.',
-                  until: 'APPROVED',
+                  until_bash: 'false',
                   max_iterations: 3,
                   interactive: true,
                   gate_message: 'Review.',
@@ -1109,7 +1109,7 @@ describe('executeDagWorkflow -- approval node', () => {
                 id: 'refine',
                 kind: 'loop_group',
                 loop_group: {
-                  until: 'DONE',
+                  until_bash: 'false',
                   max_iterations: 3,
                   interactive: true,
                   gate_message: 'Review.',

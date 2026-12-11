@@ -285,8 +285,8 @@ nodes:
   - id: implement
     depends_on: [plan]
     loop:
-      prompt: "Implement the approved plan. Print DONE when finished."
-      until: "DONE"
+      prompt: "Implement the approved plan."
+      until_bash: "bun run test"
       max_iterations: 10
     pi:
       interactive: false

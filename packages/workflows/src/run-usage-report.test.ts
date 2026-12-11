@@ -523,7 +523,7 @@ describe('recorded usage coverage', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -557,7 +557,7 @@ describe('recorded usage coverage', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',

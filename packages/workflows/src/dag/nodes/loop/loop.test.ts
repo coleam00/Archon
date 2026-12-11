@@ -36,6 +36,13 @@ import type { DagNode } from '../../../schemas';
 import type { IWorkflowStore } from '../../../store';
 import { buildAiProfile } from '../../../model-validation';
 
+/** A one-field payload for loops that complete through `until_field: done`. */
+const doneSchema = {
+  type: 'object',
+  properties: { done: { type: 'boolean' } },
+  required: ['done'],
+};
+
 describe('loop node execution', () => {
   let testDir: string;
 
@@ -128,7 +135,7 @@ describe('loop node execution', () => {
                   retry: { max_attempts: 1, delay_ms: 0 },
                   loop: {
                     prompt: 'Work',
-                    until: 'COMPLETE',
+                    until_bash: 'false',
                     max_iterations: 2,
                     fresh_context: false,
                   },
@@ -193,11 +200,12 @@ describe('loop node execution', () => {
           attempts++;
           yield {
             type: 'agent_message_chunk',
-            text: attempts === 2 ? '<promise>COMPLETE</promise>' : 'Working',
+            text: 'Working',
           };
           yield {
             type: 'result',
             sessionId: 'loop-status',
+            structuredOutput: { done: attempts === 2 },
             cost: 0.02,
             tokens: { input: 2, output: 1 },
             ...(boundary === 'before retry' && attempts === 1
@@ -220,10 +228,11 @@ describe('loop node execution', () => {
                 {
                   id: 'my-loop',
                   kind: 'loop',
+                  output_format: doneSchema,
                   retry: { max_attempts: 1, delay_ms: 0 },
                   loop: {
                     prompt: 'Work',
-                    until: 'COMPLETE',
+                    until_field: 'done',
                     max_iterations: 2,
                     fresh_context: false,
                   },
@@ -305,7 +314,7 @@ describe('loop node execution', () => {
                 retry: { max_attempts: 1, delay_ms: 0 },
                 loop: {
                   prompt: 'Work',
-                  until: 'COMPLETE',
+                  until_bash: 'false',
                   max_iterations: 2,
                   fresh_context: false,
                 },
@@ -333,7 +342,7 @@ describe('loop node execution', () => {
         status: 'succeeded',
       };
       yield { type: 'subtask', taskId: 't-1', status: 'completed', summary: 'found it' };
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-sess-activity' };
     });
 
@@ -350,8 +359,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -375,7 +384,7 @@ describe('loop node execution', () => {
       setSystemTime(new Date(start + 11_000));
       yield { type: 'agent_message_chunk', text: 'Working' };
       setSystemTime(new Date(start + 61_000));
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-heartbeat' };
     });
 
@@ -392,7 +401,7 @@ describe('loop node execution', () => {
                 kind: 'loop',
                 loop: {
                   prompt: 'Work',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                   fresh_context: false,
                 },
@@ -420,7 +429,7 @@ describe('loop node execution', () => {
       calls++;
       yield {
         type: 'agent_message_chunk',
-        text: calls === 3 ? '<promise>COMPLETE</promise>' : 'more',
+        text: `pass ${String(calls)}`,
       };
       yield { type: 'result', sessionId: `loop-window-${String(calls)}` };
     });
@@ -435,7 +444,12 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
-              loop: { prompt: 'Work', until: 'COMPLETE', max_iterations: 3, fresh_context: true },
+              loop: {
+                prompt: 'Work',
+                until_bash: '[ "$LOOP_PREV_OUTPUT" = "pass 2" ]',
+                max_iterations: 3,
+                fresh_context: true,
+              },
             },
           ],
         },
@@ -454,7 +468,7 @@ describe('loop node execution', () => {
       calls++;
       yield {
         type: 'agent_message_chunk',
-        text: calls === 2 ? '<promise>COMPLETE</promise>' : 'more',
+        text: 'more',
       };
       yield { type: 'result', sessionId: `loop-turns-${String(calls)}`, numTurns: calls };
     });
@@ -469,7 +483,12 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
-              loop: { prompt: 'Work', until: 'COMPLETE', max_iterations: 2, fresh_context: true },
+              loop: {
+                prompt: 'Work',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
+                max_iterations: 2,
+                fresh_context: true,
+              },
             },
           ],
         },
@@ -489,7 +508,7 @@ describe('loop node execution', () => {
     mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, resumeSessionId) {
       resumes.push(resumeSessionId);
       const first = resumes.length === 1;
-      yield { type: 'agent_message_chunk', text: first ? 'more' : '<promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: first ? 'more' : 'Done.' };
       yield {
         type: 'result',
         sessionId: first ? 'thread-1' : 'thread-2',
@@ -507,7 +526,12 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
-              loop: { prompt: 'Work', until: 'COMPLETE', max_iterations: 2, fresh_context: false },
+              loop: {
+                prompt: 'Work',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
+                max_iterations: 2,
+                fresh_context: false,
+              },
             },
           ],
         },
@@ -534,7 +558,7 @@ describe('loop node execution', () => {
       reachedFirstChunk = true;
       yield { type: 'agent_message_chunk', text: 'Working' };
       advancedPastFirstChunk = true;
-      yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-cancel-first' };
     });
 
@@ -548,7 +572,7 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
-              loop: { prompt: 'Work', until: 'COMPLETE', max_iterations: 1, fresh_context: false },
+              loop: { prompt: 'Work', until_bash: 'true', max_iterations: 1, fresh_context: false },
             },
           ],
         },
@@ -572,7 +596,7 @@ describe('loop node execution', () => {
       // Cancelled after the first chunk's check; the result lands before the next one is due.
       status = 'cancelled';
       setSystemTime(new Date(start + 12_000));
-      yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-cancel-late', cost: 0.0731 };
       advancedPastResult = true;
       yield { type: 'settled' };
@@ -591,7 +615,7 @@ describe('loop node execution', () => {
                 kind: 'loop',
                 loop: {
                   prompt: 'Work',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                   fresh_context: false,
                 },
@@ -622,7 +646,7 @@ describe('loop node execution', () => {
     const start = Date.now();
     mockSendQueryDag.mockImplementation(async function* () {
       setSystemTime(new Date(start + 5_000));
-      yield { type: 'agent_message_chunk', text: 'Working <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Working' };
       setSystemTime(new Date(start + 9_000));
       yield { type: 'result', sessionId: 'loop-cancel-settle', cost: 0.0417 };
       // Cancelled after the result passed its check, before the turn settled.
@@ -644,7 +668,7 @@ describe('loop node execution', () => {
                 kind: 'loop',
                 loop: {
                   prompt: 'Work',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                   fresh_context: false,
                 },
@@ -665,14 +689,14 @@ describe('loop node execution', () => {
     });
   });
 
-  it("sends a batch iteration only as the loop's cleaned message when a warning follows the result", async () => {
+  it("sends a batch iteration only as the loop's own message when a warning follows the result", async () => {
     const platform = createMockPlatform();
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'Iteration text' };
       yield {
         type: 'result',
         sessionId: 'loop-warning',
-        text: 'Iteration text <promise>COMPLETE</promise>',
+        text: 'Iteration text',
       };
       yield { type: 'warning', code: 'pi.extension_notify', message: 'pi extension info' };
     });
@@ -688,7 +712,7 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
-              loop: { prompt: 'Work', until: 'COMPLETE', max_iterations: 1, fresh_context: false },
+              loop: { prompt: 'Work', until_bash: 'true', max_iterations: 1, fresh_context: false },
             },
           ],
         },
@@ -696,7 +720,7 @@ describe('loop node execution', () => {
       })
     );
 
-    // Only the loop's own per-iteration batch message, with its completion tag stripped.
+    // Only the loop's own per-iteration batch message.
     expect(deliveredMessages(platform).filter(m => m.includes('Iteration text'))).toEqual([
       'Iteration text',
     ]);
@@ -720,7 +744,7 @@ describe('loop node execution', () => {
       }
       yield {
         type: 'agent_message_chunk',
-        text: calls === 4 ? 'Done. <promise>COMPLETE</promise>' : 'working',
+        text: `working ${String(calls)}`,
       };
       yield { type: 'result', sessionId: `loop-sess-${String(calls)}` };
     });
@@ -738,8 +762,9 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                // Iteration 3 follows the fresh retry (call 3) of iteration 2.
+                until_bash: '[ "$LOOP_PREV_OUTPUT" = "working 3" ]',
                 max_iterations: 5,
               },
             },
@@ -776,7 +801,7 @@ describe('loop node execution', () => {
       };
       yield {
         type: 'agent_message_chunk',
-        text: iteration === 2 ? 'Done. <promise>COMPLETE</promise>' : 'working',
+        text: 'working',
       };
       yield { type: 'result', sessionId: `loop-sess-seq-${String(iteration)}` };
     });
@@ -793,8 +818,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 5,
               },
             },
@@ -852,7 +877,7 @@ describe('loop node execution', () => {
           waiting = false;
           calls++;
           if (recover && calls === 2) {
-            yield { type: 'result', sessionId: 'recovered', text: '<promise>COMPLETE</promise>' };
+            yield { type: 'result', sessionId: 'recovered', text: 'Done.' };
           } else {
             yield {
               type: 'result',
@@ -885,7 +910,7 @@ describe('loop node execution', () => {
                   ...(retry ? { retry } : {}),
                   loop: {
                     prompt: 'Work',
-                    until: 'COMPLETE',
+                    until_bash: 'true',
                     max_iterations: 2,
                     fresh_context: false,
                   },
@@ -954,7 +979,7 @@ describe('loop node execution', () => {
         yield {
           type: 'result',
           sessionId: 'recovered-session',
-          text: '<promise>COMPLETE</promise>',
+          text: 'Done.',
           cost: 0.02,
         };
       }
@@ -973,7 +998,7 @@ describe('loop node execution', () => {
               retry: { max_attempts: 1, delay_ms: 0 },
               loop: {
                 prompt: 'Work.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
               },
@@ -1006,7 +1031,7 @@ describe('loop node execution', () => {
         yield {
           type: 'result',
           sessionId: 'loop-session',
-          text: calls === 4 ? '<promise>COMPLETE</promise>' : 'Keep working',
+          text: 'Keep working',
         };
       }
     });
@@ -1025,7 +1050,7 @@ describe('loop node execution', () => {
               retry: { max_attempts: 1, delay_ms: 0 },
               loop: {
                 prompt: 'Work',
-                until: 'COMPLETE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 2,
                 fresh_context: false,
               },
@@ -1073,7 +1098,7 @@ describe('loop node execution', () => {
         }
         yield {
           type: 'agent_message_chunk',
-          text: 'Did the task. <promise>COMPLETE</promise>',
+          text: 'Did the task.',
         };
         yield { type: 'result', sessionId: 'loop-typed-retry-sess' };
       });
@@ -1094,7 +1119,7 @@ describe('loop node execution', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Complete the task.',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 3,
                 },
               },
@@ -1140,7 +1165,7 @@ describe('loop node execution', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Complete the task.',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 3,
                 },
               },
@@ -1182,7 +1207,7 @@ describe('loop node execution', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Complete the task.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },
@@ -1203,9 +1228,9 @@ describe('loop node execution', () => {
     expect(failed?.data?.provider_failure).toEqual(failure);
   });
 
-  it('completes on <promise>COMPLETE</promise> signal in first iteration', async () => {
+  it('completes when until_bash passes on the first iteration', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Did the task. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Did the task.' };
       yield { type: 'result', sessionId: 'loop-session-1' };
     });
 
@@ -1226,8 +1251,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1260,7 +1285,7 @@ describe('loop node execution', () => {
     // #2314 record: the requested alias on node_started, the concrete model
     // the provider reported on node_completed.
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Did the task. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Did the task.' };
       yield {
         type: 'result',
         sessionId: 'loop-model-sid',
@@ -1291,8 +1316,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1330,7 +1355,7 @@ describe('loop node execution', () => {
     // Codex cannot report a concrete model — absence must stay absent rather
     // than being back-filled with the requested alias.
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Did the task. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Did the task.' };
       yield { type: 'result', sessionId: 'loop-no-model-sid' };
     });
 
@@ -1352,8 +1377,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1389,7 +1414,7 @@ describe('loop node execution', () => {
         taskType: 'local_agent',
         description: 'bg work',
       };
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'stale-sid', resolvedModel: { id: 'claude-haiku-4-5' } };
       yield { type: 'subtask', taskId: 't-1', status: 'completed' };
       // Final result reports NO model, so the node must record none -- not
@@ -1415,8 +1440,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1437,12 +1462,12 @@ describe('loop node execution', () => {
   });
 
   it('ends an iteration on settled, not at a result reported before its background work — #3524', async () => {
-    // The completion signal only arrives after the first result; an iteration that
-    // stopped at that result would never see it and burn another iteration.
+    // The completing payload only arrives with the second result; an iteration that
+    // stopped at the first would never see it and exhaust its single iteration.
     let settledReached = false;
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'Working.' };
-      yield { type: 'result', sessionId: 'loop-sid' };
+      yield { type: 'result', sessionId: 'loop-sid', structuredOutput: { done: false } };
       yield {
         type: 'subtask',
         taskId: 't-1',
@@ -1451,8 +1476,8 @@ describe('loop node execution', () => {
         description: 'bg work',
       };
       yield { type: 'subtask', taskId: 't-1', status: 'completed' };
-      yield { type: 'agent_message_chunk', text: ' Done. <promise>COMPLETE</promise>' };
-      yield { type: 'result', sessionId: 'loop-sid' };
+      yield { type: 'agent_message_chunk', text: ' Done.' };
+      yield { type: 'result', sessionId: 'loop-sid', structuredOutput: { done: true } };
       yield { type: 'settled' };
       settledReached = true;
     });
@@ -1469,10 +1494,11 @@ describe('loop node execution', () => {
             {
               id: 'my-loop',
               kind: 'loop',
+              output_format: doneSchema,
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_field: 'done',
                 max_iterations: 1,
               },
             },
@@ -1490,7 +1516,7 @@ describe('loop node execution', () => {
 
   it('fails an iteration whose stream ends after its result without settling — #3524', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-sid' };
     });
 
@@ -1508,8 +1534,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },
@@ -1549,7 +1575,7 @@ describe('loop node execution', () => {
         const cost = costs[iteration++];
         yield {
           type: 'agent_message_chunk',
-          text: iteration === costs.length ? '<promise>COMPLETE</promise>' : 'Working.',
+          text: 'Working.',
         };
         yield { type: 'result', sessionId: 'cost-session', cost };
       });
@@ -1567,7 +1593,7 @@ describe('loop node execution', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Work.',
-                  until: 'COMPLETE',
+                  until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                   max_iterations: 2,
                 },
               },
@@ -1611,7 +1637,12 @@ describe('loop node execution', () => {
             {
               id: 'cost-loop',
               kind: 'loop',
-              loop: { fresh_context: false, prompt: 'Work.', until: 'COMPLETE', max_iterations: 2 },
+              loop: {
+                fresh_context: false,
+                prompt: 'Work.',
+                until_bash: 'false',
+                max_iterations: 2,
+              },
             },
           ],
         },
@@ -1634,7 +1665,7 @@ describe('loop node execution', () => {
         taskType: 'local_agent',
         description: 'bg work',
       };
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       // Providers report each result's own spend.
       yield { type: 'result', sessionId: 'loop-sid', cost: 0.1 };
       yield { type: 'subtask', taskId: 't-1', status: 'completed' };
@@ -1659,8 +1690,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1689,7 +1720,7 @@ describe('loop node execution', () => {
         taskType: 'local_agent',
         description: 'bg work',
       };
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'loop-sid', cost: 0.1 };
       yield { type: 'subtask', taskId: 't-1', status: 'completed' };
       yield { type: 'result', sessionId: 'loop-sid', cost: Number.NaN };
@@ -1709,8 +1740,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1732,7 +1763,7 @@ describe('loop node execution', () => {
 
   it('records the cross-iteration union of dangling background tasks on node_completed (#2083)', async () => {
     // Iterations 1 and 2 each end with a different task still live (subprocess
-    // death analog); iteration 3 finishes cleanly and signals completion. The
+    // death analog); iteration 3 finishes cleanly and completes. The
     // node_completed event must carry the UNION of dangling ids — last-iteration
     // reporting would hide t-a and t-b behind the clean final iteration.
     let callCount = 0;
@@ -1761,7 +1792,7 @@ describe('loop node execution', () => {
         yield { type: 'result', sessionId: 'sid-2' };
         // Generator ends with t-b live
       } else {
-        yield { type: 'agent_message_chunk', text: 'All done! <promise>COMPLETE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'All done!' };
         yield { type: 'result', sessionId: 'sid-3' };
       }
     });
@@ -1784,8 +1815,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: '[ "$LOOP_PREV_OUTPUT" = "second pass" ]',
                 max_iterations: 5,
               },
             },
@@ -1816,7 +1847,7 @@ describe('loop node execution', () => {
         taskType: 'local_agent',
         description: 'bg work',
       };
-      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield { type: 'result', sessionId: 'sid-clean' };
       yield { type: 'subtask', taskId: 't-1', status: 'completed' };
       yield { type: 'result', sessionId: 'sid-clean' };
@@ -1840,8 +1871,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do a task. When done, output <promise>COMPLETE</promise>.',
-                until: 'COMPLETE',
+                prompt: 'Do a task.',
+                until_bash: 'true',
                 max_iterations: 5,
               },
             },
@@ -1863,50 +1894,10 @@ describe('loop node execution', () => {
     ).toBeUndefined();
   });
 
-  it('strips completion tags from the whole reply, keeping text across reply blocks', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'All ' };
-      yield { type: 'agent_message_chunk', text: 'done. <promise>COMP' };
-      yield { type: 'agent_message_chunk', text: 'LETE</promise>', continuesPreviousBlock: true };
-      yield { type: 'result', sessionId: 'loop-blocks' };
-    });
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-blocks',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: { fresh_context: false, prompt: 'Work.', until: 'COMPLETE', max_iterations: 3 },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const completed = persistedEvents(mockDeps.store).find(
-      e => e.event_type === 'node_completed' && e.step_name === 'my-loop'
-    );
-    expect(completed?.data?.node_output).toBe('All done.');
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(c =>
-      String(c[1])
-    );
-    expect(sent).toContain('All done.');
-  });
-
   it('substitutes $LOOP_PREV_OUTPUT with previous iteration output (empty on iter 1)', async () => {
-    // Iteration 1 emits a distinctive output, iteration 2 emits the completion signal.
-    // We then assert the prompt sent to the AI: iteration 1 strips $LOOP_PREV_OUTPUT
-    // to empty, iteration 2 receives iteration 1's cleaned output.
+    // Iteration 1 emits a distinctive output and iteration 2 completes. We then assert
+    // the prompt sent to the AI: iteration 1 substitutes $LOOP_PREV_OUTPUT to empty,
+    // iteration 2 receives iteration 1's output.
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -1914,7 +1905,7 @@ describe('loop node execution', () => {
         yield { type: 'agent_message_chunk', text: 'Iter1 output: 2 type errors in users.ts' };
         yield { type: 'result', sessionId: 'loop-session-1' };
       } else {
-        yield { type: 'agent_message_chunk', text: 'All fixed. <promise>COMPLETE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'All fixed.' };
         yield { type: 'result', sessionId: 'loop-session-2' };
       }
     });
@@ -1935,8 +1926,8 @@ describe('loop node execution', () => {
               id: 'fix-loop',
               kind: 'loop',
               loop: {
-                prompt: 'Previous output: <<$LOOP_PREV_OUTPUT>>. Fix and emit COMPLETE.',
-                until: 'COMPLETE',
+                prompt: 'Previous output: <<$LOOP_PREV_OUTPUT>>. Fix it.',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 5,
                 fresh_context: true,
               },
@@ -1952,62 +1943,8 @@ describe('loop node execution', () => {
     const promptIter2 = mockSendQueryDag.mock.calls[1][0] as string;
     // Iteration 1: $LOOP_PREV_OUTPUT substitutes to empty string.
     expect(promptIter1).toContain('Previous output: <<>>.');
-    // Iteration 2: receives iteration 1's cleaned output.
+    // Iteration 2: receives iteration 1's output.
     expect(promptIter2).toContain('Previous output: <<Iter1 output: 2 type errors in users.ts>>.');
-  });
-
-  it('strips <promise> tags from $LOOP_PREV_OUTPUT (uses cleaned output)', async () => {
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      if (callCount === 1) {
-        // Iteration 1 includes a non-completion XML tag in its output. The cleaned
-        // output (after stripCompletionTags) drops <promise>...</promise> blocks.
-        // We use a non-matching signal here so iteration 1 does NOT complete.
-        yield {
-          type: 'agent_message_chunk',
-          text: 'Real work output. <promise>NOT_DONE_YET</promise>',
-        };
-        yield { type: 'result', sessionId: 'loop-session-1' };
-      } else {
-        yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
-        yield { type: 'result', sessionId: 'loop-session-2' };
-      }
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-prev-clean',
-          nodes: [
-            {
-              id: 'fix-loop',
-              kind: 'loop',
-              loop: {
-                prompt: 'PREV=[$LOOP_PREV_OUTPUT]',
-                until: 'COMPLETE',
-                max_iterations: 5,
-                fresh_context: true,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    const promptIter2 = mockSendQueryDag.mock.calls[1][0] as string;
-    // The previous-output payload must be the *cleaned* output — no <promise> tags.
-    expect(promptIter2).toContain('PREV=[Real work output.');
-    expect(promptIter2).not.toContain('<promise>');
   });
 
   it('$LOOP_PREV_OUTPUT is empty on the first iteration after interactive resume', async () => {
@@ -2043,9 +1980,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt:
-                  'User: $LOOP_USER_INPUT. PREV=<<$LOOP_PREV_OUTPUT>>. Continue or emit COMPLETE.',
-                until: 'COMPLETE',
+                prompt: 'User: $LOOP_USER_INPUT. PREV=<<$LOOP_PREV_OUTPUT>>. Continue.',
+                until_bash: 'true',
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review and provide feedback.',
@@ -2075,9 +2011,9 @@ describe('loop node execution', () => {
     });
 
     // ---- Call 2: resumed run — metadata carries iter 1 + user input.
-    // iter 2 emits the completion signal so the loop exits cleanly.
+    // iter 2 passes until_bash so the loop exits cleanly.
     mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: 'All clear. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'All clear.' };
       yield { type: 'result', sessionId: 'loop-session-2' };
     });
     const mockDeps2 = createMockDeps();
@@ -2108,9 +2044,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt:
-                  'User: $LOOP_USER_INPUT. PREV=<<$LOOP_PREV_OUTPUT>>. Continue or emit COMPLETE.',
-                until: 'COMPLETE',
+                prompt: 'User: $LOOP_USER_INPUT. PREV=<<$LOOP_PREV_OUTPUT>>. Continue.',
+                until_bash: 'true',
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review and provide feedback.',
@@ -2139,76 +2074,11 @@ describe('loop node execution', () => {
     expect(pauseCalls2.length).toBe(0);
   });
 
-  it('completes on final iteration with XML-wrapped signal (<COMPLETE>SIGNAL</COMPLETE>)', async () => {
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      if (callCount < 3) {
-        yield { type: 'agent_message_chunk', text: `Iteration ${String(callCount)} progress` };
-        yield { type: 'result', sessionId: `loop-session-${String(callCount)}` };
-      } else {
-        // Final iteration uses <COMPLETE> tag instead of <promise>
-        yield { type: 'agent_message_chunk', text: 'All clean! <COMPLETE>ALL_CLEAN</COMPLETE>' };
-        yield { type: 'result', sessionId: `loop-session-${String(callCount)}` };
-      }
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-xml-tag',
-          nodes: [
-            {
-              id: 'fix-and-review',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Fix and review. When done, output <COMPLETE>ALL_CLEAN</COMPLETE>.',
-                until: 'ALL_CLEAN',
-                max_iterations: 3,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // 3 iterations run, signal found on iteration 3 → completed, NOT failed
-    expect(mockSendQueryDag.mock.calls.length).toBe(3);
-    expect(
-      (mockDeps.store.completeWorkflowRun as Mock<IWorkflowStore['completeWorkflowRun']>).mock.calls
-        .length
-    ).toBe(1);
-    expect(
-      (mockDeps.store.failWorkflowRun as Mock<IWorkflowStore['failWorkflowRun']>).mock.calls.length
-    ).toBe(0);
-    // Verify stripping: raw XML completion tags must not appear in user-visible output
-    const allSentMessages = (
-      platform.sendMessage as Mock<(...args: unknown[]) => Promise<void>>
-    ).mock.calls
-      .map((call: unknown[]) => call[1] as string)
-      .join('');
-    expect(allSentMessages).not.toContain('<COMPLETE>');
-    expect(allSentMessages).not.toContain('</COMPLETE>');
-  });
-
   it('fresh_context: true gives each iteration fresh session', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
-      if (callCount >= 2) {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
-      } else {
-        yield { type: 'agent_message_chunk', text: 'Progress' };
-      }
+      yield { type: 'agent_message_chunk', text: 'Progress' };
       yield { type: 'result', sessionId: `session-${String(callCount)}` };
     });
 
@@ -2229,7 +2099,7 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 prompt: 'Do stuff.',
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 5,
                 fresh_context: true,
               },
@@ -2282,8 +2152,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do the work. Say DONE.',
-                until: 'DONE',
+                prompt: 'Do the work.',
+                until_bash: 'false',
                 max_iterations: 5,
               },
             },
@@ -2329,7 +2199,7 @@ describe('loop node execution', () => {
     // threw "SDK returned success" and aborted the iteration even though
     // the AI had completed its work correctly.
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Done.\nDONE' };
+      yield { type: 'agent_message_chunk', text: 'Done.' };
       yield {
         type: 'result',
         isError: true,
@@ -2357,8 +2227,8 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do the work. Say DONE.',
-                until: 'DONE',
+                prompt: 'Do the work.',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },
@@ -2408,7 +2278,7 @@ describe('loop node execution', () => {
               kind: 'loop',
               loop: {
                 command: 'exhaust-loop',
-                until: 'COMPLETE',
+                until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: true,
               },

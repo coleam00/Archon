@@ -86,7 +86,7 @@ nodes:
   - id: loop-source
     loop:
       prompt: refine
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
     depends_on: [prompt-source]
   - id: consumer
@@ -213,7 +213,7 @@ description: nested owner
 provider: claude
 nodes:
   - id: source
-    loop: { prompt: implement, until: DONE, max_iterations: 1 }
+    loop: { prompt: implement, until_bash: "true", max_iterations: 1 }
   - id: outer
     depends_on: [source]
     loop_group:
@@ -252,7 +252,7 @@ description: same-body
 nodes:
   - id: group
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: source
@@ -279,7 +279,7 @@ ${siblingGroup}`);
           context: { resume: elsewhere }`,
         `  - id: sibling
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: elsewhere
@@ -386,7 +386,7 @@ describe('persist_session capability gating', () => {
       // grant a body cross-run persistence it never had — and could trip the runtime
       // sessionResume guard on a provider that lacks it.
       const result = await discoverFiles(root(), {
-        'lg-persist.yaml': `name: lg-persist\ndescription: t\nprovider: claude\npersist_sessions: true\nnodes:\n  - id: group\n    loop_group:\n      until: DONE\n      max_iterations: 2\n      nodes:\n        - id: body\n          prompt: p\n  - id: after\n    prompt: p\n`,
+        'lg-persist.yaml': `name: lg-persist\ndescription: t\nprovider: claude\npersist_sessions: true\nnodes:\n  - id: group\n    loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: body\n          prompt: p\n  - id: after\n    prompt: p\n`,
       });
       expect(result.errors).toEqual([]);
       const nodes = result.workflows[0].workflow.nodes as DagNode[];
@@ -409,7 +409,7 @@ nodes:
   - id: work
     loop:
       prompt: Build
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
 `;
   // `returns:` names the command, so the trailing script is not what a caller resumes.
@@ -523,7 +523,7 @@ ${build}
 
 describe('context: same', () => {
   const loopWith = (body: string): string =>
-    `name: t\ndescription: t\nprovider: claude\nnodes:\n  - id: group\n    loop_group:\n      until: DONE\n      max_iterations: 2\n      nodes:\n${body}`;
+    `name: t\ndescription: t\nprovider: claude\nnodes:\n  - id: group\n    loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n${body}`;
 
   it('loads on a prompt node inside a loop_group body and at top level', () => {
     const looped = parseWorkflow(

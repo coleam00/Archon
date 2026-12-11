@@ -151,7 +151,7 @@ describe('background task completion gating (#2083)', () => {
       it(`handles ${backgroundWork} settlement with live work in a ${kind} node`, async () => {
         mockSendQueryDag.mockImplementation(async function* () {
           yield { type: 'subtask', taskId: 'still-live', status: 'started' };
-          yield { type: 'result', sessionId: 's', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'result', sessionId: 's', text: 'Done.' };
           yield { type: 'settled' };
         });
         const store = createMockStore();
@@ -184,7 +184,7 @@ describe('background task completion gating (#2083)', () => {
                       loop: {
                         prompt: 'Finish the work.',
                         fresh_context: false,
-                        until: 'COMPLETE',
+                        until_bash: 'true',
                         max_iterations: 1,
                       },
                     },
@@ -268,7 +268,7 @@ describe('background task completion gating (#2083)', () => {
           calls++;
           if (calls > 1) {
             // Complete the retry after the watchdog aborts the first attempt.
-            yield { type: 'result', sessionId: 's', text: '<promise>COMPLETE</promise>' };
+            yield { type: 'result', sessionId: 's', text: 'Done.' };
             yield { type: 'settled' };
             return;
           }
@@ -319,7 +319,7 @@ describe('background task completion gating (#2083)', () => {
                       loop: {
                         prompt: 'Finish the work.',
                         fresh_context: false,
-                        until: 'COMPLETE',
+                        until_bash: 'true',
                         max_iterations: 1,
                       },
                     },

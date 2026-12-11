@@ -64,7 +64,7 @@ describe('shared usage selection', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'Work', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -220,7 +220,12 @@ describe('shared usage selection', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'private-prompt', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: {
+          prompt: 'private-prompt',
+          until_bash: 'true',
+          max_iterations: 2,
+          fresh_context: false,
+        },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -359,7 +364,7 @@ describe('shared usage selection', () => {
           node: {
             id: 'loop',
             kind: 'loop',
-            loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+            loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
           },
           invocation: newNodeInvocation(),
           provider: 'claude',

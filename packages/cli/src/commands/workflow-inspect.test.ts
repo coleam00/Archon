@@ -934,7 +934,7 @@ describe('workflowGetCommand', () => {
       node: {
         id: 'refine',
         kind: 'loop',
-        loop: { prompt: 'work', until: 'APPROVED', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'work', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',

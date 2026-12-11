@@ -29,12 +29,7 @@ describe('run action authorization precedes effects and state validation', () =>
       test(`${action} refuses ${actor.kind} before all effects`, async () => {
         const run = makePausedRun({
           user_id: 'starter',
-          status:
-            action === 'cancel' || action === 'pause'
-              ? 'running'
-              : action === 'delete'
-                ? 'completed'
-                : 'paused',
+          status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
         });
         const write = mock(async () => ({ resolved: true, cancelled: true, signaled: true }));
         const stop = mockRequestDetachedRunStop;
@@ -52,9 +47,6 @@ describe('run action authorization precedes effects and state validation', () =>
               return { requested, alreadyRequested: false };
             },
             signalWorkflowWait: write,
-            deleteWorkflowRun: async () => {
-              await write();
-            },
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: stop,
@@ -79,7 +71,6 @@ describe('run action authorization precedes effects and state validation', () =>
               { event: 'event', resumeAt: 'now', payload: 'secret payload' },
               actor
             ),
-          delete: () => operations.deleteWorkflowRun(run.id, actor),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -156,12 +147,7 @@ describe('starter, admin and operator can act through core', () => {
       test(`${action} allows ${JSON.stringify(actor)}`, async () => {
         const run = makePausedRun({
           user_id: 'starter',
-          status:
-            action === 'cancel' || action === 'pause'
-              ? 'running'
-              : action === 'delete'
-                ? 'completed'
-                : 'paused',
+          status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
           metadata: {
             approval: {
               nodeId: 'review',
@@ -203,9 +189,6 @@ describe('starter, admin and operator can act through core', () => {
               expect(cursor).not.toHaveProperty('futureField');
               return write(id, cursor, payload);
             },
-            deleteWorkflowRun: async () => {
-              await write();
-            },
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: mockRequestDetachedRunStop,
@@ -229,7 +212,6 @@ describe('starter, admin and operator can act through core', () => {
               { event: 'ready', resumeAt: '2026-10-06T00:00:00.000Z' },
               actor
             ),
-          delete: () => operations.deleteWorkflowRun(run.id, actor),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
         if (action === 'resume') expect(write).not.toHaveBeenCalled();

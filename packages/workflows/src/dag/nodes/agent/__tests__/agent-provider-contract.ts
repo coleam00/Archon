@@ -381,7 +381,7 @@ export function registerCostTests() {
             cost: callCount < 3 ? 0.001 : 0.002,
           };
         } else {
-          yield { type: 'agent_message_chunk', text: 'All done! <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'All done!' };
           yield {
             type: 'result',
             sessionId: `loop-sid-${String(callCount)}`,
@@ -409,7 +409,8 @@ export function registerCostTests() {
                 loop: {
                   fresh_context: false,
                   prompt: 'Work.',
-                  until: 'COMPLETE',
+                  // The cwd counts iterations; the fourth completes the loop.
+                  until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 4',
                   max_iterations: 5,
                 },
               },
@@ -513,7 +514,13 @@ export function registerSessionRecordTests() {
                   kind: 'loop',
                   depends_on: ['plan'],
                   output_type: 'work',
-                  loop: { prompt: 'work', until: 'DONE', max_iterations: 5, fresh_context: true },
+                  loop: {
+                    prompt: 'work',
+                    // The cwd counts iterations; the third completes the loop.
+                    until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
+                    max_iterations: 5,
+                    fresh_context: true,
+                  },
                 },
               ],
             },
@@ -588,7 +595,13 @@ export function registerSessionRecordTests() {
                 {
                   id: 'work',
                   kind: 'loop',
-                  loop: { prompt: 'work', until: 'DONE', max_iterations: 5, fresh_context: true },
+                  loop: {
+                    prompt: 'work',
+                    // The cwd counts iterations; the third completes the loop.
+                    until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
+                    max_iterations: 5,
+                    fresh_context: true,
+                  },
                 },
               ],
             },

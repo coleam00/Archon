@@ -838,7 +838,7 @@ describe('executeDagWorkflow -- script nodes', () => {
               depends_on: ['change-capture'],
               loop: {
                 command: 'iterate',
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 1,
                 fresh_context: false,
               },

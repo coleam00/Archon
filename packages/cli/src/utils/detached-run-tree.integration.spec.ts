@@ -228,12 +228,11 @@ function cancellationOperations(
   beforeRecord: () => Promise<void>
 ) {
   const unused = async (): Promise<never> => {
-    throw new Error('Unexpected isolation or delete operation');
+    throw new Error('Unexpected isolation operation');
   };
   return createWorkflowOperations({
     store: {
       ...store,
-      deleteWorkflowRun: unused,
       cancelWorkflowRun: async (...args) => {
         await beforeRecord();
         return store.cancelWorkflowRun(...args);

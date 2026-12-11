@@ -16,7 +16,7 @@ import type {
   StoredCredentialKind,
 } from '@archon/provider-contract';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
-import type { ModelReasoningEffort, WebSearchMode } from './schemas';
+import type { EffortLevel, WebSearchMode } from './schemas';
 import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
 import {
   describeAttentionRecommendation,
@@ -281,7 +281,7 @@ export interface WorkflowConfig {
     };
     codex: {
       model?: string;
-      modelReasoningEffort?: ModelReasoningEffort;
+      modelReasoningEffort?: EffortLevel;
       webSearchMode?: WebSearchMode;
       additionalDirectories?: string[];
     };

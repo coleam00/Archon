@@ -48,7 +48,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     await removeTempTree(testDir);
   });
 
-  it('completes a loop_group when the until signal appears on iteration N', async () => {
+  it('completes a loop_group when until_bash passes on iteration N', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -69,7 +69,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id: 'fixer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'case $work.output in *DONE) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
@@ -96,7 +96,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       })
     );
 
-    // Two iterations: iter 1 (no signal) → iter 2 (DONE signal) → complete.
+    // Two iterations: iter 1 (check fails) → iter 2 (output ends in DONE) → complete.
     expect(callCount).toBe(2);
     expect(result).toContain('iteration 2 final result');
     const starts = (
@@ -138,7 +138,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'review-block' }],
           },
@@ -201,7 +201,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'typed-review-block' }],
           },
@@ -264,10 +264,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       callCount++;
       yield {
         type: 'agent_message_chunk',
-        text:
-          callCount === 1
-            ? 'inner result 1\n<promise>INNER_DONE</promise>'
-            : 'inner result 2\n<promise>INNER_DONE</promise>\nOUTER_DONE',
+        text: callCount === 1 ? 'inner result 1' : 'inner result 2\nOUTER_DONE',
       };
       yield { type: 'result', sessionId: `nested-artifact-${String(callCount)}` };
     });
@@ -285,7 +282,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'OUTER_DONE',
+                until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -293,7 +290,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'inner',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'INNER_DONE',
+                      until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
                       nodes: [
@@ -343,7 +340,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $work.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             interactive: true,
             gate_message: 'Review the typed result.',
@@ -682,7 +679,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       const group = (id: string, child: DagNode): DagNode => ({
         id,
         kind: 'loop_group',
-        loop_group: { until: 'DONE', max_iterations: 1, fresh_context: false, nodes: [child] },
+        loop_group: { until_bash: 'true', max_iterations: 1, fresh_context: false, nodes: [child] },
       });
       const store = createMockStore();
       await executeDagWorkflow(
@@ -732,7 +729,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         call++;
         yield {
           type: 'agent_message_chunk',
-          text: call === 2 ? '<promise>INNER_DONE</promise> DONE' : 'work',
+          text: call === 2 ? 'DONE' : 'work',
         };
         yield { type: 'result', sessionId: 'inner', ...(call === 2 ? { cost: 0.02 } : {}) };
       });
@@ -741,7 +738,8 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         kind: 'loop',
         loop: {
           prompt: 'Work',
-          until: 'INNER_DONE',
+          // Completes on iteration 2, the first with a previous output.
+          until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
           max_iterations: 2,
           fresh_context: false,
         },
@@ -750,7 +748,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id,
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
           nodes: [child],
@@ -805,7 +803,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
                 nodes: [
@@ -813,7 +811,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'middle',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'DONE',
+                      until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
                       nodes: [
@@ -822,7 +820,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                           kind: 'loop',
                           loop: {
                             prompt: 'Unpriced',
-                            until: 'DONE',
+                            until_bash: 'true',
                             max_iterations: 1,
                             fresh_context: false,
                           },
@@ -861,7 +859,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     mockSendQueryDag.mockImplementation(async function* () {
       yield {
         type: 'agent_message_chunk',
-        text: 'inner work done. <promise>INNER_DONE</promise>\nDONE',
+        text: 'inner work done.',
       };
       yield { type: 'result', sessionId: 'lg-cmd-sess' };
     });
@@ -876,7 +874,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id: 'grp',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -885,7 +883,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               kind: 'loop',
               loop: {
                 command: 'body-loop-cmd',
-                until: 'INNER_DONE',
+                until_bash: 'true',
                 max_iterations: 2,
                 fresh_context: false,
               },
@@ -949,7 +947,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
           id: 'grp',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 3,
             fresh_context: true,
             interactive: true,
@@ -1024,7 +1022,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
           id: 'grp',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 3,
             fresh_context: true,
             interactive: true,
@@ -1102,7 +1100,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 3,
                 fresh_context: true,
                 interactive: true,
@@ -1158,7 +1156,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'OUTER_DONE',
+                until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: true,
                 nodes: [
@@ -1172,7 +1170,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'inner',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'INNER_DONE',
+                      until_bash: 'case $polish.output in *INNER_DONE*) true;; *) false;; esac',
                       max_iterations: 2,
                       fresh_context: true,
                       nodes: [
@@ -1240,7 +1238,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
           id: 'fix',
           depends_on: ['pr'],
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'ci', command: 'fix-ci' }],
           },
@@ -1248,7 +1246,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'retry',
           depends_on: ['pr'],
-          loop: { command: 'retry-ci', until: 'DONE', max_iterations: 1 },
+          loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
         },
       ],
     });
@@ -1293,7 +1291,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'fix',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [
               { id: 'p', prompt: 'produce' },

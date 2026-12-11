@@ -89,7 +89,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
                 id: 'fixer',
                 kind: 'loop_group',
                 loop_group: {
-                  until: 'DONE',
+                  until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
                   max_iterations: 2,
                   fresh_context: false,
                   nodes: [
@@ -124,8 +124,14 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
       const realSetTimeout = globalThis.setTimeout;
       globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
       let calls = 0;
-      const execSpy = spyOnNodeExec().mockImplementation(async command => {
+      const execSpy = spyOnNodeExec().mockImplementation(async (command, _args, options) => {
         if (command === 'git') return { stdout: '', stderr: '' };
+        // The group's until_bash passes once the body printed DONE.
+        const input = options?.input ?? '';
+        if (input.startsWith('until-check')) {
+          if (input.includes('DONE')) return { stdout: '', stderr: '' };
+          throw Object.assign(new Error('exit 1'), { code: 1 });
+        }
         calls++;
         if (calls % 2 === 1)
           throw Object.assign(new Error('opaque failure'), {
@@ -149,7 +155,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
                   id: 'fixer',
                   kind: 'loop_group',
                   loop_group: {
-                    until: 'DONE',
+                    until_bash: 'until-check $work.output',
                     max_iterations: 2,
                     fresh_context: false,
                     nodes: [
@@ -203,7 +209,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
         id: 'fixer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
@@ -278,7 +284,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
         id: 'outer',
         kind: 'loop_group',
         loop_group: {
-          until: 'OUTER_DONE',
+          until_bash: 'case $review.output in *OUTER_DONE*) true;; *) false;; esac',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -286,7 +292,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
               id: 'inner',
               kind: 'loop_group',
               loop_group: {
-                until: 'INNER_DONE',
+                until_bash: 'case $leaf.output in *INNER_DONE*) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -370,7 +376,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
                 id: 'fixer',
                 kind: 'loop_group',
                 loop_group: {
-                  until: 'DONE',
+                  until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
                   max_iterations: 3,
                   fresh_context: false,
                   nodes: [
@@ -429,7 +435,7 @@ describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', 
         id: 'fixer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
