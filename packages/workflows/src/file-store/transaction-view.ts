@@ -12,7 +12,6 @@ import { createLogger } from '@archon/paths';
 import {
   createTransactionReads,
   isConversationResetTarget,
-  isResumable,
   listRunEvents,
   newestFirst,
 } from './transaction-reads';
@@ -59,6 +58,7 @@ import {
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
+  isResumableRunStatus,
   isTerminalRunStatus,
   isWorkflowWaitContext,
   readWorkflowWaitContext,
@@ -244,7 +244,8 @@ export function createTransactionView(
     requireOwnerlessLease(id, cursor);
     const run = row(id);
     assertRunFilesNotRetired(run);
-    const statusAllows = isResumable(run) || cursor?.kind === 'ownerless';
+    // Resumable without a cursor; a `running` run needs a matching `ownerless` cursor too.
+    const statusAllows = isResumableRunStatus(run.status) || cursor?.kind === 'ownerless';
     if (!statusAllows || (cursor !== undefined && !resumeCursorMatches(run, cursor)))
       throw new WorkflowNotResumableError(id, run.status);
     // An automatic claim never continues a run holding a live unknown outcome.

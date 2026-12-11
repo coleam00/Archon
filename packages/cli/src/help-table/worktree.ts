@@ -45,7 +45,7 @@ export const worktreeHelp: HelpGroup = {
       description: 'Manage the OS timer that runs the merged cleanup',
       scopedFlags: [
         {
-          spec: '--interval <seconds>',
+          spec: 'schedule install --interval <seconds>',
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],

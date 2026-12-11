@@ -7,7 +7,9 @@ import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions } from './args';
+import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { acceptedFlagsFor } from './accepted-flags';
+import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
@@ -68,13 +70,78 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
 it('advertises only flags the strict parser accepts', () => {
   for (const { spec } of orderedFlags) {
     const name = flagNameOf(spec);
-    expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
+    expect(Object.hasOwn(cliArgOptions, name), `${spec} is missing from cliArgOptions`).toBe(true);
   }
+});
+
+describe('help shows only flags the command accepts', () => {
+  /** Every whole `--name` token a help spec shows, such as `from` and `from-branch` in `--from, --from-branch <name>`. */
+  const flagsIn = (spec: string): string[] =>
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version');
+
+  /**
+   * The argv positionals a help spec advertises: the literal words it starts with, each
+   * `a|b` alternative its own invocation, after `base` when the spec is relative to its entry.
+   */
+  const invocationsOf = (spec: string, base: readonly string[]): string[][] => {
+    let invocations = [[...base]];
+    for (const token of spec.split(/\s+/)) {
+      const words = token.replace(/,$/, '').split('|');
+      if (!words.every(word => /^[a-z][a-z0-9.-]*$/.test(word))) break;
+      invocations = invocations.flatMap(invocation => words.map(word => [...invocation, word]));
+    }
+    return invocations;
+  };
+
+  /** The refusal the dispatch guard gives `archon <positionals> --<flag>`, if any. */
+  const refusal = (positionals: readonly string[], flag: string): string | undefined =>
+    rejectFlags(positionals, { [flag]: true });
+
+  it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
+    const globals: readonly string[] = GLOBAL_FLAGS;
+    for (const { spec, owners = [] } of orderedFlags)
+      for (const name of flagsIn(spec)) {
+        if (owners.length === 0) expect(globals, spec).toContain(name);
+        for (const { command, subcommand } of owners) {
+          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
+          expect(refusal(positionals, name), spec).toBeUndefined();
+        }
+      }
+  });
+
+  it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
+    for (const entry of helpEntries) {
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      expect(acceptedFlagsFor(base), base.join(' ')).toBeDefined();
+      for (const flag of [{ spec: entry.spec }, ...(entry.scopedFlags ?? [])]) {
+        // A synopsis names its command; a scoped spec is relative to its entry.
+        const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
+        for (const positionals of invocationsOf(flag.spec, relativeTo))
+          for (const name of flagsIn(flag.spec))
+            expect(
+              refusal(positionals, name),
+              `${positionals.join(' ')}: ${flag.spec}`
+            ).toBeUndefined();
+      }
+    }
+  });
 });
 
 it('keeps run source and isolation flags consistent with the parser', () => {
   const options = scopedHelpOptions(['workflow', 'run']).split('\n');
-  for (const name of ['project', 'workflow-source', 'no-worktree', 'folder', 'container']) {
+  for (const name of [
+    'project',
+    'workflow-source',
+    'no-worktree',
+    'folder',
+    'container',
+  ] as const) {
     const parserOption = cliArgOptions[name];
     expect(parserOption).toBeDefined();
     const lines = options.filter(line => line.trimStart().startsWith(`--${name} `));

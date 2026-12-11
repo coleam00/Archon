@@ -23,6 +23,8 @@ const descriptor =
   mode === 'pi-gated'
     ? (await import('@archon/providers/pi/descriptor')).descriptor
     : fixtureDescriptor;
+// Serves under a maintained provider's id, so a test launches it as that provider.
+if (mode === 'plugin-env' && process.argv[3]) descriptor.id = process.argv[3];
 if (mode === 'mismatch') {
   descriptor.id = process.argv[4] ?? descriptor.id;
   descriptor.version = '2';
@@ -321,6 +323,8 @@ await serveProvider(
               host: process.env.PROCESS_HOST_CANARY,
               path: process.env.PATH,
               container: process.env.PROCESS_CANARY,
+              home: process.env.ARCHON_HOME,
+              installHome: process.env.ARCHON_INSTALL_HOME,
             }),
           };
           yield { type: 'settled' };

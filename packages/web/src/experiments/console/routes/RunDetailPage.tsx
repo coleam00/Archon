@@ -22,7 +22,7 @@ import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { runMessageConversationId } from '../primitives/run';
+import { projectPath, runMessageConversationId } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
@@ -536,7 +536,7 @@ export function RunDetailPage(): ReactElement {
   const detailStatus = detail?.run.status ?? null;
   const isPaused = detailStatus === 'paused';
   const goBack = useCallback((): void => {
-    if (projectId !== undefined) navigate(`/console/p/${projectId}`);
+    if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
   const selectView = useCallback(
