@@ -326,19 +326,8 @@ async function removeWorktrees(
 ): Promise<RemovalOutcome> {
   const env = worktrees[claimed.length];
   if (!env) {
-    // Git refuses some removals, forced or not (removeWorktree never forces). Asking each
-    // checkout before the first removal keeps every checkout when one would refuse.
-    for (const entry of claimed) {
-      try {
-        const path = entry.env.working_path;
-        const blocker = (await checkoutExists(path))
-          ? await worktreeRemovalBlocker(toWorktreePath(path))
-          : null;
-        if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
-      } catch (error) {
-        return { kind: 'failed', envId: entry.env.id, error };
-      }
-    }
+    const refused = await firstRemovalRefusal(claimed.map(entry => entry.env));
+    if (refused) return refused;
     for (const entry of claimed) {
       try {
         await removeCheckout(repo, entry.env);
@@ -377,6 +366,27 @@ function checkoutExists(path: string): Promise<boolean> {
       throw error;
     }
   );
+}
+
+/**
+ * The first of `worktrees` Git would refuse to remove, as a failed outcome, or null. Git
+ * refuses some removals forced or not (`removeWorktree` never forces), so asking each
+ * checkout before the first removal keeps every checkout when one would refuse.
+ */
+async function firstRemovalRefusal(
+  worktrees: readonly IsolationEnvironmentRow[]
+): Promise<RemovalOutcome> {
+  for (const env of worktrees) {
+    try {
+      const blocker = (await checkoutExists(env.working_path))
+        ? await worktreeRemovalBlocker(toWorktreePath(env.working_path))
+        : null;
+      if (blocker) throw new Error(`Git will not remove the checkout: ${blocker.message}`);
+    } catch (error) {
+      return { kind: 'failed', envId: env.id, error };
+    }
+  }
+  return null;
 }
 
 async function removeCheckout(repo: RepoPath, env: IsolationEnvironmentRow): Promise<void> {
