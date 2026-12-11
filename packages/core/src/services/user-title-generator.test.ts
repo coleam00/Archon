@@ -170,7 +170,7 @@ test('canonical vendor rows take precedence over aliases without duplicate refre
     { provider: 'claude', kind: 'api_key', label: null },
     { provider: 'anthropic', kind: 'api_key', label: null },
   ]);
-  const records = await resolveUserProviderCredentials('user-a', 'anthropic');
+  const records = await resolveUserProviderCredentials('user-a', vendor => vendor === 'anthropic');
   expect(records.map(r => r.provider)).toEqual(['anthropic']);
   expect(read).toHaveBeenCalledTimes(1);
   expect(read).toHaveBeenCalledWith('user-a', 'anthropic');

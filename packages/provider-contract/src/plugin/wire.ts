@@ -8,7 +8,11 @@ import {
   type SendQueryOptions,
   userCredentialSchema,
 } from '../agent-provider';
-import { providerDiagnosticsSchema, providerModelListSchema } from '../information';
+import {
+  listModelsRequestSchema,
+  providerDiagnosticsSchema,
+  providerModelCatalogSchema,
+} from '../information';
 import { providerCapabilitiesSchema } from '../capabilities';
 import { credentialStatusSchema } from '../credential-status';
 import type { AssertNever } from '../effort';
@@ -17,7 +21,7 @@ import { credentialSpecSchema } from '../registration';
 import { providerStopReasonSchema, type ProviderStopReason } from '../result';
 import { skillDiscoverySchema } from '../skills';
 
-export const PROVIDER_PLUGIN_PROTOCOL = 7;
+export const PROVIDER_PLUGIN_PROTOCOL = 8;
 export { PLUGIN_MAX_MESSAGE_BYTES as PROVIDER_PLUGIN_MAX_MESSAGE_BYTES } from './rpc';
 
 export const providerPluginDescriptorSchema = z.object({
@@ -179,7 +183,6 @@ export const diagnoseRequestSchema = checkCredentialRequestSchema.pick({
   model: true,
   assistantConfig: true,
 });
-export const listModelsRequestSchema = z.object({});
 
 // ACP requires a stopReason even when the provider cannot report one. This response
 // is lifecycle acknowledgement only; the host's result comes from the unchanged chunk.
@@ -214,5 +217,5 @@ export const providerPluginWireSchemas = {
   ProviderDiagnoseRequest: diagnoseRequestSchema,
   ProviderDiagnoseResponse: providerDiagnosticsSchema,
   ProviderListModelsRequest: listModelsRequestSchema,
-  ProviderListModelsResponse: providerModelListSchema,
+  ProviderListModelsResponse: providerModelCatalogSchema,
 };

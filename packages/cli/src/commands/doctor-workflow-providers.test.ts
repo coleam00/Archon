@@ -124,6 +124,7 @@ function registerFixtureProvider() {
     parseConfig: raw => raw,
     factory: () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
       async *sendQuery() {
@@ -164,6 +165,7 @@ function registerPiLikeProvider(nativeDefault?: string) {
             ? { state: 'not_connected', source: 'native' }
             : { state: 'usable', source: 'native' };
       },
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture-pi',
       getCapabilities: () => descriptor.capabilities,
       diagnose: async request => {

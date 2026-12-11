@@ -95,6 +95,7 @@ describe('post-result turn settlement timeout', () => {
           getAgentProvider: () => ({
             sendQuery,
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: () => 'codex',
             getCapabilities: mockCodexCapabilities,
           }),
@@ -177,6 +178,7 @@ describe('post-result turn settlement timeout', () => {
               getType: () => 'codex',
               getCapabilities: mockCodexCapabilities,
               checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+              listModels: async () => ({ state: 'unsupported' as const }),
               async *sendQuery(_prompt, _cwd, _session, options) {
                 if (result === 'second') {
                   yield { type: 'result', structuredOutput: { ok: true } };
@@ -246,6 +248,7 @@ describe('post-result turn settlement timeout', () => {
                       getType: () => 'codex',
                       getCapabilities: mockCodexCapabilities,
                       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+                      listModels: async () => ({ state: 'unsupported' as const }),
                       sendQuery,
                     }),
                   },

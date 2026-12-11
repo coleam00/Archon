@@ -173,10 +173,16 @@ export {
 } from './mcp-config';
 
 export {
+  listModelsRequestSchema,
+  modelCatalogScopeSchema,
   providerDiagnosticsSchema,
-  providerModelListSchema,
+  providerModelCatalogSchema,
+  providerModelSchema,
+  type ListModelsRequest,
+  type ModelCatalogScope,
   type ProviderDiagnostics,
-  type ProviderModelList,
+  type ProviderModel,
+  type ProviderModelCatalog,
 } from './information';
 
 export {

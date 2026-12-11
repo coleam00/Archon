@@ -24,6 +24,7 @@ function makeMockProvider(id: string): IAgentProvider {
   return {
     getType: () => id,
     checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+    listModels: async () => ({ state: 'unsupported' }),
     getCapabilities: () => ({
       backgroundWork: 'unobserved' as const,
       sessionResume: false,
@@ -185,7 +186,7 @@ describe('registry', () => {
             };
           }
           async listModels() {
-            return { models: [{ id: this.#id }] };
+            return { state: 'models' as const, models: [{ id: this.#id, label: this.#id }] };
           }
         }
         const native = new NativeProvider();
@@ -230,7 +231,10 @@ describe('registry', () => {
           expect(await provider.diagnose?.({ signal })).toEqual({
             checks: [{ id: 'custom', label: 'native', status: 'ok', message: '' }],
           });
-          expect(await provider.listModels?.({ signal })).toEqual({ models: [{ id: 'custom' }] });
+          expect(await provider.listModels({ scope: 'install', env: {}, signal })).toEqual({
+            state: 'models',
+            models: [{ id: 'custom', label: 'custom' }],
+          });
         }
         expect(Object.getOwnPropertyDescriptors(native)).toEqual(before);
         expect(native.getCapabilities()).toBe(nativeCaps);

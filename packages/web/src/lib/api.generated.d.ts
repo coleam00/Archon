@@ -5053,7 +5053,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/providers/pi/models': {
+  '/api/providers/{id}/models': {
     parameters: {
       query?: never;
       header?: never;
@@ -5061,25 +5061,56 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List Pi's model catalog (cost/reasoning metadata for the tier picker)
-     * @description Best-effort hint surface: returns `{ models: [] }` when the Pi catalog cannot be loaded, never an error — tier/alias saves must not depend on it.
+     * List the models a provider connection offers
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the calling user's connected credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
      */
     get: {
       parameters: {
-        query?: never;
+        query: {
+          scope: components['schemas']['ModelCatalogScope'];
+        };
         header?: never;
-        path?: never;
+        path: {
+          id: string;
+        };
         cookie?: never;
       };
       requestBody?: never;
       responses: {
-        /** @description Pi model catalog (metadata only) */
+        /** @description The provider's answer for the scope; never a credential value */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['PiModelListResponse'];
+            'application/json': components['schemas']['ProviderModelCatalog'];
+          };
+        };
+        /** @description Web authentication required for the user scope */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description No registered provider has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The web identity could not be resolved */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -15956,21 +15987,32 @@ export interface components {
       nativeTools: boolean;
       containerExec: boolean;
     };
-    PiModelListResponse: {
-      models: components['schemas']['PiModelInfo'][];
-    };
-    PiModelInfo: {
-      ref: string;
-      provider: string;
+    ProviderModelCatalog:
+      | {
+          /** @enum {string} */
+          state: 'models';
+          models: components['schemas']['ProviderModel'][];
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_connected';
+        }
+      | {
+          /** @enum {string} */
+          state: 'unsupported';
+        }
+      | {
+          /** @enum {string} */
+          state: 'failed';
+          reason: string;
+        };
+    ProviderModel: {
       id: string;
-      name: string;
-      reasoning: boolean;
-      cost: {
-        input: number;
-        output: number;
-      };
-      contextWindow: number;
+      label: string;
+      reasoningLevels?: string[];
     };
+    /** @enum {string} */
+    ModelCatalogScope: 'install' | 'user';
     CredentialStatus:
       | {
           /** @enum {string} */

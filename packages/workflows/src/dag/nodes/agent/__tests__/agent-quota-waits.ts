@@ -42,6 +42,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -89,6 +90,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -163,6 +165,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -209,6 +212,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       mockGetAgentProviderDag.mockReturnValue({
         sendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       });

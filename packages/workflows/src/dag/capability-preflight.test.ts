@@ -237,6 +237,7 @@ describe('container preflight provider equivalence with dispatch', () => {
             yield { type: 'result', sessionId: 'equivalence-session' };
           },
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           getType: () => selected,
           getCapabilities: () => getProviderCapabilities(selected),
         });

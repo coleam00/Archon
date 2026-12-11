@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   ConfigResponse,
-  PiModelInfo,
+  ProviderModelCatalog,
   ProviderInfo,
   ProviderKeyList,
   SafeConfig,
@@ -82,10 +82,6 @@ export function ModelTiersPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Pi catalog for the model picker's suggestions + cost/reasoning hints.
-  // Best-effort: the server returns [] when the catalog can't load, and a
-  // fetch error simply means no suggestions.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
   // Agent credential matrix for readiness hints in the provider dropdowns.
   // Shares the AgentsPanel cache key (one fetch); a 401/error means no hints.
   const { data: keyData } = useEntity<ProviderKeyList>(
@@ -98,6 +94,10 @@ export function ModelTiersPanel(): ReactElement {
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
+  // Pi's models for the scope being edited; a fetch error means no suggestions.
+  const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', scope), () =>
+    skill.listProviderModels('pi', scope)
+  );
 
   const { form, setForm, dirty, reset } = useStoredForm(
     storedTiers(scope, config, userPrefs),
@@ -231,7 +231,7 @@ export function ModelTiersPanel(): ReactElement {
                 ariaLabel={`${tier} model`}
                 className="min-w-40 flex-1"
                 agents={keyData?.agents}
-                piModels={piModels}
+                piCatalog={piCatalog}
               />
               {effortOptions !== null ? (
                 <SelectShell className="w-27.5 shrink-0">

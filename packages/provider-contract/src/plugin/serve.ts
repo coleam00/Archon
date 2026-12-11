@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { providerDiagnosticsSchema, providerModelListSchema } from '../information';
+import {
+  listModelsRequestSchema,
+  providerDiagnosticsSchema,
+  providerModelCatalogSchema,
+} from '../information';
 import { Readable, Writable } from 'node:stream';
 import type { IAgentProvider, UserCredential } from '../agent-provider';
 import { createTurnMessageQueue, type TurnMessageQueue } from '../turn-messages';
@@ -7,7 +11,6 @@ import type { ProviderStopReason } from '../result';
 import { PluginRemoteError, PluginRpc, type PluginIO } from './rpc';
 import {
   diagnoseRequestSchema,
-  listModelsRequestSchema,
   acpStopReason,
   toolCallResponseSchema,
   currentCredentialResponseSchema,
@@ -195,12 +198,10 @@ export async function serveProvider(
   });
   rpc.handle('_archon/list_models', async raw => {
     requireInitialized();
-    listModelsRequestSchema.parse(raw);
-    const provider = options.create(log);
-    if (!provider.listModels)
-      throw new PluginRemoteError(-32601, 'Provider does not support listModels');
-    return providerModelListSchema.parse(
-      await provider.listModels({ signal: connectionAbort.signal })
+    const request = listModelsRequestSchema.parse(raw);
+    // The host started this process with the scope's env, user credentials included.
+    return providerModelCatalogSchema.parse(
+      await options.create(log).listModels({ ...request, env, signal: connectionAbort.signal })
     );
   });
   try {
