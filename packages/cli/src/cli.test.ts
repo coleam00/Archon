@@ -960,6 +960,27 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it.each([
+    ['--sort', 'age'],
+    ['--count-by', 'project'],
+    ['--since', '1h'],
+  ])('refuses workflow attention --watch %s before the stream starts', async (flag, value) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-watch-flags-'));
+    try {
+      const result = await captureCli(
+        ['workflow', 'attention', '--watch', flag, value, '--json', '--cwd', root],
+        { ARCHON_HOME: root }
+      );
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: `Error: ${flag} does not apply to archon workflow attention --watch.`,
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it.each([
     [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
     [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
   ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
