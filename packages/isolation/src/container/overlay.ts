@@ -18,16 +18,18 @@
  *    — block/char/fifo/socket special files are skipped (a planted device or a
  *    setuid binary must never land on the host);
  *  - reproduced files get their setuid/setgid/sticky bits stripped and are copied
- *    by CONTENTS ONLY (no `cp -a`, so ownership/xattrs — incl. `security.*` caps —
- *    are dropped);
+ *    by CONTENTS ONLY (no `cp -a`, so xattrs — incl. `security.*` caps — are
+ *    dropped); everything apply creates is then handed to the Archon user;
  *  - symlinks whose target escapes the project root are REFUSED (a secret-exfil /
  *    foothold vector) and listed as skipped in the summary so the approver sees them.
  * The summary and the apply are ONE walk run in two modes (`buildWalkScript`), so
  * every refusal above is decided once and the summary lists exactly what apply does.
- * Both helper containers run with `--cap-drop ALL --network none --security-opt
- * no-new-privileges` as defense-in-depth around the script logic.
+ * Both helper containers run with `--network none --security-opt no-new-privileges`
+ * and drop every capability except the few their mode needs (`helperHardening`),
+ * as defense-in-depth around the script logic.
  *
- * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root)
+ * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root;
+ * apply also reads `$4`=the `uid:gid` to hand what it creates to, or empty)
  * and use only portable POSIX tools (no `stat -c` / `realpath -m`) so they run
  * identically in the debian runner image AND under `bash` in the unit tests.
  *
@@ -42,7 +44,10 @@ import type {
   OverlayChangeSummary,
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
-import { createLogger } from '@archon/paths';
+import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createLogger, getArchonTempPath } from '@archon/paths';
+import type { HostIdentity } from '../backends/container';
 import type { DockerRunner } from './docker-exec';
 import { extractDockerError } from './docker-exec';
 import { IsolationFailure } from '../errors';
@@ -56,18 +61,37 @@ const SUMMARY_ENTRY_CAP = 200;
 const UPPER_DATA_SUBPATH = 'data';
 
 /**
- * Hardening flags applied to BOTH helper containers: no capabilities, no network,
- * and no privilege escalation — defense-in-depth so a bug in the walk script can't
- * be leveraged by the (attacker-controlled) overlay contents.
+ * The only capabilities each helper keeps. The helpers run as root, and on a rootful
+ * Linux daemon root without the DAC capabilities is held to ordinary file modes, so
+ * it cannot see into or write a project folder owned by the host user.
+ *  - summary: DAC_READ_SEARCH, to read a private (0700) live root. Without it a
+ *    changed file looks absent and is reported as added.
+ *  - apply: DAC_OVERRIDE, to create, replace and delete in a folder the host user
+ *    owns; CHOWN, to hand what it writes to the Archon user. Not FOWNER: the
+ *    walk strips setuid bits while the helper still owns the new file, then chowns.
+ * Listed in packages/isolation/docker/SECURITY.md, which must change with this.
  */
-const HELPER_HARDENING = [
-  '--cap-drop',
-  'ALL',
-  '--network',
-  'none',
-  '--security-opt',
-  'no-new-privileges',
-] as const;
+const HELPER_CAPS: Record<OverlayWalkMode, readonly string[]> = {
+  summary: ['DAC_READ_SEARCH'],
+  apply: ['DAC_OVERRIDE', 'CHOWN'],
+};
+
+/**
+ * Hardening flags for a helper container: every capability dropped except its
+ * mode's `HELPER_CAPS`, no network, and no privilege escalation, so a bug in the
+ * walk script can't be leveraged by the (attacker-controlled) overlay contents.
+ */
+function helperHardening(mode: OverlayWalkMode): string[] {
+  return [
+    '--cap-drop',
+    'ALL',
+    ...HELPER_CAPS[mode].flatMap(cap => ['--cap-add', cap]),
+    '--network',
+    'none',
+    '--security-opt',
+    'no-new-privileges',
+  ];
+}
 
 export interface OverlayHelperTarget {
   /** The per-run upper volume name (`archon-<id>-upper`). */
@@ -104,12 +128,13 @@ export async function summarizeOverlayChanges(
   docker: DockerRunner,
   target: OverlayHelperTarget
 ): Promise<OverlayChangeSummary> {
+  const mode = 'summary';
   let stdout: string;
   try {
     ({ stdout } = await docker([
       'run',
       '--rm',
-      ...HELPER_HARDENING,
+      ...helperHardening(mode),
       // Bypass the runner image ENTRYPOINT (the overlay-mount entrypoint that needs
       // ARCHON_WORKSPACE_PATH) — this helper only reads the volume, no overlay mount.
       '--entrypoint',
@@ -120,7 +145,7 @@ export async function summarizeOverlayChanges(
       `${target.hostRoot}:/lower:ro`,
       target.image,
       '-c',
-      buildWalkScript('summary'),
+      buildWalkScript(mode),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/lower',
@@ -187,18 +212,23 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * `/dest`. Fails LOUD (non-zero exit) on any per-file error so a partial apply
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
+ *
+ * `owner` is who everything apply creates is handed to, from `applyOwner`, or
+ * `undefined` where the daemon already gives the helper's writes to the host user.
  */
 export async function applyOverlayChanges(
   docker: DockerRunner,
-  target: OverlayHelperTarget
+  target: OverlayHelperTarget,
+  owner: HostIdentity | undefined
 ): Promise<WriteBackApplySummary> {
+  const mode = 'apply';
   let stdout: string;
   let stderr: string;
   try {
     ({ stdout, stderr } = await docker([
       'run',
       '--rm',
-      ...HELPER_HARDENING,
+      ...helperHardening(mode),
       '--entrypoint',
       'bash',
       '-v',
@@ -207,11 +237,12 @@ export async function applyOverlayChanges(
       `${target.hostRoot}:/dest`,
       target.image,
       '-c',
-      buildWalkScript('apply'),
+      buildWalkScript(mode),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/dest',
       target.hostRoot,
+      owner ? `${String(owner.uid)}:${String(owner.gid)}` : '',
     ]));
   } catch (err) {
     if (!(err instanceof IsolationFailure)) throw err;
@@ -246,6 +277,52 @@ export async function applyOverlayChanges(
 }
 
 /**
+ * Who the apply must hand what it writes to, or `undefined` when nobody. Asked of
+ * the daemon rather than guessed from the platform, a uid map or a folder owner: a
+ * helper with the apply's own flags creates a file in a directory Archon owns, and
+ * the host reads its owner. When the host sees `hostUser`, the daemon already gives
+ * the helper's writes to the host user (Docker Desktop, rootless, Archon running as
+ * root) and nothing is handed back. Otherwise (a rootful daemon) apply hands what it
+ * creates to `hostUser`. `hostUser` is `undefined` where the host has no uids
+ * (Windows), and then there is nothing to ask. A failed probe throws, so the apply
+ * refuses before it writes anything.
+ */
+export async function applyOwner(
+  docker: DockerRunner,
+  image: string,
+  hostUser: HostIdentity | undefined
+): Promise<HostIdentity | undefined> {
+  if (hostUser === undefined) return undefined;
+  const temp = getArchonTempPath();
+  await mkdir(temp, { recursive: true });
+  const dir = await mkdtemp(join(temp, 'apply-owner-'));
+  try {
+    await docker([
+      'run',
+      '--rm',
+      ...helperHardening('apply'),
+      '--entrypoint',
+      'touch',
+      '-v',
+      `${dir}:/probe`,
+      image,
+      '/probe/written',
+    ]);
+    const { uid } = await lstat(join(dir, 'written'));
+    return uid === hostUser.uid ? undefined : hostUser;
+  } catch (err) {
+    const detail = err instanceof IsolationFailure ? extractDockerError(err) : String(err);
+    throw new Error(
+      'Write-back apply refused before writing: could not learn which user the Docker ' +
+        `daemon writes files as: ${detail}`,
+      { cause: err }
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Apply-mode records that mean the path was changed on the live root: the walk
  * prints them only after the write succeeds. Read by both the success count and
  * the partial-failure count so the two cannot disagree.
@@ -258,9 +335,9 @@ function pushCapped<T>(list: T[], entry: T): void {
 
 // ---------------------------------------------------------------------------
 // The walk script. Parameterized ($1=upperdir, $2=live root, mounted read-only for
-// the summary and read-write for apply, $3=project root) and portable (no
-// `stat -c` / `realpath -m`) so it runs in the runner image AND under bash in the
-// unit tests. NUL-delimited, TAB-separated records. `set -f` disables
+// the summary and read-write for apply, $3=project root; $4 see the ownership
+// step) and portable (no `stat -c` / `realpath -m`) so it runs in the runner image
+// AND under bash in the unit tests. NUL-delimited, TAB-separated records. `set -f` disables
 // globbing so adversarial filenames can't expand.
 //
 // Path splitting uses `${…}` parameter expansion, escaped as `\${…}` so TypeScript
@@ -360,8 +437,9 @@ export type OverlayWalkMode = 'summary' | 'apply';
 
 /**
  * The one overlay walk. Both modes classify every entry identically and print the
- * same records; `apply` additionally performs each write before printing its
- * record, so a partial stdout lists only paths confirmed completed. Records:
+ * same records; `apply` additionally performs each write, and hands what it
+ * created to the Archon user, before printing its record, so a partial stdout
+ * lists only paths confirmed completed. Records:
  * `A`/`M` file added/modified (`A` also lists a created directory, ending in `/`),
  * `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped (`path`,
  * `reason`). A directory that already exists prints nothing.
@@ -372,6 +450,13 @@ MODE='${mode}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
+# Apply hands what it creates to $4 ("uid:gid"), decided by the engine (see
+# applyOwner); empty when the daemon already gives root's writes to the host user.
+OWNER="\${4-}"
+# -h: a symlink's own owner changes; the link is never followed.
+own() {
+  [ -z "$OWNER" ] || chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }
+}
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
   # overlay.ts for why (#2558). \${rel%/*} is NOT dirname: with no slash it
@@ -418,6 +503,7 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
       ln -s "$ltarget" "$ROOT/$rel" || { printf 'ERR ln %s\\n' "$rel" >&2; exit 3; }
+      own "$rel"
     fi
     printf 'L\\t%s\\t%s\\0' "$rel" "$ltarget"
     continue
@@ -433,7 +519,10 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
       printf 'S\\t%s\\tlive-path-not-directory\\0' "$rel"
       continue
     fi
-    if applying; then mkdir "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }; fi
+    if applying; then
+      mkdir "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }
+      own "$rel"
+    fi
     printf 'A\\t%s/\\0' "$rel"
     continue
   fi
@@ -446,7 +535,9 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
       cp "$UP/$rel" "$ROOT/$rel" || { printf 'ERR cp %s\\n' "$rel" >&2; exit 3; }
+      # Strip before the chown: the helper still owns the file, so no FOWNER needed.
       chmod u-s,g-s,o-t "$ROOT/$rel" 2>/dev/null || true
+      own "$rel"
     fi
     if [ "$existed" = 1 ]; then printf 'M\\t%s\\0' "$rel"; else printf 'A\\t%s\\0' "$rel"; fi
     continue

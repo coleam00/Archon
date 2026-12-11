@@ -203,6 +203,17 @@ for (const estate of ['worker', 'thread'] as const) {
 
     expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
     expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
+    if (estate === 'worker') {
+      // The worker conversation is bound to the checkout its run executed in.
+      const { rows } = await getDatabase().query<{ cwd: string | null; working_path: string }>(
+        `SELECT c.cwd, r.working_path FROM remote_agent_workflow_runs r
+         JOIN remote_agent_conversations c ON c.id = r.conversation_id
+         WHERE r.adopted_from_run_id = $1`,
+        [runId]
+      );
+      expect(rows[0]?.cwd).toBe(rows[0]?.working_path);
+      expect(rows[0]?.cwd).not.toBe(project);
+    }
   }, 60_000);
 }
 

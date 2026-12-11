@@ -17,7 +17,6 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
@@ -92,10 +91,6 @@ ${node.replaceAll('ROOT', root)}`
     ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
     ARCHON_TEST_AGENT_COMMAND: agentCommand?.replaceAll('ROOT', root) ?? '',
     CLAUDE_BIN_PATH: claude,
-    // The fixture plugin serves every call; no real GitHub credential reaches the CLI.
-    ...Object.fromEntries(
-      [...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])
-    ),
   };
   const run = async (argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     const child = Bun.spawn([process.execPath, agentCommand ? agentShellCli : cli, ...argv], {

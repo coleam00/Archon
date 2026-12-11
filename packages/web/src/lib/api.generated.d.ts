@@ -8220,7 +8220,13 @@ export interface components {
       };
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
       }[];
       /** Format: date-time */
       deadline: string;
@@ -9128,7 +9134,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         subject: {
           /**
            * @description 'pr' for a pull request, 'issue' for an issue.
@@ -9943,7 +9955,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         subject: {
           /**
            * @description 'pr' for a pull request, 'issue' for an issue.
@@ -11716,7 +11734,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         workflow: string;
         /** Format: date-time */
         deadline: string;
