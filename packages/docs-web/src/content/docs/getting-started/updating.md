@@ -197,6 +197,88 @@ result and the manifest, so nothing is skipped silently.
 `<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`
 says otherwise.
 
+## Restore the install
+
+`archon home restore` puts a backup back: the database and the files you own,
+each with the permissions it had, and secret files readable by you alone. Pick the backup from the list, then
+restore it:
+
+```bash
+archon home backups --from ~/archon-backups
+archon home restore --backup ~/archon-backups/archon-backup-<time>
+```
+
+Restore replaces the store, so nothing may be using it. Stop `archon serve`
+and remove the wake job (`archon workflow wake schedule remove`) first. Restore
+refuses, and changes nothing in the home, while:
+
+- a server runs for the home;
+- a waker may still open the store: the installed wake job, a one-shot
+  `archon workflow wake --once` that has run (delete its record, which the
+  refusal names, once no cron or person runs it), or a `--watch` that may
+  still pass (it counts as gone two passes after its last one);
+- the install hold is set: an `archon update`, another restore or you hold
+  the install, and restore cannot tell whether that process still runs. If
+  none does, run `archon hold lift`;
+- any run is live or waiting on a hold in its own process. Wait for it to end;
+  if its process is gone, settle it with `archon workflow abandon <id>`.
+  Restore never marks a run;
+- any process has the database open, even one no record names, such as a
+  server whose discovery record did not write or a command still running.
+  Stop it and run restore again;
+- the backup is missing, its manifest does not read, a file its manifest
+  lists is missing or not the size the manifest records, or its database copy
+  does not check with `quick_check`;
+- the home's database does not open, so restore cannot read its runs. Once
+  you are sure no Archon process uses the home, move `archon.db`,
+  `archon.db-wal` and `archon.db-shm` aside yourself and run restore again.
+
+Only SQLite restores this way. On PostgreSQL restore with `pg_restore` or
+your provider; the file store is refused too. Over the HTTP API
+(`POST /api/home/restore`) restore always refuses, naming the server that
+answers it, since that server holds the store open: run it from the CLI with
+the server stopped.
+
+Restore never throws away what it replaces. It stages the backup inside the
+home, sets the install hold, checks once more that nothing started, and then
+moves the home's database and every entry a backup copies into
+`restores/<time>/replaced/` before moving the backup's copies into place. An
+entry the backup does not hold, such as a `workflows/` directory added after
+it was taken, is moved aside too, so the home's files are the backup's. To go
+back, move the entries from `replaced/` into the home. The replaced database
+still records the install hold restore set: run `archon hold lift` if you put
+it back. Delete `restores/` once you no longer need it. If restore stops in the
+middle of the swap, run it again: what was already replaced is in the first
+`replaced/` directory.
+
+After a restore:
+
+- A run the restored store records as live is not running: the process that
+  ran it is gone. Restore lists these runs; settle each with
+  `archon workflow abandon <id>`.
+- A backup `archon update` took records the install hold the update set.
+  Restore reports it and leaves it set; run `archon hold lift` when you are
+  ready for runs to start.
+- A file the backup holds from outside the home, such as a GitHub App key
+  file, goes back to its original path only when nothing is there. An inline
+  `GITHUB_APP_PRIVATE_KEY` comes back with `.env` when `.env` set it.
+- Restoring into a different home (the result's `fromHome` says where the
+  backup came from) leaves the paths the store records, such as run
+  worktrees, pointing at the old home.
+
+A backup leaves out what Archon rebuilds. After a restore it comes back this
+way:
+
+- **Installed plugins and workflow packs** (`plugins/`): add each again with
+  `archon plugin add <owner/repo[/path]>`.
+- **Triggers** (`triggers/`) are in the backup. If a pack's bindings changed
+  since the backup was taken, run `archon pack bindings --apply` again.
+- **Worktrees, clones, workspaces and logs**: runs recreate them when they
+  need them.
+- **The wake job**: install it again with `archon workflow wake schedule install`.
+
+Then check the install with `archon doctor` and `archon trigger check`.
+
 ## Update a pack and its bindings
 
 A workflow pack declares its bindings in its `.pack/pack.yaml`, and

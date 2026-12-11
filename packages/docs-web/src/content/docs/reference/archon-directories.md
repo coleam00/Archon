@@ -71,6 +71,7 @@ layout below. Existing projects keep their names and storage.
 ├── store-id                        # Opaque id of this home, returned by GET /api/health
 ├── server.json                     # The server listening for this home (discovery record)
 ├── server-records/                 # One discovery record per listening server
+├── restores/<time>/replaced/       # What an archon home restore replaced, kept for you to inspect or delete
 ├── archon.db                       # SQLite database (when DATABASE_URL is unset)
 └── config.yaml                     # Global user configuration
 ```
@@ -163,6 +164,9 @@ copies the database and the files you own to a directory you name outside the ho
 `archon update` takes its pre-upgrade backup the same way, into `<home>-backups` beside the
 home (`~/.archon-backups` for `~/.archon`). [Back up the install](/getting-started/updating/#back-up-the-install)
 says which entries of the home a backup holds.
+[`archon home restore`](/reference/cli/#home-restore) puts a backup back, and moves what it
+replaces into `restores/<time>/replaced/` rather than deleting it; delete that directory once
+you no longer need it. A backup leaves `restores/` out.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.

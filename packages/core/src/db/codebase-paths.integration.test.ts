@@ -34,6 +34,7 @@ mock.module('./connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
   getSqliteDbPath: () => join(archonHome, 'archon.db'),
+  closeDatabase: async () => undefined,
 }));
 
 beforeEach(async () => {

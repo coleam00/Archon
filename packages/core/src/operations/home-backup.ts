@@ -1,6 +1,7 @@
 /**
  * Back up the install, and list the backups in a directory: two operator operations, each the
- * implementation of its declaration in `./operator-declarations`.
+ * implementation of its declaration in `./operator-declarations`. Restoring one is the third,
+ * in `./home-restore`, which shares this family's refusals and manifest reader.
  *
  * A backup is one directory, `<to>/archon-backup-<stamp>/`, holding `archon.db` (a consistent
  * copy, checked with `quick_check`), `files/` (the operator-owned files of the home, as
@@ -61,17 +62,17 @@ export function homeBackupInstall(
   return { engineVersion, storeKind: loadOpenedStoreKind, getUserRole, now: () => new Date() };
 }
 
-const BACKUP_PREFIX = 'archon-backup-';
-const DATABASE_FILE = 'archon.db';
+export const BACKUP_PREFIX = 'archon-backup-';
+export const DATABASE_FILE = 'archon.db';
 const MANIFEST_FILE = 'manifest.json';
-const FILES_DIR = 'files';
+export const FILES_DIR = 'files';
 /** Owner-only, for the backup directory and every secret file in it. */
-const OWNER_ONLY_DIR = 0o700;
-const OWNER_ONLY_FILE = 0o600;
+export const OWNER_ONLY_DIR = 0o700;
+export const OWNER_ONLY_FILE = 0o600;
 
 // A relative path would resolve against the working directory of whichever process serves
 // the call: the server's, over HTTP.
-const absolutePath = z
+export const absolutePath = z
   .string()
   .min(1)
   .refine(path => isAbsolute(path), { message: 'must be an absolute path' });
@@ -93,6 +94,47 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('destination_missing'), message: z.string() }),
   /** The database copy failed or did not check; nothing was kept. */
   z.object({ code: z.literal('copy_failed'), message: z.string(), verdict: z.string().optional() }),
+  /** Restore: there is no directory at the backup path. */
+  z.object({ code: z.literal('backup_missing'), message: z.string() }),
+  /** Restore: the directory is not a backup, or its manifest does not read. */
+  z.object({ code: z.literal('backup_unreadable'), message: z.string(), reason: z.string() }),
+  /** Restore: the database or a file the manifest lists is not in the backup. */
+  z.object({
+    code: z.literal('backup_incomplete'),
+    message: z.string(),
+    missing: z.array(z.string()),
+  }),
+  /** Restore: a server runs for this home and holds its store. */
+  z.object({
+    code: z.literal('server_running'),
+    message: z.string(),
+    pid: z.number(),
+    port: z.number(),
+  }),
+  /** Restore: a waker may still open the store; `record` is what says so (`wakerAbsence`). */
+  z.object({
+    code: z.literal('waker_may_run'),
+    message: z.string(),
+    record: z.enum(['store', 'job', 'once', 'watch', 'unreadable']),
+    path: z.string().optional(),
+  }),
+  /** Restore: the install hold is set, and restore cannot tell whether its setter still runs. */
+  z.object({
+    code: z.literal('install_held'),
+    message: z.string(),
+    setBy: z.string(),
+    setAt: z.string(),
+  }),
+  /** Restore: runs go on in a process that holds the store: `live`, or `waiting` on a hold. */
+  z.object({
+    code: z.literal('runs_live'),
+    message: z.string(),
+    runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
+  }),
+  /** Restore: a connection, which no record names, has the store open. */
+  z.object({ code: z.literal('store_in_use'), message: z.string() }),
+  /** Restore: the current store exists but does not open read-only, so its runs cannot be read. */
+  z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
   inputInvalidRefusalSchema,
 ]);
 export type HomeBackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
@@ -107,41 +149,54 @@ export const homeBackupRefusals = refusalSet({
     copy_failed: 'conflict',
     destination_inside_home: 'invalid',
     destination_missing: 'unknown',
+    backup_missing: 'unknown',
+    backup_unreadable: 'invalid',
+    backup_incomplete: 'conflict',
+    server_running: 'conflict',
+    waker_may_run: 'conflict',
+    install_held: 'conflict',
+    runs_live: 'conflict',
+    store_in_use: 'conflict',
+    store_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may back up the install or list its backups',
+    forbidden: 'Only the operator or an admin may back up, list or restore the install',
     conflict:
-      'The store cannot be copied consistently, does not exist yet, or its copy did not check',
-    invalid: 'The destination is not an absolute path, or is inside the home',
-    unknown: 'The directory to list does not exist',
+      'The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
+    invalid:
+      'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
+    unknown: 'The directory to list, or the backup to restore, does not exist',
   },
 });
 
-const { refuse } = homeBackupRefusals;
+export const { refuse } = homeBackupRefusals;
 const operation = operationOver<HomeBackupDeps>();
 
-/** Whether `actor` may back up or list: the operator, or an admin. */
-async function permitted(deps: HomeBackupDeps, actor: RunActor): Promise<boolean> {
+/** Whether `actor` may back up, list or restore: the operator, or an admin. */
+export async function permitted(deps: HomeBackupDeps, actor: RunActor): Promise<boolean> {
   const role = actor.kind === 'user' ? await deps.install.getUserRole(actor.userId) : undefined;
   return authorizeRunAction(actor, null, role);
 }
 
-function notPermitted() {
+export function notPermitted() {
   return refuse({
     code: 'not_permitted',
-    message: 'Only the operator or an admin may back up the install or list its backups.',
+    message: 'Only the operator or an admin may back up, list or restore the install.',
   });
 }
 
 /**
  * One item a backup wrote under `files/`: a file with its size, or a directory. A backup holds
- * no links, so every item is inside the backup itself. `path` is relative to `files/`.
+ * no links, so every item is inside the backup itself. `path` is relative to `files/`. `mode`
+ * holds the permission bits the item had in the home, which a restore gives it back; a backup
+ * written before it was recorded has none.
  */
 const payloadItemSchema = z.looseObject({
   path: z.string(),
   type: z.enum(['file', 'dir']),
   bytes: z.number(),
+  mode: z.number().optional(),
 });
 type PayloadItem = z.infer<typeof payloadItemSchema>;
 
@@ -224,7 +279,9 @@ async function copyTree(
   if (target.isDirectory()) {
     await mkdir(dest, { mode: OWNER_ONLY_DIR });
     const children = (await readdir(src)).sort();
-    const items: PayloadItem[] = [{ path: stored, type: 'dir', bytes: 0 }];
+    const items: PayloadItem[] = [
+      { path: stored, type: 'dir', bytes: 0, mode: permissions(target) },
+    ];
     for (const child of children)
       items.push(
         ...(await copyTree(join(src, child), filesDir, join(stored, child), false, secret))
@@ -233,8 +290,11 @@ async function copyTree(
   }
   await copyFile(src, dest);
   if (secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
-  return [{ path: stored, type: 'file', bytes: target.size }];
+  return [{ path: stored, type: 'file', bytes: target.size, mode: permissions(target) }];
 }
+
+/** The permission bits of `entry`, as a manifest item records them. */
+const permissions = (entry: { mode: number }): number => entry.mode & 0o777;
 
 /** Copy one source into the backup's `files/`, and record it for the manifest. */
 async function copySource(
@@ -246,13 +306,20 @@ async function copySource(
   let items: PayloadItem[];
   if ('contents' in source) {
     await writeFile(join(filesDir, stored), source.contents, { mode: OWNER_ONLY_FILE });
-    items = [{ path: stored, type: 'file', bytes: Buffer.byteLength(source.contents) }];
+    items = [
+      {
+        path: stored,
+        type: 'file',
+        bytes: Buffer.byteLength(source.contents),
+        mode: OWNER_ONLY_FILE,
+      },
+    ];
   } else items = await copyTree(source.path, filesDir, stored, true, secret);
   const bytes = items.reduce((total, item) => total + item.bytes, 0);
   return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}), items };
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
     () => false
@@ -276,21 +343,21 @@ async function watcherSourcesBackupSource(
     : watched;
 }
 
-/** The refusal for a store a backup cannot copy, or undefined for SQLite. */
-function storeRefusal(store: ArchonStoreKind) {
+/** The refusal for a store a backup cannot copy or a restore replace, or undefined for SQLite. */
+export function storeRefusal(store: ArchonStoreKind) {
   if (store === 'postgresql')
     return refuse({
       code: 'store_not_copyable',
       store,
       message:
-        "The install uses PostgreSQL, and Archon does not own that server's dumps: take one with pg_dump or your provider.",
+        "The install uses PostgreSQL, and Archon does not own that server's dumps: take one with pg_dump and restore it with pg_restore, or use your provider.",
     });
   if (store === 'files')
     return refuse({
       code: 'store_not_copyable',
       store,
       message:
-        'The install uses the file store, which cannot be copied consistently while runs write to it.',
+        'The install uses the file store, which cannot be copied or replaced consistently while runs write to it.',
     });
   return undefined;
 }
@@ -324,7 +391,7 @@ function destinationRefusal(
 }
 
 /** Copy the database into `partial` and check the copy; a refusal when either fails. */
-async function copyDatabase(database: string, partial: string) {
+export async function copyDatabase(database: string, partial: string) {
   let verdict: string;
   try {
     verdict = await backupSqlite(database, join(partial, DATABASE_FILE));
@@ -510,14 +577,29 @@ type Listed =
   | { unreadable: ListBackupsResult['unreadable'][number] };
 
 /**
- * What the directory `name` in `from` is, when it looks like a backup: its manifest, with each
- * item it lists reported present or missing.
+ * What the backup at `path` holds, from its manifest, with whether the database and each item
+ * the manifest lists is there as the manifest records it (its type, and a file's size): the one
+ * reader `listBackups` and a restore share.
  */
-async function readBackup(from: string, name: string): Promise<Listed | undefined> {
-  if (name.startsWith(`.${BACKUP_PREFIX}`) && name.endsWith('.partial'))
-    return { unreadable: { name, reason: 'an unfinished backup: its copy failed or was cut off' } };
-  if (!name.startsWith(BACKUP_PREFIX)) return undefined;
-  const path = join(from, name);
+export type BackupRead =
+  | { kind: 'missing' }
+  | { kind: 'unreadable'; reason: string }
+  | {
+      kind: 'read';
+      manifest: HomeBackupManifest;
+      databasePresent: boolean;
+      /** Per manifest file, in its order: whether every item written for it is there whole. */
+      filesPresent: boolean[];
+    };
+
+export async function readBackupAt(path: string): Promise<BackupRead> {
+  if (
+    !(await stat(path).then(
+      entry => entry.isDirectory(),
+      () => false
+    ))
+  )
+    return { kind: 'missing' };
   let parsed: ReturnType<typeof homeBackupManifestSchema.safeParse>;
   try {
     parsed = homeBackupManifestSchema.safeParse(
@@ -525,17 +607,38 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
     );
   } catch (error) {
     return {
-      unreadable: {
-        name,
-        reason: `its ${MANIFEST_FILE} does not read: ${(error as Error).message}`,
-      },
+      kind: 'unreadable',
+      reason: `its ${MANIFEST_FILE} does not read: ${(error as Error).message}`,
     };
   }
   if (!parsed.success)
-    return { unreadable: { name, reason: `its ${MANIFEST_FILE} is not a backup manifest` } };
+    return { kind: 'unreadable', reason: `its ${MANIFEST_FILE} is not a backup manifest` };
   const manifest = parsed.data;
-  const present = async (stored: string[]) =>
-    (await Promise.all(stored.map(item => exists(join(path, item))))).every(Boolean);
+  const whole = async (relative: string, item: Pick<PayloadItem, 'type' | 'bytes'>) => {
+    const entry = await lstat(join(path, relative)).catch(() => undefined);
+    if (item.type === 'dir') return entry?.isDirectory() === true;
+    return entry?.isFile() === true && entry.size === item.bytes;
+  };
+  const allWhole = async (items: readonly PayloadItem[]) =>
+    (await Promise.all(items.map(item => whole(join(FILES_DIR, item.path), item)))).every(Boolean);
+  return {
+    kind: 'read',
+    manifest,
+    databasePresent: await whole(DATABASE_FILE, { type: 'file', bytes: manifest.database.bytes }),
+    filesPresent: await Promise.all(manifest.files.map(file => allWhole(file.items))),
+  };
+}
+
+/** What the directory `name` in `from` is, when it looks like a backup. */
+async function readBackup(from: string, name: string): Promise<Listed | undefined> {
+  if (name.startsWith(`.${BACKUP_PREFIX}`) && name.endsWith('.partial'))
+    return { unreadable: { name, reason: 'an unfinished backup: its copy failed or was cut off' } };
+  if (!name.startsWith(BACKUP_PREFIX)) return undefined;
+  const path = join(from, name);
+  const read = await readBackupAt(path);
+  if (read.kind === 'missing') return undefined;
+  if (read.kind === 'unreadable') return { unreadable: { name, reason: read.reason } };
+  const { manifest, databasePresent, filesPresent } = read;
   return {
     backup: {
       name,
@@ -546,16 +649,14 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
       database: {
         quickCheck: manifest.database.quickCheck,
         bytes: manifest.database.bytes,
-        present: await present([DATABASE_FILE]),
+        present: databasePresent,
       },
-      files: await Promise.all(
-        manifest.files.map(async file => ({
-          name: file.name,
-          secret: file.secret,
-          bytes: file.bytes,
-          present: await present(file.items.map(item => join(FILES_DIR, item.path))),
-        }))
-      ),
+      files: manifest.files.map((file, index) => ({
+        name: file.name,
+        secret: file.secret,
+        bytes: file.bytes,
+        present: filesPresent[index] === true,
+      })),
       unclassified: manifest.unclassified,
       notHeld: manifest.notHeld,
     },

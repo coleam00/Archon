@@ -22,5 +22,12 @@ export const homeHelp: HelpGroup = {
       description:
         'List the backups in <dir>: when, by which install and version, and what each holds',
     },
+    {
+      command: 'home',
+      subcommand: 'restore',
+      spec: 'home restore --backup <path>',
+      description:
+        'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/',
+    },
   ],
 };

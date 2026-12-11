@@ -232,6 +232,18 @@ export async function recordWakePass(
 export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
 
 /**
+ * Whether this install provably has no waker that can pass, and when it may, which record
+ * says so: `wakerAbsence`'s verdict. `store` is a PostgreSQL store, which another home may
+ * wake; `watch` is a watch or server record whose writer may still be live, with its last
+ * pass; `unreadable` a watch or server record that does not read.
+ */
+export type WakerVerdict =
+  | ({ absent: true } & WakerAbsence)
+  | { absent: false; record: 'store' }
+  | { absent: false; record: 'job' | 'once' | 'unreadable'; path: string }
+  | { absent: false; record: 'watch'; path: string; lastPass: string };
+
+/**
  * Whether this install provably has no waker that can pass, from the records wakers write.
  * Absence is proven only when all of these hold; anything else is unknown, and unknown is
  * never absent:
@@ -245,24 +257,24 @@ export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
  * A record that does not read, or one an older Archon wrote with no host, is unknown. Whether
  * a pass succeeded is the record's diagnostic, not evidence either way.
  */
-export async function wakerAbsence(
-  now: Date,
-  archonHome = getArchonHome()
-): Promise<WakerAbsence | undefined> {
+export async function wakerAbsence(now: Date, archonHome = getArchonHome()): Promise<WakerVerdict> {
   // Loaded here so a file-store read does not load the database adapters.
-  if ((await import('../db/connection')).getDatabaseType() === 'postgresql') return undefined;
-  const job = await readWakeLastPass(
-    wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome })
-  );
-  if (job.kind !== 'none') return undefined;
-  if ((await readWakeLastPass(wakerPassPath('once', archonHome))).kind !== 'none') return undefined;
-  const watch = await readWakeLastPass(wakerPassPath('watch', archonHome));
-  if (watch.kind === 'none') return { lastPass: null };
-  if (watch.kind === 'unreadable') return undefined;
+  if ((await import('../db/connection')).getDatabaseType() === 'postgresql')
+    return { absent: false, record: 'store' };
+  const jobPath = wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome });
+  if ((await readWakeLastPass(jobPath)).kind !== 'none')
+    return { absent: false, record: 'job', path: jobPath };
+  const oncePath = wakerPassPath('once', archonHome);
+  if ((await readWakeLastPass(oncePath)).kind !== 'none')
+    return { absent: false, record: 'once', path: oncePath };
+  const watchPath = wakerPassPath('watch', archonHome);
+  const watch = await readWakeLastPass(watchPath);
+  if (watch.kind === 'none') return { absent: true, lastPass: null };
+  if (watch.kind === 'unreadable') return { absent: false, record: 'unreadable', path: watchPath };
   const { at, host, pid } = watch.pass;
   return host === currentProcessOwner.host &&
     now.getTime() - Date.parse(at) > CO_WRITER_GRACE_MS &&
     isPidProvablyGone(pid)
-    ? { lastPass: at }
-    : undefined;
+    ? { absent: true, lastPass: at }
+    : { absent: false, record: 'watch', path: watchPath, lastPass: at };
 }

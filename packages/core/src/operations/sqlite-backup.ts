@@ -1,7 +1,10 @@
 /**
- * The consistent copy of a SQLite database every backup takes: `archon home backup` and the
- * pre-upgrade backup of `archon update`, which goes through the same operation.
+ * The SQLite file work of backup and restore: the consistent copy every backup takes
+ * (`archon home backup` and the pre-upgrade backup of `archon update`, which goes through the
+ * same operation), and the check a restore makes that no connection has the store open.
  */
+import { existsSync } from 'node:fs';
+import { isSqliteBusy } from '../db/adapters/sqlite-busy';
 
 /**
  * Copy the database at `path` to `dest` while writers go on, then check the copy. Returns
@@ -25,5 +28,31 @@ export async function backupSqlite(path: string, dest: string): Promise<string> 
       .join('; ');
   } finally {
     copy.close();
+  }
+}
+
+/**
+ * Whether any connection, in this process or another, has the SQLite store at `path` open: the
+ * one fact that proves a store unused whether or not its user left a record. Every Archon
+ * connection opens the store in WAL mode, and a WAL connection keeps a shared lock on the file
+ * for as long as it is open, so an exclusive lock taken without waiting succeeds only when none
+ * is. With no `-wal` file no WAL connection is open, and the check opens nothing, since opening
+ * would create one. The check writes nothing: its transaction is rolled back at once.
+ */
+export async function isSqliteStoreOpen(path: string): Promise<boolean> {
+  if (!existsSync(`${path}-wal`)) return false;
+  const { Database } = await import('bun:sqlite');
+  const probe = new Database(path, { readwrite: true, create: false });
+  try {
+    probe.run('PRAGMA busy_timeout = 0');
+    probe.run('PRAGMA locking_mode = EXCLUSIVE');
+    probe.run('BEGIN EXCLUSIVE');
+    probe.run('ROLLBACK');
+    return false;
+  } catch (error) {
+    if (isSqliteBusy(error)) return true;
+    throw error;
+  } finally {
+    probe.close();
   }
 }
