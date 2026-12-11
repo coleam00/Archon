@@ -1,6 +1,6 @@
 /**
- * What `archon update` prints: the report of an update of a source or quick-installer install,
- * the refusal for a Homebrew or Docker install, and their text form. `--json` prints the same
+ * What `archon update` prints: the report of an update of a source, quick-installer or
+ * Homebrew install, the refusal for a Docker install, and their text form. `--json` prints the same
  * objects; nothing stores them.
  */
 
@@ -88,12 +88,20 @@ export interface ReleaseReport extends ReportBase {
   previous: string | null;
 }
 
-export type UpdateReport = SourceReport | ReleaseReport;
+export interface HomebrewReport extends ReportBase {
+  installKind: 'homebrew';
+  /** `<prefix>/bin/archon`, the link `brew upgrade` repoints. */
+  executable: string;
+  /** The formula brew upgrades, by its full name. */
+  formula: string;
+}
+
+export type UpdateReport = SourceReport | ReleaseReport | HomebrewReport;
 
 /** The install kinds `archon update` refuses. */
-export type RefusedKind = 'homebrew' | 'docker';
+export type RefusedKind = 'docker';
 
-/** A Homebrew or Docker install: nothing was read or changed. */
+/** A Docker install: nothing was read or changed. */
 export interface UpdateRefusal {
   ok: false;
   installKind: RefusedKind;
@@ -104,36 +112,18 @@ export interface UpdateRefusal {
 
 export type UpdateResult = UpdateReport | UpdateRefusal;
 
-const RUNNING_WORK =
-  'https://archon.diy/getting-started/updating/#update-without-breaking-running-work';
-
 /** What to run on an install `archon update` does not update. */
 export function refusal(installKind: RefusedKind): UpdateRefusal {
-  const notUpdated = 'archon update updates source and quick-installer installs only.';
-  switch (installKind) {
-    case 'docker':
-      return {
-        ok: false,
-        installKind,
-        instead: [
-          'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
-          'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
-        ],
-        message: `This Archon runs in Docker; ${notUpdated} Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.`,
-      };
-    case 'homebrew':
-      return {
-        ok: false,
-        installKind,
-        instead: [
-          'brew update',
-          'brew upgrade archon',
-          'archon provider add <the providers you use>',
-          'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
-        ],
-        message: `Homebrew installed this Archon; ${notUpdated} Upgrade it with Homebrew, then reinstall the providers you use. To keep running work safe, first follow ${RUNNING_WORK}`,
-      };
-  }
+  return {
+    ok: false,
+    installKind,
+    instead: [
+      'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
+      'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
+    ],
+    message:
+      'This Archon runs in Docker; archon update updates source, quick-installer and Homebrew installs only. Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.',
+  };
 }
 
 function restartLine(restart: Restart): string {

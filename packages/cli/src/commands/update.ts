@@ -1,11 +1,13 @@
 /**
- * `archon update`: update a source or quick-installer install without breaking running work.
+ * `archon update`: update a source, quick-installer or Homebrew install without breaking
+ * running work.
  * It holds new starts, waits for live runs to finish on their own, backs up the database,
  * moves the install to its new code, checks the install on that code, waits for the wake job
  * to pass again on it, and lifts only the hold it set, only when every step passed. How the
  * code moves is the install kind's `Move`: a source checkout fast-forwards and installs its
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
- * and its first-party plugins brought to that release (`ReleaseMove`). A Homebrew or Docker
+ * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
+ * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
  * install is refused before anything is read, with what to run instead.
  *
  * Preflight and a dry run only read. The install is opened for writes (`openForWrites`) only
@@ -15,16 +17,22 @@
  * update cancels nothing and deletes nothing an operator owns; it writes the hold, the backup
  * file and the move's own change. Its report is printed, never stored.
  */
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { resolveInstallKind, type InstallKindInput } from '@archon/paths/install-kind';
+import {
+  homebrewPrefix,
+  resolveInstallKind,
+  type InstallKindInput,
+} from '@archon/paths/install-kind';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
 import { validateFlags } from '../utils/command-flags';
+import { stableExecutable } from '../utils/cli-program-arguments';
 import { writeStdout } from '../utils/stdout';
 import { CheckoutMove } from './update-checkout';
+import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
   errorText,
   showOperation,
@@ -39,6 +47,7 @@ import {
   refusal,
   renderResult,
   type Command,
+  type HomebrewReport,
   type InstallHold,
   type RefusedKind,
   type ReleaseReport,
@@ -73,7 +82,7 @@ export interface UpdateFlags {
   dryRun: boolean;
   /**
    * The target: a commit the checkout knows (source; default: the upstream of its branch),
-   * or a release tag (quick-installer; default: the latest release).
+   * or a release tag (quick-installer; default: the latest release). Homebrew refuses it.
    */
   ref?: string;
   backupDir: string;
@@ -134,7 +143,7 @@ export interface UpdateDeps {
   latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */
   release(tag: string): Release;
-  /** Quick-installer: the installed plugins, whose versions follow the binary's. */
+  /** A release binary (quick installer or Homebrew): the installed plugins, whose versions follow the binary's. */
   installedPlugins(): Promise<ReceiptScan>;
   /** Where `archon` on PATH resolves, or null when it is not on PATH. */
   archonOnPath(): string | null;
@@ -143,8 +152,8 @@ export interface UpdateDeps {
 }
 
 /**
- * How the update reaches the install. Only a source or quick-installer install has an engine
- * to open, so a refused kind cannot reach one. `invokedFrom` is the directory the CLI loaded
+ * How the update reaches the install. Only an install kind it updates has an engine to open,
+ * so a refused kind cannot reach one. `invokedFrom` is the directory the CLI loaded
  * its environment from; the checks run there, so they read the same install. A source
  * install must be invoked from its checkout.
  */
@@ -162,6 +171,7 @@ export type UpdateEntry =
       invokedFrom: string;
       connect(): Promise<UpdateDeps>;
     }
+  | (HomebrewInstall & { installKind: 'homebrew'; connect(): Promise<UpdateDeps> })
   | { installKind: RefusedKind };
 
 function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'checkout'> {
@@ -646,6 +656,18 @@ function startUpdate(
       move: (deps, steps) => new CheckoutMove(entry.checkout, flags, deps, steps, report),
     };
   }
+  if (entry.installKind === 'homebrew') {
+    const report: HomebrewReport = {
+      ...baseReport(flags),
+      installKind: 'homebrew',
+      executable: entry.executable,
+      formula: HOMEBREW_FORMULA,
+    };
+    return {
+      report,
+      move: (deps, steps) => new HomebrewMove(entry, flags, deps, steps, report),
+    };
+  }
   const report: ReleaseReport = {
     ...baseReport(flags),
     installKind: 'quick-installer',
@@ -655,7 +677,7 @@ function startUpdate(
   return { report, move: (deps, steps) => new ReleaseMove(entry, flags, deps, steps, report) };
 }
 
-/** Refuse Homebrew and Docker before anything is read, then update a source or release install. */
+/** Refuse Docker before anything is read, then update a source, release or Homebrew install. */
 export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
   if (!('connect' in entry)) return refusal(entry.installKind);
   const { report, move } = startUpdate(flags, entry);
@@ -734,14 +756,29 @@ export interface RunningArchon extends InstallKindInput {
 /**
  * How the update reaches this install: its kind, and for an install it updates, the CLI the
  * update and its checks run. A release binary runs as its executable path, so after the swap
- * every command runs the new binary.
+ * every command runs the new binary; a Homebrew binary runs as `<prefix>/bin/archon`
+ * (`stableExecutable`), the link `brew upgrade` repoints, for the same reason.
  */
 export function updateEntry(
   running: RunningArchon,
   connect: (archon: string[]) => Promise<UpdateDeps>
 ): UpdateEntry {
   const installKind = resolveInstallKind(running);
-  if (installKind === 'homebrew' || installKind === 'docker') return { installKind };
+  if (installKind === 'docker') return { installKind };
+  if (installKind === 'homebrew') {
+    const executable = stableExecutable(running.execPath);
+    // The brew of the prefix this keg sits under, so a launchd job and a shell find the same.
+    const prefix = homebrewPrefix(running.execPath);
+    const brew = prefix === undefined ? undefined : join(prefix, 'bin', 'brew');
+    return {
+      installKind,
+      executable,
+      brew: brew !== undefined && existsSync(brew) ? brew : null,
+      version: running.version,
+      invokedFrom: running.cwd,
+      connect: () => connect([executable]),
+    };
+  }
   if (installKind === 'quick-installer')
     return {
       installKind,
@@ -759,7 +796,7 @@ export function updateEntry(
   };
 }
 
-/** `archon update` from its command line. Homebrew and Docker are refused before anything is read. */
+/** `archon update` from its command line. Docker is refused before anything is read. */
 export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,
