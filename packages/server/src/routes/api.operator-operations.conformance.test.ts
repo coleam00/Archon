@@ -10,8 +10,8 @@ import { httpSurface } from '../test-support/operation-surface';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { validationErrorHook } from './openapi-defaults';
 
-/** The status of each attention refusal, as the API reference publishes it. */
-const ATTENTION_STATUS = {
+/** The status of each refusal, as the API reference publishes it. */
+const REFUSAL_STATUS = {
   unknown_ref: 404,
   not_permitted: 403,
   run_deleted: 409,
@@ -23,10 +23,15 @@ const ATTENTION_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
 };
 
 runOperatorConformance('HTTP', ({ deps }) => {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerOperatorOperationRoutes(app, deps);
-  return httpSurface(operatorOperations, app, ATTENTION_STATUS);
+  return httpSurface(operatorOperations, app, REFUSAL_STATUS);
 });
