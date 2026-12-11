@@ -150,14 +150,20 @@ describe('node record serializers', () => {
     );
     expect(Object.keys(lifecycle).sort()).toEqual(Object.keys(failedShape?.shape ?? {}).sort());
     const durable = serializeNodeStateRecord({ ...record(), lifecycle });
-    const restored = readNodeRecordEvent({ ...durable, data: JSON.stringify(durable.data) });
+    const restored = readNodeRecordEvent({
+      ...durable,
+      data: JSON.parse(JSON.stringify(durable.data)),
+    });
     expect(restored?.metadata?.lifecycle).toEqual(lifecycle);
   });
 
   it('persists and reads every schema-owned metadata field', () => {
     const source = record();
     const durable = serializeNodeStateRecord(source);
-    const restored = readNodeRecordEvent({ ...durable, data: JSON.stringify(durable.data) });
+    const restored = readNodeRecordEvent({
+      ...durable,
+      data: JSON.parse(JSON.stringify(durable.data)),
+    });
     for (const key of nodeExecutionMetadataSchema.keyof().options) {
       expect(Object.hasOwn(source, key)).toBe(true);
       expect(restored?.metadata?.[key]).toEqual(source[key]);
@@ -234,7 +240,7 @@ describe('node record serializers', () => {
     expect(
       readDeferredNodeUsageEvent({
         ...withBaseline,
-        data: JSON.stringify(withBaseline.data),
+        data: JSON.parse(JSON.stringify(withBaseline.data)),
       })?.data.loopBaseline
     ).toEqual(source.spend);
   });
@@ -274,7 +280,10 @@ describe('node record serializers', () => {
       providerFailure: failure,
     });
     const event = serializeNodeStateRecord(failed);
-    const restored = readNodeRecordEvent({ ...event, data: JSON.stringify(event.data) });
+    const restored = readNodeRecordEvent({
+      ...event,
+      data: JSON.parse(JSON.stringify(event.data)),
+    });
     expect(restored?.data.failure_kind).toBe('overloaded');
     expect(restored?.data.provider_failure).toEqual(failure);
   });
@@ -299,7 +308,10 @@ describe('node record serializers', () => {
       }
     );
     const event = serializeNodeStateRecord(completed);
-    const restored = readNodeRecordEvent({ ...event, data: JSON.stringify(event.data) });
+    const restored = readNodeRecordEvent({
+      ...event,
+      data: JSON.parse(JSON.stringify(event.data)),
+    });
     expect(restored?.data.node_output).toBe('preview');
     expect(restored?.metadata?.spend.costUsd).toEqual({ source: 'unavailable', reason: 'invalid' });
     expect(restored?.metadata?.spend.tokens).toEqual({ source: 'unavailable', reason: 'invalid' });
@@ -468,7 +480,10 @@ describe('node record serializers', () => {
       const durable = serializeNodeStateRecord(source);
       expect(durable.data.session_id).toBe(sessionId);
       // The reader exposes it from the stored JSON, as `workflow get` reads it.
-      const restored = readNodeRecordEvent({ ...durable, data: JSON.stringify(durable.data) });
+      const restored = readNodeRecordEvent({
+        ...durable,
+        data: JSON.parse(JSON.stringify(durable.data)),
+      });
       expect(restored?.data.session_id).toBe(sessionId);
       expect(source.binding.sessionPreview).toBe('01234567');
       // Whole-output assertions, so a field added later cannot carry the id either.
@@ -581,7 +596,7 @@ it('persists the path contract beside its legacy root fields and reads either sh
       declared_output_paths: paths,
     });
     expect(
-      readNodeRecordEvent({ ...event, data: JSON.stringify(event.data) })?.data
+      readNodeRecordEvent({ ...event, data: JSON.parse(JSON.stringify(event.data)) })?.data
         .declared_output_paths
     ).toEqual(paths);
     // A row an older binary wrote has only the root fields: they read as depth-1 paths.
@@ -606,7 +621,7 @@ it('round trips a composed path contract without changing its persisted shape', 
     declared_fields: ['proposal'],
     declared_output_paths: [['proposal'], ['proposal', 'action'], ['proposal', 'reason']],
   });
-  const restored = readNodeRecordEvent({ ...event, data: JSON.stringify(event.data) });
+  const restored = readNodeRecordEvent({ ...event, data: JSON.parse(JSON.stringify(event.data)) });
   expect(restored?.data.declared_output_paths).toEqual(paths);
   expect(
     resolveNodeOutputField(
@@ -630,7 +645,7 @@ it('preserves an empty strict composed contract through persistence and authoriz
   source.output = { text, declaredOutputPaths: paths };
   const event = serializeNodeStateRecord(source);
   expect(event.data).toMatchObject({ declared_fields: [], declared_output_paths: [] });
-  const restored = readNodeRecordEvent({ ...event, data: JSON.stringify(event.data) });
+  const restored = readNodeRecordEvent({ ...event, data: JSON.parse(JSON.stringify(event.data)) });
   expect(restored?.data.declared_output_paths).toEqual([]);
   expect(() =>
     resolveNodeOutputField(

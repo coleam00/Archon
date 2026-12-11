@@ -218,11 +218,14 @@ test('a checkout is missing only when its path is not found', async () => {
   expect(await isCheckoutMissing(checkout)).toBe(true);
   await mkdir(mountPoint);
   expect(await isCheckoutMissing(checkout)).toBe(true);
+});
 
-  // An inspection failure other than ENOENT (here ENOTDIR) is not missing. Windows reports a
-  // path under a regular file as ENOENT, so the case exists only on POSIX.
-  if (process.platform !== 'win32') {
+// A path beneath a regular file gives ENOTDIR here; Windows answers ENOENT, as for any missing path.
+test.skipIf(process.platform === 'win32')(
+  'a checkout that cannot be inspected is not reported missing',
+  async () => {
+    const { root } = await fixture();
     await writeFile(join(root, 'file'), '');
     expect(await isCheckoutMissing(join(root, 'file', 'repo'))).toBe(false);
   }
-});
+);

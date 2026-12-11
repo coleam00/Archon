@@ -119,6 +119,9 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mockListConversations,
   findConversationByPlatformId: mock(async () => null),
   getOrCreateConversation: mock(async () => ({ id: 'c', platform_conversation_id: 'web-x' })),

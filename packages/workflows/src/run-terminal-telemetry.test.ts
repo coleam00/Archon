@@ -20,7 +20,12 @@ const run = {
 };
 const noUsage = {};
 
-async function failedRunEvents(): Promise<RunTelemetryEvent[]> {
+async function failedRunEvents(
+  build: Pick<RunTelemetryEvent, 'event_type' | 'data'> = {
+    event_type: 'node_failed',
+    data: { error: 'exit 1', failure_kind: 'exec_failed' },
+  }
+): Promise<RunTelemetryEvent[]> {
   const events: RunTelemetryEvent[] = [
     {
       event_type: 'node_completed',
@@ -28,12 +33,7 @@ async function failedRunEvents(): Promise<RunTelemetryEvent[]> {
       data: {},
       created_at: '2026-09-24 10:00:05',
     },
-    {
-      event_type: 'node_failed',
-      step_name: 'build',
-      data: { error: 'exit 1', failure_kind: 'exec_failed' },
-      created_at: '2026-09-24 10:00:09',
-    },
+    { ...build, step_name: 'build', created_at: '2026-09-24 10:00:09' },
   ];
   const terminalRun = { ...run, outcome: null, completed_outcome: null, output_root: null };
   const terminalRecord = buildTerminalRecord({
@@ -74,6 +74,18 @@ describe('buildRunTerminalTelemetry', () => {
       exitReason: 'node_error',
       errorClass: 'exec_failed',
     });
+  });
+
+  // The record folds a node whose latest row cannot be read as an unknown outcome, even a
+  // completion with no failure row behind it.
+  test('reports the failure kind the record folded for a completion that cannot be read', async () => {
+    const props = buildRunTerminalTelemetry({
+      run,
+      events: await failedRunEvents({ event_type: 'node_completed', data: '{' }),
+      usage: noUsage,
+    });
+    expect(props).toMatchObject({ nodesFailed: 1, errorClass: 'outcome_unknown' });
+    expect(props).not.toHaveProperty('failedNodeType');
   });
 
   test.each([

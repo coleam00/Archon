@@ -18,7 +18,7 @@ import {
 } from './run-preflight';
 import { assertRunForgeAccess } from './run-forge-access';
 import { hydrateResumableRun, inspectResumableRun } from './run-resume';
-import { readLiveUnknownOutcomes } from './unknown-outcome';
+import { OUTCOME_UNKNOWN_STOP_METADATA, readLiveUnknownOutcomes } from './unknown-outcome';
 import {
   prepareWorkflowSource,
   withCapturedSource,
@@ -201,9 +201,10 @@ export async function runChildWorkflow(
 /**
  * A child that holds a live unknown outcome is re-driven only by a parent pass an operator
  * resumed by hand; a parent continued by itself gets the child's settled outcome back, as
- * for any terminal child, so its `trigger_rule` or `join` decides. This read settles the
- * common case; the failed child's claim (`resumeFailedChildRun`) refuses one that came to
- * hold an unknown outcome after it.
+ * for any terminal child, so its `trigger_rule` or `join` decides. A failed child gets stop
+ * reason `outcome_unknown`, so attention lists it, also when its own pass stopped it for
+ * another reason. This read settles the common case; the failed child's claim
+ * (`resumeFailedChildRun`) refuses one that came to hold an unknown outcome after it.
  */
 async function heldByUnknownOutcome({
   deps,
@@ -213,7 +214,10 @@ async function heldByUnknownOutcome({
   const child = args.resumeChild?.run;
   if (child === undefined || parentClaimedByHand) return undefined;
   const live = await readLiveUnknownOutcomes(deps.store, child);
-  return live.length === 0 ? undefined : childOutcomeFromRun(child);
+  if (live.length === 0) return undefined;
+  if (child.status === 'failed')
+    await deps.store.updateWorkflowRun(child.id, { metadata: OUTCOME_UNKNOWN_STOP_METADATA });
+  return childOutcomeFromRun(child);
 }
 
 interface ParentSource {
