@@ -107,7 +107,17 @@ export const operatorDeclarations = {
     name: 'backup',
     cli: {
       command: ['home', 'backup'],
-      input: { to: 'string', 'inside-home': 'boolean' },
+      input: {
+        to: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory the new backup directory is made in',
+        },
+        'inside-home': {
+          kind: 'boolean',
+          description: 'Allow <dir> inside the home, which deleting the home would delete too',
+        },
+      },
       usage:
         'Usage: archon home backup --to <absolute dir> [--inside-home] [--json]\n' +
         '       archon home backup --data-file <path|-> [--json]',
@@ -124,7 +134,13 @@ export const operatorDeclarations = {
     name: 'listBackups',
     cli: {
       command: ['home', 'backups'],
-      input: { from: 'string' },
+      input: {
+        from: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory whose backups to list',
+        },
+      },
       usage:
         'Usage: archon home backups --from <absolute dir> [--json]\n' +
         '       archon home backups --data-file <path|-> [--json]',
