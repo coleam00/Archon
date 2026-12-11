@@ -156,10 +156,12 @@ async function expectAnsweredByRef(
   const refs = new Map<string, string>();
   for (const child of children) refs.set(child, await refOf(fixture, child));
   const all = [...refs.values()];
+  // A positional answer by a run id, full or abbreviated: each starts with its first 8
+  // characters, which is how the CLI shortens one.
   const byRunId = new RegExp(
     `answer (${runs(fixture)
-      .map(run => run.id)
-      .join('|')})\\b`
+      .map(run => run.id.slice(0, 8))
+      .join('|')})`
   );
   const surfaces: [string, string, readonly string[]][] = [
     ['notice', output, all],

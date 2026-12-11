@@ -4039,10 +4039,10 @@ pausing. Its siblings keep running to their own terminal states.
   wait that lists every unfinished child and how many items have not started yet; its notice
   names each as `item <index>: run <id>`. `archon workflow wait` on the parent wakes with the
   first child, in item order, that needs an answer.
-- **Answer each child by its own ref.** `archon workflow attention <childRunId>` prints it,
-  and `archon workflow attention <parentRunId>` prints the first child, in item order, that
-  needs someone. The parent has no decision of its own: answering it is refused with that
-  pointer, whose size does not grow with the fan-out. When the children it waits on finish, the parent
+- **Answer each child by its own ref.** Each child that needs someone is its own item in
+  `archon workflow attention`, and `archon workflow attention <childRunId>` prints its ref with
+  the choices its pause accepts. The parent has no decision of its own: answering it is refused
+  with a pointer to that list, whose size does not grow with the fan-out. When the children it waits on finish, the parent
   continues on its own, starts any items that were waiting, and joins exactly as above.
   A child that failed before the pause is reported as failed, not run again.
 - **A paused child keeps its `max_parallel` slot.** With `max_parallel: 1`, items after a

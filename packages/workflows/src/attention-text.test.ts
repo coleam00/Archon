@@ -116,12 +116,12 @@ describe('runAttentionLines', () => {
     ]);
   });
 
-  test('a run blocked on many sub-runs stays one size and points at the first that needs someone', () => {
+  test('a run blocked on many sub-runs stays one size and points at the attention list', () => {
     const childRunIds = Array.from({ length: 500 }, (_, index) => `child-${String(index)}`);
     const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
     expect(lines).toEqual([
       "Waiting on 500 sub-runs at 'review'; this run continues by itself when they finish.",
-      'The first that needs someone, and how to answer it: `archon workflow attention run-1`',
+      'Each that needs someone is its own attention item, listed as a sub-run of this run: `archon workflow attention`; their ids: `archon workflow get run-1 --json` (.metadata.wait.childRunIds)',
     ]);
     expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
   });

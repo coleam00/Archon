@@ -11,6 +11,7 @@ import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { ApprovalContext } from '../components/ApprovalContext';
 import { ApprovalPanel } from '../components/ApprovalPanel';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
@@ -263,9 +264,13 @@ function JumpToBottom({
   );
 }
 
-/** The approval gate answered in place at the bottom of a paused run's log. */
+/**
+ * The approval gate answered in place at the bottom of a paused run's log. A parent blocked on
+ * sub-runs, including one an older build paused on its gate, is `SubRunsGate`'s.
+ */
 function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
   if (run.status !== 'paused' || run.approval === null || run.approval === undefined) return null;
+  if (run.attention?.kind === 'blocked_on_children') return null;
   return (
     <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4">
       <div className="mb-2 flex items-center gap-2">
@@ -278,6 +283,26 @@ function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | nu
       <div className="mt-2">
         <ApprovalPanel run={run} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * A parent blocked on sub-runs, at the bottom of its log: it takes no answer of its own, so
+ * this links each sub-run, whose own page says what it needs.
+ */
+function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
+  const attention = run.attention;
+  if (run.status !== 'paused' || attention?.kind !== 'blocked_on_children') return null;
+  return (
+    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4 text-console-12">
+      <div className="mb-2 flex items-center gap-2">
+        <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-warning" />
+        <span className="text-console-11 font-semibold uppercase tracking-console-label text-warning">
+          Waiting on sub-runs
+        </span>
+      </div>
+      <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
     </div>
   );
 }
@@ -629,6 +654,7 @@ export function RunDetailPage(): ReactElement {
                 <>
                   <ApprovalGate run={run} />
                   <AttentionGate run={run} />
+                  <SubRunsGate run={run} />
                 </>
               ) : null}
             </div>

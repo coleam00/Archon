@@ -62,11 +62,15 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
         childRunIds: ['kid-0', 'kid-2'],
       },
     });
-    // A lone sub-run is named; several are counted, and the parent's attention read gives the
-    // first that needs someone, so the refusal does not grow with the fan-out.
+    // A lone sub-run is named; several are counted and sent to the attention list, so the
+    // refusal does not grow with the fan-out and does not depend on walking its tree.
     const cases = [
-      { run: childrenWait, childRunIds: ['kid-0', 'kid-2'], read: 'run-1' },
-      { run: withMeta(childGate({ childRunId: 'kid-0' })), childRunIds: ['kid-0'], read: 'kid-0' },
+      { run: childrenWait, childRunIds: ['kid-0', 'kid-2'], read: 'attention`' },
+      {
+        run: withMeta(childGate({ childRunId: 'kid-0' })),
+        childRunIds: ['kid-0'],
+        read: 'attention kid-0`',
+      },
     ];
     for (const { run, childRunIds, read } of cases)
       for (const assertFn of [assertApprovable, assertRejectable, assertAnswerable]) {
@@ -79,7 +83,7 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
         if (!(error instanceof ChildRunRedirectError)) throw new Error('expected a redirect');
         expect(error.parentRunId).toBe('run-1');
         expect(error.childRunIds).toEqual(childRunIds);
-        expect(error.message).toContain(`\`archon workflow attention ${read}\``);
+        expect(error.message).toContain(`\`archon workflow ${read}`);
         expect(error.message).not.toMatch(/approve|reject|respond|run id/);
       }
   });

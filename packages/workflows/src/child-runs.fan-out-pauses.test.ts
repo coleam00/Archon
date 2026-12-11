@@ -464,9 +464,9 @@ nodes:
     const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
-    // It names every child once, and one pointer to the first that needs someone.
+    // It names every child once, and how to read one: no per-child command list.
     expect(notice).toContain(`item 0: run ${a.id}, item 1: run ${b.id}`);
-    expect(notice).toContain(`archon workflow attention ${parentRun.id}`);
+    expect(notice).toContain('`archon workflow attention <sub-run-id>`');
     expect(notice).not.toMatch(/approve|reject|respond|run id/);
 
     // Rewrite the parent's pause into the gate an older build wrote.
