@@ -81,9 +81,7 @@ function powershellStep(step: Command): string {
     step.kind === 'cmdlet'
       ? powershellCommand(step)
       : `${powershellCommand(step)}; if ($LASTEXITCODE -ne 0) { throw (${powershellString(`${step.argv[0] ?? ''} exited `)} + $LASTEXITCODE) }`;
-  return step.cwd === undefined
-    ? run
-    : `Push-Location -LiteralPath ${shellWord(step.cwd, 'win32')}; try { ${run} } finally { Pop-Location }`;
+  return `Push-Location -LiteralPath ${shellWord(step.cwd, 'win32')}; try { ${run} } finally { Pop-Location }`;
 }
 
 /**
@@ -91,8 +89,8 @@ function powershellStep(step: Command): string {
  * runs every step in order and stops at the first that fails. sh joins the steps with `&&`,
  * which stops a pasted chain, with the failing step's status, without closing an interactive
  * shell as `set -e` would. PowerShell 5.1 has no `&&`, so it gets a script block that stops
- * on a cmdlet's error and on a native command's nonzero exit. One step in the current
- * directory needs no stopping: it shows as the bare command, as prose quotes it.
+ * on a cmdlet's error and on a native command's nonzero exit. Every step runs in its own
+ * directory, wherever the text is pasted.
  */
 export function showOperation(
   operation: readonly Command[],
@@ -100,14 +98,11 @@ export function showOperation(
 ): string {
   if (platform !== 'win32')
     return operation
-      .map(({ argv, cwd }) => {
-        const run = argv.map(word => shellWord(word, platform)).join(' ');
-        return cwd === undefined ? run : `(cd ${shellWord(cwd, platform)} && ${run})`;
-      })
+      .map(
+        ({ argv, cwd }) =>
+          `(cd ${shellWord(cwd, platform)} && ${argv.map(word => shellWord(word, platform)).join(' ')})`
+      )
       .join(' &&\n  ');
-  const [only] = operation;
-  if (operation.length === 1 && only !== undefined && only.cwd === undefined)
-    return powershellCommand(only);
   return [
     '& {',
     "  $ErrorActionPreference = 'Stop'",
@@ -135,9 +130,9 @@ export interface Move {
   /**
    * A command of the CLI being updated, with the argv the update runs it with
    * (`UpdateDeps.archon`: Bun and the checkout's `cli.ts`, or the executable's own path), in
-   * `cwd` when given. `showOperation` is what shows it to an operator.
+   * `cwd`. `showOperation` is what shows it to an operator.
    */
-  command(args: string[], cwd?: string): Command;
+  command(args: string[], cwd: string): Command;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
   inspect(): Promise<void>;
   /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */

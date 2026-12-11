@@ -16,12 +16,14 @@ export interface Step {
 
 /**
  * A command the report tells an operator to run: the argv the update runs it with, and the
- * directory it runs in. `cmdlet` marks a PowerShell cmdlet step (the rollback's `Move-Item`),
+ * directory it runs in. The directory is required: the CLI reads its project's settings,
+ * `DATABASE_URL` included, from where it runs, so a command pasted elsewhere could act on
+ * another install. `cmdlet` marks a PowerShell cmdlet step (the rollback's `Move-Item`),
  * which runs without the call operator and fails without an exit code.
  */
 export interface Command {
   argv: string[];
-  cwd?: string;
+  cwd: string;
   kind?: 'cmdlet';
 }
 

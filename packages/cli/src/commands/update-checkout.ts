@@ -63,8 +63,8 @@ export class CheckoutMove implements Move {
       );
   }
 
-  command(args: string[], cwd?: string): Command {
-    return { argv: this.deps.archon(...args), ...(cwd === undefined ? {} : { cwd }) };
+  command(args: string[], cwd: string): Command {
+    return { argv: this.deps.archon(...args), cwd };
   }
 
   async ready(): Promise<void> {

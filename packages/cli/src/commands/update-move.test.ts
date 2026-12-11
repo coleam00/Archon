@@ -1,7 +1,7 @@
 // @archon-test-windows
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -34,11 +34,13 @@ function scratch() {
           win32 ? `type nul > "${join(dir, name)}"` : `: > '${join(dir, name)}'`
         ),
       ],
+      cwd: dir,
     }),
     exit: (code: number): Command => ({
       argv: [
         script(`exit-${String(code)}`, win32 ? `exit /b ${String(code)}` : `exit ${String(code)}`),
       ],
+      cwd: dir,
     }),
   };
 }
@@ -64,25 +66,35 @@ describe('showOperation', () => {
     expect(existsSync(marker('B'))).toBe(false);
   });
 
-  it('stops when a move of a missing file fails, as the rollback restore does', () => {
-    const { marker, mark } = scratch();
-    const missing = marker('missing');
+  it('stops when the move of the rollback restore fails, and goes on when it moves', () => {
+    const { dir, marker, mark } = scratch();
+    const source = marker('previous');
     const restore: Command = win32
       ? {
           argv: [
             'Move-Item',
             '-LiteralPath',
-            missing,
+            source,
             '-Destination',
-            marker('to'),
+            marker('restored'),
             '-Force',
             '-ErrorAction',
             'Stop',
           ],
+          cwd: dir,
           kind: 'cmdlet',
         }
-      : { argv: ['mv', '-f', missing, marker('to')] };
-    expect(paste(showOperation([restore, mark('after')]))).not.toBe(0);
+      : { argv: ['mv', '-f', source, marker('restored')], cwd: dir };
+    const text = showOperation([restore, mark('after')]);
+    // With the file there, the same text moves it and runs the next step.
+    writeFileSync(source, 'old');
+    expect(paste(text)).toBe(0);
+    expect([existsSync(marker('restored')), existsSync(marker('after'))]).toEqual([true, true]);
+    // Without it, the move fails with a status, and nothing after it runs.
+    rmSync(marker('after'));
+    const status = paste(text);
+    expect(status).toBeNumber();
+    expect(status).not.toBe(0);
     expect(existsSync(marker('after'))).toBe(false);
   });
 
@@ -92,23 +104,24 @@ describe('showOperation', () => {
     expect([existsSync(marker('A')), existsSync(marker('B'))]).toEqual([true, true]);
   });
 
-  it('quotes each word for sh or PowerShell, and shows one step as the bare command', () => {
-    expect(showOperation([{ argv: ['archon', 'doctor'] }], 'linux')).toBe('archon doctor');
+  it('quotes each word for sh or PowerShell, and runs each step in its own directory', () => {
     expect(
       showOperation(
         [
           { argv: ['/opt/my archon/archon', 'validate', "it's"], cwd: '/p q' },
-          { argv: ['archon', 'doctor'] },
+          { argv: ['archon', 'doctor'], cwd: '/p' },
         ],
         'linux'
       )
-    ).toBe("(cd '/p q' && '/opt/my archon/archon' validate 'it'\\''s') &&\n  archon doctor");
-    expect(showOperation([{ argv: ['archon', "it's", 'a,b', '@x'] }], 'win32')).toBe(
-      "& archon 'it''s' 'a,b' '@x'"
+    ).toBe(
+      "(cd '/p q' && '/opt/my archon/archon' validate 'it'\\''s') &&\n  (cd /p && archon doctor)"
     );
     expect(
       showOperation(
-        [{ argv: ['C:\\Program Files\\archon.exe', 'doctor'], cwd: "C:\\it's" }],
+        [
+          { argv: ['C:\\Program Files\\archon.exe', 'doctor'], cwd: "C:\\it's" },
+          { argv: ['archon', "it's", 'a,b', '@x'], cwd: 'C:\\p' },
+        ],
         'win32'
       )
     ).toBe(
@@ -116,6 +129,7 @@ describe('showOperation', () => {
         '& {',
         "  $ErrorActionPreference = 'Stop'",
         "  Push-Location -LiteralPath 'C:\\it''s'; try { & 'C:\\Program Files\\archon.exe' doctor; if ($LASTEXITCODE -ne 0) { throw ('C:\\Program Files\\archon.exe exited ' + $LASTEXITCODE) } } finally { Pop-Location }",
+        "  Push-Location -LiteralPath 'C:\\p'; try { & archon 'it''s' 'a,b' '@x'; if ($LASTEXITCODE -ne 0) { throw ('archon exited ' + $LASTEXITCODE) } } finally { Pop-Location }",
         '}',
       ].join('\n')
     );

@@ -54,9 +54,6 @@ export function previousPath(executable: string): string {
   return join(dirname(executable), `${basename(executable, ext)}.previous${ext}`);
 }
 
-/** A command the plugins step runs on the executable, in the directory the update ran from. */
-type PluginCommand = Command & { cwd: string };
-
 /**
  * The installed plugins the update brings to the new version: the maintained providers it
  * runs `archon provider add` for, and the other first-party binary plugins (forge, chat) it
@@ -122,8 +119,8 @@ export class ReleaseMove implements Move {
     this.staged = join(dirname(executable), `.archon-update-${process.pid}${extname(executable)}`);
   }
 
-  command(args: string[], cwd?: string): Command {
-    return { argv: this.deps.archon(...args), ...(cwd === undefined ? {} : { cwd }) };
+  command(args: string[], cwd: string): Command {
+    return { argv: this.deps.archon(...args), cwd };
   }
 
   private get tag(): string {
@@ -152,12 +149,15 @@ export class ReleaseMove implements Move {
   /**
    * The installer at the target release, into this executable's directory, with the providers
    * this install has, then the first-party plugin updates the installer does not make. The
-   * installer reads `VERSION`, `INSTALL_DIR` and `ARCHON_PROVIDERS` (comma-separated) from
-   * its environment, on both platforms.
+   * installer reads `VERSION`, `INSTALL_DIR`, `SKIP_CHECKSUM` and the provider selection
+   * (comma-separated; `ARCHON_PROVIDERS`, or `-Providers` on Windows).
    */
   private installerUpdate(): Command[] {
     const dir = dirname(this.install.executable);
-    const { providers } = this.installed;
+    const cwd = this.install.invokedFrom;
+    const providers = this.installed.providers.join(',');
+    // Set explicitly, an empty selection included: the inherited environment must never skip
+    // the installer's checksum check or choose providers this install does not have.
     const installer: Command =
       process.platform === 'win32'
         ? {
@@ -168,19 +168,21 @@ export class ReleaseMove implements Move {
               [
                 `$env:VERSION = ${powershellString(this.tag)}`,
                 `$env:INSTALL_DIR = ${powershellString(dir)}`,
-                ...(providers.length > 0
-                  ? [`$env:ARCHON_PROVIDERS = ${powershellString(providers.join(','))}`]
-                  : []),
-                'irm https://archon.diy/install.ps1 | iex',
+                "$env:SKIP_CHECKSUM = 'false'",
+                // PowerShell removes a variable set to '', so the selection, empty included,
+                // goes as the installer's own -Providers parameter.
+                `& ([scriptblock]::Create((irm https://archon.diy/install.ps1))) -Providers ${powershellString(providers)}`,
               ].join('; '),
             ],
+            cwd,
           }
         : {
             argv: [
               'env',
               `VERSION=${this.tag}`,
               `INSTALL_DIR=${dir}`,
-              ...(providers.length > 0 ? [`ARCHON_PROVIDERS=${providers.join(',')}`] : []),
+              'SKIP_CHECKSUM=false',
+              `ARCHON_PROVIDERS=${providers}`,
               // pipefail: a download that fails fails the step, not just the shell after it.
               'bash',
               '-o',
@@ -188,6 +190,7 @@ export class ReleaseMove implements Move {
               '-c',
               'curl -fsSL https://archon.diy/install | bash',
             ],
+            cwd,
           };
     return [installer, ...this.pluginUpdates(this.tag)];
   }
@@ -219,7 +222,7 @@ export class ReleaseMove implements Move {
   }
 
   /** The first-party plugin updates to `tag`, as the plugins step runs them. */
-  private pluginUpdates(tag: string): PluginCommand[] {
+  private pluginUpdates(tag: string): Command[] {
     const cwd = this.install.invokedFrom;
     return this.installed.plugins.map(id => ({
       argv: this.deps.archon('plugin', 'update', `${id}@${tag}`),
@@ -231,7 +234,7 @@ export class ReleaseMove implements Move {
    * What the plugins step runs on the executable to bring the plugins to `tag`: the providers,
    * then the other first-party plugins. One list serves the step, its retry and the way back.
    */
-  private pluginCommands(tag: string): PluginCommand[] {
+  private pluginCommands(tag: string): Command[] {
     const { providers } = this.installed;
     return [
       ...(providers.length > 0
@@ -346,7 +349,7 @@ export class ReleaseMove implements Move {
       steps.record('plugins', 'skipped', 'no provider or first-party plugin installed');
       return deps.now();
     }
-    const failed: PluginCommand[] = [];
+    const failed: Command[] = [];
     const output: string[] = [];
     for (const command of commands) {
       const result = await deps.exec(command.argv, command.cwd);
@@ -389,9 +392,10 @@ export class ReleaseMove implements Move {
               '-ErrorAction',
               'Stop',
             ],
+            cwd: install.invokedFrom,
             kind: 'cmdlet',
           }
-        : { argv: ['mv', '-f', previous, install.executable] };
+        : { argv: ['mv', '-f', previous, install.executable], cwd: install.invokedFrom };
     return { to, steps: [restore, ...this.pluginCommands(to)] };
   }
 

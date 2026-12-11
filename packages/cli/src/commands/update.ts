@@ -248,8 +248,10 @@ class Update {
     const { hold, steps } = this.report;
     const mine = hold.setByThisUpdate !== null && !hold.liftedByThisUpdate;
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
-    const { move } = this;
-    const lift = showOperation([move.command(['hold', 'lift'])]);
+    // Every command below runs where the update ran: the CLI reads its project's settings,
+    // `DATABASE_URL` included, from there, so a lift pasted elsewhere could lift another hold.
+    const { move, cwd } = this;
+    const lift = move.command(['hold', 'lift'], cwd);
     let next = kept;
     if (this.steps.passed(move.changeStep)) {
       // The code changed: finish the update by hand before anything reopens starts. The text
@@ -257,21 +259,22 @@ class Update {
       const retry = this.remaining();
       const back = move.back();
       this.report.recovery = { retry, back: back?.steps ?? null };
-      const wakePass =
+      const wakeNote =
         this.wake.installed && !this.steps.passed('wake-restart')
-          ? ` Lift the hold only once \`${showOperation([move.command(WAKE_STATUS)])}\` says the job's own watch passed a wake on this archon.`
+          ? " and the wake job's status in it says the job's own watch passed a wake on this archon"
           : '';
-      const holdNote = `${wakePass}${mine ? ` Once each passes, lift the hold this update set with \`${lift}\`.` : kept}`;
       next = [
         ` ${move.subjectAfterChange()}`,
         retry.length > 0 ? ` Fix the failure, then run:\n\n${showOperation(retry)}\n\n` : ' ',
-        holdNote.trimStart(),
+        mine
+          ? `Once each passes${wakeNote}, lift the hold this update set:\n\n${showOperation([lift])}`
+          : kept.trimStart(),
         back
           ? `\n\nTo go back to ${back.to} instead, stop the archon processes that run it, then run:\n\n${showOperation(back.steps)}`
           : '',
       ].join('');
     } else if (mine)
-      next = ` ${move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${lift}\`, then run \`${showOperation([move.command(['update'])])}\` again.`;
+      next = ` ${move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, move.command(['update'], cwd)])}`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
@@ -299,14 +302,14 @@ class Update {
     if (this.wake.installed && !this.wake.registered)
       this.steps.fail(
         'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'])])}, or remove it, then run the update again`
+        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: remove it, or load it with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
       );
     // The job belongs to the home, so another copy of archon sharing it can own it; its
     // restart would not run the code this update installs.
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove']), move.command(['workflow', 'wake', 'schedule', 'install'])])}\n\nthen run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove'], this.cwd), move.command(['workflow', 'wake', 'schedule', 'install'], this.cwd)])}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -568,7 +571,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check ${showOperation([this.move.command(WAKE_STATUS)])}`
+          `${seen} within ${flags.restartSeconds}s; check:\n\n${showOperation([this.move.command(WAKE_STATUS, this.cwd)])}`
         );
         return;
       }
