@@ -123,8 +123,13 @@ export interface Check extends Planned {
 }
 
 export interface Move {
-  /** The step that changes the install's code; once it passed, stopping leaves new code. */
-  readonly changeStep: string;
+  /**
+   * Whether an install already at the target can still hold an unfinished update: brew can
+   * relink archon and then fail, so the next run finds it current with its recovery not run.
+   * When true, an install at the target under a hold is reported with that recovery, not as
+   * done. A checkout or a swapped binary is at the target only once its move passed.
+   */
+  readonly unfinishedAtTarget: boolean;
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
   /**
@@ -135,7 +140,10 @@ export interface Move {
   command(args: string[], cwd: string): Command;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
   inspect(): Promise<void>;
-  /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */
+  /**
+   * Changes nothing the install runs: sets `report.target` and `report.targetRef`; equal to
+   * `from` means there.
+   */
   resolve(): Promise<void>;
   /** Reads only, once there is something to move: refuses what would stop the move itself. */
   ready(): Promise<void>;
@@ -145,7 +153,10 @@ export interface Move {
   planned(): { prepare: Planned[]; apply: Planned[] };
   /** Work that must pass before the hold; it changes nothing the install runs. */
   prepare(): Promise<void>;
-  /** Change the code; returns when the new code is in place. */
+  /**
+   * Change the code; returns when the new code is in place. Whether a stop left new code is
+   * read from the installed revision, not from which of its steps passed.
+   */
   apply(): Promise<Date>;
   /** Checks of the move's own, after doctor and the trigger check. */
   checks(): Check[];

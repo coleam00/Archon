@@ -26,6 +26,10 @@ import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escap
  * marker also tells the auth mode selector that the token is the run's identity, so it
  * is not read as a PAT next to App credentials. GITHUB_TOKEN is emptied so a spawner's
  * own token cannot reach the run. Nodes set both keys for themselves.
+ *
+ * `program` is the Archon that executes the start: this process's own by default. `archon
+ * update` passes the CLI it updated, so a start it releases runs the new code even where the
+ * upgrade removed the file this process was started from (Homebrew deletes the old keg).
  */
 export async function spawnAdmitted(
   host: {
@@ -34,7 +38,8 @@ export async function spawnAdmitted(
     } & Partial<Pick<WorkflowHost['deps'], 'isPerUserGitHubEnabled' | 'getUserGithubToken'>>;
   },
   requestId: string,
-  hostId: string
+  hostId: string,
+  program: readonly [string, ...string[]] = cliProgramArguments()
 ): Promise<StartedExecutor | null> {
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status !== 'admitted') throw new Error('The admitted start request is unavailable.');
@@ -61,7 +66,7 @@ export async function spawnAdmitted(
         },
         log: join(logDirectory, `trigger-run-${requestId}.log`),
       },
-      cliProgramArguments()
+      program
     );
   } catch (error) {
     if (error instanceof TriggerExecutorRelayError)

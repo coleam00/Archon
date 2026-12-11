@@ -503,9 +503,8 @@ async function finishSetup(): Promise<void> {
 
   note(
     'To update Archon:\n' +
-      '  Homebrew:  brew upgrade coleam00/archon/archon\n' +
-      '  curl:      curl -fsSL https://raw.githubusercontent.com/coleam00/Archon/main/scripts/install.sh | bash\n' +
-      '  Docker:    docker pull ghcr.io/coleam00/archon:latest',
+      '  Source, quick installer, Homebrew:  archon update\n' +
+      '  Docker:  docker pull ghcr.io/coleam00/archon:latest',
     'Update Instructions'
   );
 

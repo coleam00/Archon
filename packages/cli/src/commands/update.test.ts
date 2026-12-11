@@ -42,14 +42,8 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
-import {
-  updateFromCommandLine,
-  updateInstall,
-  type CommandResult,
-  type RunningArchon,
-  type UpdateDeps,
-  type UpdateFlags,
-} from './update';
+import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
+import { updateFromCommandLine, type RunningArchon } from './update-entry';
 import { showOperation } from './update-move';
 import {
   refusal,
@@ -329,6 +323,41 @@ const writes = (ran: string[]) =>
 const stepOf = (report: UpdateReport, name: string) =>
   report.steps.find(step => step.name === name);
 const steps = (report: UpdateReport) => report.steps.map(step => [step.name, step.status]);
+
+/** `archon update <values>` as the route runs it, with stdout captured. */
+async function commandLine(
+  values: Record<string, unknown>,
+  running: Partial<RunningArchon>,
+  connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
+) {
+  let stdout = '';
+  const write = spyOn(process.stdout, 'write').mockImplementation(((
+    text: string | Uint8Array,
+    done?: (error?: Error | null) => void
+  ) => {
+    stdout += String(text);
+    done?.();
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    const code = await updateFromCommandLine(
+      values,
+      tempDir(),
+      {
+        env: {},
+        execPath: '/nowhere/archon',
+        isBinary: true,
+        version: '0.19.0',
+        cwd: '/projects/site',
+        ...running,
+      },
+      connect
+    );
+    return { code, stdout };
+  } finally {
+    write.mockRestore();
+  }
+}
 
 describe('archon update on a source install', () => {
   it('holds, drains, backs up, moves to the upstream, checks and lifts the hold it set', async () => {
@@ -1001,6 +1030,23 @@ describe('archon update on a quick-installer install', () => {
     untouched(dir, executable);
   });
 
+  it('reports a release it is already at as done under a hold someone else set, and leaves the hold', async () => {
+    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z' };
+    const { install, calls, executable, deps } = fakeRelease(
+      { latest: 'v0.19.0' },
+      { hold: theirs }
+    );
+    const report = await update(deps, executable);
+    expect(report).toMatchObject({
+      ok: true,
+      message: 'Already at v0.19.0; nothing to update.',
+      recovery: null,
+    });
+    expect(calls).not.toContain('currentHold');
+    expect(calls).not.toContain('liftIfSet');
+    expect(install.hold).toBe(theirs);
+  });
+
   it('refuses an older release in preflight', async () => {
     const { calls, dir, executable, deps } = fakeRelease();
     const report = await update(deps, executable, { ref: 'v0.18.0' });
@@ -1270,41 +1316,6 @@ describe('archon update on a quick-installer install', () => {
   );
 
   describe('from its command line', () => {
-    /** `archon update <values>` as the route runs it, with stdout captured. */
-    async function commandLine(
-      values: Record<string, unknown>,
-      running: Partial<RunningArchon>,
-      connect: (archon: string[]) => Promise<UpdateDeps>
-    ) {
-      let stdout = '';
-      const write = spyOn(process.stdout, 'write').mockImplementation(((
-        text: string | Uint8Array,
-        done?: (error?: Error | null) => void
-      ) => {
-        stdout += String(text);
-        done?.();
-        return true;
-      }) as typeof process.stdout.write);
-      try {
-        const code = await updateFromCommandLine(
-          values,
-          tempDir(),
-          {
-            env: {},
-            execPath: '/nowhere/archon',
-            isBinary: true,
-            version: '0.19.0',
-            cwd: '/projects/site',
-            ...running,
-          },
-          connect
-        );
-        return { code, stdout };
-      } finally {
-        write.mockRestore();
-      }
-    }
-
     it('plans with --dry-run --json and downloads nothing', async () => {
       const { executable, fetched, deps } = fakeRelease();
       const { code, stdout } = await commandLine(
@@ -1348,22 +1359,507 @@ describe('archon update on a quick-installer install', () => {
       expect(ran).toContain(`${NEW}: archon provider add claude codex`);
       expect(readFileSync(executable, 'utf8')).toBe(NEW);
     });
+  });
+});
 
-    it('refuses a Homebrew binary before opening anything', async () => {
-      let connected = false;
+describe('archon update on a Homebrew install', () => {
+  const PREFIX = '/opt/homebrew';
+  const BREW = `${PREFIX}/bin/brew`;
+  const LINK = `${PREFIX}/bin/archon`;
+  const SITE = '/projects/site';
+  const FORMULA = 'coleam00/archon/archon';
+  /** The fake wake job, its definition running `executable`. */
+  const wakeJobRunning = (executable: string): WakeJob => {
+    const job = wakeJobOf();
+    return job.installed ? { ...job, executable } : job;
+  };
+  const providers = (): ReturnType<UpdateDeps['installedPlugins']> =>
+    Promise.resolve({
+      receipts: [
+        providerReceiptSchema.parse({
+          schemaVersion: 1,
+          id: maintainedProviderPluginId('claude'),
+          manifest: {
+            schemaVersion: 1,
+            kind: 'provider',
+            name: 'claude',
+            description: 'claude',
+            executable: 'archon-provider-claude',
+          },
+          tag: 'v0.19.0',
+          commit: 'a'.repeat(40),
+          installedAt: new Date(0).toISOString(),
+          files: [{ path: 'archon-provider-claude', sha256: 'b'.repeat(64) }],
+          descriptor: { ...maintainedDescriptors.claude, version: '0.19.0' },
+        }),
+        forgeReceiptSchema.parse({
+          schemaVersion: 1,
+          id: 'coleam00/Archon/plugins/forge-github',
+          manifest: {
+            schemaVersion: 1,
+            kind: 'forge',
+            name: 'github',
+            description: 'github',
+            executable: 'archon-forge-github',
+          },
+          tag: 'v0.19.0',
+          commit: 'a'.repeat(40),
+          installedAt: new Date(0).toISOString(),
+          files: [{ path: 'archon-forge-github', sha256: 'b'.repeat(64) }],
+        }),
+      ],
+      broken: [],
+    });
+
+  /** What `brew upgrade` does in the fake. */
+  type Upgrade = 'links' | 'fails' | 'links-then-fails' | 'leaves';
+
+  interface Brew {
+    /** The formula's stable version and revision in the tap; `brew update` moves them to `published`. */
+    tap: string;
+    revision: number;
+    published: string;
+    publishedRevision: number;
+    /** The keg `<prefix>/bin/archon` leads to. */
+    linked: string;
+    pinned: boolean;
+    /** The exit code of `brew update`. */
+    updateCode: number;
+    upgrade: Upgrade;
+  }
+
+  const brewArgv = (...args: string[]) => [BREW, ...args].join(' ');
+  const INFO = brewArgv('info', '--json=v2', FORMULA);
+  const UPGRADE_ARGV = [
+    'env',
+    'HOMEBREW_NO_AUTO_UPDATE=1',
+    'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1',
+    BREW,
+    'upgrade',
+    FORMULA,
+  ];
+  const UPGRADE = UPGRADE_ARGV.join(' ');
+
+  /**
+   * A Homebrew install: brew answers from `brew`, `brew upgrade` repoints the link, and every
+   * archon command runs whichever keg the link leads to when it runs. Each brew argv joins the
+   * dep calls, so a test can say what ran before the hold. A successful upgrade prints nothing,
+   * so nothing can depend on brew's prose.
+   */
+  function fakeBrew(overrides: Partial<Brew> = {}, install: Partial<Install> = {}) {
+    const brew: Brew = {
+      tap: '0.19.0',
+      revision: 0,
+      published: '0.20.0',
+      publishedRevision: 0,
+      linked: '0.19.0',
+      pinned: false,
+      updateCode: 0,
+      upgrade: 'links',
+      ...overrides,
+    };
+    const fake = fakeInstall({ wake: wakeJobRunning(LINK), ...install });
+    const ran: string[] = [];
+    const exec = fake.deps.exec;
+    const { deps, calls } = fake;
+    const keg = () => (brew.revision > 0 ? `${brew.tap}_${brew.revision}` : brew.tap);
+    const info = () =>
+      JSON.stringify({
+        formulae: [
+          {
+            name: 'archon',
+            full_name: FORMULA,
+            pinned: brew.pinned,
+            outdated: brew.linked !== keg(),
+            linked_keg: brew.linked,
+            revision: brew.revision,
+            versions: { stable: brew.tap, head: null, bottle: false },
+            installed: [{ version: brew.linked }],
+          },
+        ],
+      });
+    deps.installedPlugins = providers;
+    deps.archon = (...args) => [LINK, ...args];
+    const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
+    const failed = (stderr: string): CommandResult => ({ code: 1, stdout: '', stderr });
+    // What each brew subcommand does to the fake install, and answers.
+    const answers: Record<string, () => CommandResult> = {
+      info: () => ok(info()),
+      update: () => {
+        if (brew.updateCode !== 0) return failed('fatal: could not read');
+        brew.tap = brew.published;
+        brew.revision = brew.publishedRevision;
+        return ok();
+      },
+      upgrade: () => {
+        if (brew.upgrade === 'links' || brew.upgrade === 'links-then-fails') brew.linked = keg();
+        const fails = brew.upgrade === 'fails' || brew.upgrade === 'links-then-fails';
+        return fails ? failed('Error: post-install failed') : ok();
+      },
+    };
+    const answerBrew = (argv: string[]): CommandResult => {
+      calls.push(argv.join(' '));
+      const subcommand = argv[argv.indexOf(BREW) + 1] ?? '';
+      const answer = answers[subcommand];
+      if (!answer) throw new Error(`brew ${subcommand} is not part of the update`);
+      return answer();
+    };
+    deps.exec = async (argv, cwd, env) => {
+      if (argv.includes(BREW)) return answerBrew(argv);
+      if (argv[0] !== LINK) return exec(argv, cwd, env);
+      ran.push(`${brew.linked}: archon ${argv.slice(1).join(' ')}`);
+      return exec(['bun', 'cli', ...argv.slice(1)], cwd, env);
+    };
+    fake.code.changed = () => brew.linked !== '0.19.0';
+    return { ...fake, brew, ran };
+  }
+
+  async function update(
+    deps: UpdateDeps,
+    overrides: Partial<UpdateFlags> = {},
+    brew: string | null = BREW
+  ) {
+    const result = await updateInstall(flags(overrides), {
+      installKind: 'homebrew',
+      executable: LINK,
+      brew,
+      version: '0.19.0',
+      invokedFrom: SITE,
+      connect: async () => deps,
+    });
+    if (result.installKind !== 'homebrew') throw new Error('a Homebrew install was refused');
+    return result;
+  }
+
+  const brewRan = (calls: string[]) =>
+    calls.filter(call => call.startsWith(BREW) || call.startsWith('env '));
+  const cli = (...args: string[]): Command => ({ argv: [LINK, ...args], cwd: SITE });
+  const upgradeCommand: Command = { argv: UPGRADE_ARGV, cwd: SITE };
+
+  it('refreshes the tap, holds, drains, backs up, upgrades only archon through brew, brings the plugins along, checks on the new binary and lifts', async () => {
+    const { install, calls, ran, deps } = fakeBrew();
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(steps(report)).toEqual([
+      ['preflight', 'done'],
+      ['hold', 'done'],
+      ['drain', 'done'],
+      ['backup', 'done'],
+      ['brew-upgrade', 'done'],
+      ['plugins', 'done'],
+      ['doctor', 'done'],
+      ['trigger-check', 'done'],
+      ['validate', 'done'],
+      ['wake-restart', 'done'],
+      ['lift', 'done'],
+      ['start-held', 'done'],
+    ]);
+    expect(report).toMatchObject({
+      installKind: 'homebrew',
+      executable: LINK,
+      formula: FORMULA,
+      from: '0.19.0',
+      target: '0.20.0',
+      targetRef: 'v0.20.0',
+      recovery: null,
+    });
+    // The tap is refreshed before the hold; only the archon formula is upgraded, inside it.
+    expect(calls.filter(call => brewRan([call]).length > 0 || call === 'setHold')).toEqual([
+      INFO,
+      brewArgv('update'),
+      INFO,
+      'setHold',
+      UPGRADE,
+      INFO,
+    ]);
+    // The plugin commands and every check ran on the keg the link leads to after the upgrade.
+    expect(ran).toEqual([
+      '0.20.0: archon provider add claude',
+      '0.20.0: archon plugin update coleam00/Archon/plugins/forge-github@v0.20.0',
+      '0.20.0: archon doctor',
+      '0.20.0: archon trigger check --json',
+      '0.20.0: archon validate workflows --workflow-source /packs/factory --json',
+    ]);
+    expect(install.hold).toBeNull();
+    expect(report.message).toBe('Updated to v0.20.0 through Homebrew.');
+  });
+
+  it('keeps its hold when brew upgrade fails without moving archon, with brew output and what to run', async () => {
+    const { install, calls, ran, deps } = fakeBrew({ upgrade: 'fails' });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toEqual({
+      name: 'brew-upgrade',
+      status: 'failed',
+      summary: `brew upgrade ${FORMULA} exited 1`,
+      output: 'Error: post-install failed',
+    });
+    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(install.hold?.setBy).toBe('updater');
+    expect(calls).not.toContain('liftIfSet');
+    expect(ran).toEqual([]);
+    expect(report.message).toContain(
+      `the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([cli('hold', 'lift'), cli('update')])}`
+    );
+  });
+
+  it('keeps its hold and finishes by hand, before any lift, when brew relinks archon and then fails', async () => {
+    const { install, calls, ran, deps } = fakeBrew({ upgrade: 'links-then-fails' });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(stepOf(report, 'brew-upgrade')).toMatchObject({
+      status: 'failed',
+      output: 'Error: post-install failed',
+    });
+    expect(install.hold?.setBy).toBe('updater');
+    expect(calls).not.toContain('liftIfSet');
+    expect(ran).toEqual([]);
+    // The upgrade again, the plugins and every check on the new binary, then the wake job.
+    expect(report.recovery).toEqual({
+      retry: [
+        upgradeCommand,
+        cli('provider', 'add', 'claude'),
+        cli('plugin', 'update', 'coleam00/Archon/plugins/forge-github@v0.20.0'),
+        cli('doctor'),
+        cli('trigger', 'check', '--json'),
+        {
+          argv: [LINK, 'validate', 'workflows', '--workflow-source', '/packs/factory', '--json'],
+          cwd: '/projects/site',
+        },
+        cli('workflow', 'wake', 'schedule', 'status'),
+      ],
+      back: null,
+    });
+    expect(report.message).not.toContain('was not changed');
+    expect(report.message).not.toContain('run the update again');
+    expect(printedBlock(report.message, 'Fix the failure, then run:')).toBe(
+      showOperation(report.recovery?.retry ?? [])
+    );
+    expect(report.message).toContain(
+      `lift the hold this update set:\n\n${showOperation([cli('hold', 'lift')])}`
+    );
+  });
+
+  it('reports a rerun after brew relinked and failed as held, with the same recovery, and lifts nothing', async () => {
+    const { install, calls, ran, deps } = fakeBrew({ upgrade: 'links-then-fails' });
+    const first = await update(deps);
+    const held = install.hold;
+    expect(held?.setBy).toBe('updater');
+    // The operator runs the update again, from the binary brew now links.
+    const second = await update(deps);
+    expect(second.ok).toBe(false);
+    expect(second.hold.before).toEqual(held);
+    expect(second.message).toStartWith(
+      `Already at v0.20.0, but the install is held (set by updater at ${held?.setAt}).`
+    );
+    expect(second.recovery).toEqual(first.recovery);
+    expect(printedBlock(second.message, 'To finish it, run:')).toBe(
+      showOperation(second.recovery?.retry ?? [])
+    );
+    expect(second.message).toContain(showOperation([cli('hold', 'lift')]));
+    expect(install.hold).toBe(held);
+    expect(calls).not.toContain('liftIfSet');
+    expect(calls.filter(call => call === UPGRADE)).toHaveLength(1);
+    expect(ran).toEqual([]);
+  });
+
+  it('keeps its hold when brew upgrade exits 0 but Homebrew still links the old keg', async () => {
+    const { install, calls, ran, deps } = fakeBrew({ upgrade: 'leaves' });
+    const report = await update(deps);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'brew-upgrade', status: 'failed' });
+    expect(install.hold?.setBy).toBe('updater');
+    expect(calls).not.toContain('liftIfSet');
+    expect(ran).toEqual([]);
+    expect(report.message).toContain(showOperation([cli('hold', 'lift'), cli('update')]));
+  });
+
+  it('upgrades a formula revision of the release it runs', async () => {
+    const { calls, deps } = fakeBrew({ published: '0.19.0', publishedRevision: 1 });
+    const report = await update(deps);
+    expect(report).toMatchObject({ ok: true, from: '0.19.0', target: '0.19.0_1' });
+    expect(calls).toContain(UPGRADE);
+  });
+
+  it('refuses a pinned formula before refreshing the tap or holding anything', async () => {
+    const { calls, deps } = fakeBrew({ pinned: true });
+    const report = await update(deps);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining(`${FORMULA} is pinned`),
+      }),
+    ]);
+    expect(report.steps[0]?.summary).toContain(
+      showOperation([{ argv: [BREW, 'unpin', FORMULA], cwd: SITE }, cli('update')])
+    );
+    expect(calls).not.toContain('openForWrites');
+    expect(brewRan(calls)).toEqual([INFO]);
+  });
+
+  it('refuses an install whose prefix has no brew before running anything', async () => {
+    const { calls, deps } = fakeBrew();
+    const report = await update(deps, {}, null);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining('brew is not in the Homebrew prefix'),
+      }),
+    ]);
+    expect(calls).not.toContain('openForWrites');
+    expect(brewRan(calls)).toEqual([]);
+  });
+
+  it('changes nothing when brew update fails', async () => {
+    const { calls, deps } = fakeBrew({ updateCode: 1 });
+    const report = await update(deps);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        output: 'fatal: could not read',
+      }),
+    ]);
+    expect(calls).not.toContain('openForWrites');
+    expect(calls).not.toContain(UPGRADE);
+  });
+
+  it('keeps a hold someone else set, after an upgrade and when already current', async () => {
+    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z' };
+    const upgraded = fakeBrew({}, { hold: theirs });
+    const report = await update(upgraded.deps);
+    expect(report.ok).toBe(true);
+    expect(stepOf(report, 'lift')).toMatchObject({ status: 'skipped' });
+    expect(upgraded.calls).not.toContain('liftIfSet');
+    expect(upgraded.install.hold).toBe(theirs);
+
+    const current = fakeBrew({ published: '0.19.0' }, { hold: theirs });
+    const already = await update(current.deps);
+    expect(already.ok).toBe(false);
+    expect(already.message).toStartWith(
+      'Already at v0.19.0, but the install is held (set by ops at 2026-12-09T08:00:00.000Z).'
+    );
+    expect(current.calls).not.toContain('openForWrites');
+    expect(current.install.hold).toBe(theirs);
+    expect(current.calls).not.toContain(UPGRADE);
+  });
+
+  it('plans in a dry run from the tap as a run refreshes it, without upgrading anything', async () => {
+    // The tap still advertises the running release until `brew update` refreshes it.
+    const { calls, deps } = fakeBrew();
+    const report = await update(deps, { dryRun: true });
+    expect(steps(report)).toEqual([
+      ['preflight', 'done'],
+      ['hold', 'planned'],
+      ['drain', 'planned'],
+      ['backup', 'planned'],
+      ['brew-upgrade', 'planned'],
+      ['plugins', 'planned'],
+      ['doctor', 'planned'],
+      ['trigger-check', 'planned'],
+      ['validate', 'planned'],
+      ['wake-restart', 'planned'],
+      ['lift', 'planned'],
+    ]);
+    expect(report.target).toBe('0.20.0');
+    expect(stepOf(report, 'brew-upgrade')?.summary).toBe(
+      `${showOperation([upgradeCommand])}: 0.19.0 -> 0.20.0`
+    );
+    expect(stepOf(report, 'plugins')?.summary).toBe(
+      showOperation([
+        cli('provider', 'add', 'claude'),
+        cli('plugin', 'update', 'coleam00/Archon/plugins/forge-github@v0.20.0'),
+      ])
+    );
+    expect(brewRan(calls)).toEqual([INFO, brewArgv('update'), INFO]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('refuses --ref before reading brew', async () => {
+    const { calls, deps } = fakeBrew();
+    const report = await update(deps, { ref: 'v0.20.0' });
+    expect(report.steps).toEqual([
+      expect.objectContaining({ name: 'preflight', status: 'failed' }),
+    ]);
+    expect(brewRan(calls)).toEqual([]);
+  });
+
+  it('refuses a wake job that runs the versioned file the upgrade removes, before holding anything', async () => {
+    const versioned = `${PREFIX}/Cellar/archon/0.19.0/bin/archon`;
+    const { calls, deps } = fakeBrew({}, { wake: wakeJobRunning(versioned) });
+    const report = await update(deps);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining(`the wake job runs ${versioned}, not ${LINK}`),
+      }),
+    ]);
+    expect(report.steps[0]?.summary).toContain(
+      showOperation([
+        cli('workflow', 'wake', 'schedule', 'remove'),
+        cli('workflow', 'wake', 'schedule', 'install'),
+      ])
+    );
+    expect(calls).not.toContain('openForWrites');
+    expect(calls).not.toContain(UPGRADE);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'from its command line, updates a Cellar binary through its link and its prefix brew, and reports with --json',
+    async () => {
+      // A Homebrew layout: the formula's versioned binary, its link, and the prefix's brew.
+      const prefix = realpathSync(tempDir());
+      const keg = join(prefix, 'Cellar', 'archon', '0.19.0', 'bin');
+      mkdirSync(keg, { recursive: true });
+      mkdirSync(join(prefix, 'bin'));
+      writeFileSync(join(keg, 'archon'), 'archon v0.19.0', { mode: 0o755 });
+      writeFileSync(join(prefix, 'bin', 'brew'), '', { mode: 0o755 });
+      symlinkSync(join(keg, 'archon'), join(prefix, 'bin', 'archon'));
+      const link = join(prefix, 'bin', 'archon');
+      const prefixBrew = join(prefix, 'bin', 'brew');
+      const { deps } = fakeBrew({}, { wake: { installed: false } });
+      const exec = deps.exec;
+      const brews = new Set<string>();
+      // The fake answers as the default prefix; record which brew and link the update ran.
+      deps.exec = (argv, cwd, env) => {
+        for (const word of argv) if (word.endsWith('/brew')) brews.add(word);
+        return exec(
+          argv.map(word => (word === prefixBrew ? BREW : word === link ? LINK : word)),
+          cwd,
+          env
+        );
+      };
+      let connectedWith: string[] = [];
       const { code, stdout } = await commandLine(
         { json: true },
-        { execPath: '/opt/homebrew/Cellar/archon/0.19.0/bin/archon' },
-        async () => {
-          connected = true;
-          return fakeInstall().deps;
+        { execPath: join(keg, 'archon') },
+        async archon => {
+          connectedWith = archon;
+          deps.archon = (...args) => [...archon, ...args];
+          return deps;
         }
       );
-      expect(code).toBe(1);
-      expect(JSON.parse(stdout)).toEqual(refusal('homebrew'));
-      expect(connected).toBe(false);
-    });
-  });
+      expect(code).toBe(0);
+      expect(connectedWith).toEqual([link]);
+      expect([...brews]).toEqual([prefixBrew]);
+      const report = JSON.parse(stdout);
+      expect(report).toMatchObject({
+        ok: true,
+        dryRun: false,
+        installKind: 'homebrew',
+        executable: link,
+        formula: FORMULA,
+        from: '0.19.0',
+        target: '0.20.0',
+        message: 'Updated to v0.20.0 through Homebrew.',
+      });
+      expect(report.steps).toContainEqual(
+        expect.objectContaining({ name: 'brew-upgrade', status: 'done' })
+      );
+    }
+  );
 });
 
 describe('the wake job on the new code', () => {
@@ -1553,17 +2049,11 @@ describe('archon update on another install kind', () => {
     expect(docker[0]).toStartWith('docker compose pull && docker compose up -d');
     expect(docker[1]).toStartWith('docker pull ghcr.io/coleam00/archon:latest');
     expect(refusal('docker').message).toContain('recreate the container');
-    expect(refusal('homebrew').instead).toEqual([
-      'brew update',
-      'brew upgrade archon',
-      'archon provider add <the providers you use>',
-      'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
-    ]);
   });
 
-  it.each(['docker', 'homebrew'] as const)('refuses %s', async kind => {
-    const result: UpdateResult = await updateInstall(flags(), { installKind: kind });
-    expect(result).toEqual(refusal(kind));
+  it('refuses docker', async () => {
+    const result: UpdateResult = await updateInstall(flags(), { installKind: 'docker' });
+    expect(result).toEqual(refusal('docker'));
   });
 });
 

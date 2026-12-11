@@ -1,12 +1,13 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
+import { engineFingerprint } from '../utils/engine-fingerprint';
 import { connectUpdateDeps } from './update-deps';
 
 // The machine's forge settings stay out: the write host checks them as it starts.
@@ -148,3 +149,32 @@ test("a release install reads Archon's own releases", async () => {
     fetched.mockRestore();
   }
 });
+
+test.skipIf(process.platform === 'win32')(
+  'a release binary reached through a link is read as the file the link leads to now',
+  async () => {
+    // A Homebrew layout: `brew upgrade` installs the new keg, repoints the link and removes
+    // the old keg, whose file this process would have been started from.
+    const prefix = join(root, 'prefix');
+    const keg = (version: string) => join(prefix, 'Cellar', 'archon', version, 'bin', 'archon');
+    const link = join(prefix, 'bin', 'archon');
+    for (const version of ['0.19.0', '0.20.0']) {
+      await mkdir(join(keg(version), '..'), { recursive: true });
+      await writeFile(keg(version), `archon v${version}`, { mode: 0o755 });
+    }
+    await mkdir(join(prefix, 'bin'));
+    await symlink(keg('0.19.0'), link);
+
+    const deps = await connectUpdateDeps([link], {}, true);
+    const before = deps.revision();
+    expect(before).toBe(engineFingerprint(keg('0.19.0'), true));
+    await rm(link);
+    await symlink(keg('0.20.0'), link);
+    await rm(join(prefix, 'Cellar', 'archon', '0.19.0'), { recursive: true });
+
+    expect(deps.revision()).toBe(engineFingerprint(keg('0.20.0'), true));
+    expect(deps.revision()).not.toBe(before);
+    expect(deps.installation()).toBe(await realpath(keg('0.20.0')));
+    await closeDatabase();
+  }
+);

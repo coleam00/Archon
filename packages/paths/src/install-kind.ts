@@ -24,8 +24,7 @@ export interface InstallKindInput {
 
 /**
  * A compiled build wins over Docker, as a binary can also run in a container. Homebrew is
- * told apart by its own layout: the formula's binary lives at
- * `<prefix>/Cellar/archon/<version>/bin/archon`.
+ * told apart by its own layout (`homebrewPrefix`).
  */
 export function resolveInstallKind(
   input: InstallKindInput = {
@@ -34,17 +33,26 @@ export function resolveInstallKind(
     isBinary: BUNDLED_IS_BINARY,
   }
 ): InstallKind {
-  if (input.isBinary) return inHomebrewCellar(input.execPath) ? 'homebrew' : 'quick-installer';
+  if (input.isBinary)
+    return homebrewPrefix(input.execPath) === undefined ? 'quick-installer' : 'homebrew';
   return input.env.ARCHON_INSTALL_KIND === 'docker' ? 'docker' : 'source';
 }
 
-function inHomebrewCellar(execPath: string): boolean {
-  const segments = execPath.split(/[\\/]/);
-  return segments.some(
+/**
+ * The Homebrew prefix a binary of the archon formula sits under: the formula installs it at
+ * `<prefix>/Cellar/archon/<version>/bin/archon`, so the prefix is the directory above
+ * `Cellar`, where `bin/brew` and the `bin/archon` link live. Undefined for any other path.
+ * Homebrew runs on macOS and Linux only, so the path is POSIX.
+ */
+export function homebrewPrefix(execPath: string): string | undefined {
+  const segments = execPath.split('/');
+  const at = segments.findIndex(
     (segment, index) =>
       segment === 'Cellar' &&
       segments[index + 1] === 'archon' &&
       Boolean(segments[index + 2]) &&
       segments[index + 3] === 'bin'
   );
+  if (at < 0) return undefined;
+  return segments.slice(0, at).join('/') || '/';
 }

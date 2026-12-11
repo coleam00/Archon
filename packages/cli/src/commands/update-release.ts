@@ -14,15 +14,7 @@
 import { access, chmod, constants, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
-import {
-  FIRST_PARTY_PLUGIN_REPO,
-  isBinaryReceipt,
-  isMaintainedProviderPlugin,
-  isProviderReceipt,
-} from '@archon/plugin-manifest';
-import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
-import { isMaintainedProvider } from '@archon/provider-contract';
 import { downloadVerifiedAsset } from '../utils/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {
@@ -35,6 +27,7 @@ import {
   type Planned,
   type Steps,
 } from './update-move';
+import { PluginSync } from './update-plugins';
 import type { Command, ReleaseReport } from './update-report';
 import { swapExecutable } from './update-swap';
 
@@ -54,57 +47,13 @@ export function previousPath(executable: string): string {
   return join(dirname(executable), `${basename(executable, ext)}.previous${ext}`);
 }
 
-/**
- * The installed plugins the update brings to the new version: the maintained providers it
- * runs `archon provider add` for, and the other first-party binary plugins (forge, chat) it
- * runs `archon plugin update` for. Third-party plugins and workflow packs are listed, not
- * touched: their compatibility is their author's.
- */
-export function pluginsToUpdate({ receipts, broken }: ReceiptScan): {
-  providers: string[];
-  plugins: string[];
-  untouched: string[];
-} {
-  const firstParty = (id: string) =>
-    id.toLowerCase().startsWith(`${FIRST_PARTY_PLUGIN_REPO.toLowerCase()}/`);
-  const providers: string[] = [];
-  const plugins: string[] = [];
-  const untouched: string[] = [];
-  for (const receipt of receipts) {
-    if (
-      isProviderReceipt(receipt) &&
-      isMaintainedProvider(receipt.descriptor.id) &&
-      isMaintainedProviderPlugin(receipt.id, receipt.descriptor.id)
-    )
-      providers.push(receipt.descriptor.id);
-    else if (isBinaryReceipt(receipt) && firstParty(receipt.id)) plugins.push(receipt.id);
-    else untouched.push(receipt.id);
-  }
-  // A provider receipt of an older protocol reads as broken; `provider add` replaces it.
-  for (const entry of broken) {
-    const provider = entry.incompatibleProviderReceipt?.descriptor.id;
-    if (
-      provider !== undefined &&
-      isMaintainedProvider(provider) &&
-      isMaintainedProviderPlugin(entry.id, provider)
-    )
-      providers.push(provider);
-    else untouched.push(entry.id);
-  }
-  return { providers, plugins, untouched };
-}
-
 export class ReleaseMove implements Move {
-  readonly changeStep = 'swap';
+  readonly unfinishedAtTarget = false;
   readonly subject: string;
   private readonly previous: string;
   private readonly staged: string;
   private readonly asset = releaseAsset('archon', bunTarget());
-  private installed: ReturnType<typeof pluginsToUpdate> = {
-    providers: [],
-    plugins: [],
-    untouched: [],
-  };
+  private readonly plugins: PluginSync;
 
   constructor(
     private readonly install: ReleaseInstall,
@@ -117,6 +66,7 @@ export class ReleaseMove implements Move {
     this.subject = `archon at ${executable}`;
     this.previous = previousPath(executable);
     this.staged = join(dirname(executable), `.archon-update-${process.pid}${extname(executable)}`);
+    this.plugins = new PluginSync(deps, steps, install.invokedFrom);
   }
 
   command(args: string[], cwd: string): Command {
@@ -129,7 +79,7 @@ export class ReleaseMove implements Move {
 
   async inspect(): Promise<void> {
     this.report.from = this.install.version;
-    this.installed = pluginsToUpdate(await this.deps.installedPlugins());
+    await this.plugins.read();
   }
 
   async ready(): Promise<void> {
@@ -155,7 +105,7 @@ export class ReleaseMove implements Move {
   private installerUpdate(): Command[] {
     const dir = dirname(this.install.executable);
     const cwd = this.install.invokedFrom;
-    const providers = this.installed.providers.join(',');
+    const providers = this.plugins.providers.join(',');
     // Set explicitly, an empty selection included: the inherited environment must never skip
     // the installer's checksum check or choose providers this install does not have.
     const installer: Command =
@@ -192,7 +142,7 @@ export class ReleaseMove implements Move {
             ],
             cwd,
           };
-    return [installer, ...this.pluginUpdates(this.tag)];
+    return [installer, ...this.plugins.updates(this.tag)];
   }
 
   async resolve(): Promise<void> {
@@ -221,58 +171,23 @@ export class ReleaseMove implements Move {
     report.target = version;
   }
 
-  /** The first-party plugin updates to `tag`, as the plugins step runs them. */
-  private pluginUpdates(tag: string): Command[] {
-    const cwd = this.install.invokedFrom;
-    return this.installed.plugins.map(id => ({
-      argv: this.deps.archon('plugin', 'update', `${id}@${tag}`),
-      cwd,
-    }));
-  }
-
-  /**
-   * What the plugins step runs on the executable to bring the plugins to `tag`: the providers,
-   * then the other first-party plugins. One list serves the step, its retry and the way back.
-   */
-  private pluginCommands(tag: string): Command[] {
-    const { providers } = this.installed;
-    return [
-      ...(providers.length > 0
-        ? [
-            {
-              argv: this.deps.archon('provider', 'add', ...providers),
-              cwd: this.install.invokedFrom,
-            },
-          ]
-        : []),
-      ...this.pluginUpdates(tag),
-    ];
-  }
-
   describe(): string[] {
-    const { report, install, deps, installed } = this;
+    const { report, install, deps } = this;
     const onPath = deps.archonOnPath();
     let path = `archon on PATH runs ${onPath}, not this executable`;
     if (onPath === null) path = 'archon is not on PATH';
     else if (onPath === install.executable) path = 'archon on PATH runs this executable';
-    const plugins = [...installed.providers.map(id => `provider ${id}`), ...installed.plugins];
     return [
       report.from === report.target
         ? `already at ${this.tag}`
         : `v${report.from} -> ${this.tag} (${this.asset})`,
       this.flags.ref !== undefined ? 'release named with --ref' : 'latest release',
-      plugins.length > 0
-        ? `plugins to bring to ${this.tag}: ${plugins.join(', ')}`
-        : 'no provider or first-party plugin installed',
-      ...(installed.untouched.length > 0
-        ? [`plugins left as they are: ${installed.untouched.join(', ')}`]
-        : []),
+      ...this.plugins.describe(this.tag),
       path,
     ];
   }
 
   planned(): { prepare: Planned[]; apply: Planned[] } {
-    const commands = this.pluginCommands(this.tag);
     return {
       prepare: [
         {
@@ -285,13 +200,7 @@ export class ReleaseMove implements Move {
           name: 'swap',
           summary: `replace ${this.install.executable}; the old binary stays at ${this.previous}`,
         },
-        {
-          name: 'plugins',
-          summary:
-            commands.length > 0
-              ? showOperation(commands)
-              : 'no provider or first-party plugin installed',
-        },
+        this.plugins.planned(this.tag),
       ],
     };
   }
@@ -344,22 +253,7 @@ export class ReleaseMove implements Move {
       'done',
       `${install.executable} is now ${tag}; v${install.version} is kept at ${previous}`
     );
-    const commands = this.pluginCommands(tag);
-    if (commands.length === 0) {
-      steps.record('plugins', 'skipped', 'no provider or first-party plugin installed');
-      return deps.now();
-    }
-    const failed: Command[] = [];
-    const output: string[] = [];
-    for (const command of commands) {
-      const result = await deps.exec(command.argv, command.cwd);
-      if (result.code === 0) continue;
-      failed.push(command);
-      output.push(tail(result));
-    }
-    if (failed.length > 0)
-      steps.fail('plugins', `failed: ${showOperation(failed)}`, output.join('\n'));
-    steps.record('plugins', 'done', showOperation(commands));
+    await this.plugins.apply(tag);
     return deps.now();
   }
 
@@ -368,7 +262,7 @@ export class ReleaseMove implements Move {
   }
 
   handSteps(): Command[] {
-    return this.steps.passed('plugins') ? [] : this.pluginCommands(this.tag);
+    return this.plugins.handSteps(this.tag);
   }
 
   subjectAfterChange(): string {
@@ -396,7 +290,7 @@ export class ReleaseMove implements Move {
             kind: 'cmdlet',
           }
         : { argv: ['mv', '-f', previous, install.executable], cwd: install.invokedFrom };
-    return { to, steps: [restore, ...this.pluginCommands(to)] };
+    return { to, steps: [restore, ...this.plugins.commands(to)] };
   }
 
   updated(): string {

@@ -1,30 +1,31 @@
 /**
- * `archon update`: update a source or quick-installer install without breaking running work.
+ * `archon update`: update a source, quick-installer or Homebrew install without breaking
+ * running work.
  * It holds new starts, waits for live runs to finish on their own, backs up the database,
  * moves the install to its new code, checks the install on that code, waits for the wake job
  * to pass again on it, and lifts only the hold it set, only when every step passed. How the
  * code moves is the install kind's `Move`: a source checkout fast-forwards and installs its
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
- * and its first-party plugins brought to that release (`ReleaseMove`). A Homebrew or Docker
+ * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
+ * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
  * install is refused before anything is read, with what to run instead.
  *
- * Preflight and a dry run only read. The install is opened for writes (`openForWrites`) only
+ * Preflight and a dry run change nothing the install runs: they read, and on Homebrew refresh
+ * brew's formula data with `brew update`. The install is opened for writes (`openForWrites`) only
  * once preflight and the move's preparation passed and this is no dry run. Holds, runs and the
  * wake job are read in-process through the engine's own functions. The checks run the new
  * CLI as subprocesses: their exit code decides the step, their output is evidence only. The
  * update cancels nothing and deletes nothing an operator owns; it writes the hold, the backup
- * file and the move's own change. Its report is printed, never stored.
+ * file and the move's own change. Its report is printed, never stored; the command line reaches
+ * it through `update-entry.ts`.
  */
-import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { resolveInstallKind, type InstallKindInput } from '@archon/paths/install-kind';
+import { join } from 'node:path';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
-import { validateFlags } from '../utils/command-flags';
-import { writeStdout } from '../utils/stdout';
 import { CheckoutMove } from './update-checkout';
+import { HOMEBREW_FORMULA, HomebrewMove, type HomebrewInstall } from './update-homebrew';
 import {
   errorText,
   showOperation,
@@ -37,8 +38,8 @@ import {
 import { ReleaseMove } from './update-release';
 import {
   refusal,
-  renderResult,
   type Command,
+  type HomebrewReport,
   type InstallHold,
   type RefusedKind,
   type ReleaseReport,
@@ -73,7 +74,7 @@ export interface UpdateFlags {
   dryRun: boolean;
   /**
    * The target: a commit the checkout knows (source; default: the upstream of its branch),
-   * or a release tag (quick-installer; default: the latest release).
+   * or a release tag (quick-installer; default: the latest release). Homebrew refuses it.
    */
   ref?: string;
   backupDir: string;
@@ -119,8 +120,9 @@ export interface UpdateDeps {
   /** The installation `archon` runs (`installationOf`), which the wake job must run too. */
   installation(): string | undefined;
   /**
-   * The revision installed now (`engineFingerprint`): the checkout's commit, or the binary's
-   * file identity. The wake job's watch records the one it loaded in each pass.
+   * The revision installed now (`engineFingerprint`): the checkout's commit, or the file
+   * identity of the binary `archon` runs, read through its link. The wake job's watch records
+   * the one it loaded in each pass.
    */
   revision(): string | undefined;
   /** `archon serve`, when this home records one that runs. */
@@ -134,7 +136,7 @@ export interface UpdateDeps {
   latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */
   release(tag: string): Release;
-  /** Quick-installer: the installed plugins, whose versions follow the binary's. */
+  /** A release binary (quick installer or Homebrew): the installed plugins, whose versions follow the binary's. */
   installedPlugins(): Promise<ReceiptScan>;
   /** Where `archon` on PATH resolves, or null when it is not on PATH. */
   archonOnPath(): string | null;
@@ -143,8 +145,8 @@ export interface UpdateDeps {
 }
 
 /**
- * How the update reaches the install. Only a source or quick-installer install has an engine
- * to open, so a refused kind cannot reach one. `invokedFrom` is the directory the CLI loaded
+ * How the update reaches the install. Only an install kind it updates has an engine to open,
+ * so a refused kind cannot reach one. `invokedFrom` is the directory the CLI loaded
  * its environment from; the checks run there, so they read the same install. A source
  * install must be invoked from its checkout.
  */
@@ -162,6 +164,7 @@ export type UpdateEntry =
       invokedFrom: string;
       connect(): Promise<UpdateDeps>;
     }
+  | (HomebrewInstall & { installKind: 'homebrew'; connect(): Promise<UpdateDeps> })
   | { installKind: RefusedKind };
 
 function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'checkout'> {
@@ -192,6 +195,8 @@ class Update {
   private writes: InstallWrites | undefined;
   /** The set id of the hold this update set; the lift compares it, nothing else. */
   private setId: string | undefined;
+  /** The installed revision as the move began, once it began; undefined before. */
+  private beforeMove: { revision: string | undefined } | undefined;
 
   constructor(
     private readonly flags: UpdateFlags,
@@ -205,8 +210,7 @@ class Update {
 
   async run(): Promise<UpdateReport> {
     try {
-      if (await this.preflight())
-        return this.finish(`Already at ${this.report.targetRef}; nothing to update.`);
+      if (await this.preflight()) return await this.atTarget();
       if (this.flags.dryRun) {
         this.plan();
         return this.finish('Dry run: nothing was changed.');
@@ -218,6 +222,7 @@ class Update {
       // A paused run can be answered and resume while the update waits; check once more right
       // before the code changes.
       if ((await this.deps.runs()).live.length > 0) await this.waitForQuiet();
+      this.beforeMove = { revision: this.deps.revision() };
       const changedAt = await this.move.apply();
       await this.checks();
       const restartFrom = await this.wakeDefinition(changedAt);
@@ -252,12 +257,47 @@ class Update {
     // `DATABASE_URL` included, from there, so a lift pasted elsewhere could lift another hold.
     const lift = this.move.command(['hold', 'lift'], this.cwd);
     let next = kept;
-    if (this.steps.passed(this.move.changeStep)) next = this.afterChange(mine, kept, lift);
+    if (this.codeChanged()) next = this.afterChange(mine, kept, lift);
     else if (mine)
       next = ` ${this.move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, this.move.command(['update'], this.cwd)])}`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
+  }
+
+  /**
+   * An install already at the target. Unheld, or of a move that is at the target only once it
+   * passed (`Move.unfinishedAtTarget`; preflight reads no hold then), it is done. Held on
+   * Homebrew, an earlier update may have stopped after brew relinked and then failed, and its
+   * recovery may not have run: the update cannot tell, so it reports the hold and prints that recovery, the move's
+   * own steps at the target, every check and the wake job's status, before the lift. It
+   * changes nothing and leaves the hold as it is.
+   */
+  private async atTarget(): Promise<UpdateReport> {
+    const { report, move, cwd } = this;
+    const held = report.hold.before;
+    if (!held) return this.finish(`Already at ${report.targetRef}; nothing to update.`);
+    this.wake = await this.deps.wakeJob();
+    this.sources = await this.readSources();
+    const retry = this.remaining();
+    report.recovery = { retry, back: null };
+    report.message = [
+      `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, lift the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'lift'], cwd)])}`,
+    ].join('');
+    return report;
+  }
+
+  /**
+   * Whether the stop left the install on other code than it ran: the installed revision moved
+   * since the move began. A move can fail after it changed the code (brew relinks, then exits
+   * nonzero), so the steps that passed do not say it. A revision that cannot be read is taken
+   * as changed, so the recovery still finishes everything before the hold is lifted.
+   */
+  private codeChanged(): boolean {
+    const before = this.beforeMove;
+    if (before === undefined) return false;
+    return before.revision === undefined || this.deps.revision() !== before.revision;
   }
 
   /**
@@ -297,6 +337,7 @@ class Update {
     await move.resolve();
     if (report.from === report.target) {
       this.steps.record('preflight', 'done', move.describe().join('; '));
+      if (move.unfinishedAtTarget) report.hold.before = await deps.currentHold();
       return true;
     }
     if (deps.store.kind === 'postgresql' && !flags.databaseBackedUp && !flags.dryRun)
@@ -646,6 +687,18 @@ function startUpdate(
       move: (deps, steps) => new CheckoutMove(entry.checkout, flags, deps, steps, report),
     };
   }
+  if (entry.installKind === 'homebrew') {
+    const report: HomebrewReport = {
+      ...baseReport(flags),
+      installKind: 'homebrew',
+      executable: entry.executable,
+      formula: HOMEBREW_FORMULA,
+    };
+    return {
+      report,
+      move: (deps, steps) => new HomebrewMove(entry, flags, deps, steps, report),
+    };
+  }
   const report: ReleaseReport = {
     ...baseReport(flags),
     installKind: 'quick-installer',
@@ -655,7 +708,7 @@ function startUpdate(
   return { report, move: (deps, steps) => new ReleaseMove(entry, flags, deps, steps, report) };
 }
 
-/** Refuse Homebrew and Docker before anything is read, then update a source or release install. */
+/** Refuse Docker before anything is read, then update a source, release or Homebrew install. */
 export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
   if (!('connect' in entry)) return refusal(entry.installKind);
   const { report, move } = startUpdate(flags, entry);
@@ -677,95 +730,4 @@ export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Pro
   }
   const steps = new Steps(report);
   return new Update(flags, entry.invokedFrom, deps, report, steps, move(deps, steps)).run();
-}
-
-const UPDATE_FLAGS = [
-  'dry-run',
-  'ref',
-  'backup-dir',
-  'workflow-source',
-  'wait-minutes',
-  'database-backed-up',
-];
-
-/** The checkout this CLI runs from: the repository root above `packages/cli`. */
-export function runningCheckout(): string {
-  // Real path, so `archon` on PATH, which resolves through links, compares with it.
-  return realpathSync(resolve(import.meta.dir, '..', '..', '..', '..'));
-}
-
-export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
-  validateFlags(values, UPDATE_FLAGS);
-  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
-  const waitMinutes = Number(text('wait-minutes') ?? '60');
-  if (!Number.isFinite(waitMinutes) || waitMinutes < 0)
-    throw new Error(`--wait-minutes takes a number of minutes, got '${text('wait-minutes')}'`);
-  const source = text('workflow-source');
-  return {
-    dryRun: values['dry-run'] === true,
-    ref: text('ref'),
-    backupDir: resolve(text('backup-dir') ?? join(archonHome, 'backups')),
-    waitMinutes,
-    pollSeconds: 30,
-    restartSeconds: 120,
-    databaseBackedUp: values['database-backed-up'] === true,
-    workflowSources: source === undefined ? [] : [resolve(source)],
-  };
-}
-
-export async function updateCommand(
-  json: boolean,
-  flags: UpdateFlags,
-  entry: UpdateEntry
-): Promise<number> {
-  const result = await updateInstall(flags, entry);
-  await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
-  return result.ok ? 0 : 1;
-}
-
-/** The running Archon, as the route reads it from its process. */
-export interface RunningArchon extends InstallKindInput {
-  /** The version this build reports. */
-  version: string;
-  /** The directory the CLI loaded its environment from, as a real path. */
-  cwd: string;
-}
-
-/**
- * How the update reaches this install: its kind, and for an install it updates, the CLI the
- * update and its checks run. A release binary runs as its executable path, so after the swap
- * every command runs the new binary.
- */
-export function updateEntry(
-  running: RunningArchon,
-  connect: (archon: string[]) => Promise<UpdateDeps>
-): UpdateEntry {
-  const installKind = resolveInstallKind(running);
-  if (installKind === 'homebrew' || installKind === 'docker') return { installKind };
-  if (installKind === 'quick-installer')
-    return {
-      installKind,
-      executable: running.execPath,
-      version: running.version,
-      invokedFrom: running.cwd,
-      connect: () => connect([running.execPath]),
-    };
-  const checkout = runningCheckout();
-  return {
-    installKind,
-    checkout,
-    invokedFrom: running.cwd,
-    connect: () => connect([running.execPath, join(checkout, 'packages', 'cli', 'src', 'cli.ts')]),
-  };
-}
-
-/** `archon update` from its command line. Homebrew and Docker are refused before anything is read. */
-export async function updateFromCommandLine(
-  values: Record<string, unknown>,
-  archonHome: string,
-  running: RunningArchon,
-  connect: (archon: string[]) => Promise<UpdateDeps>
-): Promise<number> {
-  const flags = parseUpdateFlags(values, archonHome);
-  return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }
