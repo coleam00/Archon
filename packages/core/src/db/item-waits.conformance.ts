@@ -478,16 +478,6 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         operator,
         'cli'
       );
-      // A ruling recorded after the answer is passed after it, read in the wake's transaction.
-      await Bun.sleep(5);
-      const ruling = await harness.store.recordItemRuling({
-        projectKey: await projectKey(harness),
-        key: 'pr-7',
-        text: 'Land only with a permission check.',
-        via: 'cli',
-        by: null,
-        fromRun: null,
-      });
       const waiting = await completeWaitingHost(harness, worktree);
       // A later run of another workflow on the item is not the run that left the wait.
       const later = await harness.store.createWorkflowRun({
@@ -508,10 +498,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(intent?.eventInputs).toMatchObject({
         item: 'pr-7',
         land_on: 'dev',
-        answers: [
-          { question: 'Keep the flag?', closedAs: 'answered', workflowName: 'plan' },
-          ruling,
-        ],
+        answers: [{ question: 'Keep the flag?', closedAs: 'answered', workflowName: 'plan' }],
         waited: { runId: waiting },
       });
       expect(intent?.checkoutFrom).toEqual({

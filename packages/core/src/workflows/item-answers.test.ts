@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
 import { itemAnswers, readItemAnswers, settledAnswer } from './item-answers';
+import { wakeStart } from './wake-start';
 
 const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
 
@@ -63,5 +64,19 @@ describe("the item's answers a binding passes", () => {
     expect(await readItemAnswers(store, 'item-1')).toEqual({
       entries: [{ ...settledAnswer(ask), workflowName: 'plan' }, standing],
     });
+  });
+
+  test("a wake start passes the item's rulings with its answers", () => {
+    const ask = answered('2026-12-11T09:30:00.000Z');
+    const standing = ruling('r-1', '2026-12-11T09:40:00.000Z');
+    const wake = {
+      workflowName: 'host',
+      wait: 'checks',
+      about: 'abc123',
+      inputs: { answers: { item: 'answers' as const } },
+    };
+    expect(
+      wakeStart(wake, { runId: 'host-run', run: null, item: { asks: [ask], rulings: [standing] } })
+    ).toEqual({ inputs: { answers: [{ ...settledAnswer(ask), workflowName: 'plan' }, standing] } });
   });
 });
