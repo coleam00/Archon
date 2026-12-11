@@ -24,6 +24,7 @@ import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
+import { attentionOperationCommand } from './attention-operations';
 import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
@@ -406,6 +407,39 @@ test.each(['apply', 'discard'] as const)(
       expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
       expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
       expect(f.destroy).toHaveBeenCalledTimes(1);
+    });
+  }
+);
+
+test.each(['apply', 'discard'] as const)(
+  'answer --ref records %s and names the resume, and that resume settles it once',
+  async decision => {
+    await fixture(async f => {
+      const { run, wait } = await f.launchToWriteBack();
+      const host = await f.restarted();
+      const ref = `${run.id}:${wait.pauseId}`;
+      const answered = await captureCommand(process.env, () =>
+        attentionOperationCommand(host, 'answer', { ref, choose: [decision] }, false)
+      );
+      expect(answered.status).toBe(0);
+      expect(answered.stdout).toContain(`Continue it with archon workflow resume ${run.id}.`);
+      expect((await host.deps.store.getWorkflowRun(run.id))?.status).toBe('paused');
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(f.discard).not.toHaveBeenCalled();
+      expect(f.destroy).not.toHaveBeenCalled();
+
+      expect(await workflowResumeCommand(host, run.id)).toBe(0);
+      const done = await host.deps.store.getWorkflowRun(run.id);
+      expect(done?.status).toBe('completed');
+      expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
+      expect(f.destroy).toHaveBeenCalledTimes(1);
+      // The answer is spent: answering again is refused and settles nothing twice.
+      expect(
+        await attentionOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true)
+      ).not.toBe(0);
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
     });
   }
 );
