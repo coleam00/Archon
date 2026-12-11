@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
 import { closeDatabase } from '@archon/core/db/connection';
 import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
+import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
+import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { descriptor } from '@archon/providers/claude/descriptor';
 import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
+import { assertRunCredentials, prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import type { CheckResult } from './doctor-check';
 import { checkInstalledProviders } from './doctor-providers';
 
@@ -28,6 +33,7 @@ mock.module('./doctor-connected-providers', () => ({
   checkConnectedProviders: hostCheck,
 }));
 mock.module('./doctor-install', () => ({
+  checkInstallKind: hostCheck,
   checkWorkspaceWritable: hostCheck,
   checkBundledDefaults: hostCheck,
   checkTelemetry: hostCheck,
@@ -41,6 +47,7 @@ const providerChecks = await import('./doctor-providers');
 const { checkProviderDiagnostics } = providerChecks;
 // Only the Pi-like fixture runs real diagnostics; the built-in providers would probe this host.
 const diagnosed: string[] = [];
+const diagnosedWith = new Map<string, Parameters<typeof checkProviderDiagnostics>[1]>();
 mock.module('./doctor-providers', () => ({
   ...providerChecks,
   checkProviderDiagnostics: async (
@@ -48,6 +55,7 @@ mock.module('./doctor-providers', () => ({
     options?: Parameters<typeof checkProviderDiagnostics>[1]
   ) => {
     diagnosed.push(id);
+    diagnosedWith.set(id, options);
     return id === 'fixture-pi' ? checkProviderDiagnostics(id, options) : [];
   },
 }));
@@ -56,7 +64,7 @@ let readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>;
 mock.module('../utils/install-user-ai-prefs', () => ({
   readInstallUserAiPrefs: () => readPrefs(),
 }));
-const { checkWorkflows } = await import('./doctor-workflow-providers');
+const { checkWorkflows, diagnosisFor } = await import('./doctor-workflow-providers');
 const { doctorCommand } = await import('./doctor');
 const { diagnoseWithSelectedModels } = await import('./setup-ai');
 
@@ -77,6 +85,7 @@ beforeEach(async () => {
   process.chdir(project);
   readPrefs = async () => ({});
   diagnosed.length = 0;
+  diagnosedWith.clear();
   setPlatformPolicies([]);
   clearRegistry();
   clearConfigCache();
@@ -115,6 +124,7 @@ function registerFixtureProvider() {
     parseConfig: raw => raw,
     factory: () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
       async *sendQuery() {
@@ -127,18 +137,35 @@ function registerFixtureProvider() {
 /**
  * A provider whose diagnostics need a model, like Pi: they fail with a remedy without one, and
  * report `not_connected` as a failure for a model whose backend has no credential (here, one
- * starting `nocred`), as Pi's own diagnose does (proved in Pi's provider tests).
+ * starting `nocred`), as Pi's own diagnose does (proved in Pi's provider tests). Its login
+ * check answers the same way, so the Assistant login row shows which model it was given.
+ * A `google/` model has no native login, so Google is usable only through a stored key. With
+ * `nativeDefault`, it resolves a node's missing model to that one, as Pi resolves its own CLI
+ * default, and consumes a stored Google key.
  */
-function registerPiLikeProvider() {
+function registerPiLikeProvider(nativeDefault?: string) {
   registerProvider({
     id: 'fixture-pi',
     displayName: 'Fixture Pi',
     builtIn: false,
     capabilities: descriptor.capabilities,
-    credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+    credentials: {
+      kind: 'static',
+      specs: nativeDefault ? [{ vendor: 'google', displayName: 'Google', kinds: ['api_key'] }] : [],
+      vendorFor: model => (model?.startsWith('google/') ? 'google' : undefined),
+    },
     parseConfig: raw => raw,
     factory: () => ({
-      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      ...(nativeDefault ? { resolveCredentialModel: async () => nativeDefault } : {}),
+      checkCredential: async request => {
+        const model = request.model ?? request.assistantConfig?.model;
+        return typeof model !== 'string'
+          ? { state: 'check_failed', source: 'native', evidence: 'requires a model' }
+          : model.startsWith('nocred') || model.startsWith('google/')
+            ? { state: 'not_connected', source: 'native' }
+            : { state: 'usable', source: 'native' };
+      },
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture-pi',
       getCapabilities: () => descriptor.capabilities,
       diagnose: async request => {
@@ -150,7 +177,7 @@ function registerPiLikeProvider() {
                 message: 'requires a model',
                 remedy: 'set assistants.fixture-pi.model',
               } as const)
-            : model.startsWith('nocred')
+            : model.startsWith('nocred') || model.startsWith('google/')
               ? ({
                   status: 'fail',
                   message: 'Backend credential status: not_connected',
@@ -177,7 +204,7 @@ test('missing default fails with the remedy; explicit provider scopes remain sup
   expect((await loadConfig(project)).assistant).toBeUndefined();
   for (const body of [
     '  - id: ai\n    prompt: hello\n',
-    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n        - id: ai\n          prompt: hello\n',
+    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n        - id: ai\n          prompt: hello\n',
     '  - id: gate\n    approval:\n      message: Review\n      on_reject:\n        prompt: revise\n        max_attempts: 1\n',
   ]) {
     await workflow(body);
@@ -245,6 +272,87 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
     );
     expect(unavailable.status).toBe('fail');
   }
+});
+
+test('Script runtimes warns once per runtime a run would not find, counting workflows', async () => {
+  clearRegistry();
+  const folder = join(project, '.archon/workflows');
+  const write = (name: string, nodes: string) =>
+    writeFile(
+      join(folder, `${name}.yaml`),
+      `name: ${name}\ndescription: Doctor fixture\nnodes:\n${nodes}`
+    );
+  const bunNode = (id: string, indent = '  ') =>
+    `${indent}- id: ${id}\n${indent}  script: console.log(1)\n${indent}  runtime: bun\n`;
+  await write('two-bun', bunNode('a') + bunNode('b'));
+  await write('shell', '  - id: sh\n    bash: "true"\n');
+  // An installed plugin pack, written where `archon plugin add` leaves one: its entrypoint
+  // runs bun only inside a loop group, and uv.
+  const plugins = join(root, 'home/plugins');
+  const manifest = {
+    schemaVersion: 1,
+    kind: 'workflow-pack',
+    name: 'kit',
+    description: 'Doctor fixture pack',
+    entrypoints: { grouped: 'grouped/grouped.yaml' },
+  };
+  const commit = 'a'.repeat(40);
+  const tree = packTreePath(plugins, 'acme/kit', commit);
+  await mkdir(join(tree, 'grouped'), { recursive: true });
+  await writeFile(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
+  await writeFile(
+    join(tree, 'grouped/grouped.yaml'),
+    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n${bunNode('inner', '        ')}` +
+      '  - id: py\n    script: print(1)\n    runtime: uv\n'
+  );
+  const receipt = receiptPath(plugins, 'acme/kit');
+  await mkdir(dirname(receipt), { recursive: true });
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'acme/kit',
+      manifest,
+      commit,
+      installedAt: new Date(0).toISOString(),
+    })
+  );
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  // Windows finds a command by its extension, POSIX by its mode bit.
+  const stub = async (runtime: string) => {
+    const file = join(bin, process.platform === 'win32' ? `${runtime}.exe` : runtime);
+    await writeFile(file, '#!/bin/sh\nexit 0\n');
+    await chmod(file, 0o755);
+  };
+  const withPath = async (path: string) => {
+    await writeFile(
+      join(project, '.archon/config.yaml'),
+      `${configText}env:\n  PATH: ${JSON.stringify(path)}\n`
+    );
+    clearConfigCache();
+    return focusedDoctor();
+  };
+  const notFound = (runtime: string, count: number) =>
+    `! Script runtimes: \`${runtime}\` was not found on the PATH a run from this directory gets on this host; ${count} workflow(s) have \`${runtime}\` script nodes and need it. Install ${runtime}: `;
+
+  const empty = await withPath(bin);
+  expect(empty.files.message).toBe('3 workflow(s) load');
+  expect(empty.printed).toContain(notFound('bun', 2));
+  expect(empty.printed).toContain(`${notFound('uv', 1)}https://docs.astral.sh`);
+  expect(empty.printed).not.toMatch(/container|image/i);
+  // A warning only: the run of a workflow that needs neither is not at risk.
+  expect(empty.exit).toBe(0);
+
+  await stub('uv');
+  const withUv = await withPath(bin);
+  expect(withUv.printed).toContain(`${notFound('bun', 2)}https://bun.sh`);
+  expect(withUv.printed).not.toContain('`uv`');
+
+  await stub('bun');
+  expect((await withPath(bin)).printed).toContain(
+    '✓ Script runtimes: bun, uv found on the PATH a run from this directory gets on this host'
+  );
 });
 
 test('a workflow file that does not load fails Workflow files with or without a default provider', async () => {
@@ -449,12 +557,168 @@ test.each([
     expect(diagnosed).toContain('fixture-pi');
     // Unknown selection diagnoses every provider, codex included.
     expect(diagnosed.includes('codex')).toBe(!known);
+    // Under unknown selection the row names what kept the model from resolving.
+    const subject = known
+      ? 'fixture-pi'
+      : 'fixture-pi (model not resolved: workflow files did not load (probe.yaml))';
     expect(printed).toContain(
-      '✗ fixture-pi: backend credentials: requires a model Remedy: set assistants.fixture-pi.model'
+      `✗ ${subject}: backend credentials: requires a model Remedy: set assistants.fixture-pi.model`
     );
     expect(exit).toBe(1);
   }
 );
+
+const tierOnlyPi = `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: x\n`;
+
+async function brokenWorkflowFile() {
+  await writeFile(
+    join(project, '.archon/workflows/broken.yaml'),
+    'name: broken\ndescription: Doctor fixture\nnodes:\n  - id: invalid\n'
+  );
+}
+
+test('a broken workflow file does not hide the model a tier binds', async () => {
+  registerFixtureProvider();
+  registerPiLikeProvider();
+  await homeConfig('fixture');
+  await writeFile(
+    join(project, '.archon/config.yaml'),
+    `${tierOnlyPi}  medium:\n    provider: codex\n    model: gpt-5.5\n`
+  );
+  await workflow('  - id: shell\n    bash: "true"\n');
+  await brokenWorkflowFile();
+  const { exit, files, selection, printed } = await focusedDoctor();
+  expect(files.status).toBe('fail');
+  expect(printed).toContain('✗ Workflow files: broken.yaml');
+  expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
+  expect(selection.unresolved).toEqual(['workflow files did not load (broken.yaml)']);
+  // Every provider is still diagnosed, and Pi against the tier's model. Only a provider
+  // whose credential depends on its model has its rows labelled with what did not load.
+  expect(diagnosed).toContain('codex');
+  // Codex keeps what it got before: under incomplete selection, no models and no label,
+  // although a tier names one.
+  expect([...(selection.models.get('codex') ?? [])]).toEqual(['gpt-5.5']);
+  expect(diagnosisFor(selection, 'codex')).toEqual({ unresolved: [] });
+  expect(diagnosedWith.get('codex')).toEqual({ unresolved: [] });
+  expect(diagnosisFor(selection, 'fixture-pi')).toEqual({
+    models: new Set(['x']),
+    unresolved: selection.unresolved,
+  });
+  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+  expect(printed).not.toContain('requires a model');
+  expect(exit).toBe(1);
+  expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
+    { label: 'fixture-pi (x): backend credentials', status: 'pass', message: 'usable for x' },
+  ]);
+});
+
+test('stored AI settings that cannot be used are named on a provider whose model did not resolve', async () => {
+  registerFixtureProvider();
+  registerPiLikeProvider();
+  await homeConfig('fixture');
+  await workflow('  - id: shell\n    bash: "true"\n');
+  readPrefs = async () => new UserAiPrefsError('unreadable', new Error('stored detail'));
+  const { providers, selection, printed } = await focusedDoctor();
+  expect(providers.status).toBe('fail');
+  expect(printed).toContain(`✗ Workflow providers: ${providers.message}`);
+  // The reason carries the problem itself, since setup prints no Workflow providers row.
+  expect(selection.unresolved).toHaveLength(1);
+  expect(selection.unresolved[0]).toStartWith('stored AI settings cannot be used: ');
+  expect(selection.unresolved[0]).toContain('Database');
+  expect(diagnosed).toContain('codex');
+  expect(printed).toContain(
+    `✗ fixture-pi (model not resolved: ${selection.unresolved[0]}): backend credentials: requires a model`
+  );
+  const [setupRow] = await diagnoseWithSelectedModels(project)('fixture-pi');
+  expect(setupRow.status).toBe('fail');
+  expect(setupRow.label).toContain('stored AI settings cannot be used');
+  expect(setupRow.label).toContain('Database');
+  expect(setupRow.message).toContain('requires a model');
+});
+
+test('a workflow that does not resolve keeps the models of the ones discovered after it', async () => {
+  registerPiLikeProvider();
+  // Home-scope workflows are discovered before the project's.
+  await workflow('  - id: ai\n    prompt: hello\n', '', true);
+  await rm(join(project, '.archon/workflows/probe.yaml'), { force: true });
+  await writeFile(
+    join(project, '.archon/workflows/explicit.yaml'),
+    'name: explicit\ndescription: Doctor fixture\nnodes:\n  - id: ai\n    provider: fixture-pi\n    model: x\n    prompt: hello\n'
+  );
+  const { providers, selection, printed } = await focusedDoctor();
+  expect(providers).toEqual({
+    label: 'Workflow providers',
+    status: 'fail',
+    message:
+      'probe needs a default provider. Run `archon ai default <provider>` or `archon setup`.',
+  });
+  expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
+  expect(selection.unresolved).toEqual([
+    'workflows did not resolve (probe); run `archon validate workflows`',
+  ]);
+  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+});
+
+// Which model and credential a run uses for a node with no model is run preflight's decision
+// (it pins Pi's own default and accepts a stored key first). Doctor adds no check for it.
+test('a Pi node with no model adds no check that run preflight would not make', async () => {
+  process.env.DATABASE_URL = '';
+  process.env.ARCHON_USER_ID = 'doctor-user';
+  registerPiLikeProvider('google/native-default');
+  await homeConfig('fixture-pi');
+  await writeFile(join(project, '.archon/config.yaml'), tierOnlyPi);
+  await workflow('  - id: ai\n    provider: fixture-pi\n    prompt: hello\n');
+  await closeDatabase();
+  try {
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
+    await saveUserProviderKey({
+      userId: user.id,
+      provider: 'google',
+      kind: 'api_key',
+      apiKey: 'not-a-real-key',
+    });
+    readPrefs = readInstallUserAiPrefs;
+    const { exit, selection, printed } = await focusedDoctor();
+
+    // The run's side, on the same fixture and the production dependencies.
+    const deps = createWorkflowDeps();
+    const { workflows } = await discoverWorkflowsWithConfig(
+      project,
+      () => loadConfig(project),
+      providerRegistry
+    );
+    const probe = workflows.find(({ workflow }) => workflow.name === 'probe');
+    if (!probe) throw new Error('probe did not load');
+    const prepared = await prepareRunAiConfiguration(deps, probe.workflow, project, {
+      userId: user.id,
+    });
+    const runModels = prepared.requirements.map(requirement => requirement.model);
+    expect(await assertRunCredentials(deps, prepared, { cwd: project })).toEqual([]);
+
+    // The run pins the native default and accepts the stored key, the only Google credential.
+    expect(runModels).toEqual(['google/native-default']);
+    // Doctor checks the tier it can name and nothing for the node, so it passes too.
+    expect([...(selection.models.get('fixture-pi') ?? [])]).toEqual(['x']);
+    expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+    expect(printed).toContain('✓ Assistant login: fixture-pi: usable');
+    expect(printed).not.toContain('google/native-default');
+    expect(printed).not.toContain('✗');
+    expect(exit).toBe(0);
+  } finally {
+    await closeDatabase();
+  }
+});
+
+test('the Assistant login row checks the model a tier binds to the default assistant', async () => {
+  registerPiLikeProvider();
+  await homeConfig('fixture-pi');
+  await writeFile(join(project, '.archon/config.yaml'), tierOnlyPi);
+  await workflow('  - id: shell\n    bash: "true"\n');
+  const { exit, printed } = await focusedDoctor();
+  expect(printed).toContain('✓ Assistant login: fixture-pi: usable');
+  expect(printed).not.toContain('requires a model');
+  expect(exit).toBe(0);
+});
 
 test("setup's diagnostics check the model doctor resolves in the setup target", async () => {
   registerFixtureProvider();

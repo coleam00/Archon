@@ -3,7 +3,7 @@
  * shared by the executors.
  */
 import { existsSync } from 'node:fs';
-import { escapeRegExp } from '@archon/paths/regexp';
+import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
 import type { ExecutionOutput, NodeFailureKind } from './schemas/node-execution';
@@ -23,12 +23,6 @@ const OVERLOAD_MAX_DELAY_MS = 300_000;
 export const RATE_LIMIT_RETRY_DELAY_MS = 45_000;
 
 /**
- * Center of the wait after a rate limit outlasts its retries and the provider gave no reset;
- * jitter widens it to ±50% in {@link rateLimitResumeAt}.
- */
-export const RATE_LIMIT_PAUSE_DELAY_MS = 10 * 60_000;
-
-/**
  * When a run paused by a rate limit that outlasted its retries tries again, in epoch ms:
  * the provider's reported reset while it is still ahead, otherwise a jittered backoff so
  * runs limited together do not wake in lockstep. A seconds-scale `retryAfterMs` hint is
@@ -38,7 +32,7 @@ export const RATE_LIMIT_PAUSE_DELAY_MS = 10 * 60_000;
 export function rateLimitResumeAt(failure: ProviderFailure, now: number): number {
   const reportedReset = failure.resetAt === undefined ? Number.NaN : Date.parse(failure.resetAt);
   if (reportedReset > now) return reportedReset;
-  return now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * (0.5 + Math.random()));
+  return rateLimitBackoffUntil(now);
 }
 
 /** A provider failure the provider-limit wait can pause a run on: a rate or usage limit. */
@@ -422,47 +416,9 @@ function subprocessStreamTails(stderr: string, stdout: string) {
 // ─── Completion Signal Detection ────────────────────────────────────────────
 
 /**
- * Detect whether the AI output contains a completion signal.
- *
- * Supports three formats, checked in order:
- * 1. <promise>SIGNAL</promise> - Recommended; prevents false positives in prose
- * 2. <anytag>SIGNAL</anytag> - Any XML-wrapped tag; case-insensitive on tag names
- * 3. Plain SIGNAL - Backwards compatibility; only as the final standalone line
- *
- * Tag matching uses a backreference (\1) so opening and closing tag names must
- * agree — `<COMPLETE>X</done>` is not treated as a completion, which avoids
- * false positives when the AI interleaves tags in prose.
- *
- * Plain signal detection requires the final line to contain only the signal.
- */
-export function detectCompletionSignal(output: string, signal: string): boolean {
-  // Check for XML-like tag wrapping with matching open/close names: <tag>SIGNAL</tag>.
-  // Catches <promise>COMPLETE</promise>, <COMPLETE>ALL_CLEAN</COMPLETE>, <done>X</done>.
-  // The `([a-zA-Z][\w-]*)` capture plus `</\1>` backreference requires tag names to match.
-  const xmlWrappedPattern = new RegExp(
-    `<([a-zA-Z][\\w-]*)[^>]*>\\s*${escapeRegExp(signal)}\\s*</\\1>`,
-    'i'
-  );
-  if (xmlWrappedPattern.test(output)) {
-    return true;
-  }
-  // The plain form counts only as the trimmed final line, and the final line is
-  // computed with string operations rather than a pattern: a matcher that has to
-  // enumerate its own tolerated line endings gets one of them wrong (a single
-  // trailing newline was tolerated where two broke the match). Trailing blank
-  // lines and whitespace are an artifact of streaming, never a signal.
-  const lines = output.trimEnd().split('\n');
-  const finalLine = (lines[lines.length - 1] ?? '').trim();
-  return finalLine === signal;
-}
-
-/**
  * Name the completion channels a loop declared, for the max-iterations failure
  * message (#2563).
  *
- * `loop.until` became optional once `until_bash` alone could end a loop, so a
- * message hard-coding `without completion signal '<until>'` prints `undefined`
- * for a deterministic-only loop and names a channel the author never declared.
  * Both loop variants read this so they can never describe the same loop
  * differently — the divergence between them is exactly what #2563 asked to fix.
  *
@@ -470,36 +426,14 @@ export function detectCompletionSignal(output: string, signal: string): boolean 
  * it is handled rather than asserted because this is only an error message.
  */
 export function describeUnmetCompletion(control: {
-  until?: string;
   until_bash?: string;
   until_field?: string;
 }): string {
   const channels: string[] = [];
-  if (control.until) channels.push(`completion signal '${control.until}'`);
   if (control.until_bash) channels.push("a passing 'until_bash' check");
   if (control.until_field) channels.push(`'${control.until_field}' ever being true`);
   if (channels.length === 0) return 'without a completion channel';
   return `without ${channels.join(' or ')}`;
-}
-
-/**
- * Strip internal completion signal tags before sending to user-facing output.
- * Always strips `<promise>…</promise>` (any content). When `until` is provided,
- * also strips any XML-wrapped form of that signal with matching tag names
- * (e.g. `<COMPLETE>ALL_CLEAN</COMPLETE>`). Mismatched tag names are left alone
- * so regular prose (`<note>ALL_CLEAN</warning>`) isn't accidentally rewritten.
- */
-export function stripCompletionTags(content: string, until?: string): string {
-  let result = content.replace(/<promise>[\s\S]*?<\/promise>/gi, '');
-  if (until) {
-    // Strip XML-tagged completion signals with matching open/close tag names.
-    const escapedSignal = escapeRegExp(until);
-    result = result.replace(
-      new RegExp(`<([a-zA-Z][\\w-]*)[^>]*>\\s*${escapedSignal}\\s*</\\1>`, 'gi'),
-      ''
-    );
-  }
-  return result.trim();
 }
 
 /**

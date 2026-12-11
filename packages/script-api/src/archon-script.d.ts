@@ -2017,6 +2017,7 @@ declare module 'archon:script' {
       readonly message: string;
       readonly status?: number;
       readonly exitCode?: number | null;
+      readonly retryAt?: string;
     };
     readonly mutation?: {
       readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit-body' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
@@ -2665,6 +2666,11 @@ declare module 'archon:script' {
         readonly commit: string;
         readonly ref: string;
       } | null;
+      readonly handOffIncomplete?: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
@@ -3076,6 +3082,7 @@ declare module 'archon:script' {
         readonly used: number;
         readonly bindingId: string;
         readonly workflow: string;
+        readonly receiptId?: string;
       };
       readonly refused?: ReadonlyArray<{
         readonly receiptId: string;
@@ -3088,6 +3095,16 @@ declare module 'archon:script' {
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
+      }>;
+      readonly handOffIncomplete?: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
       }>;
       readonly failed?: {
         readonly error: string | null;
@@ -3156,6 +3173,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly fileSetting?: {
           readonly setting: string;
@@ -3168,11 +3186,17 @@ declare module 'archon:script' {
           readonly itemKey?: string;
           readonly requestId?: string;
         };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly retryable: boolean;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -3280,6 +3304,29 @@ declare module 'archon:script' {
       }>;
       readonly lastPass: string | null;
       readonly wakeWith: ReadonlyArray<string>;
+    } | {
+      readonly kind: 'unread_trigger_files';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly files: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3697,6 +3744,11 @@ declare module 'archon:script' {
           readonly commit: string;
           readonly ref: string;
         } | null;
+        readonly handOffIncomplete?: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
       }>;
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
@@ -4108,6 +4160,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly refused?: ReadonlyArray<{
           readonly receiptId: string;
@@ -4120,6 +4173,16 @@ declare module 'archon:script' {
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
           };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+        }>;
+        readonly handOffIncomplete?: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
         }>;
         readonly failed?: {
           readonly error: string | null;
@@ -4188,6 +4251,7 @@ declare module 'archon:script' {
             readonly used: number;
             readonly bindingId: string;
             readonly workflow: string;
+            readonly receiptId?: string;
           };
           readonly fileSetting?: {
             readonly setting: string;
@@ -4200,11 +4264,17 @@ declare module 'archon:script' {
             readonly itemKey?: string;
             readonly requestId?: string;
           };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
             readonly workflow: string;
           };
+          readonly retryable: boolean;
         };
       } | {
         readonly kind: 'preparation_lost';
@@ -4312,6 +4382,29 @@ declare module 'archon:script' {
         }>;
         readonly lastPass: string | null;
         readonly wakeWith: ReadonlyArray<string>;
+      } | {
+        readonly kind: 'unread_trigger_files';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly files: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -4774,13 +4867,15 @@ declare module 'archon:script' {
   /**
    * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
    * is set for a write and says whether it was refused, applied but unverified, or left
-   * with an unknown outcome; never retry a write past an unknown outcome.
+   * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
+   * a `rate_limited` limit ends, when the forge reported it.
    */
   export class ForgeError extends Error {
       readonly op: keyof ForgeOperations;
       readonly failure: ForgeFailure;
       readonly kind: ForgeFailure['error']['kind'];
       readonly mutation: ForgeFailure['mutation'];
+      readonly retryAt: ForgeFailure['error']['retryAt'];
       constructor(op: keyof ForgeOperations, failure: ForgeFailure);
   }
   /**
@@ -4789,6 +4884,11 @@ declare module 'archon:script' {
    * Throws {@link ForgeError} when the host answers with a failure, and
    * {@link HostCommandError} when it gives no answer, in which case a write may or may not
    * have happened. The host validates the request and the result against the forge contract.
+   *
+   * In a workflow node, a call the forge refused as `rate_limited` without applying anything (a read,
+   * or a write whose outcome is `refused`) is resent once by the host after the limit ends,
+   * waiting at most 65 minutes, so `forge()` can block that long. A {@link ForgeError} with
+   * kind `rate_limited` means the limit outlasted that wait, or the resend was refused too.
    */
   export function forge<Op extends keyof ForgeOperations>(op: Op, request: ForgeOperations[Op]['request']): ForgeOperations[Op]['result'];
   /** A state document as a read reports it. `revision` is 0 for a name never written. */

@@ -1,0 +1,126 @@
+// @archon-test-isolated
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
+import { connectUpdateDeps } from './update-deps';
+
+// The machine's forge settings stay out: the write host checks them as it starts.
+const KEYS = [
+  'ARCHON_HOME',
+  'DATABASE_URL',
+  'ARCHON_USER_ID',
+  ...GITHUB_APP_CREDENTIAL_KEYS,
+  ...GITHUB_PAT_KEYS,
+];
+const saved = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
+let root = '';
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'archon-update-deps-'));
+  for (const key of KEYS) delete process.env[key];
+  process.env.ARCHON_HOME = join(root, 'home');
+  process.env.ARCHON_USER_ID = 'operator';
+  resetDatabase();
+});
+
+afterEach(async () => {
+  await closeDatabase();
+  for (const key of KEYS) {
+    const value = saved[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await removeTempTree(root);
+});
+
+/** A trigger file binding a pack's stage to a project, as a pack install writes it. */
+async function bindPack(pack: string, project: string): Promise<void> {
+  const triggers = join(root, 'home', 'triggers');
+  await mkdir(triggers, { recursive: true });
+  await writeFile(
+    join(triggers, 'stage.json'),
+    JSON.stringify({
+      version: 1,
+      sourceInstanceId: 'stage',
+      binding: {
+        bindingId: 'stage',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'stage',
+        overlap: 'queue',
+        launch: {
+          cwd: project,
+          discoveryCwd: pack,
+          workflowName: 'stage',
+          inputs: {},
+          isolation: { kind: 'default' },
+        },
+      },
+      on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+    })
+  );
+}
+
+test('the update reads the install through the engine and lifts only the hold set it made', async () => {
+  // An install with a pending run nothing holds, and a pack bound to a project.
+  const live = await createWorkflowStore().createWorkflowRun({
+    workflow_name: 'live',
+    user_message: '',
+  });
+  await closeDatabase();
+  await bindPack(join(root, 'pack'), join(root, 'project'));
+
+  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  // Engine state is read in-process: no command runs for it.
+  const spawned = spyOn(Bun, 'spawn');
+  try {
+    expect(deps.store).toMatchObject({ kind: 'sqlite', exists: true });
+    expect(await deps.runs()).toEqual({ live: [live.id], paused: 0 });
+    expect(await deps.discoverSources()).toEqual([
+      { source: join(root, 'pack'), cwd: join(root, 'project') },
+    ]);
+    expect(await deps.currentHold()).toBeNull();
+    expect(spawned).not.toHaveBeenCalled();
+  } finally {
+    spawned.mockRestore();
+  }
+  // Preflight opened the database read-only.
+  await expect(getDatabase().query('DELETE FROM remote_agent_workflow_runs')).rejects.toThrow();
+
+  const writes = await deps.openForWrites();
+  const mine = await writes.setHold();
+  if (mine.alreadySet) throw new Error('the install was already held');
+  expect(await deps.currentHold()).toEqual(mine.hold);
+  // Someone lifts this update's hold and sets their own.
+  const store = createWorkflowStore();
+  await store.liftHold({ scope: 'install' });
+  const { hold: theirs } = await store.setHold({
+    target: { scope: 'install' },
+    setBy: 'owner',
+    reason: null,
+  });
+  expect(await writes.liftIfSet(mine.setId)).toBe(false);
+  expect((await store.listHolds()).holds).toEqual([theirs]);
+});
+
+test('a home with no database yet is read as empty and left without one', async () => {
+  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  expect(deps.store).toMatchObject({ kind: 'sqlite', exists: false });
+  expect(await deps.runs()).toEqual({ live: [], paused: 0 });
+  expect(await deps.currentHold()).toBeNull();
+  await closeDatabase();
+  await expect(Bun.file(join(root, 'home', 'archon.db')).exists()).resolves.toBe(false);
+});
+
+test('a trigger file that does not read refuses discovery instead of being skipped', async () => {
+  await bindPack(join(root, 'pack'), join(root, 'project'));
+  await writeFile(join(root, 'home', 'triggers', 'broken.json'), 'not json');
+  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  await expect(deps.discoverSources()).rejects.toThrow('broken.json');
+});

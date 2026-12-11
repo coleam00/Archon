@@ -5,18 +5,26 @@
  * caused it; and a linked start refused before launch, which the stop on its causing run
  * shows too, and which is listed here naming that run (`causedBy`). A start whose refusal
  * is a stop on a causing run on its own item (`causingRunOf` in `item-stops.ts`) is not here
- * while that run exists; once the run is deleted the stop has nowhere to show, so the
- * refusal is listed here.
+ * while that stop can show it: once a later step moved the item on, such as a sibling binding
+ * of the same end that did start, it is listed here naming that run; once the run is deleted
+ * the stop has nowhere to show, so it is listed here with no cause. A refusal of a binding
+ * that cannot start (`binding` on its refusal) is always listed, naming its causing run, so
+ * its kind never depends on whether a sibling started.
  */
 import {
   storedBindingRefusalSchema,
   type BindingRefusal,
   type RefusalCause,
 } from '@archon/workflows/schemas/binding-refusal';
-import { getDatabase } from './connection';
+import {
+  formOfSource,
+  RESOURCE_START_METADATA_KEY,
+  sourceReceiptInputSchema,
+} from '@archon/workflows/schemas/resource-start';
+import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { launchRunsStep, stepRun } from './item-step';
-import { causingRunOf } from './item-stops';
+import { causingRunOf, steppedPast } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -34,6 +42,8 @@ export interface StoredRefusedStart {
   refusedAt: string;
   /** The run on another item whose end or settled asks caused the start, or null. */
   causedBy: RefusalCause | null;
+  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  retryable: boolean;
 }
 
 /**
@@ -42,14 +52,20 @@ export interface StoredRefusedStart {
  * prepared launch runs a step (`launchRunsStep`), so a start of an observing workflow under
  * the binding clears nothing. A rejection with no item key (the source could not map one)
  * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
- * `archon trigger list` only. Oldest refusal first, as `listStoredRefusedStarts` reads it.
+ * `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
+ * Oldest refusal first, as `listStoredRefusedStarts` reads it.
  */
 export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent,
-            b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
+            r.source_actor, b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
         AND COALESCE(b.item_key, r.item_key) IS NOT NULL
+        -- A retried refusal is listed as its retry, not beside it.
+        AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts rr
+                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
+                         WHERE rr.retries_receipt_id = b.receipt_id
+                           AND rb.binding_id = b.binding_id)
       ORDER BY b.updated_at, b.binding_id`;
 
 export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
@@ -58,6 +74,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     binding_id: string;
     host_id: string | null;
     intent: unknown;
+    source_actor: unknown;
     item_key: string;
     refusal: unknown;
     updated_at: string | Date;
@@ -81,8 +98,16 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       bindingId: row.binding_id,
       atLimit: refusal.data.reason === 'start_limit',
     });
-    // A stop on its causing run shows it already when that run is on the start's own item.
-    if (causedBy !== undefined && causedBy.itemKey === row.item_key) continue;
+    // A stop on its causing run shows it while that run is its own item's newest step. A
+    // binding that cannot start (`binding`) is listed whatever the item's standing: the
+    // operator fixes the file, which the stop does not name as its own entry.
+    if (
+      causedBy !== undefined &&
+      causedBy.itemKey === row.item_key &&
+      refusal.data.binding === undefined &&
+      !(await steppedPast(query, causedBy.runId))
+    )
+      continue;
     const intent = heldIntent(row.intent);
     starts.push({
       receiptId: String(row.receipt_id),
@@ -95,9 +120,18 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
+      retryable: formOfSource(sourceOf(row.source_actor)) !== undefined,
     });
   }
   return starts;
+}
+
+/** The receipt's source, or undefined when its actor does not read. */
+function sourceOf(stored: unknown): string | undefined {
+  const actor = sourceReceiptInputSchema.shape.sourceActor.safeParse(
+    stored == null ? null : parseStoredJson(stored)
+  );
+  return actor.success ? actor.data?.source : undefined;
 }
 
 /**
@@ -131,18 +165,25 @@ async function laterStepStarts(): Promise<Set<string>> {
 
 /**
  * True when a top-level step started on item `itemId` after the start was refused: the item
- * moved on. A run that observes the item (`stepRun`) moves nothing on. Compared with the binding's own timestamp in SQL, so both sides share a format;
- * SQLite records seconds, so a run in the refusal's second leaves it listed.
+ * moved on. A run that observes the item (`stepRun`) moves nothing on, and neither does a
+ * start of the same delivery, such as a sibling binding of the run end that caused it, which
+ * is no answer to this refusal. Compared with the binding's own timestamp in SQL, so both sides
+ * share a format; SQLite records seconds, so a run in the refusal's second leaves it listed.
  */
 export async function itemRanSince(
   itemId: string,
   start: Pick<StoredRefusedStart, 'receiptId' | 'bindingId'>
 ): Promise<boolean> {
+  const receiptOf = getDialect().jsonText('w.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
   const result = await getDatabase().query(
     `SELECT 1 FROM remote_agent_workflow_runs w
       WHERE w.item_id = $1 AND w.parent_run_id IS NULL AND ${stepRun('w')}
         AND w.started_at > (SELECT b.updated_at FROM remote_agent_start_receipt_bindings b
                              WHERE b.receipt_id = $2 AND b.binding_id = $3)
+        AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
+                          JOIN remote_agent_start_receipts refused ON refused.id = $2
+                         WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
+                           AND sibling.delivery_id = refused.delivery_id)
       LIMIT 1`,
     [itemId, start.receiptId, start.bindingId]
   );

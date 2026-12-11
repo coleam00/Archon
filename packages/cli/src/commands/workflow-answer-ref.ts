@@ -16,6 +16,7 @@ import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { AttentionAnswerRequest } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { existsSync } from 'node:fs';
+import { retryCommand } from '@archon/workflows/attention-text';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   readAsksCheckout,
@@ -47,7 +48,8 @@ const NO_STARTS: SettledStarts = { text: '', json: {} };
  * What a settling close says about the starts it caused, read back from each receipt after
  * this process tried to start them: a matched receipt is only a start that was written, so
  * each binding is reported by where its preparation stands. A binding that matched but
- * could not start is printed with its receipt and how to start the stage by hand.
+ * could not start is printed with its receipt, the retry that starts it once its cause is
+ * fixed, and how to start the stage by hand when the fix is to the trigger file.
  */
 async function settledStarts(
   receipts: readonly SourceReceiptAcceptance[],
@@ -90,8 +92,8 @@ async function settledStarts(
         : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
     ),
     ...notStarted.map(
-      ({ receiptId, reason }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Fix what it names, then start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ receiptId, bindingId, reason }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(receiptId, bindingId ?? undefined)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
   ];
   return {

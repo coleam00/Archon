@@ -290,8 +290,10 @@ export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
 /**
  * The failures that say nothing about the request itself: the forge did not answer or
  * answered that it is failing (`unavailable`), or it is limiting the caller
- * (`rate_limited`). The host repeats a read that fails with one of them. A plugin sets
- * them from a status, a documented header or an error code, never from message text.
+ * (`rate_limited`). The host repeats a read that fails `unavailable`, and waits out a
+ * `rate_limited` refusal only for a run-owned call (`dispatchForge`'s `onLimitWait`). A
+ * plugin sets them from a status, a documented header or an error code, never from
+ * message text.
  */
 export const temporaryErrorKinds = ['unavailable', 'rate_limited'] as const;
 export const forgeErrorSchema = z.object({
@@ -309,6 +311,11 @@ export const forgeErrorSchema = z.object({
   message: z.string().min(1),
   status: z.number().int().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /**
+   * When a `rate_limited` limit ends, as the forge reported it. Absent when it reported
+   * none. Readers act on it only with `kind: 'rate_limited'`.
+   */
+  retryAt: z.iso.datetime({ offset: true }).optional(),
 });
 export type ForgeError = z.infer<typeof forgeErrorSchema>;
 const responseBase = z.object({ operationId: z.string().min(1) });
@@ -613,6 +620,9 @@ export const forgeOperationAuditSchema = z.object({
   durationMs: z.number().nonnegative(),
   // Set for an applied body write only; a digest comparison, never the body.
   bodyStored: bodyStoredSchema.optional(),
+  // Set on a refused attempt the host waits out; it resends the same operation at `until`
+  // unless a signal ends the wait first, when the refusal is the call's answer.
+  limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
 });
 
 export function summarizeChecks(

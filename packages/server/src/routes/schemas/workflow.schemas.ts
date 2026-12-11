@@ -1,4 +1,3 @@
-import { runFilesReportSchema } from '@archon/core/schemas/run-files';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
@@ -372,32 +371,15 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** GET /api/workflows/runs/by-worker/:platformId response. */
-export const workflowRunByWorkerResponseSchema = z
-  .object({ run: workflowRunSchema })
-  .openapi('WorkflowRunByWorkerResponse');
-
 /** POST /api/workflows/runs/:runId/cancel response. */
 export const cancelWorkflowRunResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('CancelWorkflowRunResponse');
 
-/** Generic workflow run action response (resume, abandon, delete). */
+/** Generic workflow run action response (resume, abandon). */
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');
-
-/**
- * DELETE /api/workflows/runs/:runId response. The row is deleted whenever this is returned;
- * `files` says what of the run's artifacts, log and frozen source is still on disk.
- */
-export const deleteWorkflowRunResponseSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string(),
-    files: runFilesReportSchema,
-  })
-  .openapi('DeleteWorkflowRunResponse');
 
 /** POST /api/workflows/runs/:runId/approve request body. */
 export const approveWorkflowRunBodySchema = z

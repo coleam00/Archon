@@ -23,13 +23,16 @@ workflow or `.archon/config.yaml`). A ✅ means Archon translates the correspond
 capability for that provider; a ❌ means the capability is unsupported. Unsupported
 behavior is feature-specific: some optional fields are ignored with a warning, while
 strict contracts fail closed. In particular, a node naming `mcp:`, a required
-`skills:` entry, or `plugins:` on a provider without that capability fails the run
-before any node starts, and so does a `context.resume` node whose resolved provider
-cannot fork a session or differs from its source's. A resumed run checks only the
-nodes it may run again; a source it may reuse is judged on the provider it recorded.
+`skills:` entry, `plugins:`, `tools:` or `maxBudgetUsd` on a provider without that
+capability fails the run before any node starts, and so does a `context.resume`
+node whose resolved provider cannot fork a session or differs from its source's.
+A resumed run checks only the nodes it may run again; a source it may reuse is
+judged on the provider it recorded.
 An `mcp:` declared `optional: true` instead runs the node without its servers and
 records why. A skill declared `{ name, optional: true }` runs the node without that
-skill and records why.
+skill and records why. A workflow whose `budget:` sets `max_spend_usd` is refused
+before any node starts when a node that can call a provider resolves to one without
+cost reporting, since the ceiling could not be enforced.
 
 The columns are the providers built from this repository. Release binaries install
 Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party
@@ -112,8 +115,8 @@ for the background-start admission and observation cutoff rules.
   See [AI Assistants → Structured output guarantees](/getting-started/ai-assistants/#structured-output-guarantees).
 - **In-process native tools** — the provider can register Archon `NativeTool`s for a
   turn. It gates auto-injection of Archon's `invoke_workflow`, `register_project` and
-  `attention` tools into every chat, and of `manage_run` into project-scoped chat. Providers without it
-  use the existing CLI for run launch and management after project selection.
+  `attention` tools into every chat. Providers without it use the existing CLI for run
+  launch and management after project selection.
   These launches are detached and headless, with CLI identity and no originating-chat
   delivery. Registration requires an explicit user command; assistant prose has no effects.
   A workflow node's [`tools:`](/reference/workflow-language/#script-tools) needs it too: on a

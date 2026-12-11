@@ -49,6 +49,7 @@ describe('executeDagWorkflow -- final status derivation', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -165,6 +166,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -339,7 +341,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
       {
         id: 'my-loop',
         kind: 'loop',
-        loop: { fresh_context: false, prompt: 'Do task.', until: 'COMPLETE', max_iterations: 2 },
+        loop: { fresh_context: false, prompt: 'Do task.', until_bash: 'false', max_iterations: 2 },
       },
     ]);
     expect(failureKinds).toEqual({ 'my-loop': 'max_iterations' });
@@ -498,6 +500,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -510,7 +513,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
             id: 'grp',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 2,
               fresh_context: false,
               nodes: [
@@ -581,7 +584,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       });
       mockSendQueryDag.mockClear();
       mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'DONE' };
         yield {
           type: 'result',
           sessionId: 'completion-test',
@@ -592,6 +595,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -605,7 +609,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
                 kind: 'loop',
                 loop: {
                   prompt: 'finish once',
-                  until: 'DONE',
+                  until_bash: 'true',
                   max_iterations: 3,
                   fresh_context: false,
                 },

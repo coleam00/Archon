@@ -38,6 +38,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   unreadable_start: 'Unreadable start',
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
+  unread_trigger_files: 'Unread trigger files',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */

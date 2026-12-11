@@ -870,20 +870,40 @@ jobs:
         shell: bash
         run: |
           bun scripts/smoke-serve.ts dist/${{ matrix.binary }} dist/${{ matrix.server }} archon-web.tar.gz
+      # `dist/archon-provider-*-<target>` names the provider executables: dist/ also holds
+      # their companion files.
       - name: Smoke-test provider plugins initialize
         shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
         run: |
           VERSION=$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
-          bun packages/core/src/test/provider-plugin-smoke.ts initialize "$VERSION" dist/archon-provider-*
+          bun packages/core/src/test/provider-plugin-smoke.ts initialize "$VERSION" dist/archon-provider-*-${BINARY#archon-}
       - name: Smoke-test Pi Bedrock in the compiled plugin
         shell: bash
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-bedrock dist/archon-provider-pi-*
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-bedrock dist/archon-provider-pi-${BINARY#archon-}
       - name: Smoke-test Pi OAuth credential check in the compiled plugin
         shell: bash
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth dist/archon-provider-pi-*
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth dist/archon-provider-pi-${BINARY#archon-}
       - name: Smoke-test archon doctor on Pi OAuth logins
         shell: bash
-        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth-doctor dist/${{ matrix.binary }} dist/archon-provider-pi-*
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth-doctor dist/${{ matrix.binary }} dist/archon-provider-pi-${BINARY#archon-}
+      - name: Smoke-test Pi image reads in the installed compiled plugin
+        shell: bash
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          # The compiled plugin also finds photon's wasm at the node_modules path baked in at
+          # build time, which would hide a missing companion. Remove it so only the installed
+          # companion can serve the read.
+          rm "$(bun scripts/plugin-companion-sources.ts photon_rs_bg.wasm)"
+          bun packages/core/src/test/provider-plugin-smoke.ts pi-image dist/archon-provider-pi-${BINARY#archon-}
 
   test-suite:
     name: Test Suite

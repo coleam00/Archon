@@ -97,7 +97,7 @@ mock.module('../../workflows/store-adapter', () => ({
       // The executor is mocked, so no AI node ran and a settled card carries no usage block.
       getWorkflowRun: async (id: string) => makeRun({ id, status: 'completed' }),
       getWorkflowRunsByIds: async () => [],
-      listEventsForRuns: async (ids: readonly string[]) =>
+      listUsageHistories: async (ids: readonly string[]) =>
         new Map(ids.map(id => [id, [executedNonAiNodeEvent(id)]])),
     },
   }),
@@ -315,7 +315,7 @@ describe('launchRun', () => {
     expect(messages[0]?.text).toBe(
       '🚀 Started **wf**, run `prepared-run-id`.\n' +
         'No console link: set ARCHON_PUBLIC_URL to link runs here.\n' +
-        'Cancel it: `/workflow cancel prepared-run-id`'
+        'Cancel it: `archon workflow cancel prepared-run-id`'
     );
     // The thread gets the run's own result, as every chat does.
     expect(messages[1]).toEqual({
@@ -525,7 +525,7 @@ describe('launchRun', () => {
     const { settled } = await launch(platform);
     await settled();
 
-    expect(sent(platform).at(-1)?.text).toContain('`/workflow get prepared-run-id`');
+    expect(sent(platform).at(-1)?.text).toContain('`archon workflow get prepared-run-id`');
     expect(mockFailWorkflowRun).not.toHaveBeenCalled();
     expect(runLiveOwnerCalls.filter(call => call === 'close')).toHaveLength(1);
   });

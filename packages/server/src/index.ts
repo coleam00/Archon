@@ -15,6 +15,7 @@ import { BUNDLED_IS_BINARY } from '@archon/paths';
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
@@ -73,7 +74,6 @@ import {
   isPerUserGitHubEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
-  type IGitHubAppAuthProvider,
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
@@ -103,6 +103,7 @@ import {
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { registerServerRoutes } from './server-routes';
+import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
 
 export function handleUnhandledRejection(reason: unknown): void {
@@ -129,14 +130,8 @@ export async function exitAfterTelemetryFlush(code: number): Promise<never> {
   process.exit(code);
 }
 
-export interface ServerOptions {
-  /**
-   * Override the web dist path (for CLI binary with downloaded web-dist).
-   * Only effective in production mode (NODE_ENV=production or WEB_UI_DEV unset).
-   */
-  webDistPath?: string;
-  /** Override the port. Range: 1–65535. */
-  port?: number;
+/** The launch options `archon serve` passes, plus options only in-process callers set. */
+export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion'> {
   /** Run in standalone web-only mode (no platform adapters or chat plugins). */
   skipPlatformAdapters?: boolean;
 }
@@ -215,8 +210,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
 
-  // App credentials are a server credential, not part of the webhook adapter: they serve
-  // /internal/git-credential and API clones with or without WEBHOOK_SECRET. Incomplete
+  // App credentials are a server credential, not part of the webhook adapter: they feed
+  // the git credential source and API clones with or without WEBHOOK_SECRET. Incomplete
   // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
   const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
   if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
@@ -234,9 +229,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
   // signing key. No-op when web auth is disabled.
   assertWebAuthAtBoot();
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener below.
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
+  // Under `--no-wake` this server continues no due run; its gate answers say so.
+  const wakes = !opts.noWake;
   const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
@@ -249,10 +249,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
+    wakes,
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
-  assertInternalEndpointBind(hostname, githubAppAuthProvider);
   warnWebAuthHeaderTrust(hostname);
 
   const server = Bun.serve({
@@ -263,20 +263,23 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
   // Bun reports no port only for a unix socket, which this server never binds.
   if (server.port === undefined) throw new Error('Server is listening without a TCP port');
-  // Children must use the bound socket, including explicit overrides and worktree ports.
-  process.env.ARCHON_PORT = String(server.port);
   getLog().info({ port: server.port, hostname }, 'server_listening');
 
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
-  startWorkflowContinuationScheduler(
-    createSqlWorkflowHost(),
-    run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
-    () => {
+  startWorkflowContinuationScheduler({
+    wake: wakes
+      ? {
+          host: createSqlWorkflowHost(),
+          resolveDestination: run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
+        }
+      : undefined,
+    onTick: () => {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits?.();
-    }
-  );
+    },
+  });
+  if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const shutdown = createShutdown({ web, dashboard, chat, tracker });
@@ -538,39 +541,6 @@ async function createResourceStarts(): Promise<{
 
 const isLoopbackHost = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost';
-
-/**
- * Security guardrail: /internal/git-credential hands out live installation
- * access tokens. Fail fast (not just WARN) when GitHub App credentials are
- * configured (the endpoint is served then, webhooks or not) and the
- * server is bound to a non-loopback interface — a WARN line in startup
- * logs is too easy to scroll past, and the failure mode is "anyone on the
- * network who can hit the port pulls a live token". Operators who deliberately
- * firewall externally (so loopback bind would block their reverse proxy's
- * upstream) can opt out via ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.
- *
- * Runs BEFORE Bun.serve so a rejected config never opens the listening
- * socket — even briefly — and `server_listening` is never logged.
- */
-function assertInternalEndpointBind(
-  hostname: string,
-  githubAppAuthProvider: IGitHubAppAuthProvider | null
-): void {
-  if (!githubAppAuthProvider || isLoopbackHost(hostname)) return;
-  if (process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND === '1') {
-    getLog().warn({ hostname }, 'github_app.internal_endpoint_exposed_acknowledged');
-    return;
-  }
-  getLog().fatal({ hostname }, 'github_app.internal_endpoint_public_bind_rejected');
-  throw new Error(
-    'GitHub App credentials are configured but the server is bound to a non-loopback ' +
-      `interface (${hostname}). The /internal/git-credential endpoint hands out ` +
-      'live installation tokens — exposing it would leak credentials to the network. ' +
-      'Either bind to 127.0.0.1 (HOST=127.0.0.1), or, if your reverse proxy already ' +
-      'drops /internal/* and the upstream needs a non-loopback bind, opt out by ' +
-      'setting ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.'
-  );
-}
 
 /**
  * Security guardrail (advisory): the web identity header (ARCHON_WEB_AUTH_HEADER,

@@ -3,8 +3,8 @@
 #
 # Called by git when authenticating against the GitHub host (github.com, or the
 # GitHub Enterprise Server GITHUB_URL names) on a worktree where Archon registered
-# this helper for that host. The server decides whether it answers for the
-# protocol and host git asks about; this script only forwards them.
+# this helper for that host. The credential source decides whether it answers for
+# the protocol and host git asks about; this script only forwards them.
 #
 # Protocol (https://git-scm.com/docs/gitcredentials):
 #   stdin (helper get):
@@ -16,10 +16,10 @@
 #     username=x-access-token
 #     password=<fresh installation token>
 #
-# Talks to Archon over loopback only; the endpoint is documented as requiring
-# 127.0.0.1 binding. Sends ARCHON_GIT_CREDENTIAL, which the server checks before it
-# answers (see run-git-credential-binding.ts). On any fall-through (malformed request, refused host,
-# server unreachable, empty response) the script exits 0 with no stdout AND
+# Talks to Archon's credential source over loopback only; the source binds 127.0.0.1
+# itself. Sends ARCHON_GIT_CREDENTIAL, which the source checks before it answers (see
+# run-git-credential-binding.ts). On any fall-through (malformed request, refused host,
+# source unreachable, empty response) the script exits 0 with no stdout AND
 # a one-line stderr diagnostic so git falls through to the next helper /
 # surfaces a clear failure to an unattended workflow without losing the
 # root cause.
@@ -63,7 +63,7 @@ case "$host" in
 esac
 
 # GitHub names contain no JSON metacharacters, so interpolation preserves the literal path.
-# The server owns the owner/repo shape check; a path it rejects gets no token.
+# The source owns the owner/repo shape check; a path it rejects gets no token.
 case "$path" in
   *[!a-zA-Z0-9_./-]*)
     fail "malformed path; expected owner/repo[.git]"
@@ -74,17 +74,17 @@ case "$path" in
     ;;
 esac
 
-# The server publishes its actual bound port before starting child work.
-port="${ARCHON_PORT:-}"
+# The process hosting the credential source publishes its bound port before starting child work.
+port="${ARCHON_GIT_CREDENTIAL_PORT:-}"
 case "$port" in
   ''|*[!0-9]*|??????*)
-    fail "missing or invalid server port"
+    fail "missing or invalid credential source port"
     ;;
 esac
 if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
-  fail "missing or invalid server port"
+  fail "missing or invalid credential source port"
 fi
-url="http://127.0.0.1:$port/internal/git-credential"
+url="http://127.0.0.1:$port/git-credential"
 
 # The caller's credential: a run's, or the server's own. Archon answers no other process,
 # so a shell in a managed clone falls through to the next helper.

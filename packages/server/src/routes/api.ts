@@ -101,8 +101,13 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  observing: readonly ObservingSource[] = []
+  host: {
+    observing?: readonly ObservingSource[];
+    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
+    wakes?: boolean;
+  } = {}
 ): ApiRoutes {
+  const { observing = [], wakes = true } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -122,8 +127,8 @@ export function registerApiRoutes(
   // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
   //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
   //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) and /internal/* (loopback-guarded) are outside
-  // /api/* and untouched. No-op when web auth is disabled (solo/local unchanged).
+  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
+  // auth is disabled (solo/local unchanged).
   //
   // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
   // (`webAuthHeaderName()`) as an identity. That header
@@ -166,7 +171,7 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations);
+  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());

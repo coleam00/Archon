@@ -3,7 +3,8 @@ import { mkdir } from 'fs/promises';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { RATE_LIMIT_MAX_RETRIES, RATE_LIMIT_PAUSE_DELAY_MS } from '../../../../executor-shared';
+import { RATE_LIMIT_MAX_RETRIES } from '../../../../executor-shared';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 import {
   createMockDeps,
   createMockPlatform,
@@ -41,6 +42,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -88,6 +90,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -162,6 +165,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -208,6 +212,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       mockGetAgentProviderDag.mockReturnValue({
         sendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       });
@@ -338,7 +343,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } }],
               },
@@ -367,7 +372,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       ({
         id,
         kind: 'loop_group',
-        loop_group: { until: 'DONE', max_iterations: 2, nodes },
+        loop_group: { until_bash: 'false', max_iterations: 2, nodes },
       }) as DagNode;
 
     await executeDagWorkflow(
@@ -415,7 +420,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'prep', kind: 'exec', runtime: 'sh', script: 'echo ready' },
@@ -697,8 +702,8 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       );
       const wait = store.pauseWorkflowRunForWait.mock.calls[0]?.[1];
       const resumeAt = Date.parse(wait?.kind === 'quota' ? wait.resumeAt : '');
-      expect(resumeAt).toBeGreaterThanOrEqual(before + RATE_LIMIT_PAUSE_DELAY_MS / 2);
-      expect(resumeAt).toBeLessThanOrEqual(Date.now() + (RATE_LIMIT_PAUSE_DELAY_MS * 3) / 2);
+      expect(resumeAt).toBeGreaterThanOrEqual(before + RATE_LIMIT_BACKOFF_MS / 2);
+      expect(resumeAt).toBeLessThanOrEqual(Date.now() + (RATE_LIMIT_BACKOFF_MS * 3) / 2);
       const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
       expect(failed?.data?.provider_failure).toEqual({
         class: 'rate_limited',

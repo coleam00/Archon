@@ -17,7 +17,7 @@ import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-rea
 import { prHeadRunMetadataSchema } from '@archon/workflows/schemas/resource-start';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
-import { itemDeps, operator, type Harness } from './item-asks.conformance';
+import { deleteByAge, itemDeps, operator, type Harness } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 
@@ -140,8 +140,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         broken,
       ]);
     if (getDatabaseType() === 'sqlite') await setMetadata('{');
-    const { deleteWorkflowRun } = await import('./workflow-run-writes');
-    await deleteWorkflowRun(next);
+    await deleteByAge(harness, next);
     await setMetadata('{}');
     expect(await failures(harness)).not.toContain(failed);
     expect(await failures(harness)).toHaveLength(1);
@@ -275,8 +274,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
       // Deleting the restart that closed it does not open it again.
       await store.cancelWorkflowRun(restart);
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(restart);
+      await deleteByAge(harness, restart);
       expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
     }
   );
@@ -397,8 +395,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       expect(await failures(harness)).not.toContain(failed);
       // Deleting the run that closed it does not open it again.
       await harness.store.cancelWorkflowRun(next);
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(next);
+      await deleteByAge(harness, next);
       expect(await failures(harness)).not.toContain(failed);
     }
   );

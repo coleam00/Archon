@@ -120,7 +120,7 @@ describe('resolvedBodyNodes', () => {
   it('rejects an include directive in a nested body and names it', () => {
     const include: IncludeDirective = { id: 'nested', kind: 'include', include: 'child' };
     const group: LoopGroupNodeConfig = {
-      until: 'DONE',
+      until_bash: 'false',
       max_iterations: 1,
       fresh_context: false,
       nodes: [include],

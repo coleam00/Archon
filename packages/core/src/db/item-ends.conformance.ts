@@ -24,6 +24,7 @@ import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
   ask,
   completeWithAsks,
+  deleteByAge,
   itemDeps,
   openRefs,
   operator,
@@ -287,8 +288,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
 
       // Run cleanup deletes the latest run: the older stop is now the item's last, and stays
       // out of attention, and the end still reads.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(latest);
+      await deleteByAge(harness, latest);
       expect(await stoppedRefs(harness)).toEqual([]);
       expect(await holding(harness)).toEqual(recorded);
     } finally {
@@ -587,8 +587,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
       await recordItemEnd(harness.store, end, operator, 'cli');
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(failed);
+      await deleteByAge(harness, failed);
       expect(await holding(harness)).not.toBeNull();
       const next = await startOnItem(harness);
       await harness.store.failWorkflowRun(next, 'boom again');
@@ -672,14 +671,13 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       // The rule reads the runs that exist: with the opening run gone, the item is as the
       // operator left it.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
       const first = await startOnItem(harness);
       await harness.store.failWorkflowRun(first, 'boom');
       const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
       const reopening = await startOnItem(harness);
       await harness.store.failWorkflowRun(reopening, 'boom again');
       expect(await holding(harness)).toBeNull();
-      await deleteWorkflowRun(reopening);
+      await deleteByAge(harness, reopening);
       expect(await holding(harness)).toEqual(recorded);
     } finally {
       await harness.close();

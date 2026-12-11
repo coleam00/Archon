@@ -65,6 +65,7 @@ export const cliArgOptions: CliArgOptions = {
   after: { type: 'string' },
   port: { type: 'string' },
   'download-only': { type: 'boolean' },
+  'no-wake': { type: 'boolean' },
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },
@@ -113,6 +114,11 @@ export const cliArgOptions: CliArgOptions = {
   effort: { type: 'string' },
   full: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
+  // `archon update`: where the SQLite backup goes, how long to wait for live runs, and the
+  // operator's word that a PostgreSQL backup exists.
+  'backup-dir': { type: 'string' },
+  'wait-minutes': { type: 'string' },
+  'database-backed-up': { type: 'boolean' },
   // `archon workflow types`: compare instead of writing. `--out` is the file it writes,
   // and the directory `archon pack bindings` writes into.
   check: { type: 'boolean' },
@@ -166,9 +172,11 @@ export const cliArgOptions: CliArgOptions = {
   'run-as': { type: 'string' },
   only: { type: 'string' },
   labellers: { type: 'string' },
-  // `archon pack bindings --apply`: make the triggers directory hold the pack's set for the
-  // repository. With `--dry-run` it prints the plan only.
+  // `archon pack bindings --apply`: bring the triggers directory, `--out` and the installed
+  // timers in step with the pack's set for the repository. With `--dry-run` it prints the
+  // plan only; with `--schedule` it also installs the timers the pack added.
   apply: { type: 'boolean' },
+  schedule: { type: 'boolean' },
   // Private sealed handoff appended by the parent of a detached workflow run.
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).

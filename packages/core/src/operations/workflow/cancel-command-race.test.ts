@@ -56,9 +56,6 @@ for (const ownerKind of ['local', 'root', 'remote-root'] as const) {
             getUserRole: async () => undefined,
             store: {
               ...store,
-              deleteWorkflowRun: async () => {
-                throw new Error('unused');
-              },
               findChildRuns: async id => {
                 if (id === affected.id && !admitted) {
                   admitted = true;

@@ -23,7 +23,6 @@ const mockFindConversationByPlatformId = mock(
 const mockSoftDeleteConversation = mock(async (_id: string) => {});
 const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => {});
 
-import { generateAndSetTitle } from '../../../core/src/services/title-generator';
 import { generateTitleForUser } from '../../../core/src/services/user-title-generator';
 import { resolveTitleRequest } from '../../../core/src/orchestrator/chat-request';
 // The run route asks the engine before it dispatches; these suites test who may reach it.
@@ -57,7 +56,6 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  generateAndSetTitle,
   generateTitleForUser,
   resolveTitleRequest,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
@@ -108,6 +106,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
@@ -136,6 +135,9 @@ const listCredentials = mock(async (_userId: string) => []);
 mock.module('../../../core/src/db/user-provider-key-store', () => ({
   listUserProviderKeys: listCredentials,
   getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
 }));
 const findUser = mock(async () => ({ id: 'requesting-user', role: 'member' }));
 mock.module('@archon/core/db/users', () => ({

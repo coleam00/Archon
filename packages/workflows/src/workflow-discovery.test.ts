@@ -12,7 +12,7 @@ import {
   type Mock,
 } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
 
@@ -70,6 +70,9 @@ import {
   discoverWorkflows as discoverWorkflowsWithProviders,
   discoverWorkflowsWithConfig,
 } from './workflow-discovery';
+import { readWorkflowOrigin } from './workflow-discovery/origin';
+import { liveFiles, withFile, type WorkflowFiles } from './workflow-discovery/files';
+import { findWorkflowLoadError } from './schemas/workflow';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode, IncludeDirective } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
@@ -106,9 +109,9 @@ function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | un
  * still write it by hand; do not grow this an option at a time.
  */
 async function writeWorkflowFile(root: string, filename: string, yaml: string): Promise<void> {
-  const dir = join(root, '.archon', 'workflows');
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, filename), yaml);
+  const path = join(root, '.archon', 'workflows', filename);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, yaml);
 }
 
 describe('workflow discovery', () => {
@@ -180,7 +183,7 @@ description: Home declaration
 nodes:
   - id: group
     loop_group:
-      until: done
+      until_bash: 'true'
       max_iterations: 1
       nodes:
         - id: check
@@ -316,6 +319,65 @@ nodes:
       );
     });
 
+    it('reads workflow folders one group folder deep, with their own resources (#7302)', async () => {
+      const pack = join(testDir, '.archon', 'workflows', 'team-kit');
+      const main = join(pack, 'flows', 'main');
+      const step = join(pack, 'steps', 'a');
+      await mkdir(join(main, 'scripts'), { recursive: true });
+      await mkdir(join(step, 'commands'), { recursive: true });
+      await mkdir(join(pack, '.shared', 'scripts'), { recursive: true });
+      await mkdir(join(pack, '.pack'), { recursive: true });
+      await writeFile(join(pack, '.pack', 'pack.yaml'), 'groups: [flows, steps]\n');
+      await writeFile(
+        join(main, 'main.yaml'),
+        `name: main\ndescription: main\nnodes:\n  - id: prep\n    script: prepare\n    runtime: bun\n  - id: a\n    include: step-a\n    depends_on: [prep]\n`
+      );
+      await writeFile(join(main, 'scripts', 'prepare.ts'), 'console.log("prepare");\n');
+      await writeFile(
+        join(step, 'block.yaml'),
+        `name: step-a\ndescription: step\nnodes:\n  - id: assemble\n    script: assemble\n    runtime: bun\n  - id: run\n    command: inspect\n    depends_on: [assemble]\n`
+      );
+      await writeFile(join(step, 'commands', 'inspect.md'), 'Grouped step prompt.');
+      await writeFile(join(pack, '.shared', 'scripts', 'assemble.ts'), 'console.log("shared");\n');
+
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.errors).toEqual([]);
+      const workflow = result.workflows.find(entry => entry.workflow.name === 'main')?.workflow;
+      const node = (id: string) => workflow?.nodes.find(candidate => candidate.id === id);
+      expect(inlinePrompt(node('a__run'))).toBe('Grouped step prompt.');
+      const prep = (node('prep') as { script: string }).script;
+      const assemble = (node('a__assemble') as { script: string }).script;
+      expect(parsePackagedResourceReference(assemble)).toEqual({
+        owner: { source: 'project', pack: 'team-kit', workflow: 'steps/a' },
+        name: 'assemble',
+      });
+      const scripts = await discoverScriptsForCwd(testDir);
+      expect(scripts.get(prep)?.path).toBe(
+        join(main, 'scripts', 'prepare.ts').replaceAll('\\', '/')
+      );
+      expect(scripts.get(assemble)?.path).toBe(
+        join(pack, '.shared', 'scripts', 'assemble.ts').replaceAll('\\', '/')
+      );
+    });
+
+    it('refuses one authored name in two groups of a pack (#7302)', async () => {
+      const pack = join(testDir, '.archon', 'workflows', 'team-kit');
+      const yaml = 'name: shared-name\ndescription: d\nnodes:\n  - id: n\n    bash: echo hi\n';
+      await mkdir(join(pack, 'flows', 'first'), { recursive: true });
+      await mkdir(join(pack, 'steps', 'second'), { recursive: true });
+      await mkdir(join(pack, '.pack'), { recursive: true });
+      await writeFile(join(pack, '.pack', 'pack.yaml'), 'groups: [flows, steps]\n');
+      await writeFile(join(pack, 'flows', 'first', 'first.yaml'), yaml);
+      await writeFile(join(pack, 'steps', 'second', 'second.yaml'), yaml);
+
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('shared-name');
+      expect(result.errors.map(error => [error.filename, error.workflowName])).toEqual([
+        ['team-kit/flows/first/first.yaml', 'shared-name'],
+        ['team-kit/steps/second/second.yaml', 'shared-name'],
+      ]);
+    });
+
     it('resolves an included workflow command from its own package before compiling it', async () => {
       const parentDir = join(testDir, '.archon', 'workflows', 'product', 'parent');
       const blockDir = join(testDir, '.archon', 'workflows', 'shared', 'review-block');
@@ -375,7 +437,7 @@ nodes:
           inputs: { item: { required: false } },
           nodes: [
             { id: 'ask', command: 'plan' },
-            { id: 'repeat', loop: { command: 'plan', until: 'DONE', max_iterations: 2 } },
+            { id: 'repeat', loop: { command: 'plan', until_bash: 'true', max_iterations: 2 } },
           ],
         })
       );
@@ -412,7 +474,7 @@ nodes:
 
     const group = (id: string, nodes: unknown[]) => ({
       id,
-      loop_group: { until: 'DONE', max_iterations: 1, nodes },
+      loop_group: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const fanOut = { id: 'fan', include: 'block', fan_out: { items: '["x"]', as: 'item' } };
     const ask = { id: 'ask', command: 'plan' };
@@ -867,6 +929,109 @@ nodes:
     });
   });
 
+  describe('where discovery read each workflow', () => {
+    it('records the absolute file of a renamed, a grouped and a packaged workflow, and reads it back', async () => {
+      const deploy = 'name: deploy\ndescription: d\nnodes:\n  - id: a\n    bash: echo a\n';
+      const root = join(testDir, '.archon', 'workflows');
+      const files = {
+        'deploy-v2.yaml': deploy,
+        'team/sub.yaml': deploy.replace('deploy', 'sub'),
+        'author-pack/release/release.yaml': deploy.replace('deploy', 'release'),
+      };
+      for (const [path, content] of Object.entries(files)) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), content);
+      }
+
+      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: true });
+      const originOf = (name: string) => workflows.find(w => w.workflow.name === name)?.origin;
+      expect(originOf('deploy')).toEqual({
+        kind: 'file',
+        path: join(root, 'deploy-v2.yaml'),
+        relativePath: 'deploy-v2.yaml',
+      });
+      expect(originOf('sub')).toEqual({
+        kind: 'file',
+        path: join(root, 'team', 'sub.yaml'),
+        relativePath: 'team/sub.yaml',
+      });
+      expect(originOf('release')).toEqual({
+        kind: 'file',
+        path: join(root, 'author-pack', 'release', 'release.yaml'),
+        relativePath: 'author-pack/release/release.yaml',
+      });
+      expect(originOf('fake-review')).toEqual({
+        kind: 'file',
+        path: join(bundleRoot, 'fake', 'review', 'fake-review.yaml'),
+        relativePath: 'fake-review.yaml',
+      });
+
+      const origin = originOf('deploy');
+      if (origin === undefined) throw new Error('deploy was not discovered');
+      expect(await readWorkflowOrigin(origin)).toBe(deploy);
+    });
+
+    it('records the embedded key of a bundled workflow in a binary build', async () => {
+      const isBinaryBuildSpy = spyOn(bundledDefaults, 'isBinaryBuild').mockReturnValue(true);
+      try {
+        const { workflows } = await discoverWorkflows(null, { loadDefaults: true });
+        const origin = workflows.find(w => w.workflow.name === 'fake-review')?.origin;
+        expect(origin).toMatchObject({
+          kind: 'embedded',
+          relativePath: 'fake-review.yaml',
+        });
+        if (origin === undefined) throw new Error('fake-review was not discovered');
+        expect(await readWorkflowOrigin(origin)).toContain('name: fake-review');
+      } finally {
+        isBinaryBuildSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('flat and grouped files of one scope', () => {
+    const probe = (name: string, node = '    bash: echo a\n'): string =>
+      `name: ${name}\ndescription: d\nnodes:\n  - id: a\n${node}`;
+
+    it('a flat and a packaged file of one file name: each dropped workflow is reported under its name', async () => {
+      await writeWorkflowFile(testDir, 'deploy-v2.yaml', probe('deploy'));
+      await writeWorkflowFile(testDir, 'pk/x/deploy-v2.yaml', probe('sub'));
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows).toEqual([]);
+      for (const name of ['deploy', 'sub']) {
+        expect(findWorkflowLoadError(errors, name)?.error).toContain('filename collision');
+      }
+    });
+
+    it('two packs of one scope with one file name: each dropped workflow is reported under its name', async () => {
+      await writeWorkflowFile(testDir, 'pa/x/deploy-v2.yaml', probe('deploy'));
+      await writeWorkflowFile(testDir, 'pb/y/deploy-v2.yaml', probe('sub'));
+      await writeWorkflowFile(testDir, 'pc/z/deploy-v2.yaml', probe('third'));
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows).toEqual([]);
+      for (const name of ['deploy', 'sub', 'third']) {
+        expect(findWorkflowLoadError(errors, name)?.error).toContain('filename collision');
+      }
+    });
+
+    it('refuses a grouped workflow that references $PACK_DIR, under its declared name', async () => {
+      const reader = probe('deploy', '    bash: test -f "$PACK_DIR/x"\n');
+      await writeWorkflowFile(testDir, 'team/deploy-v2.yaml', reader);
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows.some(w => w.workflow.name === 'deploy')).toBe(false);
+      expect(findWorkflowLoadError(errors, 'deploy')).toMatchObject({
+        filename: 'deploy-v2.yaml',
+        errorType: 'validation_error',
+      });
+    });
+
+    it('loads a flat workflow that reads PACK_DIR from its environment, as it always has', async () => {
+      const node = '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n';
+      await writeWorkflowFile(testDir, 'team/sub.yaml', probe('sub', node));
+      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows.map(w => w.workflow.name)).toEqual(['sub']);
+    });
+  });
+
   describe('home-scoped workflows (~/.archon/workflows/)', () => {
     // Home-scope is read unconditionally by discovery — no caller option. Tests
     // redirect `getArchonHome()` to a temp dir via the `ARCHON_HOME` env var so
@@ -967,12 +1132,16 @@ nodes:
       expect(entry?.source).toBe('global');
     });
 
-    it('does NOT descend past the fixed pack/workflow boundary', async () => {
-      const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c');
+    it('does NOT descend past a pack group folder', async () => {
+      const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c', 'd');
       await mkdir(nestedDir, { recursive: true });
+      await mkdir(join(homeDir, 'workflows', 'a', '.pack'), { recursive: true });
+      await writeFile(join(homeDir, 'workflows', 'a', '.pack', 'pack.yaml'), 'groups: [b]\n');
+      // A workflow folder `d` in every respect but its depth: pack `a`, declared group `b`,
+      // then `c`, which a group's folder never is.
       await writeFile(
-        join(nestedDir, 'too-deep.yaml'),
-        'name: too-deep\ndescription: Nested too deep\nnodes:\n  - id: n\n    command: c\n'
+        join(nestedDir, 'd.yaml'),
+        'name: too-deep\ndescription: Nested too deep\nnodes:\n  - id: n\n    bash: echo deep\n'
       );
 
       const result = await discoverWorkflows(testDir, { loadDefaults: false });
@@ -1300,28 +1469,10 @@ nodes:
     });
   });
 
-  describe('parse warnings survive a filename collision (#2213)', () => {
-    // Discovery keys files by BARE filename, so `foo.yaml` at the root and
-    // `foo.yaml` in a 1-level subfolder (a supported layout) collide, and the
-    // loser is dropped. `readdir()` order decides which one wins, so these
-    // assert the ORDER-INDEPENDENT invariant instead of a fixed winner: the
-    // warnings that survive must describe the workflow that survived. Before
-    // the single-entry refactor the definition and the warnings came from two
-    // parallel maps, and a clean file could inherit the dropped file's warning.
-    //
-    // READ THIS BEFORE TRUSTING THE PAIR: only ONE of these two is a live
-    // regression test on any given platform, and which one depends on the
-    // filesystem. The bug was that warnings were sticky — set, never cleared —
-    // so it is only observable when the CLEAN file wins: post-fix its warnings
-    // are empty, pre-fix it inherited the dirty file's. When the DIRTY file
-    // wins, pre-fix and post-fix produce the same correct warning, so that
-    // direction cannot distinguish them and passes either way. There is no
-    // assertion that fixes this; it is inherent to the bug's shape.
-    //
-    // Forcing both orderings would need a test seam in `loadWorkflowsFromDir`
-    // or a `mock.module('fs/promises')` that would break the real-I/O tests
-    // throughout this file. Judged not worth it (#2455 review S5) — but do not
-    // read this as two regression tests, because it is one plus a companion.
+  describe('a flat and a grouped file of one file name in one scope', () => {
+    // Discovery keys a scope by BARE file name, so `foo.yaml` at the top and `zsub/foo.yaml`
+    // collide. Entries are walked in sorted order (`WorkflowFiles.readdir`), so the later one
+    // wins on every filesystem: here the grouped file.
     const CLEAN = (name: string): string =>
       ['name: ' + name, 'description: test', 'nodes:', '  - id: a', '    prompt: hi'].join('\n');
     const DIRTY = (name: string): string =>
@@ -1334,17 +1485,14 @@ nodes:
         '    contxt: fresh',
       ].join('\n');
 
-    /** Write root/sub `foo.yaml`, discover, and return the single survivor. */
+    /** Write top-level and grouped `foo.yaml`, discover, and return the single survivor. */
     const discoverColliding = async (
-      rootYaml: string,
-      subYaml: string
+      topYaml: string,
+      groupedYaml: string
     ): Promise<{ name: string; warnings: string[] }> => {
-      const workflowDir = join(testDir, '.archon', 'workflows');
-      await mkdir(join(workflowDir, 'zsub'), { recursive: true });
-      await writeFile(join(workflowDir, 'foo.yaml'), rootYaml);
-      await writeFile(join(workflowDir, 'zsub', 'foo.yaml'), subYaml);
+      await writeWorkflowFile(testDir, 'foo.yaml', topYaml);
+      await writeWorkflowFile(testDir, 'zsub/foo.yaml', groupedYaml);
       const result = await discoverWorkflows(testDir, { loadDefaults: false });
-      // One filename → one surviving entry, whichever side won.
       expect(result.workflows.length).toBe(1);
       return {
         name: result.workflows[0].workflow.name,
@@ -1352,24 +1500,43 @@ nodes:
       };
     };
 
-    it('does not attach the dropped file’s warning to a clean survivor', async () => {
-      const { name, warnings } = await discoverColliding(CLEAN('foo-root'), DIRTY('foo-sub'));
-      if (name === 'foo-root') {
-        expect(warnings).toEqual([]); // the clean file won — it declares no unknown key
-      } else {
-        expect(warnings.length).toBe(1);
-        expect(warnings[0]).toContain("unknown key 'contxt'");
-      }
+    // #2213: the survivor's definition and warnings come from one entry, so a clean
+    // survivor never inherits the dropped file's warning.
+    it('a clean survivor carries no warning of the dropped file', async () => {
+      expect(await discoverColliding(DIRTY('foo-top'), CLEAN('foo-sub'))).toEqual({
+        name: 'foo-sub',
+        warnings: [],
+      });
     });
 
-    it('does not drop a dirty survivor’s warning when a clean file collides', async () => {
-      const { name, warnings } = await discoverColliding(DIRTY('foo-root'), CLEAN('foo-sub'));
-      if (name === 'foo-root') {
-        expect(warnings.length).toBe(1);
-        expect(warnings[0]).toContain("unknown key 'contxt'");
-      } else {
-        expect(warnings).toEqual([]);
-      }
+    it('a dirty survivor keeps its own warning', async () => {
+      const { name, warnings } = await discoverColliding(CLEAN('foo-top'), DIRTY('foo-sub'));
+      expect(name).toBe('foo-sub');
+      expect(warnings).toEqual([expect.stringContaining("unknown key 'contxt'")]);
+    });
+
+    // A save is judged by discovering over the disk with the proposed file in it
+    // (`withFile`). That judgment holds only while the view and the written disk load the
+    // same catalog, including which of two same-named files wins.
+    it('discovery over the disk with one proposed file equals discovery after writing it', async () => {
+      await writeWorkflowFile(testDir, 'zsub/foo.yaml', CLEAN('foo-sub'));
+      await writeWorkflowFile(testDir, 'other.yaml', CLEAN('other'));
+      const proposed = join(testDir, '.archon', 'workflows', 'foo.yaml');
+      const catalog = async (files?: WorkflowFiles) => {
+        const result = await discoverWorkflows(testDir, { loadDefaults: false, files });
+        return {
+          workflows: result.workflows.map(({ workflow, source, origin }) => ({
+            name: workflow.name,
+            source,
+            origin,
+          })),
+          errors: result.errors.map(({ filename, error }) => ({ filename, error })),
+        };
+      };
+      const judged = await catalog(withFile(liveFiles, proposed, CLEAN('foo-top')));
+      await writeFile(proposed, CLEAN('foo-top'));
+      expect(judged).toEqual(await catalog());
+      expect(judged.workflows.map(entry => entry.name)).toEqual(['foo-sub', 'other']);
     });
   });
 });

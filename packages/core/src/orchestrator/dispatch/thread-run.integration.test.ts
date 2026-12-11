@@ -2,13 +2,18 @@
 /**
  * A run started from a chat thread settles detached, in the thread's conversation and
  * checkout: the thread is free while the run works or waits, the run's questions reach the
- * thread, an answer or a cancel typed there acts on the run, and a start on its held checkout
- * waits for it.
+ * thread, and a start on its held checkout waits for it. Chat has no command that operates a
+ * run, so the tests answer, cancel and abandon through the operations every surface calls.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import type { IAgentProvider, NativeTool } from '@archon/providers/types';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { findOrCreateUserByPlatformIdentity } from '../../db/users';
+import type { RunActor } from '../../operations/run-authorization';
+import { createSqlWorkflowOperations } from '../../workflows/sql-host';
+import { createWorkflowDeps } from '../../workflows/store-adapter';
+import * as providerAdmission from '../../services/provider-admission';
 import {
   inThread,
   openThread,
@@ -24,7 +29,10 @@ import {
 
 useThreadRunFixture();
 
-test("a thread run's questions reach the thread and answers typed there continue it", async () => {
+const operations = createSqlWorkflowOperations();
+const starter = (userId: string): RunActor => ({ kind: 'user', userId });
+
+test("a thread run's questions reach the thread", async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const run = await runOf('gated');
@@ -36,23 +44,68 @@ test("a thread run's questions reach the thread and answers typed there continue
   expect(run.user_id).toBe(thread.userId);
 
   await paused(run.id, 'review');
-  expect((await postedInThread(thread, 'Approve the plan?')).text).toContain(run.id.slice(0, 8));
-  await thread.type(`/workflow approve ${run.id} looks good`);
-  await paused(run.id, 'ask');
-  expect((await postedInThread(thread, 'Anything else?')).text).toContain(run.id.slice(0, 8));
-  await thread.type(`/workflow approve ${run.id} nothing else`);
+  const question = (await postedInThread(thread, 'Approve the plan?')).text;
+  expect(question).toContain(run.id.slice(0, 8));
+  // Chat names the CLI command that answers it.
+  expect(question).toContain('archon workflow approve');
   await thread.settled();
-
-  expect(await status(run.id)).toBe('completed');
-  expect(await readFile(join(threadRunPaths().project, 'after-count'), 'utf8')).toBe('after\n');
-  const result = thread.sent.find(message => message.metadata?.category === 'workflow_result');
-  expect(result).toMatchObject({
-    to: THREAD,
-    metadata: { workflowResult: { workflowName: 'gated', runId: run.id } },
-  });
+  await operations.abandonWorkflow(run.id, starter(thread.userId));
+  expect(await status(run.id)).toBe('cancelled');
 }, 60_000);
 
-test('a start on the checkout a paused run holds waits, says how to answer it, and runs once it is answered', async () => {
+/**
+ * The real provider with its turn scripted, standing in for the model: every turn lists the
+ * attention queue through the chat's `attention` tool and approves the first item.
+ */
+function agentApprovingFirstItem(replies: string[]): IAgentProvider {
+  const provider = providerAdmission.getAgentProvider('claude');
+  spyOn(provider, 'sendQuery').mockImplementation(
+    async function* (_prompt, _cwd, _session, options) {
+      const tool = options?.nativeTools?.find((t: NativeTool) => t.name === 'attention');
+      if (!tool) throw new Error('the chat turn has no attention tool');
+      const listed = await tool.handler({ action: 'list' });
+      replies.push(listed);
+      const ref = /"ref": "([^"]+)"/.exec(listed)?.[1];
+      if (ref === undefined) throw new Error(`no attention item listed: ${listed}`);
+      replies.push(await tool.handler({ action: 'answer', item: ref, choose: '["approve"]' }));
+      yield { type: 'agent_message_chunk', text: 'Approved.' };
+      yield { type: 'result', sessionId: 'session-1' };
+    }
+  );
+  return provider;
+}
+
+test("the run's starter answers its gate through the chat's attention tool", async () => {
+  const thread = await openThread();
+  await thread.type('/workflow run gated');
+  const run = await runOf('gated');
+  await paused(run.id, 'review');
+
+  const replies: string[] = [];
+  const provider = spyOn(providerAdmission, 'getAgentProvider').mockReturnValue(
+    agentApprovingFirstItem(replies)
+  );
+  try {
+    await thread.type('approve the plan');
+  } finally {
+    provider.mockRestore();
+  }
+
+  // Answered as the thread's user, at the pause the run is on, through the shared operation.
+  expect(replies.at(-1)).not.toContain('attention error');
+  const approval = (await createWorkflowDeps().store.getWorkflowRun(run.id))?.metadata.approval as
+    | { nodeId?: string; resolved?: string; answeredVia?: string }
+    | undefined;
+  expect(approval).toMatchObject({
+    nodeId: 'review',
+    resolved: 'approved',
+    answeredVia: 'attention_tool',
+  });
+  await thread.settled();
+  await operations.abandonWorkflow(run.id, starter(thread.userId));
+}, 60_000);
+
+test('a start on the checkout a paused run holds waits, says how to answer it, and runs once the holder ends', async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const holder = (await runOf('gated')).id;
@@ -62,18 +115,13 @@ test('a start on the checkout a paused run holds waits, says how to answer it, a
   const waiting = (await runOf('next')).id;
   const notice = (await postedInThread(thread, 'Waiting for this checkout')).text;
   expect(notice).toContain(`held by run ${holder} of workflow 'gated'`);
-  expect(notice).toContain(`/workflow approve ${holder.slice(0, 8)}`);
+  expect(notice).toContain(`archon workflow approve ${holder.slice(0, 8)}`);
   expect(await status(waiting)).toBe('pending');
 
-  await thread.type(`/workflow approve ${holder} go ahead`);
-  await paused(holder, 'ask');
-  // Still held: the holder is paused again, at its attention wait.
-  expect(await status(waiting)).toBe('pending');
-  await thread.type(`/workflow approve ${holder} done`);
+  await operations.abandonWorkflow(holder, starter(thread.userId));
   await waitFor(async () => (await status(waiting)) === 'completed', 'the waiting start');
   await thread.settled();
 
-  expect(await status(holder)).toBe('completed');
   expect(await readFile(join(threadRunPaths().project, 'next-count'), 'utf8')).toBe(
     'next-result-7f3a\n'
   );
@@ -83,10 +131,11 @@ test('a start on the checkout a paused run holds waits, says how to answer it, a
       message.metadata?.category === 'workflow_result' &&
       message.metadata.workflowResult?.runId === waiting
   );
+  expect(result?.to).toBe(THREAD);
   expect(result?.text).toContain('next-result-7f3a');
 }, 60_000);
 
-test('a waiting start and a working run are each cancelled by a cancel typed in the thread', async () => {
+test('a waiting start and a working run of a thread are each cancelled, and say so in the thread', async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const holder = (await runOf('gated')).id;
@@ -97,16 +146,16 @@ test('a waiting start and a working run are each cancelled by a cancel typed in 
 
   // Only the member who started it, or an admin, may cancel it.
   const { id: member } = await findOrCreateUserByPlatformIdentity('slack', 'U2');
-  await thread.type(`/workflow cancel ${waiting}`, member);
+  await expect(operations.cancelWorkflow(waiting, starter(member))).rejects.toThrow();
   expect(await status(waiting)).toBe('pending');
-  await thread.type(`/workflow cancel ${waiting}`);
+  await operations.cancelWorkflow(waiting, starter(thread.userId));
   expect(await status(waiting)).toBe('cancelled');
-  await thread.type(`/workflow abandon ${holder}`);
+  await operations.abandonWorkflow(holder, starter(thread.userId));
 
   await thread.type('/workflow run slow');
   const slow = (await runOf('slow')).id;
   await waitFor(async () => (await status(slow)) === 'running', 'the slow run to start');
-  await thread.type(`/workflow cancel ${slow}`);
+  await operations.cancelWorkflow(slow, starter(thread.userId));
   await thread.settled();
 
   expect(await status(slow)).toBe('cancelled');

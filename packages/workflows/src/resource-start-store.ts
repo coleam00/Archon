@@ -21,7 +21,7 @@ import {
   type UsageLimit,
 } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
-import type { StartRefusalReason } from './schemas/run-metadata';
+import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
@@ -126,6 +126,8 @@ export interface StartReceiptInspection {
   occurredAt: string | null;
   sourceActor: SourceReceiptInput['sourceActor'];
   itemKey: string | null;
+  /** The refused receipt this one retries (`archon trigger retry`), or null. */
+  retries: string | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
@@ -186,8 +188,8 @@ export type HeldStart = { holds: Hold[] } & (
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
- * caused it (a fire, a schedule, a webhook or a label made it), or a run on another item did
- * (`causedBy`). Its `codebase` is the project its checkout is registered as, and `item` the
+ * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
+ * another item, or on this one when its stop no longer shows it or the binding cannot start. Its `codebase` is the project its checkout is registered as, and `item` the
  * item its key names there once that exists.
  */
 export interface RefusedStart {
@@ -199,6 +201,8 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
+  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
 }
@@ -539,13 +543,14 @@ export interface IResourceStartStore {
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: lift the allow first.
+   * scope an allow opens: lift the allow first. `setId` names this set of the hold, for
+   * `liftHold`'s `expected`; null for an install hold an older binary set.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -555,8 +560,13 @@ export interface IResourceStartStore {
     setBy: string;
     reason: string | null;
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
-  /** Remove what the scope has set: its hold, with the allows that except it, or its allows. */
-  liftHold(target: HoldTarget): Promise<HoldLift>;
+  /**
+   * Remove what the scope has set: its hold, with the allows that except it, or its allows.
+   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * `expected.setId`; otherwise nothing is lifted (`lifted: null`). A caller that set a hold
+   * lifts it this way, so a hold set again by someone else in between is kept.
+   */
+  liftHold(target: HoldTarget, expected?: { setId: string }): Promise<HoldLift>;
   /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
   holdsKeeping(start: HoldStart): Promise<Hold[]>;
   /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */
@@ -574,8 +584,10 @@ export interface IResourceStartStore {
   /** Every binding a process is preparing now. A store that records no preparer returns none. */
   listPreparingStarts(): Promise<PreparingStart[]>;
   /**
-   * The refused starts no existing run caused (a run whose stop would show them) that are still their item's newest step: neither the
-   * same binding nor any run has started on the item since. A store without items has none.
+   * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
+   * the same binding nor a run other than a sibling start of the same end has started on the
+   * item since. One a run on its own item caused is that run's stop while the run is the item's
+   * newest step, unless the binding itself cannot start. A store without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**
@@ -710,6 +722,8 @@ export interface IResourceStartStore {
     fileSetting?: FileSettingRefusal;
     /** Who held the checkout of a `checkout_refused` start, recorded with it on the binding. */
     checkoutHeld?: CheckoutHeld;
+    /** The binding's file, why it cannot start and the fix, recorded on the binding and the stop. */
+    binding?: TriggerFileReport;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

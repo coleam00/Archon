@@ -73,8 +73,8 @@ const runWorkflowRoute = createRoute({
     'and execution refuses it again before any of those runs is resumed. ' +
     'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
     'for resume; a failed run can itself be the declaration target. ' +
-    'A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
-    'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
+    'A refused continuation names the existing runs: resume one with `archon workflow resume <id>`, abandon it ' +
+    'with `archon workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
     'An accepted fresh supersede records `adopted_from_run_id` and ' +
     '`metadata.continuation.mode: "supersede"` on the new run.',
   request: {
@@ -181,8 +181,9 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
   let raw: unknown;
   try {
     raw = await c.req.json();
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr }, 'run_workflow.json_parse_failed');
+  } catch {
+    // The parse error quotes the body, so it is not logged.
+    getLog().warn('run_workflow.json_parse_failed');
     return { ok: false, error: 'Invalid JSON in request body' };
   }
   const parsed = workflowRunLaunchJsonSchema.safeParse(raw);

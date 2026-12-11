@@ -82,12 +82,7 @@ import {
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { createRunEndedPreflight } from './run-ended-checks';
-import {
-  createAsksCheckout,
-  createAsksSettledPreflight,
-  createAsksSettledStarts,
-} from './asks-settled';
+import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import {
@@ -102,17 +97,12 @@ import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/conf
 import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { join } from 'node:path';
-import {
-  deliverCredential,
-  buildPiAuthJson,
-  PI_AUTH_JSON_RELATIVE_PATH,
-  PI_AUTH_PATH_ENV,
-} from '../credentials/delivery';
+import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import {
   listUserProviderKeys,
   getDecryptedProviderCredential,
   getStoredCredentialStatus,
+  storedCredentialReader,
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
@@ -152,20 +142,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('workflow.store-adapter');
   return cachedLog;
-}
-
-// The supported OAuth deliveries use access/refresh tokens, while OpenAI also
-// writes its OIDC token. Other raw fields are public provider metadata.
-const OAUTH_SECRET_FIELDS = ['access', 'refresh', 'id_token'] as const;
-
-function collectOAuthCredentialValues(
-  rawCreds: Record<string, unknown>,
-  values: Set<string>
-): void {
-  for (const field of OAUTH_SECRET_FIELDS) {
-    const value = rawCreds[field];
-    if (typeof value === 'string' && value.length > 0) values.add(value);
-  }
 }
 
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
@@ -483,6 +459,7 @@ export function createWorkflowStore(): IWorkflowStore {
     persistWorkflowEvent: workflowEventDb.persistWorkflowEvent,
     persistWorkflowEventIfRunning: workflowEventDb.persistWorkflowEventIfRunning,
     getDagResumeSnapshot: workflowEventDb.getDagResumeSnapshot,
+    listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
@@ -571,14 +548,7 @@ export function createWorkflowDeps(
   loadConfig: typeof loadMergedConfig;
 } {
   const provider = registeredGitHubAppAuthProvider;
-  const onBindings = {
-    ...onBindingDeps(id => store.getItem(id)),
-    loadConfig: loadMergedConfig,
-    providers: providerRegistry,
-    projectOf: launchProjectOf,
-  };
-  const runEndedPreflight = createRunEndedPreflight(onBindings);
-  const asksSettledPreflight = createAsksSettledPreflight(onBindings);
+  const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
     findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
@@ -601,11 +571,6 @@ export function createWorkflowDeps(
       endedCheckout,
       getRun: id => store.getWorkflowRun(id),
     }),
-    // A run is refused before it starts for a broken binding its end or its asks could fire.
-    checkRunEndedBindings: async run => {
-      await runEndedPreflight(run);
-      await asksSettledPreflight(run);
-    },
     releaseRunResources: createRunResourceRelease(store),
     providers: providerRegistry,
     getAgentProvider,
@@ -650,25 +615,20 @@ export function createWorkflowDeps(
           },
           // Deliver only this graph's vendors. A failed connected credential must not
           // disappear and allow the provider to use another account.
-          // Exact decrypted values travel
-          // beside that bag only so the workflow subprocess boundary can scrub echoed
-          // file-delivered credentials without knowing provider-specific file shapes.
+          // Exact decrypted values travel beside the delivery so the workflow subprocess
+          // boundary can scrub any echoed secret, including the tokens inside an OAuth grant.
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
               ? { kind: row.kind, getStatus: () => getStoredCredentialStatus(userId, row.provider) }
               : undefined;
           },
-          getUserProviderEnv: async (
+          getUserProviderCredentials: async (
             userId: string,
-            artifactsDir: string,
+            destinations: readonly string[],
             vendors: readonly string[],
             connectedVendors: readonly string[]
-          ): Promise<{
-            env: Record<string, string>;
-            files: { path: string; contents: string }[];
-            protectedValues: string[];
-          }> => {
+          ): Promise<CredentialDelivery> => {
             const rows = await requiredCredentialRows(userId, vendors);
             for (const vendor of connectedVendors) {
               if (!rows.some(row => row.vendor === vendor)) {
@@ -684,30 +644,11 @@ export function createWorkflowDeps(
               if (stored.state === 'usable') creds.push({ provider, cred: stored.credential });
               else throw new StoredCredentialDeliveryError(vendor, stored);
             }
-            const env: Record<string, string> = {};
-            const files: { path: string; contents: string }[] = [];
-            const protectedValues = new Set<string>();
-            for (const { provider, cred } of creds) {
-              Object.assign(env, deliverCredential(provider, cred).env);
-              if (cred.kind === 'api_key') {
-                protectedValues.add(cred.apiKey);
-              } else {
-                protectedValues.add(cred.oauthApiKey);
-                collectOAuthCredentialValues(cred.rawCreds, protectedValues);
-              }
-            }
-            // Aggregate Pi auth.json (the keys + subscriptions Pi consumes) so a `pi` node
-            // consumes them via AuthStorage(authPath) without moving Pi's home. Needs
-            // a real artifactsDir (file delivery); the chat path is env-only.
-            if (artifactsDir) {
-              const piAuthJson = buildPiAuthJson(creds);
-              if (piAuthJson) {
-                const piAuthPath = join(artifactsDir, PI_AUTH_JSON_RELATIVE_PATH);
-                files.push({ path: piAuthPath, contents: piAuthJson });
-                env[PI_AUTH_PATH_ENV] = piAuthPath;
-              }
-            }
-            return { env, files, protectedValues: [...protectedValues] };
+            return deliverUserCredentials(
+              creds,
+              destinations,
+              storedCredentialReader(userId, creds)
+            );
           },
           getUserAiPrefs: requireUserAiPrefs,
         }

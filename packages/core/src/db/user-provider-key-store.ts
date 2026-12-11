@@ -21,17 +21,10 @@ import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   normalizeCredentialVendor,
   type OAuthCredentials,
+  type ReadCurrentCredential,
   type ResolvedCredential,
 } from '../credentials/delivery';
-import {
-  subscriptionOAuthProviderFor,
-  OPENAI_SUBSCRIPTION_VENDOR,
-} from '../credentials/oauth-providers';
-import {
-  mintOpenAiOAuthApiKey,
-  OpenAiTokenError,
-  type OpenAiOAuthCredentials,
-} from '../credentials/openai-oauth';
+import { subscriptionOAuthProviderFor } from '../credentials/oauth-providers';
 import type { CredentialStatus } from '@archon/provider-contract';
 
 /**
@@ -187,11 +180,12 @@ const ROTATION_SUPERSEDED: StoredStatusWarning = {
 };
 
 /**
- * Serializes concurrent OAuth reads per `(userId, provider)` so a burst of
- * inject calls in one run never triggers (or races) more than one token
- * refresh. Mirrors `getDecryptedAccessToken`'s inflight Map in the github store.
+ * Serializes concurrent reads per `(userId, provider)` so a burst of reads (nodes of a
+ * run, concurrent Pi turns asking for the current grant) never triggers (or races) more
+ * than one token refresh. Mirrors `getDecryptedAccessToken`'s inflight Map in the github
+ * store.
  */
-const inflightOAuthReads = new Map<string, Promise<StoredCredential>>();
+const inflightReads = new Map<string, Promise<StoredCredential>>();
 
 /**
  * Decrypt the user's credential for a provider into a {@link ResolvedCredential}
@@ -212,6 +206,20 @@ export async function getDecryptedProviderCredential(
   userId: string,
   provider: string
 ): Promise<StoredCredential> {
+  // Coalesce concurrent reads so we refresh at most once per (user, provider) in this
+  // process. The row read is inside the flight: a read that fetched the row before another
+  // read's refresh saved its rotation would refresh again with the spent token.
+  const flightKey = `${userId}:${provider}`;
+  const existing = inflightReads.get(flightKey);
+  if (existing) return existing;
+  const promise = readProviderCredential(userId, provider).finally(() =>
+    inflightReads.delete(flightKey)
+  );
+  inflightReads.set(flightKey, promise);
+  return promise;
+}
+
+async function readProviderCredential(userId: string, provider: string): Promise<StoredCredential> {
   const row = await getUserProviderKeyRecord(userId, provider);
   if (!row) {
     getLog().debug({ userId, provider }, 'user_provider_key.not_connected');
@@ -234,21 +242,11 @@ export async function getDecryptedProviderCredential(
       return UNREADABLE;
     }
   }
-
-  // OAuth: coalesce concurrent reads so we refresh at most once per (user, provider).
   if (!row.oauth_creds_encrypted) {
     getLog().warn({ userId, provider }, 'user_provider_key.missing_oauth_ciphertext');
     return UNREADABLE;
   }
-  const ciphertext = row.oauth_creds_encrypted;
-  const flightKey = `${userId}:${provider}`;
-  const existing = inflightOAuthReads.get(flightKey);
-  if (existing) return existing;
-  const promise = resolveOAuthCredential(userId, provider, ciphertext, key).finally(() =>
-    inflightOAuthReads.delete(flightKey)
-  );
-  inflightOAuthReads.set(flightKey, promise);
-  return promise;
+  return resolveOAuthCredential(userId, provider, row.oauth_creds_encrypted, key);
 }
 
 /**
@@ -276,9 +274,8 @@ async function resolveOAuthCredential(
   key: Buffer
 ): Promise<StoredCredential> {
   const vendor = normalizeCredentialVendor(provider);
-  const oauthProvider =
-    vendor === OPENAI_SUBSCRIPTION_VENDOR ? undefined : subscriptionOAuthProviderFor(vendor);
-  if (vendor !== OPENAI_SUBSCRIPTION_VENDOR && !oauthProvider) {
+  const oauthProvider = subscriptionOAuthProviderFor(vendor);
+  if (!oauthProvider) {
     // An oauth row for a provider with no OAuth flow (shouldn't happen — connect guards it).
     getLog().warn({ userId, provider }, 'user_provider_key.oauth_no_provider');
     return UNREADABLE;
@@ -287,12 +284,7 @@ async function resolveOAuthCredential(
   if (!creds) return UNREADABLE;
   let result: { newCredentials: OAuthCredentials; apiKey: string } | null;
   try {
-    result = oauthProvider
-      ? await mintOAuthApiKey(oauthProvider, creds)
-      : // Assertion to the narrow openai shape: rows under vendor 'openai' are
-        // minted exclusively by openai-oauth.ts, which validates every field at
-        // write time; mint's runtime guards still tolerate legacy/corrupt rows.
-        await mintOpenAiOAuthApiKey(creds as OpenAiOAuthCredentials);
+    result = await mintOAuthApiKey(oauthProvider, creds);
   } catch (err) {
     return oauthRefreshFailure(userId, provider, err);
   }
@@ -336,7 +328,7 @@ function readOAuthCredentials(
     return null;
   }
   const creds = typeof parsed === 'object' && parsed !== null ? (parsed as OAuthCredentials) : null;
-  // Both mint paths decide refresh from `creds.expires`. A missing or
+  // The mint decides refresh from `creds.expires`. A missing or
   // non-numeric value from a legacy/corrupt row would make that comparison
   // silently false and serve a stale token as success, so enforce the shape
   // here where the raw blob enters and treat a mismatch like decrypt failure.
@@ -355,21 +347,18 @@ function oauthRefreshFailure(userId: string, provider: string, err: unknown): St
     {
       userId,
       provider,
-      status:
-        err instanceof OpenAiTokenError || err instanceof SubscriptionTokenError
-          ? err.status
-          : undefined,
+      status: err instanceof SubscriptionTokenError ? err.status : undefined,
     },
     'user_provider_key.oauth_refresh_failed'
   );
-  if (!(err instanceof OpenAiTokenError) && !(err instanceof SubscriptionTokenError)) {
+  if (!(err instanceof SubscriptionTokenError)) {
     return {
       state: 'check_failed',
       source: 'archon',
       evidence: "The vendor's token refresh failed.",
     };
   }
-  // Core's token flows report an HTTP status and a body-free message. Only
+  // The shared token request reports an HTTP status and a body-free message. Only
   // 400 and 401 mean the token endpoint rejected the grant; any other status (a WAF
   // challenge, a moved endpoint, rate limiting, an outage) or no status at all (network,
   // timeout) leaves the credential's health unknown.
@@ -442,4 +431,32 @@ async function saveRotatedOAuthCredentials(
     }
   }
   return rawCreds.refresh !== creds.refresh ? ROTATION_NOT_SAVED : undefined;
+}
+
+/**
+ * The `readCurrent` for a delivery of `delivered`, the user's credentials as read from the
+ * store: reads a vendor's current credential again from the stored row it came from, which
+ * refreshes it when needed and saves a rotation once. Throws when that credential can no
+ * longer be used, with the stored status's evidence and never a value. (Not
+ * `ConnectedCredentialUnavailableError`: that one says a chat message was not sent, and
+ * this read happens mid-turn.)
+ */
+export function storedCredentialReader(
+  userId: string,
+  delivered: readonly { provider: string; cred: ResolvedCredential }[]
+): ReadCurrentCredential {
+  const providers = new Map(
+    delivered.map(({ provider }) => [normalizeCredentialVendor(provider), provider])
+  );
+  return async vendor => {
+    const provider = providers.get(vendor);
+    if (provider === undefined) {
+      throw new Error(`No stored '${vendor}' credential was delivered to read again.`);
+    }
+    const stored = await getDecryptedProviderCredential(userId, provider);
+    if (stored.state === 'usable') return stored.credential;
+    const reason =
+      stored.state === 'not_connected' ? 'it is no longer connected.' : stored.evidence;
+    throw new Error(`Your connected ${vendor} credential cannot be used: ${reason}`);
+  };
 }

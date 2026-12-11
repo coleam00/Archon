@@ -59,12 +59,7 @@ async function createTestHost(): Promise<WorkflowHost> {
     engine: new InProcessWorkflowEngine(deps),
     operations: createWorkflowOperations({
       getUserRole: async userId => (await records.users.getUserById(userId))?.role,
-      store: {
-        ...store,
-        deleteWorkflowRun: async () => {
-          throw new Error('No run deletion');
-        },
-      },
+      store,
       hostStore: records,
       requestDetachedRunStop: async () => {
         throw new Error('No detached run');

@@ -291,18 +291,32 @@ async function admitFromServer(
   return admission;
 }
 
-/** The server owns cadence and overlap; independent hosts compete through the engine CAS. */
+export interface WorkflowContinuationSchedulerOptions {
+  /** Continue due runs on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
+  wake?: { host: WorkflowHost; resolveDestination?: WorkflowResumeDestinationResolver };
+  /** The server's other per-tick work, which runs whether or not this server wakes. */
+  onTick?: () => void;
+}
+
+/**
+ * The server owns the tick's cadence and overlap. The wake pass is one of the tick's jobs and
+ * optional; independent hosts that wake compete for a run through the engine CAS.
+ */
 export function startWorkflowContinuationScheduler(
-  host: WorkflowHost,
-  resolveDestination: WorkflowResumeDestinationResolver = async () => ({ kind: 'headless' }),
-  onTick?: () => void
+  options: WorkflowContinuationSchedulerOptions
 ): void {
   if (continuationScheduler !== undefined) return;
+  const { wake, onTick } = options;
   const tick = (): void => {
-    if (!scanInProgress) {
+    if (wake && !scanInProgress) {
       scanInProgress = true;
-      void wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
-        admitFromServer(host, run, resolveDestination, cursor)
+      void wakeDueWorkflowContinuations(wake.host.deps.store, new Date(), (run, cursor) =>
+        admitFromServer(
+          wake.host,
+          run,
+          wake.resolveDestination ?? (async () => ({ kind: 'headless' })),
+          cursor
+        )
       )
         .then(
           outcomes =>

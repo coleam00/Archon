@@ -62,12 +62,16 @@ projectId?: string | null,
  */
 daybreakEnabled?: boolean | null,
 /**
+ * False opts this new root out of Daybreak propagation unless managed policy
+ * requires it. Omitted, null, or true uses the configured enrollment rule.
+ */
+daybreakProgramPropagationEnrolled?: boolean | null,
+/**
  * Optional sticky environments for this thread.
  *
  * Omitted selects the default environment when environment access is
  * enabled. Empty disables environment access for turns that do not
- * provide a turn override. Non-empty selects the first environment as the
- * current turn environment.
+ * provide a turn override. Only a sole selection is the default.
  */
 environments?: Array<TurnEnvironmentParams> | null, dynamicTools?: Array<DynamicToolSpec> | null,
 /**

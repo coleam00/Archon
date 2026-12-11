@@ -329,48 +329,6 @@ function collectTerminalPauseCompletionWarning(
 }
 
 /**
- * The prose `until:` completion channel is deprecated for EVERY loop/loop_group,
- * not only interactive ones (#2707 step 3, "What gets deleted"): its one stated
- * reason to exist — "the iteration output is a message a human reads at an
- * interactive gate" (#2563) — evaporates once that interaction is a pause with
- * structured output rather than a prose sentinel. `until_bash` and (loop: only)
- * `until_field` are the declared, structured replacements. This keeps running
- * exactly as before; only the guidance is new.
- */
-export function collectLoopUntilDeprecationWarnings(
-  node: DagNode | IncludeDirective,
-  id: string,
-  warnings: string[]
-): void {
-  // An include directive has no loop shape of its own, and its target is a workflow
-  // file in its own right: discovery parses that file and warns on what it declares
-  // there, so the inlined copy needs no second notice.
-  if (isIncludeDirective(node)) return;
-  const mode =
-    isLoopNode(node) && node.loop.until !== undefined
-      ? 'loop'
-      : isLoopGroupNode(node) && node.loop_group.until !== undefined
-        ? 'loop_group'
-        : undefined;
-  if (mode !== undefined) {
-    const field = nodeFieldDeprecations().find(
-      field => field.metadata.kind === 'prose_until' && field.path[0] === mode
-    );
-    if (field === undefined) throw new Error(`Missing ${mode} until deprecation`);
-    const message = `Node '${id}': ${field.message}`;
-    warnings.push(message);
-    getLog().debug({ id, warning: message }, `node_${mode}_until_deprecated`);
-  }
-
-  if (isLoopGroupNode(node)) {
-    for (const bodyNode of node.loop_group.nodes) {
-      if (!isIncludeDirective(bodyNode))
-        collectLoopUntilDeprecationWarnings(bodyNode, bodyNode.id, warnings);
-    }
-  }
-}
-
-/**
  * `signal_completes` only changes how a legacy interactive loop gates, so without
  * `interactive: true` it does nothing. The warning says to remove the line rather than
  * add `interactive`, which is itself a deprecated legacy pause field.
@@ -380,8 +338,8 @@ export function collectSignalCompletesWithoutInteractiveWarnings(
   id: string,
   warnings: string[]
 ): void {
-  // Skipped for the same reason as in collectLoopUntilDeprecationWarnings: discovery
-  // parses and warns on the include target by itself.
+  // An include directive has no loop shape of its own, and discovery parses and warns
+  // on the include target by itself.
   if (isIncludeDirective(node)) return;
   const mode =
     isLoopNode(node) && node.loop.signal_completes === true && node.loop.interactive !== true
@@ -460,7 +418,6 @@ export function collectLegacyPauseWarnings(
       for (const shape of legacyPauseShapes(node, rawBody[i])) {
         const field = fields.find(
           field =>
-            field.metadata.kind === 'legacy_pause' &&
             field.metadata.shape === shape &&
             (shape !== 'interactive_loop' ||
               field.path[0] === (isLoopNode(node) ? 'loop' : 'loop_group'))

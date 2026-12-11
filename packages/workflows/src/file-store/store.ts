@@ -31,15 +31,12 @@ import {
   type CheckoutClaimedRun,
   type CheckoutUse,
 } from '../store/checkout-claim';
-import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowRun } from '../schemas/workflow-run';
 import {
   CheckoutHeldError,
   PendingClaimRefusedError,
   ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
-  WorkflowRunDeleteRefusedError,
-  liveAdoptersRefusal,
-  liveDescendantsRefusal,
 } from '../store/errors';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -84,7 +81,7 @@ export interface FileWorkflowStoreOptions {
 }
 export async function createFileWorkflowStore(
   options: FileWorkflowStoreOptions
-): Promise<IWorkflowStore & { deleteWorkflowRun(id: string): Promise<void> }> {
+): Promise<IWorkflowStore> {
   const { root } = options;
   await openFileStore(root);
   const getCodebase = options.getCodebase ?? (async (): Promise<null> => null);
@@ -245,7 +242,7 @@ export async function createFileWorkflowStore(
     }
     return documents;
   }
-  const store: IWorkflowStore & { deleteWorkflowRun(id: string): Promise<void> } = {
+  const store: IWorkflowStore = {
     ...createFileEventFeed(root),
     getCodebase,
     getCodebaseEnvVars,
@@ -432,6 +429,8 @@ export async function createFileWorkflowStore(
     listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
+    listUsageHistories: (ids, types) =>
+      query(ids, view => view.listUsageHistories(ids, types), true),
     listProviderEvents: (id, queryOptions) =>
       query([id], view => view.listProviderEvents(id, queryOptions), true),
     findChildRuns: id => query('all', view => view.findChildRuns(id)),
@@ -572,51 +571,6 @@ export async function createFileWorkflowStore(
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
     countRunEventsPastRetention: fileStoreEventRetention,
     deleteRunEventsPastRetention: fileStoreEventRetention,
-    deleteWorkflowRun: id =>
-      commit(root, 'all', async runs => {
-        const run = runs.get(id);
-        if (!run) return { result: undefined, changes: {} };
-        if (!isTerminalRunStatus(run.status))
-          throw new WorkflowRunDeleteRefusedError(
-            `Cannot delete workflow run in '${run.status}' status — cancel it first`
-          );
-        // A sub-run that has not ended, at any depth, keeps its ancestors: deleting one would
-        // cut the tree that `concurrency.runs` counts as one.
-        const live: WorkflowRun[] = [];
-        const seen = new Set([id]);
-        const below = [id];
-        for (let parent = below.pop(); parent !== undefined; parent = below.pop()) {
-          for (const child of runs.values()) {
-            if (child.parent_run_id !== parent || seen.has(child.id)) continue;
-            seen.add(child.id);
-            below.push(child.id);
-            if (!isTerminalRunStatus(child.status)) live.push(child);
-          }
-        }
-        if (live.length > 0) throw liveDescendantsRefusal(id, live);
-        // A continuation that has not ended reads this run's artifacts.
-        const adopters = [...runs.values()].filter(
-          row => row.adopted_from_run_id === id && !isTerminalRunStatus(row.status)
-        );
-        if (adopters.length > 0) throw liveAdoptersRefusal(id, adopters);
-        const changed = [...runs.values()]
-          .filter(row => row.parent_run_id === id || row.adopted_from_run_id === id)
-          .map(row => ({
-            run: {
-              ...row,
-              parent_run_id: row.parent_run_id === id ? null : row.parent_run_id,
-              adopted_from_run_id: row.adopted_from_run_id === id ? null : row.adopted_from_run_id,
-            },
-          }));
-        return {
-          result: undefined,
-          changes: {
-            deleteRuns: [id],
-            runs: changed,
-            documents: await clearDeletedSessionReferences([id]),
-          },
-        };
-      }),
     listWorkflowNodeSessions: async scope => {
       await recoverBeforeRead(root);
       return readSessions(sessionPath(scope));

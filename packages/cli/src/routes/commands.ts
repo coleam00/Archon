@@ -3,6 +3,7 @@
  * module and return the exit code. Command modules load lazily so CLI startup
  * stays cheap.
  */
+import { realpathSync } from 'fs';
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
@@ -10,6 +11,8 @@ import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attach
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
+import type { PackBindingsOptions } from '../commands/pack-target';
+import type { NativeScheduleOptions } from '../triggers/native-schedule';
 
 export async function runScript({
   subcommand,
@@ -94,25 +97,17 @@ export async function runPlugin({
   });
 }
 
-export async function runPack({
-  subcommand,
-  positionals,
+/** The `pack` flags as `packCommand` reads them, from the parsed command line. */
+function packOptions({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: Pick<CliRouteContext, 'values' | 'cwd' | 'json'>): PackBindingsOptions {
   const text = (name: string): string | undefined => {
     const value = values[name];
     return typeof value === 'string' ? value : undefined;
   };
-  // The graph resolves each run-ended file's project from the codebase records, and
-  // bindings without --run-as read the CLI user's record.
-  const readsDatabase =
-    subcommand === 'graph' || (subcommand === 'bindings' && text('run-as') === undefined);
-  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
-    database: readsDatabase && (await usesDatabaseStore()),
-  });
-  await packCommand(subcommand, positionals.slice(2), {
+  return {
     // Omitted, `pack bindings` chooses the checkout of --repo around the current directory.
     cwd: text('cwd') === undefined ? undefined : cwd,
     repo: text('repo'),
@@ -125,9 +120,29 @@ export async function runPack({
     labellers: text('labellers'),
     force: values.force === true,
     apply: values.apply === true,
+    schedule: values.schedule === true,
     dryRun: values['dry-run'] === true,
     json,
+  };
+}
+
+/** `schedules` is the scheduler `bindings --apply` uses; by default this host's. */
+export async function runPack(
+  context: CliRouteContext,
+  schedules: NativeScheduleOptions = {}
+): Promise<number> {
+  const { subcommand, positionals } = context;
+  const options = packOptions(context);
+  // The graph resolves each run-ended file's project from the codebase records, bindings
+  // without --run-as read the CLI user's record, and an apply that installs a timer checks
+  // its run-as user.
+  const readsDatabase =
+    subcommand === 'graph' ||
+    (subcommand === 'bindings' && (options.runAs === undefined || options.apply === true));
+  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
+    database: readsDatabase && (await usesDatabaseStore()),
   });
+  await packCommand(subcommand, positionals.slice(2), options, schedules);
   return 0;
 }
 
@@ -310,6 +325,30 @@ export async function runHold({
     },
     (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
   );
+}
+
+export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
+  const { getArchonHome } = await import('@archon/paths');
+  const { resolveInstallKind } = await import('@archon/paths/install-kind');
+  const { parseUpdateFlags, runningCheckout, updateCommand } = await import('../commands/update');
+  const flags = parseUpdateFlags(values, getArchonHome());
+  // Read first: any other install kind is refused before the checkout or the store is read.
+  const installKind = resolveInstallKind();
+  if (installKind !== 'source')
+    return await updateCommand(values.json === true, flags, { installKind });
+  const checkout = runningCheckout();
+  return await updateCommand(values.json === true, flags, {
+    installKind,
+    checkout,
+    // The directory the CLI loaded its environment from (cli.ts), as a real path.
+    invokedFrom: realpathSync(process.cwd()),
+    connect: async () => {
+      const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
+        database: true,
+      });
+      return connectUpdateDeps(checkout, forgeTrustedEnv);
+    },
+  });
 }
 
 export async function runVersion(): Promise<number> {
@@ -551,8 +590,9 @@ export async function runComplete({ positionals, values, json }: CliRouteContext
 export async function runServe({ values }: CliRouteContext): Promise<number> {
   const servePort = values.port !== undefined ? Number(values.port) : undefined;
   const downloadOnly = Boolean(values['download-only']);
+  const noWake = values['no-wake'] === true;
   const { serveCommand } = await import('../commands/serve');
-  return await serveCommand({ port: servePort, downloadOnly });
+  return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
 export async function runDoctor(): Promise<number> {

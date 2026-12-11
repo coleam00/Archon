@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dockerExecPrefix } from './agent-provider';
+import { dockerExecPrefix, withUserCredentials, type AgentRequestOptions } from './agent-provider';
 
 const CTX = { kind: 'container' as const, containerId: 'cid-1' };
 
@@ -31,5 +31,30 @@ describe('dockerExecPrefix', () => {
         },
       })
     ).toEqual(['exec', '-e', 'B_KEEP=b', '-e', 'EMPTY=', '-e', 'A_KEEP=x=y=z', 'cid-1']);
+  });
+});
+
+describe('withUserCredentials', () => {
+  test("lays a provider's delivery over the request: its env wins and is named and protected", () => {
+    const credential = { vendor: 'openrouter', kind: 'api_key', key: 'k' } as const;
+    const current = async (): Promise<typeof credential> => credential;
+    expect(
+      withUserCredentials<AgentRequestOptions>(
+        { model: 'm', env: { SHARED: 'project', KEEP: 'kept' }, protectedEnvKeys: ['KEEP'] },
+        { env: { SHARED: 'user' }, userCredentials: [credential], current }
+      )
+    ).toEqual({
+      model: 'm',
+      env: { SHARED: 'user', KEEP: 'kept' },
+      protectedEnvKeys: ['KEEP', 'SHARED'],
+      userCredentialEnvKeys: ['SHARED'],
+      userCredentials: [credential],
+      currentUserCredential: current,
+    });
+  });
+
+  test('a request without a delivery is left as it is', () => {
+    const options = { model: 'm', env: { A: 'a' } };
+    expect(withUserCredentials(options, undefined)).toBe(options);
   });
 });

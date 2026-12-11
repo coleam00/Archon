@@ -11,7 +11,12 @@ import {
   type HostForgeDiscovery,
   hostForgeDiscovery,
 } from '@archon/forge/host-plugins';
-import { checkForgeAccess, dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
+import {
+  checkForgeAccess,
+  dispatchForge,
+  type ForgeOperationAudit,
+  type LimitWaitEnd,
+} from '@archon/forge/dispatch';
 import {
   forgeRequestSchema,
   isMutationRequest,
@@ -28,14 +33,16 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
+/** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
-  const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await persistWorkflowEvent({
+    await (await createCliWorkflowHost()).deps.store.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       data: { integration: 'forge', ...audit },
@@ -43,6 +50,103 @@ async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<
   } finally {
     await closeDatabase();
   }
+}
+
+/** A notice for the run, as `archon workflow notice` records it: through the store the install selects. */
+async function emitRunNotice(
+  input: Parameters<typeof import('@archon/workflows/workflow-notice').emitWorkflowNotice>[1]
+): Promise<void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { emitWorkflowNotice } = await import('@archon/workflows/workflow-notice');
+  const { closeDatabase } = await import('@archon/core/db/connection');
+  try {
+    await emitWorkflowNotice((await createCliWorkflowHost()).deps.store, input);
+  } finally {
+    await closeDatabase();
+  }
+}
+
+/**
+ * What the run is told before a node's call sleeps on a forge rate limit: the refused
+ * attempt as an audit event, with `limitWait.until`, and a notice, which `workflow status`
+ * and the attention stream show. Either failing throws, so the host does not wait. Once both
+ * are told, the same line goes to stderr: an agent whose shell tool moved the command to the
+ * background reads there that it is a deliberate wait, and until when.
+ */
+async function announceLimitWait(
+  refused: ForgeOperationAudit,
+  runId: string,
+  context: ForgeCommandContext
+): Promise<void> {
+  const text = `Waiting on a forge rate limit (${refused.operation}); archon forge sends it again at ${refused.limitWait?.until ?? 'the reset'}.`;
+  await (context.dependencies.audit ?? persistAudit)(refused, runId);
+  await (context.dependencies.notice ?? emitRunNotice)({
+    runId,
+    node: readCallingNode(runId, context.env).nodePath,
+    text,
+    labels: {},
+  });
+  process.stderr.write(`${text}\n`);
+}
+
+/**
+ * Tells the run that a wait it was told of ended without the resend, so its latest notice
+ * no longer promises one. The call's answer is already the refusal, so a notice that
+ * cannot be emitted is one stderr line and changes nothing else.
+ */
+async function announceLimitWaitEnded(
+  operation: string,
+  runId: string,
+  context: ForgeCommandContext
+): Promise<void> {
+  try {
+    await (context.dependencies.notice ?? emitRunNotice)({
+      runId,
+      node: readCallingNode(runId, context.env).nodePath,
+      text: `The wait on a forge rate limit (${operation}) ended before the resend; archon forge did not send it again.`,
+      labels: {},
+    });
+  } catch {
+    process.stderr.write(
+      `Forge operation ${context.operationId}: the run could not be told that its rate-limit wait ended without a resend.\n`
+    );
+  }
+}
+
+/**
+ * The longest rate-limit wait an agent's shell hosts. A shell tool ends a command after
+ * minutes (Claude Code's Bash tool after 2 by default), and a command it ends may get no
+ * signal it can answer, so a longer wait answers the refusal and its `retryAt` at once.
+ */
+const AGENT_SHELL_LIMIT_WAIT_CAP_MS = 60_000;
+
+/**
+ * The signals that end a command and can be answered: a shell tool's or a node's timeout,
+ * Ctrl-C, a closed terminal.
+ */
+const TERMINATION_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
+
+/**
+ * Sleeps out a rate-limit wait unless a termination signal arrives first. The handlers
+ * exist only for the sleep, so a signal at any other moment ends the process as it always
+ * did; one during the sleep lets the command answer with the refusal instead of dying
+ * with no answer. SIGKILL cannot be caught and still leaves only the refused attempt.
+ */
+function waitUnlessSignalled(ms: number): Promise<LimitWaitEnd> {
+  return new Promise(resolve => {
+    const end = (how: LimitWaitEnd): void => {
+      clearTimeout(timer);
+      for (const signal of TERMINATION_SIGNALS) process.off(signal, interrupted);
+      resolve(how);
+    };
+    const interrupted = (): void => {
+      end('interrupted');
+    };
+    const timer = setTimeout(() => {
+      end('elapsed');
+    }, ms);
+    for (const signal of TERMINATION_SIGNALS) process.once(signal, interrupted);
+  });
 }
 
 interface ForgeCommandOptions {
@@ -57,6 +161,7 @@ interface ForgeCommandDependencies {
   readConfig?: (configPath: string) => Promise<unknown>;
   sourcePlugins?: readonly SourcePlugin[];
   audit?: typeof persistAudit;
+  notice?: typeof emitRunNotice;
   recordMerge?: typeof recordRunMerge;
   recordChange?: typeof recordRunChange;
   write?: typeof writeJsonLine;
@@ -68,6 +173,8 @@ interface ForgeAttempt {
   request?: ForgeRequest;
   dispatched: boolean;
   credentialSource?: string;
+  /** A rate-limit wait the run was told of ended without the resend. */
+  limitWaitInterrupted?: boolean;
 }
 
 interface ForgeCommandContext {
@@ -243,11 +350,32 @@ async function dispatchRequest(
   const { attempt, operationId } = context;
   attempt.request = forgeRequestSchema.parse({ ...supplied, operationId, op });
   attempt.dispatched = true;
+  // Only a node's own call waits: the engine hands ARCHON_NODE_EXECUTION to node processes
+  // alone, and blanks it for the run-owned calls it makes itself (`forgeThroughCli`).
+  const waitingRun = context.env.ARCHON_NODE_EXECUTION ? context.env.WORKFLOW_ID : undefined;
   const result = await (context.dependencies.dispatch ?? dispatchForge)(attempt.request, {
     ...input.discovery,
     // Repo scope may supply the credential named by trusted user config. It
     // cannot replace executable discovery or the plugin's runtime identity.
     credentialEnv: context.env,
+    // A node's call refused by a rate limit is waited out and resent once; the run is told
+    // first what it waits on. Any other call gets the refusal at once: whoever is at the
+    // terminal decides whether to wait. A signal during the wait (a shell tool's or a node's
+    // timeout) ends it, and the answer is the refusal, recorded and printed like any other.
+    ...(waitingRun
+      ? {
+          ...(context.env.ARCHON_AGENT_SHELL
+            ? { limitWaitCapMs: AGENT_SHELL_LIMIT_WAIT_CAP_MS }
+            : {}),
+          onLimitWait: (refused: ForgeOperationAudit) =>
+            announceLimitWait(refused, waitingRun, context),
+          waitForLimit: async (ms: number): Promise<LimitWaitEnd> => {
+            const end = await waitUnlessSignalled(ms);
+            if (end === 'interrupted') attempt.limitWaitInterrupted = true;
+            return end;
+          },
+        }
+      : {}),
   });
   attempt.credentialSource = result.credentialSource;
   return result;
@@ -283,6 +411,9 @@ async function recordRunFacts(
       `Forge operation ${context.operationId} completed but its run audit could not be persisted.`
     );
   }
+  // After the refusal's record, so the run's latest notice no longer promises a resend.
+  if (context.attempt.limitWaitInterrupted)
+    await announceLimitWaitEnded(audit.operation, runId, context);
   if (response.ok && response.result.op === 'pr.create') {
     await recordRunChangeFact(runId, response.result.value.pr.url, context, record);
     return record;

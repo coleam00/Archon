@@ -232,7 +232,9 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
  * caused a start it refused at the start's limit (see `stoppedLimitSchema`): that start
  * was the item's next step, so nothing follows the run either. An older binary reads that
  * stop without its limit. Preparation sets it the same way, with `refused`, when it rejects
- * such a start before launch (see `stoppedRefusalSchema`).
+ * such a start before launch (see `stoppedRefusalSchema`). The completing write sets
+ * `handOffIncomplete` when a trigger file that may bind the run's end did not read; it then
+ * records the stop unless the run ended its item, so the item shows until its next step.
  */
 export const ITEM_STOPPED_METADATA_KEY = 'item_stopped';
 
@@ -251,6 +253,8 @@ export const stoppedLimitSchema = z.object({
   used: z.number().int().nonnegative(),
   bindingId: z.string(),
   workflow: z.string(),
+  /** The receipt of the refused start, which `archon trigger retry` takes; absent on older stops. */
+  receiptId: z.string().optional(),
 });
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
 
@@ -275,17 +279,33 @@ export const startRefusalReasonSchema = z.enum([
 export type StartRefusalReason = z.infer<typeof startRefusalReasonSchema>;
 
 /**
+ * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
+ * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
+ * that reads but cannot start, such as one naming a workflow its project no longer has
+ * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ */
+export const triggerFileReportSchema = z.object({
+  file: z.string(),
+  reason: z.string(),
+  fix: z.string(),
+});
+export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */
 export const handoffRefusalSchema = z.object({
   workflow: z.string(),
   reason: startRefusalReasonSchema,
+  /** Set when the binding itself cannot start, such as one reading an undeclared input. */
+  binding: triggerFileReportSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`.
+ * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
+ * `binding` when the binding itself cannot start, naming its file, why and the fix.
  */
 export const stoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -294,6 +314,7 @@ export const stoppedRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
+  binding: triggerFileReportSchema.optional(),
 });
 export type StoppedRefusal = z.infer<typeof stoppedRefusalSchema>;
 
@@ -303,6 +324,11 @@ export interface ItemStopped {
   limit?: StoppedLimit;
   /** Every start refused before launch, one per binding, in the order they were refused. */
   refused?: StoppedRefusal[];
+  /**
+   * The trigger files that did not read when the run completed and may have been bindings
+   * of its end, so a start it should have caused may be missing.
+   */
+  handOffIncomplete?: TriggerFileReport[];
 }
 
 /** The metadata that marks a completed run as having stopped its item. */
@@ -318,18 +344,25 @@ export function itemStoppedMetadata(
 export function readItemStopped(metadata: Record<string, unknown>): ItemStopped | undefined {
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { summary, limit, refused } = value as Record<string, unknown>;
+  const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
   // A newer binary may add keys or reasons; an entry that does not read is dropped, not refused.
   const readLimit = stoppedLimitSchema.safeParse(limit);
-  const readRefused = (Array.isArray(refused) ? refused : []).flatMap(entry => {
-    const read = stoppedRefusalSchema.safeParse(entry);
-    return read.success ? [read.data] : [];
-  });
+  const readRefused = readEntries(refused, stoppedRefusalSchema);
+  const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,
     ...(readLimit.success ? { limit: readLimit.data } : {}),
     ...(readRefused.length > 0 ? { refused: readRefused } : {}),
+    ...(readUnread.length > 0 ? { handOffIncomplete: readUnread } : {}),
   };
+}
+
+/** The entries of `value` that read as `schema`; anything else is dropped. */
+function readEntries<T>(value: unknown, schema: z.ZodType<T>): T[] {
+  return (Array.isArray(value) ? value : []).flatMap(entry => {
+    const read = schema.safeParse(entry);
+    return read.success ? [read.data] : [];
+  });
 }
 
 export const CANCELLED_REASON_METADATA_KEY = 'cancelled_reason';

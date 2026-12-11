@@ -279,7 +279,9 @@ Write `input('<name>')` with a string literal. Archon checks at load that every 
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
-**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome.
+**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome. `retryAt` is when a `rate_limited` limit ends, when the forge reported it.
+
+**Forge rate limits.** In a script or bash node, the host waits out a call the forge refused as `rate_limited` without applying anything (a read, or a write whose outcome is `refused`) and sends it once more, so `forge()` and `archon forge` can block for up to 65 minutes. A node `timeout` shorter than that ends the wait with the node. On POSIX, `archon forge` then records the refusal as the call's answer, without sending it again, and the run's notice says so; on Windows the node's process tree is force-stopped, and the run keeps only the refused attempt and the wait notice. A `ForgeError` with kind `rate_limited` means the limit outlasted that wait, the resend was refused too, or a signal ended the wait. While it waits, the run's latest [notice](/reference/cli/#workflow-notice) says so and until when. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
 
 ```typescript
 import { ForgeError, forge } from 'archon:script';
@@ -542,14 +544,17 @@ contents. A script gets its environment from Archon, not from a file beside it.
   owning workflow's `scripts/` directory, the pack's `.shared/scripts/`, or the
   legacy shared search path, with a matching extension for the declared runtime.
   Missing files fail validation, naming the directories that were searched.
-- **Runtime available on PATH** — `bun` or `uv` must be installed. Missing
+- **Runtime available on PATH** — `bun` or `uv` must be found on the PATH a run on
+  this host gets: the project's `env:` over Archon's own environment, with a
+  relative entry resolved against the run's directory. Missing
   runtimes emit a warning with the official install command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **`deps` with `runtime: bun`** — warns that `deps` is a no-op under Bun.
 
-Runtime availability is cached per-process — the check spawns `which bun` /
-`which uv` once and memoizes the result.
+The check is the lookup the run makes before it spawns the runtime, so validation
+and the run agree. `archon doctor` reports the same thing once per runtime, for
+every workflow it discovers.
 
 ## Patterns
 

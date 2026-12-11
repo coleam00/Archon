@@ -88,6 +88,7 @@ function startProcess(
   // One logger per process, not a module cache: a logger cached by an earlier caller
   // would outlive any test that replaces createLogger to observe these diagnostics.
   const log = createLogger('core.provider-process');
+  // `userCredentials` travel to the plugin as request data, never in its process env.
   const env = buildProviderSubprocessEnv(options.execContext?.kind === 'container' ? {} : options);
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
@@ -387,19 +388,21 @@ export class ProcessAgentProvider implements IAgentProvider {
   }
 
   async listModels(
-    request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
-  ): ReturnType<NonNullable<IAgentProvider['listModels']>> {
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): ReturnType<IAgentProvider['listModels']> {
+    // The plugin process starts with the scope's env, as a turn's does.
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      {},
+      { env: request.env, protectedEnvKeys: request.protectedEnvKeys },
       request.signal
     );
     try {
       return await (await process.connect()).listModels(request);
     } catch (error) {
+      request.signal.throwIfAborted();
       throw await process.failure(error);
     } finally {
       await process.dispose(true);

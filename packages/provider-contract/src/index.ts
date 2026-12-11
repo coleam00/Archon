@@ -108,6 +108,12 @@ export {
   type SystemPromptInput,
   type ExecutionContext,
   type AgentRequestOptions,
+  type UserCredential,
+  userCredentialSchema,
+  oauthGrantSecretValues,
+  userCredentialSecretValues,
+  withUserCredentials,
+  type UserCredentialDelivery,
   type NativeToolProperty,
   type NativeToolInputSchema,
   type NativeTool,
@@ -167,10 +173,16 @@ export {
 } from './mcp-config';
 
 export {
+  listModelsRequestSchema,
+  modelCatalogScopeSchema,
   providerDiagnosticsSchema,
-  providerModelListSchema,
+  providerModelCatalogSchema,
+  providerModelSchema,
+  type ListModelsRequest,
+  type ModelCatalogScope,
   type ProviderDiagnostics,
-  type ProviderModelList,
+  type ProviderModel,
+  type ProviderModelCatalog,
 } from './information';
 
 export {

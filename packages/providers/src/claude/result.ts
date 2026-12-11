@@ -234,6 +234,18 @@ function recordFailure(
   if (verdict.isRealError) result.errorSubtype = resultMsg.subtype;
   result.errors =
     verdict.isRealError && verdict.sdkErrors?.length ? verdict.sdkErrors : [failure.evidence];
+  // Claude Code refused a `--resume` because it found no conversation for the id: the
+  // engine may retry the turn once on a fresh session.
+  if (
+    'startup_failure_reason' in resultMsg &&
+    resultMsg.startup_failure_reason === 'resume_target_not_found'
+  ) {
+    result.sessionNotFound = true;
+    getLog().warn(
+      { sessionIdPreview: sessionPreview(resultMsg.session_id) },
+      'claude.resume_session_not_found'
+    );
+  }
 }
 
 function normalizeClaudeUsage(usage?: {

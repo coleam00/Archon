@@ -3,7 +3,7 @@ import * as skill from '../skills';
 import type {
   AliasRowForm,
   ConfigResponse,
-  PiModelInfo,
+  ProviderModelCatalog,
   ProviderInfo,
   ProviderKeyList,
   SettingsScope,
@@ -63,15 +63,16 @@ export function AliasesPanel(): ReactElement {
     K.providerConnections,
     skill.listProviderKeys
   );
-  // Pi catalog for the model picker's suggestions + cost hints. Best-effort:
-  // the server returns [] when the catalog can't load; an error means no hints.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
 
   const userScope = userScopeStatus(userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
+  // Pi's models for the scope being edited; a fetch error means no suggestions.
+  const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', scope), () =>
+    skill.listProviderModels('pi', scope)
+  );
 
   const stored = storedAliases(scope, config, userPrefs);
   const { form: rows, setForm: setRows, dirty, reset } = useStoredForm(stored, scope);
@@ -214,7 +215,7 @@ export function AliasesPanel(): ReactElement {
                   ariaLabel="Model"
                   className="min-w-35 flex-1"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  piCatalog={piCatalog}
                 />
                 {effortOptions !== null ? (
                   <SelectShell className="w-27.5 shrink-0">

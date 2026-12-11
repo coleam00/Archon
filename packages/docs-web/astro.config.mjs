@@ -94,6 +94,10 @@ export default defineConfig({
           items: [{ autogenerate: { directory: 'getting-started' } }],
         },
         {
+          label: 'Upgrading',
+          items: [{ autogenerate: { directory: 'upgrading' } }],
+        },
+        {
           label: 'Guides',
           items: [{ autogenerate: { directory: 'guides' } }],
         },
@@ -131,6 +135,11 @@ export default defineConfig({
               label: 'Getting started',
               description: 'Why Archon, the quickstart and a first workflow',
               paths: ['index', 'getting-started/**'],
+            },
+            {
+              label: 'Upgrading',
+              description: 'What to do when updating to each release',
+              paths: ['upgrading/**'],
             },
             {
               label: 'Guides',

@@ -60,7 +60,9 @@ if (command === 'forge') {
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
     const bodyStored = request.rewritten ? { bodyStored: 'differently' } : {};
     if (request.fail)
-      answer({ operationId: 'x', ok: false, error: { kind: 'conflict', message: 'head moved' },
+      answer({ operationId: 'x', ok: false, error: request.retryAt
+          ? { kind: 'rate_limited', message: 'limited', retryAt: request.retryAt }
+          : { kind: 'conflict', message: 'head moved' },
         mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord }, request.exit ?? 1);
     else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored }, request.exit ?? 0);
   }
@@ -182,6 +184,13 @@ test('a forge failure is the typed error with its kind and what is known of the 
     kind: 'conflict',
     message: 'forge pr.ready refused: head moved',
     mutation: { outcome: 'refused', target: ref },
+  });
+  expect(failure).toMatchObject({ retryAt: undefined });
+  // A rate limit carries when it ends, as the forge reported it.
+  const retryAt = '2099-01-01T00:00:00.000Z';
+  expect(thrownBy(() => forge('pr.ready', { ref, fail: true, retryAt } as never))).toMatchObject({
+    kind: 'rate_limited',
+    retryAt,
   });
   // No answer at all is a different error: the write may or may not have happened.
   const silent = thrownBy(() => forge('pr.ready', { ref, silent: true } as never));

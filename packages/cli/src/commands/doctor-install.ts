@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
+import { resolveInstallKind } from '@archon/paths/install-kind';
 import { doctorLog, type CheckResult } from './doctor-check';
+import { runningCheckout } from './update';
 
 export async function checkWorkspaceWritable(): Promise<CheckResult> {
   const label = 'Workspace';
@@ -59,4 +61,17 @@ export async function checkTelemetry(): Promise<CheckResult> {
     POSTHOG_API_KEY: 'POSTHOG_API_KEY set to an opt-out value',
   };
   return { label, status: 'skip', message: `disabled (${reasonText[status.disabledReason]})` };
+}
+
+/** How this Archon was installed, which decides how it is updated. */
+export async function checkInstallKind(): Promise<CheckResult> {
+  const kind = resolveInstallKind();
+  return {
+    label: 'Install',
+    status: 'pass',
+    message:
+      kind === 'source'
+        ? `source checkout at ${runningCheckout()} (update with archon update)`
+        : `${kind} (archon update prints how to update it)`,
+  };
 }

@@ -398,7 +398,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Stores capacity per `resource_key` for workflow and provider-attempt admission
 
 - **`remote_agent_install_hold`** - The install hold (`archon hold set|lift`)
-  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at` and an optional `reason`; no row means no hold
+  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at`, an optional `reason`, and `set_id`, a value new on each set, so a lift or an allow can name the set it means even when two sets share a `set_at`. A row an older binary set has no `set_id`; a lift that names a set keeps it. No row means no hold
   - Admission reads it under the admission lock and admits no new run while it is present, unless an allow excepts it. Binaries older than the table never read it
 
 - **`remote_agent_holds`** - Holds on one project or one item (`archon hold set --project|--item`)
@@ -406,7 +406,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
 - **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
-  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at`, the `set_at` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. Lifting a hold deletes its allows in the same transaction
+  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Lifting a hold deletes its allows in the same transaction
 
 - **`remote_agent_resource_slot_holders`** - Resource capacity holders
   - Tracks workflow runs and provider attempts occupying a slot
@@ -627,9 +627,7 @@ its run id:
   as `store_key` in its `workflow_source` metadata. A run captured before the store existed
   holds its own copy.
 
-Deleting a run removes all three, through `archon workflow cleanup <days>` or
-[`DELETE /api/workflows/runs/{runId}`](/reference/api/), which returns any path it left in
-`files.failed`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+Deleting a run removes all three, through `archon workflow cleanup <days>`. [Run-file retention](/reference/configuration/#run-file-retention) removes
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,

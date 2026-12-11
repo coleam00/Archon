@@ -2,7 +2,8 @@
 /**
  * A thread's runs share its worktree, and its first start creates it detached: a second start
  * typed while that worktree is still being set up waits for the setup, says so, and can be
- * cancelled while it waits. Real git, SQLite and engine.
+ * cancelled while it waits. Real git, SQLite and engine. Chat has no command that operates a
+ * run, so the tests end and cancel runs through the operations every surface calls.
  */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { join } from 'node:path';
 import { createCodebase } from '../../db/codebases';
 import { getDatabase } from '../../db/connection';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
+import { createSqlWorkflowOperations } from '../../workflows/sql-host';
 import {
   GATED,
   NEXT,
@@ -49,9 +51,12 @@ async function coldThreadCheckout(): Promise<{
   }
   const setupStarted = join(root, 'setup-started');
   const setupReleased = join(root, 'setup-released');
+  // postCreate runs through bash, which strips the backslashes from a Windows path;
+  // Git for Windows' bash accepts D:/... instead.
+  const shPath = (path: string): string => path.replaceAll('\\', '/');
   await writeFile(
     join(project, '.archon', 'config.yaml'),
-    `worktree:\n  postCreate:\n    - touch ${setupStarted} && while [ ! -f ${setupReleased} ]; do sleep 0.05; done\n`
+    `worktree:\n  postCreate:\n    - touch '${shPath(setupStarted)}' && while [ ! -f '${shPath(setupReleased)}' ]; do sleep 0.05; done\n`
   );
   for (const [name, body] of [
     ['gated-wt', GATED.replace('name: gated', 'name: gated-wt')],
@@ -90,18 +95,21 @@ test("a start that arrives while the thread's new worktree is still being set up
   await paused(holder, 'review');
   await postedInThread(thread, `Waiting for this checkout, held by run ${holder}`);
   expect(await status(queued)).toBe('pending');
-  await thread.type(`/workflow approve ${holder} go`);
-  await paused(holder, 'ask');
-  await thread.type(`/workflow approve ${holder} done`);
+  await createSqlWorkflowOperations().abandonWorkflow(holder, {
+    kind: 'user',
+    userId: thread.userId,
+  });
   await waitFor(async () => (await status(queued)) === 'completed', 'the waiting start');
   await thread.settled();
-  expect(await status(holder)).toBe('completed');
 }, 60_000);
 
-test("a start waiting for the thread's worktree setup is cancelled by a typed cancel, and never runs", async () => {
+test("a start waiting for the thread's worktree setup is cancelled, and never runs", async () => {
   const thread = await openThread();
   const { holder, queued } = await startDuringSetup(thread);
-  await thread.type(`/workflow cancel ${queued}`);
+  await createSqlWorkflowOperations().cancelWorkflow(queued, {
+    kind: 'user',
+    userId: thread.userId,
+  });
   expect(await status(queued)).toBe('cancelled');
 
   await pendingRelease?.();

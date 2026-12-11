@@ -608,7 +608,7 @@ describe('a pack graph', () => {
       { id: 'open', bash: 'true' },
       { id: 'publish', bash: 'true', depends_on: ['open'] },
     ]);
-    const loop = (nodes: unknown[]) => ({ until: 'DONE', max_iterations: 2, nodes });
+    const loop = (nodes: unknown[]) => ({ until_bash: 'false', max_iterations: 2, nodes });
     const deliver = wf('deliver', [
       { id: 'start', bash: 'true' },
       {
@@ -654,7 +654,11 @@ describe('a pack graph', () => {
       { id: 'child', depends_on: ['pause'], workflow: 'other' },
       {
         id: 'rounds',
-        loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'body', bash: 'true' }] },
+        loop_group: {
+          until_bash: 'false',
+          max_iterations: 2,
+          nodes: [{ id: 'body', bash: 'true' }],
+        },
       },
     ]);
     const graph = graphOf(stages(deliver), { declared: undefined, installed: [] });
@@ -827,6 +831,7 @@ describe('a pack graph', () => {
       capacity: [],
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', problems: [] },
+      unreadTriggerFiles: [],
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };

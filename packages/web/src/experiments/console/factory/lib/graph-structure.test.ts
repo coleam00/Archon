@@ -70,6 +70,7 @@ const graph = {
   ],
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 } as unknown as PackGraph;
 
 const view: StructureView = {

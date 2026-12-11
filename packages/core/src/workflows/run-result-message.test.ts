@@ -39,7 +39,7 @@ function store(answers: Answers = {}) {
       return answers.run ?? null;
     },
     getWorkflowRunsByIds: async () => [],
-    listEventsForRuns: async () => answers.events ?? new Map<string, WorkflowEventRow[]>(),
+    listUsageHistories: async () => answers.events ?? new Map<string, WorkflowEventRow[]>(),
   };
 }
 

@@ -170,7 +170,6 @@ export type { WorkflowNode, FanOutConfig } from './workflow-node';
 
 // Workflow definition
 export {
-  modelReasoningEffortSchema,
   webSearchModeSchema,
   workflowRequirementSchema,
   workflowRunBudgetSchema,
@@ -182,7 +181,6 @@ export {
   WORKFLOW_ONLY_KEYS,
 } from './workflow';
 export type {
-  ModelReasoningEffort,
   WebSearchMode,
   WorkflowRequirement,
   WorkflowRunBudget,
@@ -305,6 +303,7 @@ export type {
   WorkflowSource,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
+  WorkflowOrigin,
 } from './workflow';
 
 export * from './workflow-run-listing';

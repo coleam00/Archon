@@ -16,10 +16,7 @@ function getLog(): ReturnType<typeof createLogger> {
 import type { TransitionTrigger } from '../schemas/session';
 export type { TransitionTrigger } from '../schemas/session';
 
-/**
- * Commands that have known trigger mappings.
- * Used for function overloads to return non-null for known commands.
- */
+/** Commands that deactivate the conversation's session, each with its transition trigger. */
 export type DeactivatingCommand = 'reset' | 'setproject' | 'worktree-remove';
 
 const COMMAND_TRIGGER_MAP: Record<DeactivatingCommand, TransitionTrigger> = {
@@ -27,19 +24,6 @@ const COMMAND_TRIGGER_MAP: Record<DeactivatingCommand, TransitionTrigger> = {
   setproject: 'project-changed',
   'worktree-remove': 'worktree-removed',
 };
-
-/**
- * Map command names to their transition triggers.
- * Used by command handler to determine which trigger to use.
- *
- * Known commands (DeactivatingCommand) return TransitionTrigger (non-null).
- * Unknown commands return TransitionTrigger | null.
- */
-export function getTriggerForCommand(commandName: DeactivatingCommand): TransitionTrigger;
-export function getTriggerForCommand(commandName: string): TransitionTrigger | null;
-export function getTriggerForCommand(commandName: string): TransitionTrigger | null {
-  return (COMMAND_TRIGGER_MAP as Record<string, TransitionTrigger>)[commandName] ?? null;
-}
 
 /**
  * Safely deactivate a session for a deactivating command. deactivateSession
@@ -57,7 +41,7 @@ export async function safeDeactivateSession(
   sessionId: string,
   commandName: DeactivatingCommand
 ): Promise<void> {
-  const trigger = getTriggerForCommand(commandName);
+  const trigger = COMMAND_TRIGGER_MAP[commandName];
   try {
     await sessionDb.deactivateSession(sessionId, trigger);
     getLog().debug({ sessionId, trigger }, 'session_deactivated');

@@ -148,10 +148,12 @@ test('routes a scheduled continuation to its execution destination and delivers 
     status: 'completed',
     completed_at: new Date(),
   });
-  spyOn(host.deps.store, 'listEventsForRuns').mockResolvedValue(
+  spyOn(host.deps.store, 'listUsageHistories').mockResolvedValue(
     new Map([[due.id, [executedNonAiNodeEvent(due.id)]]])
   );
-  startWorkflowContinuationScheduler(host, resolver);
+  startWorkflowContinuationScheduler({
+    wake: { host, resolveDestination: resolver },
+  });
   await delivery;
   expect(sendMessage).toHaveBeenCalledWith('visible-parent', 'Scheduled work finished', {
     category: 'workflow_result',
@@ -175,7 +177,10 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   });
   const clear = spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
   const otherHostWork = mock(() => undefined);
-  startWorkflowContinuationScheduler(createSqlWorkflowHost(), undefined, otherHostWork);
+  startWorkflowContinuationScheduler({
+    wake: { host: createSqlWorkflowHost() },
+    onTick: otherHostWork,
+  });
   expect(scan).toHaveBeenCalledTimes(1);
   tick?.();
   expect(scan).toHaveBeenCalledTimes(1);
@@ -192,4 +197,22 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   expect(recordWakePass).toHaveBeenCalledTimes(2);
   stopWorkflowContinuationScheduler();
   expect(clear).toHaveBeenCalledTimes(1);
+});
+
+test('without a wake input the tick runs other host work but never wakes or records a pass', async () => {
+  let tick: (() => void) | undefined;
+  spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+    tick = callback;
+    return { unref: () => undefined } as unknown as ReturnType<typeof setInterval>;
+  });
+  spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+  const otherHostWork = mock(() => undefined);
+  startWorkflowContinuationScheduler({ onTick: otherHostWork });
+  tick?.();
+  tick?.();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(scan).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  expect(recordWakePass).not.toHaveBeenCalled();
+  expect(otherHostWork).toHaveBeenCalledTimes(3);
 });

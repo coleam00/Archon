@@ -22,7 +22,7 @@ Place `archon-plugin.json` in your plugin root, either the repository root or a 
 }
 ```
 
-Use lowercase words joined by hyphens for `name` and entrypoint names. Each entrypoint path is `<workflow folder>/<file>.yaml` (or `.yml`), relative to the plugin root. Other workflows are support workflows and cannot be dispatched directly. See the [pack layout and runtime identity](/guides/global-workflows/#installed-workflow-packs).
+Use lowercase words joined by hyphens for `name` and entrypoint names. Each entrypoint path is `<workflow folder>/<file>.yaml` (or `.yml`), relative to the plugin root, or `<group>/<workflow folder>/<file>.yaml` for a workflow folder in a group the pack declares [one group folder deep](/guides/global-workflows/#supported-layouts), such as `flows/review/review.yaml` with `groups: [flows]` in `.pack/pack.yaml`. Other workflows are support workflows and cannot be dispatched directly. See the [pack layout and runtime identity](/guides/global-workflows/#installed-workflow-packs).
 
 `owner` is optional. It is the GitHub owner the pack is published under, so `<owner>/<name>` is the identity it installs as. It matters only when the pack runs from its own folder: a project keeps one settings file for the installed pack, `.archon/packs/<owner>.<name>.yaml`, and a folder run of a pack that declares `owner` reads that same file, so a maintainer trying the pack from its checkout gets the policies the installed pack gets. Without it, a folder run reads `.archon/packs/<name>.yaml`. GitHub owners are case-insensitive, so when the pack is installed under another spelling of the owner, such as `Acme`, the folder run uses the installed spelling and reads the same file. An installed pack is keyed by the owner it was installed from, whatever the field says. A release from 0.15.0 that predates `owner` ignores the field; a release before 0.15.0 refuses the pack.
 
@@ -95,7 +95,7 @@ For another platform, change both the `--target` and the end of the file name: `
 
 The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
 
-Collect the executables in `dist/`, write the checksums and create the release from the commit you built:
+Collect the executables, and a provider's [companion files](#provider-companion-files) under their asset names, in `dist/`, write the checksums and create the release from the commit you built:
 
 ```sh
 (cd dist && sha256sum archon-* > checksums.txt)
@@ -131,7 +131,7 @@ archon plugin update owner/repo
 archon plugin remove owner/repo
 ```
 
-Install verifies the checksum, starts the staged executable, validates its descriptor,
+Install verifies the checksums, starts the staged executable, validates its descriptor,
 and records that descriptor in the receipt. An invalid handshake, id collision,
 unsupported capability, or undeliverable API-key vendor leaves the previous install
 unchanged. Hosts register receipts without starting the executables at boot; each
@@ -150,7 +150,10 @@ security sandbox. Archon withholds plugin stderr contents from its logs and erro
 they may contain credentials or user messages.
 
 Native tool specifications travel with the session; their handlers run in the host
-through `_archon/tool_call`. Calls after settlement or cancellation are rejected.
+through `_archon/tool_call`. Calls after settlement or cancellation are rejected. A provider
+never refreshes one of the request's `userCredentials` itself: it asks the host for the
+current grant through `_archon/current_credential`, and the host refreshes it and saves the
+rotation once.
 `serveProvider` passes a structured log sink to its `create(log)` factory. Await that
 sink with `{ level, msg, bindings }` to send metadata through `_archon/log`.
 The host logs `provider.plugin.log` at the supplied severity through `provider.<id>`,
@@ -172,6 +175,25 @@ See [building a community provider](/contributing/adding-a-community-provider/) 
 
 Provider receipts are additive, but older Archon binaries reject their unknown kind.
 Remove provider plugins before downgrading to a release without provider-plugin support.
+
+### Provider companion files
+
+A provider executable that reads a file from its own folder at run time, such as a WebAssembly module a dependency loads, declares that file in `companions`:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "example-provider",
+  "description": "Example agent provider",
+  "executable": "archon-provider-example",
+  "companions": ["image_codec.wasm"]
+}
+```
+
+Each companion is a file name with an extension, not a path, and must not start with `archon-`. Publish it once per release, not once per platform, as the asset `<executable>-<file>`, here `archon-provider-example-image_codec.wasm`, and cover it in `checksums.txt`. Install downloads and verifies every companion with the executable, writes each beside it under its own name, and records all of them in the receipt. A missing or mismatched companion installs nothing. Remove deletes them with the executable, and an update to a release that no longer declares one deletes it. Install refuses a companion file that another plugin owns or that was put in the plugins directory by hand.
+
+Companions are in place only once the install completes. Install runs the staged executable's `initialize` handshake before that, so the executable must not need a companion to start; read it when a session uses it.
 
 ## Chat plugins
 

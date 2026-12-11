@@ -963,7 +963,7 @@ nodes:
 
   /**
    * Cancel through the shared op from outside the run's owner, the way the server's API
-   * route, chat `/workflow cancel`, Slack, and `manage_run` do.
+   * route and Slack do.
    */
   async function serverSideCancel(
     archonHome: string,

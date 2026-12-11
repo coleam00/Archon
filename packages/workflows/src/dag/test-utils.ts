@@ -198,6 +198,9 @@ export function createMockStore(): MockWorkflowStore {
       listEventsForRuns: mock<IWorkflowStore['listEventsForRuns']>(
         async (ids, types) => new Map(ids.map(id => [id, runEvents(id, types)]))
       ),
+      listUsageHistories: mock<IWorkflowStore['listUsageHistories']>(
+        async (ids, types) => new Map(ids.map(id => [id, runEvents(id, types)]))
+      ),
       listMetricRecords: mock<IWorkflowStore['listMetricRecords']>(async () => []),
       listAttentionWaitStarts: mock<IWorkflowStore['listAttentionWaitStarts']>(async () => []),
       listWorkflowNoticeRows: mock<IWorkflowStore['listWorkflowNoticeRows']>(async () => []),
@@ -366,6 +369,7 @@ export const mockSendQueryDag = mock<ReturnType<WorkflowDeps['getAgentProvider']
 export const mockGetAgentProviderDag = mock<WorkflowDeps['getAgentProvider']>(_provider => ({
   sendQuery: mockSendQueryDag,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: () => 'claude',
   getCapabilities: mockClaudeCapabilities,
 }));

@@ -253,10 +253,7 @@ export const AUTHORED_DECISIONS_GATE_RUN: RunState = {
   },
 };
 
-/**
- * Run states whose attention every surface prints through `runAttentionLines`, by name: chat,
- * `manage_run` and the CLI each assert the same lines from these.
- */
+/** Run states whose attention the CLI prints through `runAttentionLines`, by name. */
 export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
   ['a gate with authored decisions', AUTHORED_DECISIONS_GATE_RUN],
   [
