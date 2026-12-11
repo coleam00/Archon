@@ -187,7 +187,7 @@ async function endA(
   const starts = await createRunEndedStarts({
     ...onDeps,
     endedCheckout: () => Promise.reject(new Error('no checkout here')),
-    listItemAsks: () => Promise.reject(new Error('no answers here')),
+    readItemAnswers: () => Promise.reject(new Error('no answers here')),
   })({
     run: ended,
     declaredInputs: ['issue'],

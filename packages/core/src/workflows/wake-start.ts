@@ -21,8 +21,8 @@ import { itemAnswers } from './item-answers';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import { mappedInputs } from './run-ended';
 
-export const wakeStart: WakeStart = (wake, { runId, run, itemAsks }) => {
-  const answers = itemAnswers(itemAsks);
+export const wakeStart: WakeStart = (wake, { runId, run, item }) => {
+  const answers = itemAnswers(item);
   const mapped = mappedInputs(
     wake.inputs,
     run === null
