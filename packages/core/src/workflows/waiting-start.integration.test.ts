@@ -417,28 +417,43 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   expect(setupped.started).toHaveLength(1);
 });
 
-test('a queued retry whose trigger file changed is refused, not rebuilt from the new file', async () => {
-  const setupped = await setup();
-  await stage(['issue']);
-  await trigger(afterA({ issue: { input: 'issue' } }), 1);
-  const release = await holdPool(setupped);
-  // A retry of an earlier refused receipt, queued behind the held pool.
-  const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
-  await setupped.pass();
-  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status).toBe(
-    'queued'
-  );
-  // The file changes while it waits: an ordinary start would follow it, a retry must not.
-  await trigger(afterA({ issue: { item: 'key' } }), 3);
-  await release();
-  await setupped.pass();
+test.each([
+  {
+    change: 'edited',
+    // An ordinary start would follow the new file; a retry must not.
+    act: () => trigger(afterA({ issue: { item: 'key' } }), 3),
+    error: 'changed since the start was refused',
+  },
+  {
+    change: 'removed',
+    // An ordinary start with no file runs as it is; a retry must not.
+    act: () => rm(join(getTriggersPath(), 'stage-b.json')),
+    error: 'the binding was removed',
+  },
+])(
+  'a queued retry whose trigger file was $change is refused when it is prepared again',
+  async ({ act, error }) => {
+    const setupped = await setup();
+    await stage(['issue']);
+    await trigger(afterA({ issue: { input: 'issue' } }), 1);
+    const release = await holdPool(setupped);
+    // A retry of an earlier refused receipt, queued behind the held pool.
+    const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
+    await setupped.pass();
+    expect(
+      (await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status
+    ).toBe('queued');
+    await act();
+    await release();
+    await setupped.pass();
 
-  expect(await stageRuns()).toEqual([]);
-  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
-    status: 'rejected',
-    error: expect.stringContaining('changed since the start was retried'),
-  });
-});
+    expect(await stageRuns()).toEqual([]);
+    expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+      status: 'rejected',
+      error: expect.stringContaining(error),
+    });
+  }
+);
 
 test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {
   const setupped = await setup();

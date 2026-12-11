@@ -110,6 +110,7 @@ export function triggerConformance(host: ConformanceHost): void {
             workflow: 'build',
             status: 'pending',
             error: null,
+            retryable: false,
           },
         ],
       };
@@ -132,7 +133,12 @@ export function triggerConformance(host: ConformanceHost): void {
       // The recorded inputs, not typed ones: the binding's own and those mapped from the event.
       expect(retry?.bindings[0]?.intent?.launch.inputs).toEqual({ goal: 'ship' });
       expect(retry?.bindings[0]?.intent?.eventInputs).toEqual({ pr: 7 });
-      expect(retry?.bindings[0]?.intent).toMatchObject({ limit: LIMIT, checkoutPr: PR });
+      // The binding's run-as user, never the source actor (`octo`) that delivered the event.
+      expect(retry?.bindings[0]?.intent).toMatchObject({
+        limit: LIMIT,
+        checkoutPr: PR,
+        runAsUserId: 'operator',
+      });
       // The refused receipt keeps its refusal.
       expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');
 

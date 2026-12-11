@@ -74,28 +74,53 @@ export function registeredStartFile(
 }
 
 /**
+ * The trigger file a retry of a start a run caused may start from: the file registering it,
+ * unchanged since the start was recorded (its revision). A removed, changed or rebound file
+ * refuses it, since a retry starts only the binding as it was refused; `unknown` when its file
+ * does not read or two files register it. One rule for the retry when it is asked for
+ * (`retryRefusedStart`) and while it waits (`startFile`).
+ */
+export function retryStartFile(
+  start: Pick<WaitingStart, 'receipt' | 'intent' | 'bindingRevision'>,
+  files: StartFiles
+): { file: OnBinding } | Extract<StartFile, { unknown: unknown } | { refused: unknown }> {
+  const found = registeredStartFile(start, files);
+  const refused = (detail: string) => ({
+    refused: { reason: 'launch_preparation_failed' as const, detail },
+  });
+  if ('none' in found)
+    return refused(
+      `no trigger file registers '${start.receipt.sourceInstanceId}' on host '${start.intent.hostId}' any more: the binding was removed`
+    );
+  if (!('file' in found)) return found;
+  if (startRevision(found.file) !== start.bindingRevision)
+    return refused(`${found.file.file} changed since the start was refused`);
+  return found;
+}
+
+/**
  * Whether a waiting start a run's end or settled asks caused still matches its trigger
  * file (`registeredStartFile`). One comparison decides it, the file's revision
  * (`startRevision`, over `binding` and `on`) against the start's recorded one; a revision
  * recorded before it covered `on`, or none, differs, so such a start is rebuilt once. A file
  * of another source never affects the answer. A start with no file is kept as it is, and
- * other sources' starts keep the binding their receipt froze. A retry (`retries`) is never
- * rebuilt: it starts only the binding as it was refused, from the file its retry checked, so
- * a file changed since refuses it.
+ * other sources' starts keep the binding their receipt froze. A retry (`retries`) of a start
+ * a run caused is never rebuilt and never runs without its file: `retryStartFile` decides it.
  */
 export function startFile(start: WaitingStart, files: StartFiles): StartFile {
+  if (
+    start.receipt.retries !== null &&
+    formOfSource(start.receipt.sourceActor?.source) !== undefined
+  ) {
+    const found = retryStartFile(start, files);
+    return 'file' in found ? { keep: found.file } : found;
+  }
   const found = registeredStartFile(start, files);
   if ('none' in found) return { keep: undefined };
   if (!('file' in found)) return found;
-  if (startRevision(found.file) === start.bindingRevision) return { keep: found.file };
-  if (start.receipt.retries !== null)
-    return {
-      refused: {
-        reason: 'launch_preparation_failed',
-        detail: `${found.file.file} changed since the start was retried; a retry starts only the binding that was refused`,
-      },
-    };
-  return { changed: found.file };
+  return startRevision(found.file) === start.bindingRevision
+    ? { keep: found.file }
+    : { changed: found.file };
 }
 
 /** A waiting start as its changed file builds it now, through the matcher's own pieces. */

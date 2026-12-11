@@ -36,10 +36,9 @@ import {
   onForm,
   readStartFiles,
   refusedAcceptance,
-  startRevision,
   type OnBinding,
 } from './run-ended';
-import { rebuildStart, registeredStartFile } from './waiting-start';
+import { rebuildStart, retryStartFile } from './waiting-start';
 
 /**
  * What a retry did. `retried`: its receipt is written (or was, on a `replay`), with the
@@ -167,29 +166,26 @@ export async function retryRefusedStart(
 }
 
 /**
- * The trigger file a start a run caused is rebuilt from: the file registering it, unchanged
- * since the refusal. A file that does not read, or two that register it, throws: that is the
- * operator's to fix before anything can say whether the start is retryable.
+ * The trigger file a start a run caused is rebuilt from (`retryStartFile`). A file that does
+ * not read, or two that register it, throws: that is the operator's to fix before anything
+ * can say whether the start is retryable.
  */
 async function runStartFile(
   receipt: StartReceiptInspection,
   binding: StartBindingInspection,
   intent: Omit<ResourceStartBindingIntent, 'itemKey'>
 ): Promise<{ file: OnBinding } | NotRetried> {
-  const found = registeredStartFile({ receipt, intent }, await readStartFiles(getTriggersPath()));
-  const notRetryable = (why: string): NotRetried => ({
-    kind: 'not_retryable',
-    message: `${why}; a retry starts only the binding that was refused. Start the stage by hand, or let its cause happen again.`,
-  });
-  if ('none' in found)
-    return notRetryable(
-      `No trigger file registers '${receipt.sourceInstanceId}' on host '${intent.hostId}': the binding was removed`
-    );
+  const found = retryStartFile(
+    { receipt, intent, bindingRevision: binding.bindingRevision },
+    await readStartFiles(getTriggersPath())
+  );
   if ('unknown' in found) throw found.unknown;
-  if ('refused' in found) return notRetryable(found.refused.detail);
-  if (startRevision(found.file) !== binding.bindingRevision)
-    return notRetryable(`${found.file.file} changed since the start was refused`);
-  return { file: found.file };
+  if ('refused' in found)
+    return {
+      kind: 'not_retryable',
+      message: `${found.refused.detail}; a retry starts only the binding that was refused. Start the stage by hand, or let its cause happen again.`,
+    };
+  return found;
 }
 
 /** The retry's receipt with the one start it makes; the receipt, not the binding, names its item. */

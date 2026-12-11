@@ -44,7 +44,7 @@ describe('a fire refused before launch, retried', () => {
         ...['trigger', 'fire', '--binding', config, '--item', 'issue-9'],
         ...['--input', 'plan=p9', '--input', 'issue=i9'],
       ]);
-    await fire();
+    const firing = await fire();
     const receipts = () =>
       fixture.rows<{ id: string; retries: string | null; status: string; refusal: string | null }>(
         `SELECT r.id, r.retries_receipt_id AS retries, b.preparation_status AS status, b.refusal
@@ -54,6 +54,10 @@ describe('a fire refused before launch, retried', () => {
     const [fired] = receipts();
     expect(fired).toMatchObject({ retries: null, status: 'rejected' });
     expect(fired?.refusal).toContain('no_default_provider');
+    // The fire's own output offers the retry, as attention does.
+    expect(firing.stderr).toContain(
+      `archon trigger retry --receipt ${fired?.id ?? ''} --binding judge-by-hand`
+    );
     // Attention offers the retry: the fire recorded the start it would have made.
     const listed = (await attention()).find(item => item.kind === 'refused_start');
     expect(listed).toMatchObject({ start: { retryable: true } });

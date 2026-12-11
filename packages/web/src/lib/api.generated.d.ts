@@ -9003,6 +9003,7 @@ export interface components {
               /** @enum {string} */
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
+              retryable: boolean;
             }[];
             unread?: string;
           }[];
@@ -9051,6 +9052,7 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retryable: boolean;
         }[];
         unread?: string;
       }[];
@@ -9080,6 +9082,7 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retryable: boolean;
         }[];
         unread?: string;
       };

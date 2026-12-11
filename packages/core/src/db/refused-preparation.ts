@@ -5,7 +5,10 @@
  * transaction, so that run, the item read and attention show the refused start.
  */
 import { ZodError } from 'zod';
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  type BindingRefusal,
+  rejectedPreparationRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
@@ -72,15 +75,15 @@ async function markFailed(query: Query, input: FailedPreparation): Promise<boole
       input.retryable ? 'failed' : 'rejected',
       input.error,
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
-      !input.retryable && input.refusal !== undefined
-        ? storedBindingRefusal(input.refusal, {
-            ...refusalDetail(input),
-            ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
-          })
-        : null,
+      storedRefusal(rejectedPreparationRefusal(input)),
     ]
   );
   return result.rowCount === 1;
+}
+
+/** A refusal as its column holds it, or SQL NULL for none. */
+function storedRefusal(refusal: BindingRefusal | undefined): string | null {
+  return refusal === undefined ? null : JSON.stringify(refusal);
 }
 
 /**

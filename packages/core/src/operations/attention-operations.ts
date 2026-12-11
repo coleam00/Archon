@@ -14,6 +14,7 @@ import {
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
+  refusedStartRetryable,
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
@@ -238,6 +239,11 @@ export const attentionStartSchema = z.object({
       workflow: z.string().nullable(),
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
+      /**
+       * `archon trigger retry` can start it again: it was refused and recorded its start
+       * (`refusedStartRetryable`).
+       */
+      retryable: z.boolean(),
     })
   ),
   unread: z.string().optional(),
@@ -252,10 +258,14 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     workflow: binding.intent?.launch.workflowName ?? null,
     status: binding.status,
     error: binding.error,
+    retryable: binding.status === 'rejected' && refusedStartRetryable(binding.intent),
   }));
 }
 
-/** Each start a settlement wrote, read back once the close returned. */
+/**
+ * Each start a settlement wrote, read back once the close returned: a refused one too, so its
+ * bindings say whether a retry applies.
+ */
 async function startsOf(
   deps: AttentionItemDeps,
   receipts: readonly SourceReceiptAcceptance[]
@@ -267,7 +277,6 @@ async function startsOf(
         outcome: accepted.outcome,
         ...(accepted.reason === undefined ? {} : { reason: accepted.reason }),
       };
-      if (accepted.outcome !== 'matched') return { ...start, bindings: [] };
       try {
         const inspected = await deps.queue.store.getStartReceipt(accepted.receipt.id);
         if (inspected === null) return { ...start, bindings: [], unread: 'the receipt is gone' };

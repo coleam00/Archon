@@ -28,11 +28,12 @@ import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
 import {
   asksCheckoutMetadata,
+  refusedStartRetryable,
   type AsksCheckout,
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { keepHandedOff } from './handed-off-worktree';
-import { retryCommand } from '../attention-text';
+import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
@@ -237,10 +238,14 @@ async function reportUnstartedStages(
 ): Promise<void> {
   for (const accepted of receipts) {
     if (accepted.outcome === 'matched') continue;
+    // The retry is offered only on a refused binding that recorded its start.
+    const retries = (accepted.evaluatedBindings ?? [])
+      .filter(binding => binding.status === 'rejected' && refusedStartRetryable(binding.intent))
+      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(accepted.receipt.id)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand: with archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id})${retries.join('')}. To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }

@@ -81,6 +81,28 @@ export type RefusalCause = z.infer<typeof refusalCauseSchema>;
 /** The codes this binary writes into `BindingRefusal.reason`. */
 export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejected_by_source';
 
+/**
+ * The refusal a rejected preparation records on its binding, the same in every store: its
+ * reason and the detail that goes with it. Undefined for a failure that is prepared again
+ * (`retryable`) and for a rejection that names no reason.
+ */
+export function rejectedPreparationRefusal(input: {
+  retryable: boolean;
+  refusal?: BindingRefusalReason;
+  fileSetting?: BindingRefusal['fileSetting'];
+  checkoutHeld?: BindingRefusal['checkoutHeld'];
+  binding?: BindingRefusal['binding'];
+}): BindingRefusal | undefined {
+  const { retryable, refusal, fileSetting, checkoutHeld, binding } = input;
+  if (retryable || refusal === undefined) return undefined;
+  return {
+    reason: refusal,
+    ...(fileSetting === undefined ? {} : { fileSetting }),
+    ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
+    ...(binding === undefined ? {} : { binding }),
+  };
+}
+
 /** A refusal as its column holds it: the reason, and the detail that goes with it. */
 export function storedBindingRefusal(
   reason: BindingRefusalReason,

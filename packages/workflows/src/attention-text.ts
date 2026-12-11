@@ -157,8 +157,14 @@ export function retryCommand(receiptId: string, bindingId?: string): string {
   return `archon trigger retry --receipt ${receiptId}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;
 }
 
-function retryLine(receiptId: string, bindingId: string): string {
-  return `once that is fixed, start it again from its recorded start: ${retryCommand(receiptId, bindingId)}`;
+/**
+ * The offer to retry a refused start, for one whose start was recorded
+ * (`refusedStartRetryable`): every surface that offers it says this, and none claims more.
+ * Whether a run-caused start's trigger file is unchanged is the retry's to check, so the
+ * offer names that condition rather than asserting it.
+ */
+export function retryLine(receiptId: string, bindingId: string | undefined): string {
+  return `once that is fixed, start it again from its recorded start: ${retryCommand(receiptId, bindingId)} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
 /**

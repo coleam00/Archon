@@ -831,6 +831,8 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
       error: 'launch_preparation_failed',
       forgeRefusal,
       refusal: null,
+      // A fire records its start, so a retry can start it again.
+      retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
     },
   ]);
 });
@@ -881,6 +883,7 @@ test('trigger list shows the typed refusal a database store recorded beside its 
         error: 'launch_preparation_failed',
         forgeRefusal: null,
         refusal: { reason: 'no_default_provider' },
+        retry: `archon trigger retry --receipt ${accepted.receipt.id} --binding refused`,
       },
     ]);
   } finally {
