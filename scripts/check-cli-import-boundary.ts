@@ -244,6 +244,7 @@ try {
     'packages/paths/src/record.ts',
     'packages/paths/src/regexp.ts',
     'packages/paths/src/run-paths.ts',
+    'packages/paths/src/source-root.ts',
     'packages/paths/src/source-tree-paths.ts',
     'packages/provider-contract/src/effort.ts',
     'packages/workflows/src/schemas/effort.ts',

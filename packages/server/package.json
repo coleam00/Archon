@@ -24,7 +24,6 @@
     "@archon/workflows": "workspace:*",
     "@hono/zod-openapi": "^1.4.0",
     "better-auth": "~1.6.22",
-    "dotenv": "^17.2.3",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",

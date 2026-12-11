@@ -15,6 +15,7 @@ import { getOrCreateConversation } from '../db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
 import { handleMessage } from '../orchestrator/orchestrator-agent';
 import { setPlatformPolicies } from '../platforms/registry';
+import { probeRunOwner } from '../services/run-live-owner';
 import type { IPlatformAdapter, MessageMetadata } from '../types';
 import { ConversationLockManager } from '../utils/conversation-lock';
 import { createWorkflowDeps } from '../workflows/store-adapter';
@@ -204,10 +205,19 @@ export async function postedInThread(thread: Thread, text: string): Promise<Sent
   return message;
 }
 
+/**
+ * Wait until `runId` is paused at `node` and its executor has released the run's live-owner
+ * endpoint. The executor writes the pause before it closes that endpoint, so an abandon or
+ * cancel that arrives in between finds an owner it cannot stop and is refused.
+ */
 export async function paused(runId: string, node: 'review' | 'ask'): Promise<void> {
   await waitFor(async () => {
     const run = await createWorkflowDeps().store.getWorkflowRun(runId);
     const at = node === 'review' ? run?.metadata.approval : run?.metadata.wait;
-    return run?.status === 'paused' && (at as { nodeId?: string } | undefined)?.nodeId === node;
-  }, `run ${runId} to pause at ${node}`);
+    return (
+      run?.status === 'paused' &&
+      (at as { nodeId?: string } | undefined)?.nodeId === node &&
+      (await probeRunOwner(runId)) === 'absent'
+    );
+  }, `run ${runId} to pause at ${node} with its owner released`);
 }
