@@ -233,16 +233,22 @@ can fail before either write.
 
 ## `isolation list` Flow
 
+`isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are the
+`environments`, `cleanupStale` and `cleanupMerged` entries of the operator operation table
+(`packages/core/src/operations/isolation-operations.ts`), routed from their declarations
+like every operator operation. `--merged` is the `cleanupMerged` address's mode flag: it
+selects that entry and carries no input. Each run refuses a file-store install. The CLI
+only prints the result (`packages/cli/src/commands/isolation-operation-text.ts`).
+
 ```text
-archon isolation list → isolationListCommand()
+archon isolation list → environments operation
   │
   ├─ @archon/core listEnvironments()
   │    ├─ isolationDb.listAllActiveWithCodebase()
   │    ├─ For each codebase: isolationDb.listByCodebaseWithAge()
-  │    │    └─ Reconcile missing worktrees, preserving live-run ownership
-  │    └─ Return environments grouped by codebase and reconciliation totals
+  │    └─ Return environments grouped by codebase; read only, nothing is reconciled
   │
-  ├─ Print worktree details and totals (return early if no codebases)
+  ├─ Name each project with its remote masked (maskRemoteCredentials)
   │
   ├─ @archon/core listContainerEnvironments()
   │    ├─ isolationDb.listActiveContainerEnvironments()
@@ -250,13 +256,12 @@ archon isolation list → isolationListCommand()
   │    │    └─ Return matched run or null; throw on query/status errors
   │    └─ Build summaries; catch lookup errors and set runStatus: lookup-failed
   │
-  └─ Print container details and totals: run status, no run (orphan),
+  └─ Return them beside the worktrees; the text names the run status, no run (orphan),
      or run lookup failed
 ```
 
-**Code:** `packages/cli/src/commands/isolation.ts` (`isolationListCommand`),
-`packages/core/src/operations/isolation-operations.ts`
-(`listEnvironments`), `packages/core/src/services/cleanup/containers.ts`
+**Code:** `packages/core/src/operations/isolation-operations.ts` (`environments`,
+`listEnvironments`), `packages/core/src/services/cleanup/containers.ts`
 (`listContainerEnvironments`), `packages/core/src/db/workflow-run-reads.ts`
 (`getRunByIsolationEnvId`).
 
@@ -269,12 +274,15 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 ## `isolation cleanup` Flow
 
 ```text
-archon isolation cleanup [days] (default: 7)
+archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
-  ├─ Reconcile missing worktrees (preserve container rows)
+  ├─ For each project: when its checkout is missing (checkoutExists), report its
+  │    worktree records in repositoryGone and reconcile nothing; otherwise reconcile
+  │    missing worktrees (preserve container rows). A throw stops the project; its
+  │    report keeps what it did, with the error
   │
-  ├─ findStaleEnvironments(days)
-  │    └─ Filter provider = 'worktree'
+  ├─ findStaleEnvironments(days), read after reconciliation, grouped by project
+  │    └─ Filter provider = 'worktree'; none of a project whose checkout is missing
   │         └─ For each stale worktree, the same owners as the server's stale sweep:
   │              ├─ checkRemoval (stale settlement)
   │              │    ├─ Skip any with uncommitted changes
@@ -285,24 +293,28 @@ archon isolation cleanup [days] (default: 7)
   │              │    ├─ Skip if anything holds it now (holder read inside the claim)
   │              │    ├─ Skip if uncommitted changes appeared since the check
   │              │    └─ provider.destroy; mark destroyed only after complete removal
-  │              └─ Print its typed outcome: removed is Cleaned, refused or held is Skipped,
-  │                   incomplete is Failed
+  │              └─ Report its typed outcome: removed is cleaned, refused or held is skipped,
+  │                   incomplete or a thrown check is failed; the next one still runs
   │
-  └─ cleanupContainerEnvironments(days), even when no worktrees are stale
+  └─ For each project: reapContainerEnvironments(days, project), even when no worktrees
+     are stale, or its checkout is missing; a throw stops that project only, beside what it
+     did, and the next one is still swept
        ├─ Skip containers owned by resumable runs
        └─ Container backend removes container and volume
             └─ Mark destroyed only after successful removal
 ```
 
-**Code:** `isolationCleanupCommand` in `packages/cli/src/commands/isolation.ts`
+**Code:** `sweepStaleCleanup` in `packages/core/src/operations/isolation-operations.ts`
 
 ---
 
 ## `isolation cleanup --merged` Flow
 
-1. `isolationCleanupMergedCommand` reads the codebases with an active worktree through
-   `listWorktreeCodebases`, which reconciles nothing (unlike `listEnvironments`, which
-   `isolation list` uses), and calls `cleanupMergedWorktrees` for each codebase. When the
+1. The `cleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
+   worktree through `listWorktreeCodebases`, which reconciles nothing (unlike the stale
+   sweep's per-project reconciliation), and calls `cleanupMergedWorktrees` for
+   each codebase. A codebase whose sweep throws is reported as `failed` and the next one is
+   still swept; the result's `totals` are counted in core. When the
    codebase's checkout directory exists, `reconcileGhosts` first retires each unheld
    worktree whose own directory is missing. When the checkout directory does not
    exist, it returns `repository-gone` and does not sweep: without `--release-gone` it lists

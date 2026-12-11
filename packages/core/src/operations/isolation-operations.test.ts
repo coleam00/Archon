@@ -2,6 +2,10 @@
 import { setPlatformPolicies } from '../platforms/registry';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type * as IsolationDb from '../db/isolation-environments';
+import type * as Containers from '../services/cleanup/containers';
+import type * as MergedSweep from '../services/cleanup/merged-sweep';
+import type * as RemoveEnvironment from '../services/cleanup/remove-environment';
+import type * as RunLock from '../services/cleanup/run-lock';
 import type { CheckoutHolder } from '@archon/isolation';
 
 beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-based' }]));
@@ -10,7 +14,7 @@ beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-base
 // Mock modules before importing the module under test
 // ---------------------------------------------------------------------------
 
-const mockLstat = mock(() => Promise.resolve());
+const mockLstat = mock((_path: string): Promise<void> => Promise.resolve());
 mock.module('node:fs/promises', () => ({ lstat: mockLstat }));
 
 const mockListAllActiveWithCodebase = mock<typeof IsolationDb.listAllActiveWithCodebase>(() =>
@@ -20,6 +24,9 @@ const mockListByCodebaseWithAge = mock<typeof IsolationDb.listByCodebaseWithAge>
   Promise.resolve([])
 );
 const mockListByCodebase = mock<typeof IsolationDb.listByCodebase>(() => Promise.resolve([]));
+const mockFindStaleEnvironments = mock<typeof IsolationDb.findStaleEnvironments>(() =>
+  Promise.resolve([])
+);
 /** Retirement the removal claim performs; `holder` is what the claim's read finds. */
 const mockMarkDestroyed = mock((_id: string) => Promise.resolve());
 let holder: CheckoutHolder | null = null;
@@ -33,24 +40,52 @@ mock.module('../db/isolation-environments', () => ({
   listAllActiveWithCodebase: mockListAllActiveWithCodebase,
   listByCodebaseWithAge: mockListByCodebaseWithAge,
   listByCodebase: mockListByCodebase,
+  findStaleEnvironments: mockFindStaleEnvironments,
   updateStatus: mock(() => Promise.resolve()),
   withCheckoutRemoval: mockWithCheckoutRemoval,
 }));
 
-// Re-exported by the module under test; listing never sweeps.
+// The sweeps' owners, each judged in its own tests: here only what the sweeps do with them.
+const mockCleanupMergedWorktrees = mock<typeof MergedSweep.cleanupMergedWorktrees>();
+const mergedSweep = await import('../services/cleanup/merged-sweep');
 mock.module('../services/cleanup/merged-sweep', () => ({
-  cleanupMergedWorktrees: mock(),
-  recordCleanupRemoval: mock(),
+  ...mergedSweep,
+  cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
+/** The one reader a sweep builds; every removal check in the sweep must read through it. */
+const sweepTipsReader: RunLock.RemoteTipsReader = async () => [];
+const freeRemoval: RunLock.RemovalCheck = {
+  blocker: null,
+  released: null,
+  release: { kind: 'stale', staleDays: 7 },
+  removeUntouchedCopies: false,
+};
+const mockCheckRemoval = mock<typeof RunLock.checkRemoval>();
+const runLock = await import('../services/cleanup/run-lock');
 mock.module('../services/cleanup/run-lock', () => ({
-  listRemoteTips: mock(),
-  sweepRemoteTips: mock(),
-  checkOnRemoteRemoval: mock(),
-  getCleanupRunLock: mock(),
-  toUnpushedLock: mock(),
-  countUnpushedCommits: mock(),
-  readLiveRemoteTips: mock(),
-  checkRemoval: mock(),
+  ...runLock,
+  sweepRemoteTips: () => sweepTipsReader,
+  checkRemoval: mockCheckRemoval,
+}));
+const mockRemoveEnvironment = mock<typeof RemoveEnvironment.removeEnvironment>();
+const removal = await import('../services/cleanup/remove-environment');
+mock.module('../services/cleanup/remove-environment', () => ({
+  ...removal,
+  removeEnvironment: mockRemoveEnvironment,
+}));
+const mockReapContainerEnvironments = mock<typeof Containers.reapContainerEnvironments>();
+const containers = await import('../services/cleanup/containers');
+mock.module('../services/cleanup/containers', () => ({
+  ...containers,
+  reapContainerEnvironments: mockReapContainerEnvironments,
+}));
+
+/** The role of the user a caller is; each test sets it. */
+let callerRole: 'admin' | 'member' = 'member';
+const users = await import('../db/users');
+mock.module('../db/users', () => ({
+  ...users,
+  getUserById: mock(async (id: string) => ({ id, role: callerRole })),
 }));
 
 const mockLogger = {
@@ -66,7 +101,14 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Import AFTER mocks
-const { listEnvironments, listWorktreeCodebases } = await import('./isolation-operations');
+const {
+  isolationOperationEntries,
+  listEnvironments,
+  listWorktreeCodebases,
+  sweepMergedCleanup,
+  sweepStaleCleanup,
+} = await import('./isolation-operations');
+const { invokeOperation } = await import('./operation');
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -110,115 +152,37 @@ function makeEnvWithAge(overrides: Partial<EnvWithAge> = {}): EnvWithAge {
 
 describe('listEnvironments', () => {
   beforeEach(() => {
-    mockListAllActiveWithCodebase.mockClear();
-    mockListByCodebaseWithAge.mockClear();
+    mockListAllActiveWithCodebase.mockReset();
+    mockListByCodebaseWithAge.mockReset();
     mockLstat.mockReset();
-    mockLstat.mockImplementation(() => Promise.resolve());
     mockMarkDestroyed.mockClear();
-    holder = null;
+    mockWithCheckoutRemoval.mockClear();
   });
 
-  test('returns empty result when no active environments', async () => {
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([]);
-
-    const result = await listEnvironments();
-
-    expect(result.codebases).toHaveLength(0);
-    expect(result.totalEnvironments).toBe(0);
-    expect(result.ghostsReconciled).toBe(0);
-    expect(mockListByCodebaseWithAge).not.toHaveBeenCalled();
-  });
-
-  test('keeps and reports a missing worktree from an uninstalled chat platform', async () => {
-    const env = makeEnvWithAge({ id: 'removed-chat-env', created_by_platform: 'removed-chat' });
+  // A listing poll while a disk is unmounted must not erase a record from the report that
+  // would release it.
+  test('lists a record whose worktree is missing without inspecting or retiring it', async () => {
     mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
+    const env = makeEnvWithAge({ id: 'env-gone', working_path: '/worktrees/gone' });
     mockListByCodebaseWithAge.mockResolvedValueOnce([env]);
     mockLstat.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }));
-    const result = await listEnvironments();
-    expect(result.ghostsReconciled).toBe(0);
-    expect(result.codebases[0]?.environments[0]?.cleanupSkipReason).toContain(
+
+    const [codebase] = await listEnvironments();
+
+    expect(codebase?.environments).toEqual([env]);
+    expect(mockLstat).not.toHaveBeenCalled();
+    expect(mockWithCheckoutRemoval).not.toHaveBeenCalled();
+  });
+
+  test('names why cleanup keeps a record of an uninstalled chat platform', async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
+    mockListByCodebaseWithAge.mockResolvedValueOnce([
+      makeEnvWithAge({ created_by_platform: 'removed-chat' }),
+    ]);
+    const [codebase] = await listEnvironments();
+    expect(codebase?.environments[0]?.cleanupSkipReason).toContain(
       "platform 'removed-chat' is not registered"
     );
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(mockLstat).not.toHaveBeenCalled();
-  });
-
-  test('keeps containers visible without inspecting their host paths', async () => {
-    const env = makeEnvWithAge({ provider: 'container', working_path: '/missing' });
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv({ provider: 'container' })]);
-    mockListByCodebaseWithAge.mockResolvedValueOnce([env]);
-    mockLstat.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
-    const result = await listEnvironments();
-    expect(result.ghostsReconciled).toBe(0);
-    expect(result.codebases[0]?.environments).toEqual([env]);
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(mockLstat).not.toHaveBeenCalled();
-  });
-
-  test('marks missing worktree as destroyed and increments ghostsReconciled', async () => {
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
-    mockListByCodebaseWithAge
-      .mockResolvedValueOnce([
-        makeEnvWithAge({ id: 'env-ghost', working_path: '/worktrees/ghost' }),
-      ])
-      // Re-fetch after ghost cleanup returns empty
-      .mockResolvedValueOnce([]);
-    mockLstat.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' })); // ghost
-
-    const result = await listEnvironments();
-
-    expect(mockMarkDestroyed).toHaveBeenCalledWith('env-ghost');
-    expect(result.ghostsReconciled).toBe(1);
-    expect(result.totalEnvironments).toBe(0); // re-fetch returned empty
-  });
-
-  // Ghosting a row a run can still claim would invalidate its resume handle.
-  test('leaves a missing worktree active when a run can still claim it', async () => {
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
-    const env = makeEnvWithAge({ id: 'env-owned', working_path: '/worktrees/gone' });
-    mockListByCodebaseWithAge.mockResolvedValueOnce([env]);
-    mockLstat.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
-    holder = {
-      reason: 'live_run',
-      display: 'run run-abcd is failed',
-      runId: 'run-abcdef12',
-      runStatus: 'failed',
-    };
-
-    const result = await listEnvironments();
-
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(result.ghostsReconciled).toBe(0);
-    // No re-fetch, and the env stays visible so the operator can act on it.
-    expect(mockListByCodebaseWithAge).toHaveBeenCalledTimes(1);
-    expect(result.totalEnvironments).toBe(1);
-  });
-
-  test('handles filesystem error in reconcileGhosts without crashing', async () => {
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
-    mockListByCodebaseWithAge.mockResolvedValue([makeEnvWithAge({ id: 'env-err' })]);
-    mockLstat.mockRejectedValueOnce(new Error('permission denied'));
-
-    // Should not throw — error is swallowed per the try/catch in reconcileGhosts
-    await expect(listEnvironments()).resolves.toBeDefined();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-  });
-
-  test('returns live environments grouped by codebase', async () => {
-    mockListAllActiveWithCodebase.mockResolvedValueOnce([
-      makeActiveEnv({ codebase_id: 'cb-1', codebase_repository_url: 'https://github.com/a/b' }),
-    ]);
-    const env = makeEnvWithAge({ id: 'env-live' });
-    mockListByCodebaseWithAge.mockResolvedValueOnce([env]);
-    mockLstat.mockResolvedValueOnce(undefined);
-
-    const result = await listEnvironments();
-
-    expect(result.codebases).toHaveLength(1);
-    expect(result.codebases[0].codebaseId).toBe('cb-1');
-    expect(result.codebases[0].environments).toHaveLength(1);
-    expect(result.totalEnvironments).toBe(1);
-    expect(result.ghostsReconciled).toBe(0);
   });
 });
 
@@ -251,5 +215,405 @@ describe('listWorktreeCodebases', () => {
     expect((await listWorktreeCodebases()).map(codebase => codebase.codebaseId)).toEqual([
       'cb-worktrees',
     ]);
+  });
+});
+
+type MergedOutcome = Awaited<ReturnType<typeof MergedSweep.cleanupMergedWorktrees>>;
+
+function swept(
+  result: Partial<Extract<MergedOutcome, { kind: 'swept' }>['result']> = {}
+): MergedOutcome {
+  return {
+    kind: 'swept',
+    result: {
+      removed: [],
+      skipped: [],
+      errors: [],
+      releasedFailedRuns: [],
+      warnings: [],
+      ...result,
+    },
+  };
+}
+
+describe('sweepMergedCleanup', () => {
+  beforeEach(() => {
+    mockCleanupMergedWorktrees.mockReset();
+    mockCleanupMergedWorktrees.mockResolvedValue(swept());
+  });
+
+  function codebases(...ids: string[]): void {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce(
+      ids.map(id => makeActiveEnv({ id: `env-${id}`, codebase_id: id }))
+    );
+  }
+
+  test('reports a failed project and still sweeps the next one', async () => {
+    codebases('broken', 'later');
+    mockCleanupMergedWorktrees.mockRejectedValueOnce(new Error('cannot inspect repository'));
+    mockCleanupMergedWorktrees.mockResolvedValueOnce(swept({ removed: ['done'] }));
+
+    const { projects, totals } = await sweepMergedCleanup({ releaseGone: false });
+
+    expect(projects.map(project => [project.codebaseId, project.kind])).toEqual([
+      ['broken', 'failed'],
+      ['later', 'swept'],
+    ]);
+    expect(projects[0]).toMatchObject({ error: 'cannot inspect repository' });
+    expect(mockCleanupMergedWorktrees).toHaveBeenLastCalledWith('later', '/repo', {
+      releaseGone: false,
+    });
+    expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 1, notChecked: 0 });
+  });
+
+  test("counts a gone repository's records as not checked, or by what releasing did", async () => {
+    codebases('gone');
+    mockCleanupMergedWorktrees.mockResolvedValueOnce({
+      kind: 'repository-gone',
+      released: false,
+      reason: '/repo does not exist; its environments were not checked',
+      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+      environments: [
+        { branchName: 'probe/x', workingPath: '/worktrees/x' },
+        { branchName: 'probe/y', workingPath: '/worktrees/y' },
+      ],
+    });
+    expect((await sweepMergedCleanup({})).totals).toEqual({
+      cleaned: 0,
+      skipped: 0,
+      failed: 0,
+      notChecked: 2,
+    });
+
+    codebases('gone');
+    const record = (name: string) => ({ branchName: `gone/${name}`, workingPath: `/w/${name}` });
+    mockCleanupMergedWorktrees.mockResolvedValueOnce({
+      kind: 'repository-gone',
+      released: true,
+      releases: [
+        { ...record('removed'), kind: 'released', directory: 'removed' },
+        { ...record('outside'), kind: 'released', directory: 'kept-outside-base' },
+        { ...record('held'), kind: 'held', reason: 'run abc12345 is running; checkout kept' },
+        { ...record('refused'), kind: 'refused', reason: "platform 'gone' is not registered" },
+        { ...record('failed'), kind: 'failed', error: 'EACCES' },
+      ],
+    });
+    expect((await sweepMergedCleanup({ releaseGone: true })).totals).toEqual({
+      cleaned: 2,
+      skipped: 2,
+      failed: 1,
+      notChecked: 0,
+    });
+    expect(mockCleanupMergedWorktrees).toHaveBeenLastCalledWith('gone', '/repo', {
+      releaseGone: true,
+    });
+  });
+
+  test("names a project's remote without its credential", async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([
+      makeActiveEnv({ codebase_repository_url: 'https://user:synthetic-secret@git.example/a/b' }),
+    ]);
+    const [project] = (await sweepMergedCleanup({})).projects;
+    expect(project?.repositoryUrl).toBe('https://***@git.example/a/b');
+  });
+});
+
+describe('sweepStaleCleanup', () => {
+  const stale = makeActiveEnv({ id: 'env-stale', branch_name: 'stale-branch' });
+  const ENOENT = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
+  /** `lstat` finds every path but these. */
+  function missing(...paths: string[]): void {
+    mockLstat.mockImplementation(async (path: string) => {
+      if (paths.includes(path)) throw ENOENT();
+    });
+  }
+
+  beforeEach(() => {
+    mockListAllActiveWithCodebase.mockReset();
+    mockListAllActiveWithCodebase.mockResolvedValue([makeActiveEnv()]);
+    mockListByCodebaseWithAge.mockReset();
+    mockListByCodebaseWithAge.mockResolvedValue([]);
+    mockLstat.mockReset();
+    missing();
+    mockMarkDestroyed.mockClear();
+    mockWithCheckoutRemoval.mockClear();
+    holder = null;
+    mockFindStaleEnvironments.mockReset();
+    mockFindStaleEnvironments.mockResolvedValue([stale]);
+    mockCheckRemoval.mockReset();
+    mockCheckRemoval.mockResolvedValue(freeRemoval);
+    mockRemoveEnvironment.mockReset();
+    mockRemoveEnvironment.mockResolvedValue({
+      outcome: { kind: 'removed' },
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
+    mockReapContainerEnvironments.mockReset();
+    mockReapContainerEnvironments.mockResolvedValue({ removed: [], skipped: [], errors: [] });
+  });
+
+  /** The one project's report. */
+  async function sweptProject(days = 7) {
+    const result = await sweepStaleCleanup(days);
+    const [project] = result.projects;
+    if (project === undefined) throw new Error('no project reported');
+    return { project, totals: result.totals };
+  }
+
+  test('decides each worktree against the days it swept with, and reaps its containers by them', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([
+      stale,
+      makeActiveEnv({ id: 'env-container', provider: 'container' }),
+    ]);
+
+    const { totals } = await sweptProject(3);
+
+    expect(mockFindStaleEnvironments).toHaveBeenCalledWith(3);
+    expect(mockCheckRemoval).toHaveBeenCalledTimes(1);
+    expect(mockCheckRemoval).toHaveBeenCalledWith(stale, '/repo', {
+      kind: 'stale',
+      staleDays: 3,
+      remoteTips: sweepTipsReader,
+    });
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(stale, { release: freeRemoval.release });
+    expect(mockReapContainerEnvironments).toHaveBeenCalledWith(3, 'cb-1');
+    expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 0, notChecked: 0 });
+  });
+
+  test('keeps a worktree the check blocks, or the removal claim refuses or holds', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([stale, stale]);
+    mockCheckRemoval.mockResolvedValueOnce({
+      blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' },
+    });
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: [],
+    });
+
+    const { project, totals } = await sweptProject();
+
+    expect(mockRemoveEnvironment).toHaveBeenCalledTimes(1);
+    expect(project.worktrees).toMatchObject([
+      { outcome: 'skipped', reason: 'has uncommitted changes' },
+      { outcome: 'skipped', reason: 'has uncommitted changes' },
+    ]);
+    expect(totals).toEqual({ cleaned: 0, skipped: 2, failed: 0, notChecked: 0 });
+  });
+
+  test('reports a failed check or an incomplete removal and goes on to the next', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([stale, stale, stale]);
+    mockCheckRemoval.mockRejectedValueOnce(new Error('rev-list failed'));
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: {
+        kind: 'incomplete',
+        reason: 'filesystem removal incomplete; environment remains active',
+      },
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: ['Retained directory'],
+    });
+
+    const { project, totals } = await sweptProject();
+
+    expect(project.worktrees).toMatchObject([
+      { outcome: 'failed', reason: 'rev-list failed' },
+      {
+        outcome: 'failed',
+        reason: 'filesystem removal incomplete; environment remains active',
+        warnings: ['Retained directory'],
+      },
+      { outcome: 'cleaned' },
+    ]);
+    expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 2, notChecked: 0 });
+  });
+
+  test('counts container failures with the worktrees', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([]);
+    mockReapContainerEnvironments.mockResolvedValueOnce({
+      removed: ['c-1'],
+      skipped: [{ id: 'c-2', reason: 'run run-1 is paused' }],
+      errors: [{ id: 'c-3', error: 'docker rm failed' }],
+    });
+    expect((await sweptProject()).totals).toEqual({
+      cleaned: 1,
+      skipped: 1,
+      failed: 1,
+      notChecked: 0,
+    });
+  });
+
+  test('a project that stops keeps what it already did in its report, and the next is swept', async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([
+      makeActiveEnv({ codebase_id: 'unreadable' }),
+      makeActiveEnv({ codebase_id: 'no-docker' }),
+      makeActiveEnv({ codebase_id: 'cb-1' }),
+    ]);
+    mockListByCodebaseWithAge.mockImplementation(async id => {
+      if (id === 'unreadable') throw new Error('cannot read records');
+      if (id === 'no-docker')
+        return [makeEnvWithAge({ id: 'env-ghost', working_path: '/w/ghost' })];
+      return [];
+    });
+    missing('/w/ghost');
+    mockFindStaleEnvironments.mockResolvedValueOnce([
+      makeActiveEnv({ id: 'env-old', codebase_id: 'no-docker' }),
+      stale,
+    ]);
+    mockReapContainerEnvironments.mockImplementation(async (_days, id) => {
+      if (id === 'no-docker') throw new Error('docker unavailable');
+      return { removed: [], skipped: [], errors: [] };
+    });
+
+    const { projects, totals } = await sweepStaleCleanup(7);
+
+    expect(projects).toMatchObject([
+      { codebaseId: 'unreadable', error: 'cannot read records', worktrees: [] },
+      // Its ghost retirement and its worktree removal happened before the reap failed.
+      {
+        codebaseId: 'no-docker',
+        error: 'docker unavailable',
+        ghostsReconciled: 1,
+        worktrees: [{ envId: 'env-old', outcome: 'cleaned' }],
+      },
+      { codebaseId: 'cb-1', worktrees: [{ envId: 'env-stale', outcome: 'cleaned' }] },
+    ]);
+    expect(projects[2]?.error).toBeUndefined();
+    expect(totals).toEqual({ cleaned: 2, skipped: 0, failed: 2, notChecked: 0 });
+  });
+
+  // Age says nothing about whether a disk is unplugged: only the merged cleanup releases
+  // a gone repository's records, and only on releaseGone.
+  test("keeps and reports a gone repository's records, and still reaps its containers", async () => {
+    mockListByCodebaseWithAge.mockResolvedValueOnce([
+      makeEnvWithAge({ id: 'env-gone', branch_name: 'gone', working_path: '/w/gone' }),
+      makeEnvWithAge({ id: 'env-c', provider: 'container', working_path: '/c' }),
+    ]);
+    missing('/repo', '/w/gone');
+    mockFindStaleEnvironments.mockResolvedValueOnce([
+      makeActiveEnv({ id: 'env-gone', working_path: '/w/gone' }),
+    ]);
+
+    const { project, totals } = await sweptProject();
+
+    expect(project).toMatchObject({
+      repositoryGone: {
+        reason: '/repo does not exist; its environments were not checked',
+        release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+        environments: [{ branchName: 'gone', workingPath: '/w/gone' }],
+      },
+      ghostsReconciled: 0,
+      worktrees: [],
+    });
+    expect(mockWithCheckoutRemoval).not.toHaveBeenCalled();
+    expect(mockCheckRemoval).not.toHaveBeenCalled();
+    expect(mockReapContainerEnvironments).toHaveBeenCalledWith(7, 'cb-1');
+    expect(totals.notChecked).toBe(1);
+  });
+
+  test('names the failed run whose lock the age released', async () => {
+    mockCheckRemoval.mockResolvedValueOnce({
+      ...freeRemoval,
+      released: { runId: 'run-failed-1', reason: 'stale' },
+    });
+    expect((await sweptProject()).project.worktrees[0]).toMatchObject({
+      outcome: 'cleaned',
+      released: { runId: 'run-failed-1', reason: 'stale' },
+    });
+  });
+
+  test('never removes a ghost a candidate read before its retirement would have named', async () => {
+    const ghost = makeEnvWithAge({ id: 'env-ghost', working_path: '/w/ghost' });
+    mockListByCodebaseWithAge.mockResolvedValueOnce([ghost]);
+    missing('/w/ghost');
+    // The candidate read names the ghost until its retirement has run.
+    mockFindStaleEnvironments.mockImplementation(async () =>
+      mockMarkDestroyed.mock.calls.some(([id]) => id === 'env-ghost')
+        ? []
+        : [makeActiveEnv({ id: 'env-ghost', working_path: '/w/ghost' })]
+    );
+
+    const { project } = await sweptProject();
+
+    expect(project.ghostsReconciled).toBe(1);
+    expect(mockCheckRemoval).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('names a record kept for an unregistered platform', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([]);
+    mockListByCodebaseWithAge.mockResolvedValueOnce([
+      makeEnvWithAge({ branch_name: 'orphaned', created_by_platform: 'removed-chat' }),
+    ]);
+    expect((await sweptProject()).project.unknownPlatform).toEqual([
+      { branchName: 'orphaned', reason: expect.stringContaining("platform 'removed-chat'") },
+    ]);
+  });
+
+  // Ghosting a row a run can still claim would invalidate its resume handle.
+  test('leaves a missing worktree active when a run can still claim it', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([]);
+    mockListByCodebaseWithAge.mockResolvedValueOnce([
+      makeEnvWithAge({ id: 'env-owned', working_path: '/w/owned' }),
+    ]);
+    missing('/w/owned');
+    holder = {
+      reason: 'live_run',
+      display: 'run run-abcd is failed',
+      runId: 'run-abcdef12',
+      runStatus: 'failed',
+    };
+
+    expect((await sweptProject()).project.ghostsReconciled).toBe(0);
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+  });
+});
+
+// A cleanup reaches every project, so it is the operator's or an admin's. The conformance
+// surfaces all act as the operator; a caller who can be someone else is refused here.
+describe('who may clean up', () => {
+  const cleanups = [
+    ['cleanupStale', { days: 0 }],
+    ['cleanupMerged', { releaseGone: true }],
+  ] as const;
+
+  beforeEach(() => {
+    callerRole = 'member';
+    mockListAllActiveWithCodebase.mockClear();
+    mockCleanupMergedWorktrees.mockClear();
+    mockRemoveEnvironment.mockClear();
+    mockReapContainerEnvironments.mockClear();
+  });
+
+  test.each(cleanups)(
+    '%s refuses a member, and nothing is read or removed',
+    async (name, input) => {
+      const outcome = await invokeOperation(
+        isolationOperationEntries[name],
+        {},
+        input,
+        { kind: 'user', userId: 'member-1' },
+        'api'
+      );
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
+      expect(mockListAllActiveWithCodebase).not.toHaveBeenCalled();
+      expect(mockCleanupMergedWorktrees).not.toHaveBeenCalled();
+      expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+      expect(mockReapContainerEnvironments).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(cleanups)('%s refuses a caller nobody identified', async (name, input) => {
+    expect(
+      await invokeOperation(
+        isolationOperationEntries[name],
+        {},
+        input,
+        { kind: 'unidentified' },
+        'api'
+      )
+    ).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
   });
 });

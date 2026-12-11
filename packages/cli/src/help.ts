@@ -20,7 +20,7 @@ import { operatorHelp } from './help-table/operator';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { type CommandMode, modeOf } from './accepted-flags';
-import { GLOBAL_FLAGS } from './args';
+import { GLOBAL_FLAGS, inputFlag } from './args';
 import { flagsIn, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
 import { trackerHelp } from './help-table/tracker';
@@ -140,20 +140,29 @@ function flagGroupsFor(
 ): FlagGroup[] {
   const rows = selectFlagsFor(entries);
   if (selected !== undefined) return [{ title: 'Options:', flags: acceptedBy(selected, rows) }];
-  // An operation selected by a flag is a mode beside the command's own.
-  const operationModes = entries.flatMap(operationsOf).flatMap(({ selectedBy }) => {
-    const mode = selectedBy === undefined ? undefined : modeOf(path, { [selectedBy]: true });
-    return mode === undefined ? [] : [{ selectedBy, mode }];
+  // An operation selected by a flag is a mode beside the command's own: by its mode flag
+  // alone, or by its selecting input flag or `--data-file`.
+  // Every entry of the path runs the same operations, so they are counted once.
+  const operations = [...new Set(entries.flatMap(operationsOf))];
+  const operationModes = operations.flatMap(({ selectedBy, modeFlag }) => {
+    const selector =
+      modeFlag !== undefined
+        ? { flag: modeFlag.flag, title: `Options with --${modeFlag.flag}:` }
+        : selectedBy === undefined
+          ? undefined
+          : {
+              flag: inputFlag(selectedBy),
+              title: `Options with --${inputFlag(selectedBy)} or --data-file:`,
+            };
+    const mode = selector === undefined ? undefined : modeOf(path, { [selector.flag]: true });
+    return mode === undefined || selector === undefined ? [] : [{ title: selector.title, mode }];
   });
   const commandMode = modeOf(path, {});
   if (operationModes.length === 0 || commandMode === undefined)
     return [{ title: 'Options:', flags: rows }];
   return [
     { title: 'Options:', flags: acceptedBy(commandMode, rows) },
-    ...operationModes.map(({ selectedBy, mode }) => ({
-      title: `Options with --${selectedBy} or --data-file:`,
-      flags: acceptedBy(mode, rows),
-    })),
+    ...operationModes.map(({ title, mode }) => ({ title, flags: acceptedBy(mode, rows) })),
   ];
 }
 

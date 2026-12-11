@@ -27,7 +27,6 @@ import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
 import { sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
-import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
 import { sweepScheduledEnvironment, type CleanupReport } from './cleanup/scheduled-sweep';
 import { cleanupIntervalHours, readPositiveIntegerEnv } from './cleanup/cleanup-interval';
 
@@ -40,13 +39,6 @@ export { STALE_THRESHOLD_DAYS, SESSION_RETENTION_DAYS };
 
 // Module-level variable for scheduler
 let cleanupIntervalId: NodeJS.Timeout | null = null;
-
-/** Reap orphaned container environments older than `daysStale`; see reapContainerEnvironments. */
-export function cleanupContainerEnvironments(
-  daysStale = STALE_THRESHOLD_DAYS
-): Promise<ContainerCleanupReport> {
-  return reapContainerEnvironments(daysStale);
-}
 
 /**
  * Called when a platform conversation is closed (e.g., GitHub issue/PR closed)

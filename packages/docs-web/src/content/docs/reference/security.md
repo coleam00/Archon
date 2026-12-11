@@ -215,3 +215,7 @@ The CLI is always the local operator. On a single-user install (web auth off and
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
+
+### Worktree cleanup
+
+Cleaning up worktrees, by age (`POST /api/isolation/cleanup/stale`) or merged (`POST /api/isolation/cleanup/merged`), reaches every project in the install, so it has no starter: only the local operator or an admin may run it. Anyone else is refused with 403 `not_permitted` before anything is read or removed. The CLI and the cleanup timer that `archon isolation cleanup schedule install` installs act as the operator. Listing worktrees (`GET /api/isolation/environments`) changes nothing and is open.

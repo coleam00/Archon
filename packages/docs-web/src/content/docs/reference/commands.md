@@ -55,7 +55,7 @@ Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answe
 | Resume a failed, paused or killed run | `archon workflow resume <run-id>` |
 | Discard a run | `archon workflow abandon <run-id>` |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
-| List or clean up worktrees | `archon isolation list`, `archon isolation cleanup [days]`, `archon isolation cleanup --merged` |
+| List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
 | Finish a branch and remove its worktree | `archon complete <branch>` |
 
 The chat agent can also list and answer the attention queue through its `attention` tool. Slack's run-action buttons still work.

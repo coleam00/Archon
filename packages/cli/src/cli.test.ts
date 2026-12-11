@@ -48,6 +48,10 @@ import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { operationOf, operationPositionalRefusal } from './routes/operator-operations';
+import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
+import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
 import * as setupModule from './commands/setup';
@@ -1018,6 +1022,126 @@ describe('flags a command does not read (#7443)', () => {
       expect(initialized).toEqual([]);
     } finally {
       for (const spy of spies) spy.mockRestore();
+      await removeTempTree(root);
+    }
+  });
+});
+
+describe('isolation list and cleanup as operator operations', () => {
+  /** What the CLI makes of `archon <argv>`, as `runCli` parses, checks and routes it. */
+  function route(argv: string[]) {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      options: cliArgOptions,
+      allowPositionals: true,
+      strict: true,
+    });
+    const operation = operationOf(operatorDeclarations, positionals[0], positionals[1], values);
+    const flagRefusal = rejectFlags(positionals, values);
+    return {
+      accepted: flagRefusal === undefined,
+      operation,
+      refusal:
+        flagRefusal ??
+        (operation === undefined
+          ? undefined
+          : operationPositionalRefusal(operatorDeclarations[operation].cli, positionals)),
+    };
+  }
+
+  // A timer installed by 0.19 carries this argv; reinstalling it is not required.
+  const INSTALLED_TIMER_ARGV = ['isolation', 'cleanup', '--merged'];
+
+  /** `archon <argv>` through `runCli`, on a scratch home of its own. */
+  async function inScratchHome(argv: string[]) {
+    const root = mkdtempSync(join(tmpdir(), 'archon-isolation-operation-'));
+    try {
+      return await captureCli(argv, { ARCHON_HOME: root });
+    } finally {
+      await removeTempTree(root);
+    }
+  }
+
+  it('runs the merged cleanup from the exact argv an installed cleanup timer carries', async () => {
+    const run = await inScratchHome(INSTALLED_TIMER_ARGV);
+    expect(run.status).toBe(0);
+    // What the merged cleanup prints for an install with no worktree, from its own text.
+    expect(run.stdout.trim()).toBe(
+      await ISOLATION_OPERATION_TEXT.cleanupMerged.text(
+        { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
+        { getWorkflowRun: async () => null }
+      )
+    );
+    // A timer installed now carries the same argv.
+    expect(isolationCleanupScheduleConfig().programArguments.slice(-3)).toEqual(
+      INSTALLED_TIMER_ARGV
+    );
+  });
+
+  it('serves isolation list and stale cleanup through the CLI dispatch', async () => {
+    const list = await inScratchHome(['isolation', 'list', '--json']);
+    expect(list.status).toBe(0);
+    expect(JSON.parse(list.stdout)).toEqual({
+      ok: true,
+      projects: [],
+      totalEnvironments: 0,
+      containers: [],
+    });
+    const stale = await inScratchHome(['isolation', 'cleanup', '--days', '1', '--json']);
+    expect(stale.status).toBe(0);
+    expect(JSON.parse(stale.stdout)).toEqual({
+      ok: true,
+      days: 1,
+      projects: [],
+      totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 },
+    });
+  });
+
+  it('selects each cleanup by its flags, and the timer commands select none', () => {
+    expect(route(['isolation', 'cleanup', '--days', '3']).operation).toBe('cleanupStale');
+    expect(route(['isolation', 'list']).operation).toBe('environments');
+    expect(route(['isolation', 'cleanup', '--merged', '--include-closed']).refusal).toBeUndefined();
+    expect(
+      route(['isolation', 'cleanup', 'schedule', 'install', '--interval', '60']).operation
+    ).toBeUndefined();
+    expect(route(['isolation', 'cleanup', '--merged', '--days', '3']).refusal).toContain('--days');
+    expect(route(['isolation', 'cleanup', '--days', '3', '--release-gone']).refusal).toContain(
+      '--release-gone'
+    );
+  });
+
+  it.each([[[]], [['7']]])(
+    'refuses isolation cleanup %j with the usage of both cleanups',
+    async args => {
+      const root = mkdtempSync(join(tmpdir(), 'archon-isolation-cleanup-usage-'));
+      try {
+        const result = await captureCli(['isolation', 'cleanup', ...args, '--json'], {
+          ARCHON_HOME: root,
+        });
+        expect(result.status).toBe(1);
+        const { error } = JSON.parse(result.stdout) as { error: string };
+        expect(error).toContain(operatorDeclarations.cleanupStale.cli.usage);
+        expect(error).toContain(operatorDeclarations.cleanupMerged.cli.usage);
+      } finally {
+        await removeTempTree(root);
+      }
+    }
+  );
+});
+
+describe('a cleanup flag with no cleanup selected', () => {
+  it('refuses --release-gone without --merged, naming the command', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-isolation-cleanup-stray-'));
+    try {
+      const result = await captureCli(['isolation', 'cleanup', '--release-gone', '--json'], {
+        ARCHON_HOME: root,
+      });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: 'Error: --release-gone does not apply to archon isolation cleanup.',
+      });
+    } finally {
       await removeTempTree(root);
     }
   });
@@ -2225,14 +2349,16 @@ it('CLI cleanup retains historical Telegram workspaces with no adapter credentia
     } finally {
       await db.close();
     }
-    const result = await captureCli(['isolation', 'cleanup', '7', '--cwd', repo], {
-      ARCHON_HOME: home,
-      TELEGRAM_BOT_TOKEN: '',
-      SLACK_BOT_TOKEN: '',
-      DISCORD_BOT_TOKEN: '',
-    });
+    const result = await captureCli(
+      ['isolation', 'cleanup', '--days', '7', '--json', '--cwd', repo],
+      { ARCHON_HOME: home, TELEGRAM_BOT_TOKEN: '', SLACK_BOT_TOKEN: '', DISCORD_BOT_TOKEN: '' }
+    );
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('No stale worktree environments found.');
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      totals: { cleaned: 0, failed: 0 },
+      projects: [{ worktrees: [] }],
+    });
+    expect(JSON.parse(result.stdout).projects[0].repositoryGone).toBeUndefined();
     expect(existsSync(worktree)).toBe(true);
     const verify = new Database(join(home, 'archon.db'), { readonly: true });
     try {
@@ -2591,12 +2717,23 @@ describe('receipt policies in the CLI host', () => {
     };
     writeFileSync(file, JSON.stringify(receipt));
     const db = new SqliteAdapter(join(home, 'archon.db'));
-    const run = () =>
-      captureCli(['isolation', 'cleanup', '--cwd', repoRoot], { ARCHON_HOME: home });
+    /** The stale cleanup's one project, as `--json` reports it. */
+    const run = async () => {
+      const result = await captureCli(
+        ['isolation', 'cleanup', '--days', '7', '--json', '--cwd', repoRoot],
+        { ARCHON_HOME: home }
+      );
+      const printed = JSON.parse(result.stdout) as {
+        projects: { worktrees: unknown[]; ghostsReconciled: number; unknownPlatform: unknown[] }[];
+      };
+      return { status: result.status, project: printed.projects[0] };
+    };
     try {
       await db.query(
         "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('cb', 'fixture', $1)",
-        [workspace]
+        // The checkout outlives the workspace, so removing the workspace leaves a ghost
+        // record, not a gone repository.
+        [root]
       );
       await db.query(
         `INSERT INTO remote_agent_isolation_environments
@@ -2605,10 +2742,10 @@ describe('receipt policies in the CLI host', () => {
         [workspace]
       );
       const registered = await run();
-      expect(registered.status).toBe(0);
-      expect(registered.stdout).toContain('No stale worktree environments found.');
-      expect(registered.stdout).not.toContain('not registered');
-      expect(registered.stdout).not.toContain('Reconciled');
+      expect(registered).toMatchObject({
+        status: 0,
+        project: { worktrees: [], ghostsReconciled: 0, unknownPlatform: [] },
+      });
       expect(existsSync(marker)).toBe(false);
       receipt.descriptor.id = 'matrix-chat';
       writeFileSync(file, JSON.stringify(receipt));
@@ -2617,15 +2754,22 @@ describe('receipt policies in the CLI host', () => {
         []
       );
       const installed = await run();
-      expect(installed.status).toBe(0);
-      expect(installed.stdout).toContain('No stale worktree environments found.');
-      expect(installed.stdout).not.toContain('not registered');
+      expect(installed).toMatchObject({
+        status: 0,
+        project: { worktrees: [], unknownPlatform: [] },
+      });
       await import('node:fs/promises').then(fs => fs.unlink(file));
       await removeTempTree(workspace);
       const removed = await run();
-      expect(removed.status).toBe(0);
-      expect(removed.stdout).toContain("platform 'matrix-chat' is not registered");
-      expect(removed.stdout).not.toContain('Reconciled');
+      expect(removed).toMatchObject({
+        status: 0,
+        project: {
+          ghostsReconciled: 0,
+          unknownPlatform: [
+            { reason: expect.stringContaining("platform 'matrix-chat' is not registered") },
+          ],
+        },
+      });
       expect(
         (
           await db.query<{ status: string }>(

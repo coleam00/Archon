@@ -9,7 +9,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, GLOBAL_FLAGS } from './args';
+import { type CliFlag, declaredFlags, GLOBAL_FLAGS } from './args';
 import { type Declarations, OPERATION_FLAGS, operationOf } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
@@ -71,7 +71,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   hold: ['project', 'item', 'reason'],
   home: [],
   isolation: [],
-  'isolation cleanup': ['merged', 'include-closed', 'release-gone'],
+  // Bare, it prints the usage of the two cleanups, which their mode flags select.
+  'isolation cleanup': [],
   // remove and status take no flag of their own; only install reads --interval.
   'isolation cleanup schedule': [],
   'isolation cleanup schedule install': ['interval'],
@@ -201,9 +202,12 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
   },
 };
 
-/** The flags one operation reads besides the global flags: its input flags and the operation flags. */
+/**
+ * The flags one operation reads besides the global flags: its input flags, in kebab case,
+ * its mode flag, and the operation flags.
+ */
 export function operationFlags(cli: CliAddress): readonly string[] {
-  return [...Object.keys(cli.input), ...OPERATION_FLAGS];
+  return [...declaredFlags({ cli }).map(([flag]) => flag), ...OPERATION_FLAGS];
 }
 
 /** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */

@@ -23,10 +23,6 @@ import { createMockLogger } from '../../test/mocks/logger';
 import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
-import type {
-  CleanupOperationResult,
-  MergedCleanupOutcome,
-} from '../../services/cleanup/merged-sweep';
 import {
   WorktreeUncommittedChangesError,
   worktreeRegistrationMetadata,
@@ -452,17 +448,6 @@ mock.module('@archon/isolation', () => ({
   classifyIsolationError: (err: Error) => `classified: ${err.message}`,
 }));
 
-// Mock cleanup service
-export const emptyCleanup = (): CleanupOperationResult => ({
-  removed: [],
-  skipped: [],
-  errors: [],
-  releasedFailedRuns: [],
-  warnings: [],
-});
-export const mockCleanupMergedWorktrees = mock(
-  (): Promise<MergedCleanupOutcome> => Promise.resolve({ kind: 'swept', result: emptyCleanup() })
-);
 // Capture the real class before mock.module replaces the module, so the mock
 // re-exports it rather than a hand-declared copy that could drift.
 // Abandon asks the run's live-owner endpoint first (#2325). Default: nothing answers,
@@ -520,9 +505,6 @@ mock.module('../../services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,
   listContainerEnvironments: mock(),
   reapContainerEnvironments: mock(),
-}));
-mock.module('../../services/cleanup/merged-sweep', () => ({
-  cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 
 // Note: We removed mock.module('child_process') because:
@@ -587,7 +569,6 @@ export function clearAllMocks(): void {
   mockReadCheckoutHolders.mockReset();
   mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
   // Cleanup service mocks
-  mockCleanupMergedWorktrees.mockClear();
   mockCountActiveByCodebase.mockClear();
 }
 

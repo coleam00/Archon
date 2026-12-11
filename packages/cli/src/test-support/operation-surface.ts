@@ -14,6 +14,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
+import { inputFlag } from '../args';
 import { runOperationCommand, type OperationCommandDeps } from '../commands/operator-operations';
 import type { CliOperations } from '../routes/operator-operations';
 import { captureCli } from './command';
@@ -32,14 +33,16 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
 }
 
 /**
- * The argv that spells `input` for `cli`, each key as its `--key=value` flags; or undefined
- * when a flag cannot carry it, or no flag would select the operation.
+ * The argv that spells `input` for `cli`: its mode flag, then each key as its flags, spelled
+ * in kebab case (`--include-closed=...`); or undefined when a flag cannot carry it, or no
+ * flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {
   if (cli.selectedBy !== undefined && input[cli.selectedBy] === undefined) return undefined;
   const argv: string[] = [...cli.command];
+  if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
   for (const key of Object.keys(input)) {
-    const flags = key in cli.input ? flagsOf(key, input[key]) : undefined;
+    const flags = key in cli.input ? flagsOf(inputFlag(key), input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);
   }

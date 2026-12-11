@@ -16,6 +16,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
@@ -62,6 +63,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   runOperationsConformance,
   capacityConformance,
+  isolationConformance,
   homeBackupConformance,
 ];
 

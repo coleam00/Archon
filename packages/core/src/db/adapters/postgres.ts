@@ -467,8 +467,9 @@ export const postgresDialect: SqlDialect = {
     return `NOW() - ($${String(paramIndex)} || ' days')::INTERVAL`;
   },
 
+  // float8, not EXTRACT's numeric: pg decodes numeric as a string, float8 as a number.
   daysSince(column: string): string {
-    return `EXTRACT(EPOCH FROM (NOW() - ${column})) / 86400`;
+    return `(EXTRACT(EPOCH FROM (NOW() - ${column})) / 86400)::float8`;
   },
 
   jsonText(column: string, path: string): string {

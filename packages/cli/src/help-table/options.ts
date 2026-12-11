@@ -1,6 +1,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { COMMAND_FLAGS } from '../accepted-flags';
+import { inputFlag } from '../args';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { OPERATION_FLAGS } from '../routes/operator-operations';
 import type { FlagHelp, FlagOwner } from './types';
@@ -345,20 +346,27 @@ export const orderedFlags: FlagHelp[] = [
 ];
 
 /**
- * The help rows of an operator operation's input flags, from its declaration, so an input
- * flag an operation gains is in its help with no second edit.
+ * The help rows of an operator operation's mode flag and input flags (in kebab case), from
+ * its declaration, so a flag an operation gains is in its help with no second edit.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
-  return Object.entries(cli.input).flatMap(([flag, input]) =>
-    input === undefined
+  const mode =
+    cli.modeFlag === undefined
       ? []
-      : [
-          {
-            spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
-            description: input.description,
-          },
-        ]
-  );
+      : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
+  return [
+    ...mode,
+    ...Object.entries(cli.input).flatMap(([key, input]) => {
+      if (input === undefined) return [];
+      const flag = inputFlag(key);
+      return [
+        {
+          spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
+          description: input.description,
+        },
+      ];
+    }),
+  ];
 }
 
 /** The help rows of the flags every operator operation takes besides its input flags. */

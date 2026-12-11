@@ -42,7 +42,7 @@ export interface RemoveEnvironmentOptions {
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
-  'not a worktree environment; archon isolation cleanup 0 only removes eligible containers from registered platforms that do not retain workspaces. Cancel or abandon the owning workflow first if it is live or resumable.';
+  'not a worktree environment; archon isolation cleanup --days 0 only removes eligible containers from registered platforms that do not retain workspaces. Cancel or abandon the owning workflow first if it is live or resumable.';
 
 const INCOMPLETE_REMOVAL_REASON = 'filesystem removal incomplete; environment remains active';
 
