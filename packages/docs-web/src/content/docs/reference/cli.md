@@ -170,13 +170,15 @@ inside the home (`destination_inside_home`), with the backup's own message, exit
 with `--json`, `{ ok: false, action, refusal }`. A SQLite database that does not exist yet
 is not refused: the job reports `store_absent` as its result until it does.
 
-The job runs `archon home backup-schedule run`, at load (so `install` takes a first backup
-at once) and then every interval, from the Archon home. That command is the job's own: it
-runs only when a definition of this job started it, which sets a launch key
-(`ARCHON_SCHEDULE_KEY`) naming the job, as the [wake job](#wake-timers)'s does. By hand it
-refuses and does nothing; take a backup by hand with `home backup`. The job checks the key
-without reading its definition, so it runs whatever user home the scheduler gives it. Each
-run:
+The job runs `archon home backup-schedule run --to <dir> --keep <n> --definition <file>`, at
+load (so `install` takes a first backup at once) and then every interval, from the Archon
+home. That command is the job's own. `--definition` names the job's definition file (the
+LaunchAgent plist, the systemd timer or the task XML), and the job reads it there, whatever
+user home the scheduler starts it with. It runs only when that file is this job's and its
+launch key (`ARCHON_SCHEDULE_KEY`) is the one the file records, as the
+[wake job](#wake-timers)'s is; then it takes the destination and count from the file, not from
+its own command line. Started by hand, or with any other key, it refuses and writes, removes
+and records nothing; take a backup by hand with `home backup`. Each run:
 
 1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
    are exactly those of `home backup`, and records the schedule's id and the home's store id

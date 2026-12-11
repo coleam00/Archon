@@ -47,6 +47,8 @@ const commandArgOptions = {
   interval: { type: 'string' },
   // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
   keep: { type: 'string' },
+  // `home backup-schedule run --definition <file>`: the job's own definition, which it reads.
+  definition: { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },

@@ -89,7 +89,12 @@ describe('install', () => {
   test('installs a keyed job that runs the schedule with its destination and count', async () => {
     const outcome = await installHomeBackupSchedule({ ...settings(), interval: '3600' }, scheduler);
     expect(outcome).toMatchObject({ ok: true });
-    const config = homeBackupScheduleConfig({ to, keep: 3, insideHome: false }, 3600);
+    const config = homeBackupScheduleConfig(
+      { to, keep: 3, insideHome: false },
+      3600,
+      process.env,
+      scheduler
+    );
     expect(config.programArguments.slice(scheduledCliProgramArguments().length)).toEqual([
       'home',
       'backup-schedule',
@@ -98,6 +103,8 @@ describe('install', () => {
       to,
       '--keep',
       '3',
+      '--definition',
+      outcome.ok ? String(outcome.result.path) : '',
     ]);
     const key = scheduledJob(config, 'darwin').key;
     expect(key).toBeDefined();
@@ -107,10 +114,20 @@ describe('install', () => {
 
 describe('run', () => {
   test('a process the installed definition did not start backs up nothing and records nothing', async () => {
-    await installHomeBackupSchedule(settings(), scheduler);
-    for (const launched of ['', 'com.archon.trigger.other:0']) {
+    const installed = await installHomeBackupSchedule(settings(), scheduler);
+    const definition = installed.ok ? String(installed.result.path) : '';
+    const label = `com.archon.trigger.${homeBackupScheduleTarget().id}`;
+    // No key, another job's key, this job's label with a key no definition carries, and the
+    // right key with no definition named.
+    for (const [launched, named] of [
+      ['', definition],
+      ['com.archon.trigger.other:0', definition],
+      [`${label}:invalid`, definition],
+      [(await installedScheduleKey(homeBackupScheduleTarget(), scheduler)) ?? '', undefined],
+    ] as const) {
       process.env[SCHEDULE_KEY_ENV] = launched;
-      expect(await runHomeBackupSchedule({ to, keep: '3' })).toBe(1);
+      const values = { to, keep: '1', ...(named ? { definition: named } : {}) };
+      expect(await runHomeBackupSchedule(values, scheduler)).toBe(1);
     }
     expect(existsSync(to)).toBe(false);
     expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);

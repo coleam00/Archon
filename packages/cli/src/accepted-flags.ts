@@ -73,7 +73,7 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   // remove and status take no flag of their own; run is the installed job's own argv.
   'home backup-schedule': [],
   'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home'],
-  'home backup-schedule run': ['to', 'keep', 'inside-home'],
+  'home backup-schedule run': ['to', 'keep', 'inside-home', 'definition'],
   isolation: [],
   'isolation cleanup': ['merged', 'include-closed', 'release-gone'],
   // remove and status take no flag of their own; only install reads --interval.
