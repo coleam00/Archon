@@ -186,7 +186,7 @@ Once scoped, the assistant launches and manages runs through its native tools (C
 ### @Mention in Channels
 
 ```
-@your-bot /clone https://github.com/user/repo
+@your-bot /setproject my-app
 ```
 
 ### Continue Work in Thread

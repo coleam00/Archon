@@ -75,6 +75,7 @@ test('a queued start says what keeps it, most specific first', () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    movesItem: true,
     ...extra,
   });
   const runLimit = { limit: 2, live: 2 };
@@ -90,6 +91,25 @@ test('a queued start says what keeps it, most specific first', () => {
   expect(itemStartWait(read({ queued: [queued({ blockedBy: 'q0' })] }))?.text).toContain(
     'archon trigger withdraw q0'
   );
+});
+
+test("an observer's queued start is not what the item waits for", () => {
+  const start = (extra: Record<string, unknown>) => ({
+    requestId: 'q1',
+    resource: 'build',
+    ahead: 0,
+    blockedBy: null,
+    heldBehind: null,
+    waitsForRunLimit: false,
+    ...extra,
+  });
+  const observer = start({ requestId: 'obs', movesItem: false, blockedBy: 'q0' });
+  expect(
+    itemStartWait(read({ queued: [observer, start({ movesItem: true, ahead: 2 })] }))?.text
+  ).toBe("2 starts ahead on resource 'build'");
+  expect(
+    itemStartWait(read({ queued: [observer], preparing: [{ receiptId: 'receipt' }] }))?.text
+  ).toBe('Being prepared');
 });
 
 test('a refused start names its limit, file setting or checkout holder, else the engine words', () => {

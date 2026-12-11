@@ -17,6 +17,9 @@ const startOriginFieldSchema = runStartOriginSchema
         { type: 'object', nullable: true, enum: [null] },
       ],
     }),
+    // The wording `startOriginText` renders, so the console shows the CLI's words for the
+    // run instead of restating them.
+    text: z.string(),
   })
   .openapi('RunStartOrigin')
   .nullable();

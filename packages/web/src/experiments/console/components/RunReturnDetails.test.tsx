@@ -91,6 +91,13 @@ describe('RunReturnDetails', () => {
           deadline: '2026-11-02T00:00:00.000Z',
           overdue: false,
         },
+        {
+          event: 'dev-green',
+          about: { branch: 'dev' },
+          workflow: 'land',
+          deadline: '2026-11-02T00:00:00.000Z',
+          overdue: true,
+        },
       ],
     } as NonNullable<Run['currentItem']>;
     const html = renderToStaticMarkup(
@@ -98,6 +105,7 @@ describe('RunReturnDetails', () => {
     );
     expect(html).toContain('Still needs an answer');
     expect(html).toContain('still-open');
+    expect(html).toContain('branch dev');
     expect(html).toContain('>Structured workflow output</h2>');
     expect(html).toContain('>Live item attention</h2>');
     expect(html.indexOf('>Structured workflow output</h2>')).toBeLessThan(

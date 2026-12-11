@@ -1,4 +1,6 @@
 import { runThroughput, throughputAcrossRuns } from '@archon/workflows/throughput';
+import type { RunStartOrigin } from '@archon/workflows/schemas/resource-start';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import {
   printListedRunThroughput,
   printModelThroughput,
@@ -762,6 +764,25 @@ describe('workflowRunsCommand', () => {
       } finally {
         for (const n of keys.keys()) delete ITEMS[`lane-${String(n)}`];
       }
+    });
+
+    it('words every cause kind as the shared formatter does, which the console is served', async () => {
+      const run = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+      const origins: RunStartOrigin[] = [
+        { bindingId: 'b', cause: { kind: 'run_ended', runId: run, sourceInstanceId: 'b' } },
+        { bindingId: 'b', cause: { kind: 'run_failed', runId: run, sourceInstanceId: 'b' } },
+        { bindingId: 'b', cause: { kind: 'asks_settled', runId: run } },
+        { bindingId: 'b', cause: { kind: 'run_fired', runId: run, node: null } },
+        { bindingId: 'b', cause: { kind: 'run_fired', runId: run, node: 'plan.fire' } },
+        { bindingId: 'b', cause: { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron' } },
+      ];
+      const { rows } = await listing(
+        origins.map((origin, n) =>
+          listedRun(`run-${String(n)}`, 'review', null, { start_origin: origin })
+        )
+      );
+      for (const [n, origin] of origins.entries())
+        expect(rowOf(rows, `run-${String(n)}`)).toContain(`review · ${startOriginText(origin)}  (`);
     });
 
     it('names the item in --json as `item` only, dropping the joined item_key', async () => {

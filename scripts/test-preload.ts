@@ -11,6 +11,11 @@ import {
   NETWORK_GUARD_ENV,
   takeNetworkViolations,
 } from '@archon/paths/network-guard';
+import {
+  GH_DOTCOM_TOKEN_KEYS,
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GITHUB_APP_CREDENTIAL_KEYS,
+} from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 
@@ -81,6 +86,17 @@ process.env.ARCHON_NODE_EXECUTION = '';
 // covers observation sets its own fixture file. '' rather than delete: a Bun child's .env
 // loading would restore a deleted key.
 process.env.ARCHON_WEBHOOK_SOURCES = '';
+// An operator's GitHub App or PAT would make every host start refuse (an App next to a PAT
+// is a selectGitHubAuthMode conflict) or act on GitHub with real credentials. The private
+// key keys count: a leftover key path without its App id fails the App config load. A test
+// of GitHub auth sets its own values; '' for the same reason as above.
+for (const key of [
+  ...GITHUB_APP_CREDENTIAL_KEYS,
+  ...GH_DOTCOM_TOKEN_KEYS,
+  ...GH_ENTERPRISE_TOKEN_KEYS,
+]) {
+  process.env[key] = '';
+}
 // isDocker() owns the signal list; fail the process rather than run against a home
 // it would override.
 if (getArchonHome() !== testArchonHome) {

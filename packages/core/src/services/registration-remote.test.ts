@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectSourcePath } from '@archon/paths';
@@ -9,6 +9,7 @@ import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
+  isCheckoutMissing,
   resolveSavedCheckout,
 } from './registration-remote';
 
@@ -201,4 +202,24 @@ test.each([
   const identity = await remoteIdentity(a);
   expect(identity).not.toBe(await remoteIdentity(b));
   expect(identity).not.toContain('synthetic-secret');
+});
+
+test('a checkout is missing only when its path is not found', async () => {
+  const { root, source } = await fixture();
+  expect(await isCheckoutMissing(source)).toBe(false);
+  expect(await isCheckoutMissing(join(root, 'removed'))).toBe(true);
+
+  // An unmounted volume, whether its mount point stays as an empty directory or goes:
+  // indistinguishable from a deletion, so missing too, and the refusal says to mount it.
+  const mountPoint = join(root, 'volume');
+  const checkout = join(mountPoint, 'repo');
+  await mkdir(checkout, { recursive: true });
+  await rename(mountPoint, join(root, 'unmounted'));
+  expect(await isCheckoutMissing(checkout)).toBe(true);
+  await mkdir(mountPoint);
+  expect(await isCheckoutMissing(checkout)).toBe(true);
+
+  // An inspection failure other than ENOENT (here ENOTDIR) is not missing.
+  await writeFile(join(root, 'file'), '');
+  expect(await isCheckoutMissing(join(root, 'file', 'repo'))).toBe(false);
 });

@@ -96,9 +96,6 @@ nodes:
   );
   Object.assign(process.env, {
     ARCHON_HOME: home,
-    GITHUB_APP_ID: '',
-    GITHUB_APP_PRIVATE_KEY: '',
-    GITHUB_APP_PRIVATE_KEY_PATH: '',
     GITHUB_APP_CLIENT_ID: '',
     TOKEN_ENCRYPTION_KEY: '',
     ARCHON_USER_ID: 'file-operator',

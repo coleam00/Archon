@@ -56,6 +56,7 @@ import {
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
@@ -1110,6 +1111,19 @@ describe('GET /api/dashboard/runs', () => {
           cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
         },
       },
+      // The other cause kinds, so each is served as the shared formatter words it.
+      ...(
+        [
+          { kind: 'run_failed', runId: 'run-before', sourceInstanceId: 'on-fail' },
+          { kind: 'asks_settled', runId: 'run-before' },
+          { kind: 'run_fired', runId: 'run-before', node: null },
+          { kind: 'run_fired', runId: 'run-before', node: 'plan.fire' },
+        ] as const
+      ).map((cause, n) => ({
+        ...run,
+        id: `run-cause-${String(n)}`,
+        start_origin: { bindingId: 'follow-up', cause },
+      })),
       { ...run, id: 'run-hand' },
     ];
     mockListDashboardRuns.mockImplementationOnce(async () =>
@@ -1118,10 +1132,16 @@ describe('GET /api/dashboard/runs', () => {
     const body = z
       .object({ runs: z.array(listedWorkflowRunSchema) })
       .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    // Each origin carries the shared formatter's wording of it, which the CLI prints too.
     expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
-      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+      origins.map(origin => [
+        origin.id,
+        origin.item_key,
+        origin.start_origin === null
+          ? null
+          : { ...origin.start_origin, text: startOriginText(origin.start_origin) },
+      ])
     );
-    expect(body.runs.at(-1)?.start_origin).toBeNull();
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {

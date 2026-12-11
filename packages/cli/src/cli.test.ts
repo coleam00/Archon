@@ -536,7 +536,6 @@ describe('workflow answer flag rejection and command discovery', () => {
   const invoke = (args: string[]) =>
     captureCli(['workflow', ...args, '--cwd', repoRoot], {
       ARCHON_HOME: home,
-      GITHUB_APP_ID: '',
       TOKEN_ENCRYPTION_KEY: '',
     });
 
