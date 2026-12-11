@@ -2074,7 +2074,11 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       script: 'exit 1',
       depends_on: ['decide'],
     };
-    await run(store, { nodes: [resultNode, later] });
+    // On an item, so the run is one whose asks would be opened if it completed.
+    await run(store, {
+      nodes: [resultNode, later],
+      workflowRun: makeWorkflowRun('asks-run', { item_id: 'item-1' }),
+    });
     const completedNodes = store.createWorkflowEvent.mock.calls
       .map(([event]) => event)
       .filter(event => event.event_type === 'node_completed')
