@@ -1,6 +1,6 @@
 import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
-import { spellWorkflowCommand } from './deps';
+import { spellCancelRunCommand, spellWorkflowCommand } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
@@ -37,7 +37,7 @@ export function checkoutInUseMessage(
     // Cancel only accepts a running run; a pending one has nothing executing yet.
     const cancelLine =
       activeWorkflow.status === 'running'
-        ? `• Cancel it: \`${formatRunCommand(platform, 'cancel', shortId)}\`\n`
+        ? `• Cancel it: \`${spellCancelRunCommand(platform, activeWorkflow.id)}\`\n`
         : '';
     actionLines =
       `• Wait for it to finish: \`${formatRunCommand(platform, 'status')}\`\n` +

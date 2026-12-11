@@ -40,7 +40,7 @@ describe('CommandHandler', () => {
         for (const removed of REMOVED_CHAT_COMMANDS) {
           expect(message).not.toContain(`/${removed.name}`);
         }
-        expect(message).toContain('`archon workflow cancel <run-id>`');
+        expect(message).toContain('`archon workflow cancel --run <run-id>`');
         expect(message).toContain('`archon isolation list`');
         expect(message).toContain('Web UI');
       });

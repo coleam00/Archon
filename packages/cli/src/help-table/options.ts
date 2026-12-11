@@ -1,13 +1,17 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
-import { ACCEPTED_FLAGS } from '../accepted-flags';
+import { COMMAND_FLAGS } from '../accepted-flags';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { OPERATION_FLAGS } from '../routes/operator-operations';
 import type { FlagHelp, FlagOwner } from './types';
 
-/** The commands that accept `flag`, as help owners, from the flag declaration. */
+/**
+ * The commands that read `flag` themselves, as help owners, from the flag declaration. An
+ * operator operation accepts the chat project scope only to refuse it, so its help does not
+ * offer it.
+ */
 function ownersAccepting(flag: string): FlagOwner[] {
-  return Object.entries(ACCEPTED_FLAGS)
+  return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
       const [command = '', ...subcommand] = path.split(' ');
@@ -20,7 +24,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw), which read a ref across the install',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -250,7 +254,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
@@ -263,7 +267,6 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'priority' },
       { command: 'workflow', subcommand: 'link' },
       { command: 'workflow', subcommand: 'wait' },
-      { command: 'workflow', subcommand: 'cancel' },
       { command: 'workflow', subcommand: 'abandon' },
       { command: 'trigger', subcommand: 'fire' },
     ],
