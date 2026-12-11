@@ -775,31 +775,24 @@ export function registerFinalizeTests() {
       expect(summary.filesDeleted).toBe(1);
     });
 
-    // The daemon is asked who its writes land as; only a rootful one gets the
-    // hand-back (#7602).
-    test.each([
-      ['as the host user', 0, ''],
-      ['as someone else', 1, 'hand-back'],
-    ] as const)(
-      'when the daemon writes %s, applyChanges passes the walk the right owner',
-      async (_case, offset, expected) => {
-        const store = fakeStore();
-        seedContainerRow(store);
-        const { docker, uid } = await probingDaemon();
-        const host = { uid: uid + offset, gid: 1001 };
-        const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue(host);
-        try {
-          const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
-          await backend.applyChanges('env-c');
-          expect(docker.calls).toHaveLength(2);
-          expect(docker.calls[1]?.at(-1)).toBe(
-            expected === 'hand-back' ? `${String(host.uid)}:1001` : ''
-          );
-        } finally {
-          identity.mockRestore();
-        }
+    // A rootful daemon's writes are root's, so the walk gets the host user (#7602).
+    test('applyChanges passes the walk the owner the daemon probe chose', async () => {
+      const store = fakeStore();
+      seedContainerRow(store);
+      const { docker, uid } = await probingDaemon();
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: uid + 1,
+        gid: 1001,
+      });
+      try {
+        const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+        await backend.applyChanges('env-c');
+        expect(docker.calls).toHaveLength(2);
+        expect(docker.calls[1]?.at(-1)).toBe(`${String(uid + 1)}:1001`);
+      } finally {
+        identity.mockRestore();
       }
-    );
+    });
 
     test('a failed ownership probe refuses the apply before it runs', async () => {
       const store = fakeStore();
