@@ -79,7 +79,7 @@ describe('reapContainerEnvironments', () => {
   test('does NOT destroy when the run lookup throws — reports the error instead', async () => {
     mockLiveRunOwner.mockRejectedValue(new Error('DB down'));
 
-    const report = await reapContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).not.toHaveBeenCalled();
     expect(report.removed).toEqual([]);
     expect(report.errors).toHaveLength(1);
@@ -90,13 +90,13 @@ describe('reapContainerEnvironments', () => {
   // container survives for `workflow resume` exactly as a paused one does.
   test.each(['paused', 'failed'])('never reaps the container of a %s run', async status => {
     mockLiveRunOwner.mockResolvedValue({ id: 'run-1', status });
-    const report = await reapContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).not.toHaveBeenCalled();
     expect(report.skipped).toEqual([{ id: oldRow.id, reason: `run run-1 is ${status}` }]);
   });
 
   test('reaps a container no run can claim, older than the threshold', async () => {
-    const report = await reapContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).toHaveBeenCalledTimes(1);
     expect(report.removed).toEqual([oldRow.id]);
   });
@@ -104,7 +104,7 @@ describe('reapContainerEnvironments', () => {
   test('reports a failed destroy instead of claiming removal', async () => {
     mockContainerDestroy.mockRejectedValueOnce(new Error('status write failed'));
 
-    expect(await reapContainerEnvironments(7)).toEqual({
+    expect(await reapContainerEnvironments(7, 'codebase-123')).toEqual({
       removed: [],
       skipped: [],
       errors: [{ id: oldRow.id, error: 'status write failed' }],
@@ -116,7 +116,7 @@ describe('reapContainerEnvironments', () => {
       { ...oldRow, created_by_platform: RETAINING_PLATFORM },
     ]);
 
-    const report = await reapContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
 
     expect(report).toEqual({
       removed: [],
@@ -955,7 +955,7 @@ describe('cleanup after a chat plugin is removed', () => {
     mockListActiveContainerEnvironments.mockResolvedValue([
       makeContainerEnvironment({ created_by_platform: UNKNOWN_PLATFORM, days_since_created: 100 }),
     ]);
-    const report = await reapContainerEnvironments(14);
+    const report = await reapContainerEnvironments(14, 'codebase-123');
     expect(report.skipped).toEqual([{ id: 'env-1', reason: UNKNOWN_PLATFORM_REASON }]);
     expect(report.removed).toEqual([]);
     expect(mockContainerDestroy).not.toHaveBeenCalled();

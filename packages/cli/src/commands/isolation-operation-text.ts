@@ -7,9 +7,14 @@ import type {
   CleanupMergedResult,
   CleanupStaleResult,
   MergedCleanupProject,
+  StaleCleanupProject,
+  StaleWorktreeCleanup,
   isolationOperationEntries,
 } from '@archon/core/operations/isolation-operations';
-import type { GoneCheckoutRelease } from '@archon/core/services/cleanup/reports';
+import type {
+  ContainerCleanupReport,
+  GoneCheckoutRelease,
+} from '@archon/core/services/cleanup/reports';
 import type { ResultOf } from '@archon/core/operations/operation';
 import type { OperationText } from './operator-operations';
 
@@ -20,12 +25,7 @@ function projectName(project: { repositoryUrl: string | null; path: string }): s
   return project.repositoryUrl ?? project.path;
 }
 
-function environmentsText({
-  projects,
-  totalEnvironments,
-  ghostsReconciled,
-  containers,
-}: EnvironmentList): string {
+function environmentsText({ projects, totalEnvironments, containers }: EnvironmentList): string {
   const lines: string[] = [];
   if (projects.length === 0) {
     lines.push('No active worktree environments.');
@@ -41,10 +41,6 @@ function environmentsText({
       if (env.cleanupSkipReason) lines.push(`    Cleanup skipped: ${env.cleanupSkipReason}`);
     }
   }
-  if (ghostsReconciled > 0)
-    lines.push(
-      `\nReconciled ${String(ghostsReconciled)} ghost environment(s) (missing from disk).`
-    );
   if (projects.length > 0)
     lines.push(
       totalEnvironments === 0
@@ -72,59 +68,55 @@ function environmentsText({
   return lines.join('\n').replace(/^\n/, '');
 }
 
-function staleWorktreeLines(
-  env: CleanupStaleResult['worktrees']['environments'][number]
-): string[] {
-  const lines = [`\nCleaning: ${env.branchName}`, `  Path: ${env.workingPath}`];
-  for (const warning of env.warnings) lines.push(`  Warning: ${warning}`);
+function staleWorktreeLines(env: StaleWorktreeCleanup): string[] {
+  const lines = [`  Cleaning: ${env.branchName}`, `    Path: ${env.workingPath}`];
+  for (const warning of env.warnings) lines.push(`    Warning: ${warning}`);
   switch (env.outcome) {
     case 'cleaned':
       lines.push(
         env.released
-          ? `  Status: Cleaned (failed run ${env.released.runId.slice(0, 8)} released: ${env.released.reason})`
-          : '  Status: Cleaned'
+          ? `    Status: Cleaned (failed run ${env.released.runId.slice(0, 8)} released: ${env.released.reason})`
+          : '    Status: Cleaned'
       );
       break;
     case 'skipped':
-      lines.push(`  Status: Skipped — ${env.reason}`);
+      lines.push(`    Status: Skipped — ${env.reason}`);
       break;
     case 'failed':
-      lines.push(`  Status: Failed - ${env.reason}`);
+      lines.push(`    Status: Failed - ${env.reason}`);
   }
   return lines;
 }
 
-function containerCleanupLines({ removed, skipped, errors }: CleanupStaleResult['containers']) {
-  if (removed.length + skipped.length + errors.length === 0) return [];
+function containerCleanupLines({ removed, skipped, errors }: ContainerCleanupReport): string[] {
   return [
-    '\nContainer environments:',
-    ...removed.map(id => `  Removed: ${id.slice(0, 8)}`),
-    ...skipped.map(s => `  Skipped: ${s.id.slice(0, 8)} — ${s.reason}`),
-    ...errors.map(e => `  Failed: ${e.id.slice(0, 8)} — ${e.error}`),
-    `Container cleanup: ${String(removed.length)} removed, ${String(skipped.length)} skipped, ${String(errors.length)} failed`,
+    ...removed.map(id => `  Container removed: ${id.slice(0, 8)}`),
+    ...skipped.map(s => `  Container skipped: ${s.id.slice(0, 8)} — ${s.reason}`),
+    ...errors.map(e => `  Container failed: ${e.id.slice(0, 8)} — ${e.error}`),
   ];
 }
 
-function cleanupStaleText(result: CleanupStaleResult): string {
-  const { days, reconciliation, worktrees } = result;
-  const lines: string[] = [];
-  if (reconciliation.ghostsReconciled > 0)
+function staleProjectLines(project: StaleCleanupProject): string[] {
+  const lines = [`\nChecking ${projectName(project)}...`];
+  if (project.kind === 'failed') return [...lines, `  Error processing codebase: ${project.error}`];
+  if (project.ghostsReconciled > 0)
     lines.push(
-      `Reconciled ${String(reconciliation.ghostsReconciled)} ghost environment(s) (missing from disk).`
+      `  Reconciled ${String(project.ghostsReconciled)} ghost environment(s) (missing from disk).`
     );
-  for (const { branchName, reason } of reconciliation.unknownPlatform)
-    lines.push(`Skipped: ${branchName} (${reason})`);
-  lines.push(
-    worktrees.environments.length === 0
-      ? `No worktree environments inactive for ${String(days)}+ days found.`
-      : `Found ${String(worktrees.environments.length)} worktree environment(s) inactive for ${String(days)}+ days:`
-  );
-  for (const env of worktrees.environments) lines.push(...staleWorktreeLines(env));
-  lines.push(
-    `\nCleanup complete: ${String(worktrees.cleaned)} cleaned, ${String(worktrees.skipped)} skipped, ${String(worktrees.failed)} failed`,
-    ...containerCleanupLines(result.containers)
-  );
-  return lines.join('\n');
+  for (const { branchName, reason } of project.unknownPlatform)
+    lines.push(`  Skipped: ${branchName} (${reason})`);
+  for (const env of project.worktrees) lines.push(...staleWorktreeLines(env));
+  lines.push(...containerCleanupLines(project.containers));
+  return lines.length === 1 ? [...lines, '  Nothing stale.'] : lines;
+}
+
+function cleanupStaleText({ days, projects, totals }: CleanupStaleResult): string {
+  if (projects.length === 0) return 'No active worktree environments.';
+  return [
+    `Worktrees inactive for ${String(days)}+ days and containers created ${String(days)}+ days ago:`,
+    ...projects.flatMap(staleProjectLines),
+    `\nCleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed`,
+  ].join('\n');
 }
 
 function goneReleaseLine(release: GoneCheckoutRelease): string {

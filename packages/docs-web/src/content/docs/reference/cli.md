@@ -2920,8 +2920,9 @@ archon isolation list --json
 ```
 
 Groups by codebase, shows branch, workflow type, platform, and days since activity. Listing
-first retires the record of a worktree whose directory is gone and nothing holds, and
-reports how many.
+changes nothing: a record whose worktree directory is gone is listed as it is, so a disk
+that is not mounted cannot cost a record. `isolation cleanup --days <n>` retires such a
+record, and `--merged` releases a gone repository's records only with `--release-gone`.
 
 `isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are
 operator operations: the same operations answer `GET /api/isolation/environments`,
@@ -2932,8 +2933,7 @@ operator operations: the same operations answer `GET /api/isolation/environments
 the operation's result beside `ok`. `isolation list --json` prints `projects` (each with
 `codebaseId`, `repositoryUrl`, `path` and its `environments`: `id`, `branchName`,
 `workflowId`, `workflowType`, `workingPath`, `createdByPlatform`, `daysSinceActivity` and,
-when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments`, `ghostsReconciled` and
-`containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
+when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
 
 Also lists active container environments. `run lookup failed` means the listing's
 environment-ID lookup failed; `no run (orphan)` means no run matched that lookup
@@ -2975,7 +2975,9 @@ Clean them up explicitly, then retry deletion.
 Cleanup continues after individual errors and reports each one; protected skips (a worktree
 with uncommitted changes, unpushed commits, or a run that can still claim it) are reported
 as skipped. Both exit with status `0` once the pass has run: the counts it prints, and
-`worktrees.failed` or `totals.failed` under `--json`, say whether anything failed. An input
+`totals.failed` under `--json`, say whether anything failed. With `--days`, `totals` counts
+worktrees and containers together, and `failed` also counts a failed container removal or
+image release, and each project whose pass stopped. An input
 the operation refuses exits `2` with `{ ok: false, refusal: { code: "input_invalid", message } }`;
 a usage error exits `1`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
@@ -3132,14 +3134,19 @@ left unchecked) over every project. Each entry of `projects` carries
 project's sweep stopped; the next project is still swept. The exit status is the same as
 without `--json`.
 
-With `--json`, `--days <n>` prints `{ "ok": true, "days", "reconciliation", "worktrees",
-"containers" }`. `reconciliation` holds `ghostsReconciled` and `unknownPlatform` (records kept
-because their platform is not registered, each `branchName` and `reason`). `worktrees` holds
-`environments`, one per stale worktree with `envId`, `codebaseId`, `branchName`,
-`workingPath`, `warnings` and an `outcome`: `cleaned` (with `released`, the failed run whose
-lock the age released, when one held it), `skipped` or `failed` with `reason`; and the counts
-`cleaned`, `skipped` and `failed`. `containers` holds `removed` (environment ids), `skipped`
-(`id`, `reason`) and `errors` (`id`, `error`).
+`--days <n>` runs project by project. It first retires each project's ghosts (records whose
+worktree directory is gone and that nothing holds), then removes that project's stale
+worktrees and containers. A project whose records cannot be read, or whose containers cannot
+be listed, is reported as failed, and the next project is still swept. With `--json` it
+prints `{ "ok": true, "days", "projects": [...], "totals" }`. `totals` counts `cleaned`,
+`skipped` and `failed` over every project. Each entry of `projects` carries `codebaseId`,
+`repositoryUrl`, `path` and a `kind`: `failed` with `error`, or `swept` with
+`ghostsReconciled`, `unknownPlatform` (records kept because their platform is not
+registered, each `branchName` and `reason`), `worktrees` and `containers`. Each worktree
+carries `envId`, `codebaseId`, `branchName`, `workingPath`, `warnings` and an `outcome`:
+`cleaned` (with `released`, the failed run whose lock the age released, when one held it),
+`skipped` or `failed` with `reason`. `containers` holds `removed` (environment ids),
+`skipped` (`id`, `reason`) and `errors` (`id`, `error`).
 
 Manual `--merged` cleanup reports ordinary retained work as
 `no cleanup evidence covers all local tips`. A missing branch ref with no discovered PR is

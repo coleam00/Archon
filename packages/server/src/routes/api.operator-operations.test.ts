@@ -26,6 +26,20 @@ describe('an operation the server has no code for', () => {
     });
   });
 
+  // A body the client left out, with no Content-Type, is validated like any other: it never
+  // reaches `run` as an unchecked `{}`.
+  test('refuses a POST with no body as input_invalid, and documents the body as required', async () => {
+    const app = operationApp(echoOperations, {});
+    const response = await app.request('/api/test/echo', { method: 'POST' });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+    const document = app.getOpenAPIDocument({
+      openapi: '3.0.0',
+      info: { title: 'Echo', version: '1' },
+    });
+    expect(document.paths?.['/api/test/echo']?.post?.requestBody).toMatchObject({ required: true });
+  });
+
   test('is in the OpenAPI document with its statuses and its refusal component', () => {
     const document = operationApp(echoOperations, {}).getOpenAPIDocument({
       openapi: '3.0.0',

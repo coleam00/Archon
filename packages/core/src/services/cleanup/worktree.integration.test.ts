@@ -1086,7 +1086,7 @@ test.each(['a clone', 'a directory without a Git entry'] as const)(
     else await mkdir(env.working_path);
     await writeFile(join(env.working_path, 'operator-file'), 'keep me');
     const { listEnvironments } = await import('../../operations/isolation-operations');
-    const listed = (await listEnvironments()).codebases.flatMap(codebase => codebase.environments);
+    const listed = (await listEnvironments()).flatMap(codebase => codebase.environments);
     expect(listed.map(row => row.id)).toContain(env.id);
 
     await expect(
@@ -1926,9 +1926,10 @@ describe('cleanup retires only the registration it observed', () => {
     );
   }
 
-  test('listing reconciles only the observed missing registration', async () => {
+  // A window no worktree is stale in: the stale sweep only reconciles.
+  test('stale cleanup reconciles only the observed missing registration', async () => {
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
-    const { listEnvironments } = await import('../../operations/isolation-operations');
+    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const acquire = isolationDb.withCheckoutRemoval;
     const update = isolationDb.updateStatus;
     let replacement: IsolationEnvironmentRow | undefined;
@@ -1943,7 +1944,7 @@ describe('cleanup retires only the registration it observed', () => {
       await update(id, next);
     });
     try {
-      await listEnvironments();
+      await sweepStaleCleanup(36500);
     } finally {
       racingMark.mockRestore();
       racingUpdate.mockRestore();
@@ -2442,12 +2443,13 @@ describe('a checkout someone holds is never removed', () => {
     expect(await status()).toBe('active');
   });
 
-  test('listing keeps the record of a vanished checkout a run started on after the pre-check', async () => {
-    const { listEnvironments } = await import('../../operations/isolation-operations');
+  test('stale cleanup keeps the record of a vanished checkout a run started on after the pre-check', async () => {
+    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
-      expect((await listEnvironments()).ghostsReconciled).toBe(0);
+      const [project] = (await sweepStaleCleanup(36500)).projects;
+      expect(project).toMatchObject({ kind: 'swept', ghostsReconciled: 0 });
     } finally {
       racing.mockRestore();
     }

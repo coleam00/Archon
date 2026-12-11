@@ -51,12 +51,6 @@ export interface CodebaseEnvironments extends EnvironmentCodebase {
   environments: readonly (EnvironmentWithAge & { cleanupSkipReason?: string })[];
 }
 
-export interface EnvironmentListData {
-  codebases: readonly CodebaseEnvironments[];
-  totalEnvironments: number;
-  ghostsReconciled: number;
-}
-
 /** Unique codebases of active-with-codebase rows, in the order they first appear. */
 function extractCodebases(
   allEnvs: readonly {
@@ -90,46 +84,28 @@ export async function listWorktreeCodebases(): Promise<EnvironmentCodebase[]> {
 }
 
 /**
- * List all active isolation environments, grouped by codebase.
- * Reconciles ghost entries (worktree missing on disk) before returning.
+ * Every project's active environments, read only: a record whose worktree directory is gone
+ * is listed as it is. Retiring it is a cleanup's to do (the stale sweep, or the merged sweep,
+ * which releases a gone repository's records only on `releaseGone`); a listing that retired
+ * it could erase a record of an unmounted disk from the report that would release it.
  */
-export async function listEnvironments(): Promise<EnvironmentListData> {
+export async function listEnvironments(): Promise<CodebaseEnvironments[]> {
   getRegisteredPlatformPolicies();
   const codebases = extractCodebases(await isolationDb.listAllActiveWithCodebase());
-
-  if (codebases.length === 0) {
-    return { codebases: [], totalEnvironments: 0, ghostsReconciled: 0 };
-  }
-
-  let totalEnvironments = 0;
-  let totalGhosts = 0;
-  const result: CodebaseEnvironments[] = [];
-
-  // N+1 pattern: listAllActiveWithCodebase() already returns all rows, but
-  // listByCodebaseWithAge() is needed for the days_since_activity field which
-  // isn't included in the initial query. A future optimisation could add a
-  // single JOIN query returning all fields to eliminate the per-codebase fetches.
+  const listed: CodebaseEnvironments[] = [];
+  // One read per codebase: listAllActiveWithCodebase() has no days_since_activity.
   for (const codebase of codebases) {
     const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
     if (envs.length === 0) continue;
-
-    const ghosts = await reconcileGhosts(envs);
-    totalGhosts += ghosts.size;
-    const liveEnvs =
-      ghosts.size > 0 ? await isolationDb.listByCodebaseWithAge(codebase.codebaseId) : envs;
-    if (liveEnvs.length === 0) continue;
-
-    result.push({
+    listed.push({
       ...codebase,
-      environments: liveEnvs.map(env => {
+      environments: envs.map(env => {
         const reason = unknownPlatformReason(env.created_by_platform);
         return reason ? { ...env, cleanupSkipReason: reason } : env;
       }),
     });
-    totalEnvironments += liveEnvs.length;
   }
-
-  return { codebases: result, totalEnvironments, ghostsReconciled: totalGhosts };
+  return listed;
 }
 
 /** A project as every result names it: its remote masked, and its checkout path. */
@@ -199,13 +175,11 @@ export const listIsolationEnvironmentsResultSchema = z.object({
     })
   ),
   totalEnvironments: z.number(),
-  /** Records whose worktree was missing on disk, retired while listing. */
-  ghostsReconciled: z.number(),
   /** Container environments of folder projects, with the run that owns each. */
   containers: z.array(containerEnvSummarySchema),
 });
 
-/** Every project's active environments, after retiring records whose worktree is gone. */
+/** Every project's active environments and the container environments, read only. */
 const environments = operation(operatorDeclarations.environments, {
   input: z.strictObject({}),
   result: listIsolationEnvironmentsResultSchema,
@@ -216,7 +190,7 @@ const environments = operation(operatorDeclarations.environments, {
     return {
       ok: true,
       result: {
-        projects: listed.codebases.map(codebase => ({
+        projects: listed.map(codebase => ({
           ...projectOf(codebase),
           environments: codebase.environments.map(env => ({
             id: env.id,
@@ -231,8 +205,10 @@ const environments = operation(operatorDeclarations.environments, {
               : { cleanupSkipReason: env.cleanupSkipReason }),
           })),
         })),
-        totalEnvironments: listed.totalEnvironments,
-        ghostsReconciled: listed.ghostsReconciled,
+        totalEnvironments: listed.reduce(
+          (total, codebase) => total + codebase.environments.length,
+          0
+        ),
         containers: [...(await listContainerEnvironments())],
       },
     };
@@ -265,20 +241,34 @@ export const staleWorktreeCleanupSchema = z.discriminatedUnion('outcome', [
 ]);
 export type StaleWorktreeCleanup = z.infer<typeof staleWorktreeCleanupSchema>;
 
+/**
+ * One project's stale cleanup: what reconciling its records did (ghosts retired, records
+ * kept for an unregistered platform), its stale worktrees and its containers; or the error
+ * that stopped it. The next project is swept either way.
+ */
+export const staleCleanupProjectSchema = z.intersection(
+  projectSchema,
+  z.union([
+    z.object({
+      kind: z.literal('swept'),
+      ghostsReconciled: z.number(),
+      unknownPlatform: z.array(z.object({ branchName: z.string(), reason: z.string() })),
+      worktrees: z.array(staleWorktreeCleanupSchema),
+      containers: containerCleanupReportSchema,
+    }),
+    z.object({ kind: z.literal('failed'), error: z.string() }),
+  ])
+);
+export type StaleCleanupProject = z.infer<typeof staleCleanupProjectSchema>;
+
 export const cleanupStaleResultSchema = z.object({
   days: z.number(),
-  /** What listing before the sweep did: ghosts retired, and records kept for their platform. */
-  reconciliation: z.object({
-    ghostsReconciled: z.number(),
-    unknownPlatform: z.array(z.object({ branchName: z.string(), reason: z.string() })),
-  }),
-  worktrees: z.object({
-    environments: z.array(staleWorktreeCleanupSchema),
-    cleaned: z.number(),
-    skipped: z.number(),
-    failed: z.number(),
-  }),
-  containers: containerCleanupReportSchema,
+  projects: z.array(staleCleanupProjectSchema),
+  /**
+   * Worktrees and containers over every project; `failed` also counts each project whose
+   * sweep stopped.
+   */
+  totals: z.object({ cleaned: z.number(), skipped: z.number(), failed: z.number() }),
 });
 export type CleanupStaleResult = z.infer<typeof cleanupStaleResultSchema>;
 
@@ -337,42 +327,77 @@ async function cleanupStaleWorktree(
 }
 
 /**
- * Remove worktrees inactive for `days` or more and containers created that long ago.
- * Candidates come from findStaleEnvironments(days), which differs from the server sweep's
- * selection; each is then decided and removed by the same owners (cleanupStaleWorktree).
- * The listing first retires ghosts and names the records kept for an unknown platform.
+ * Retire a project's ghosts (worktrees missing on disk that nothing holds), and name the
+ * records kept for an unregistered platform.
+ */
+async function reconcileProject(codebase: EnvironmentCodebase): Promise<{
+  ghostsReconciled: number;
+  unknownPlatform: { branchName: string; reason: string }[];
+}> {
+  const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
+  const ghosts = await reconcileGhosts(envs);
+  return {
+    ghostsReconciled: ghosts.size,
+    unknownPlatform: envs.flatMap(env => {
+      const reason = ghosts.has(env.id)
+        ? undefined
+        : unknownPlatformReason(env.created_by_platform);
+      return reason === undefined ? [] : [{ branchName: env.branch_name, reason }];
+    }),
+  };
+}
+
+/**
+ * Remove worktrees inactive for `days` or more and containers created that long ago, project
+ * by project. Each project's records are reconciled first, then the candidates are read, so
+ * a retired ghost is not one. Candidates come from findStaleEnvironments(days), which
+ * differs from the server sweep's selection; each is decided and removed by the same owners
+ * (cleanupStaleWorktree). A project whose reconciliation or container reap throws is
+ * reported as failed, and the next project is still swept.
  */
 export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResult> {
-  const listed = await listEnvironments();
-  const unknownPlatform = listed.codebases.flatMap(codebase =>
-    codebase.environments.flatMap(env =>
-      env.cleanupSkipReason === undefined
-        ? []
-        : [{ branchName: env.branch_name, reason: env.cleanupSkipReason }]
-    )
-  );
+  getRegisteredPlatformPolicies();
+  const codebases = extractCodebases(await isolationDb.listAllActiveWithCodebase());
+  // Reconciled before the candidates are read; a project that fails here is reported below.
+  const reconciled: (Awaited<ReturnType<typeof reconcileProject>> | Error)[] = [];
+  for (const codebase of codebases)
+    reconciled.push(await reconcileProject(codebase).catch((error: unknown) => error as Error));
 
   const stale = (await isolationDb.findStaleEnvironments(days)).filter(
     env => env.provider === 'worktree'
   );
   const remoteTips = sweepRemoteTips();
-  const environments: StaleWorktreeCleanup[] = [];
-  for (const env of stale) environments.push(await cleanupStaleWorktree(env, days, remoteTips));
-  const count = (outcome: StaleWorktreeCleanup['outcome']): number =>
-    environments.filter(env => env.outcome === outcome).length;
+  const projects: StaleCleanupProject[] = [];
+  for (const [index, codebase] of codebases.entries()) {
+    const project = projectOf(codebase);
+    const reconciliation = reconciled[index];
+    try {
+      if (reconciliation === undefined || reconciliation instanceof Error) throw reconciliation;
+      const worktrees: StaleWorktreeCleanup[] = [];
+      for (const env of stale.filter(candidate => candidate.codebase_id === codebase.codebaseId))
+        worktrees.push(await cleanupStaleWorktree(env, days, remoteTips));
+      // A paused run's container is awaited state, never reaped.
+      const containers = await reapContainerEnvironments(days, codebase.codebaseId);
+      projects.push({ ...project, kind: 'swept', ...reconciliation, worktrees, containers });
+    } catch (error) {
+      const err = error as Error;
+      getLog().warn({ err, codebaseId: codebase.codebaseId }, 'stale_cleanup_project_failed');
+      projects.push({ ...project, kind: 'failed', error: err.message });
+    }
+  }
 
-  return {
-    days,
-    reconciliation: { ghostsReconciled: listed.ghostsReconciled, unknownPlatform },
-    worktrees: {
-      environments,
-      cleaned: count('cleaned'),
-      skipped: count('skipped'),
-      failed: count('failed'),
-    },
-    // A paused run's container is awaited state, never reaped.
-    containers: await reapContainerEnvironments(days),
-  };
+  const totals = { cleaned: 0, skipped: 0, failed: 0 };
+  for (const project of projects) {
+    if (project.kind === 'failed') {
+      totals.failed += 1;
+      continue;
+    }
+    for (const env of project.worktrees) totals[env.outcome] += 1;
+    totals.cleaned += project.containers.removed.length;
+    totals.skipped += project.containers.skipped.length;
+    totals.failed += project.containers.errors.length;
+  }
+  return { days, projects, totals };
 }
 
 /** Remove eligible worktrees and containers by age. */

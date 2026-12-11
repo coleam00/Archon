@@ -52,36 +52,36 @@ export function isolationConformance(host: ConformanceHost): void {
       expect(project?.environments.map(entry => entry.id)).toEqual([env.id]);
     });
 
-    test('cleanupMerged reports every project, and leaves a gone repository unreleased', async () => {
+    // One test owns the gone project, so the no-opt-in and opt-in calls cannot be split apart.
+    test('cleanupMerged reports every project, and releases a gone repository only on releaseGone', async () => {
       const { createCodebase } = await import('../db/codebases');
-      const gone = await createCodebase({
-        name: 'gone',
-        default_cwd: join(host.home, 'gone-checkout'),
-      });
+      const gonePath = join(host.home, 'gone-checkout');
+      const gone = await createCodebase({ name: 'gone', default_cwd: gonePath });
       await worktree(gone.id, 'gone-branch', join(host.home, 'gone-worktree'));
+      // The conformance project needs a worktree to be swept; it is no Git checkout.
+      await mkdir(join(host.home, 'worktrees', 'merged'), { recursive: true });
+      await worktree(host.codebaseId, 'merged', join(host.home, 'worktrees', 'merged'));
 
-      const { projects, totals } = resultOf<CleanupMergedResult>(await call('cleanupMerged', {}));
-      // The conformance project is no Git checkout, so its sweep fails; the next one still runs.
-      expect(projects.find(entry => entry.codebaseId === host.codebaseId)?.kind).toBe('failed');
-      expect(projects.find(entry => entry.codebaseId === gone.id)).toMatchObject({
+      const unasked = resultOf<CleanupMergedResult>(await call('cleanupMerged', {}));
+      // The conformance project's sweep fails; the next project is still swept.
+      expect(unasked.projects.find(entry => entry.codebaseId === host.codebaseId)?.kind).toBe(
+        'failed'
+      );
+      expect(unasked.projects.find(entry => entry.codebaseId === gone.id)).toMatchObject({
         kind: 'repository-gone',
         released: false,
         environments: [{ branchName: 'gone-branch' }],
       });
-      expect(totals).toMatchObject({ failed: 1, notChecked: 1 });
-    });
+      expect(unasked.totals).toMatchObject({ failed: 1, notChecked: 1 });
 
-    test('cleanupMerged releases a gone repository only on releaseGone', async () => {
-      const { projects } = resultOf<CleanupMergedResult>(
+      const asked = resultOf<CleanupMergedResult>(
         await call('cleanupMerged', { releaseGone: true })
       );
-      expect(projects.find(entry => entry.path === join(host.home, 'gone-checkout'))).toMatchObject(
-        {
-          kind: 'repository-gone',
-          released: true,
-          releases: [{ branchName: 'gone-branch', kind: 'released', directory: 'already-gone' }],
-        }
-      );
+      expect(asked.projects.find(entry => entry.codebaseId === gone.id)).toMatchObject({
+        kind: 'repository-gone',
+        released: true,
+        releases: [{ branchName: 'gone-branch', kind: 'released', directory: 'already-gone' }],
+      });
     });
 
     test.each([{ days: -1 }, { days: 1.5 }, {}, { days: 1, merged: true }])(
@@ -92,11 +92,17 @@ export function isolationConformance(host: ConformanceHost): void {
       }
     );
 
-    test('cleanupStale sweeps by the days it was given', async () => {
+    test('cleanupStale sweeps every project by the days it was given', async () => {
+      // A worktree created now, so the project is swept and nothing in it is a day old.
+      const workingPath = join(host.home, 'worktrees', 'fresh');
+      await mkdir(workingPath, { recursive: true });
+      await worktree(host.codebaseId, 'fresh', workingPath);
       const result = resultOf<CleanupStaleResult>(await call('cleanupStale', { days: 1 }));
-      expect(result).toMatchObject({
-        days: 1,
-        worktrees: { environments: [], cleaned: 0, skipped: 0, failed: 0 },
+      expect(result.days).toBe(1);
+      expect(result.totals).toEqual({ cleaned: 0, skipped: 0, failed: 0 });
+      expect(result.projects.find(entry => entry.codebaseId === host.codebaseId)).toMatchObject({
+        kind: 'swept',
+        worktrees: [],
         containers: { removed: [], skipped: [], errors: [] },
       });
     });

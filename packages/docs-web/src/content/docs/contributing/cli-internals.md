@@ -246,8 +246,7 @@ archon isolation list → environments operation
   ├─ @archon/core listEnvironments()
   │    ├─ isolationDb.listAllActiveWithCodebase()
   │    ├─ For each codebase: isolationDb.listByCodebaseWithAge()
-  │    │    └─ Reconcile missing worktrees, preserving live-run ownership
-  │    └─ Return environments grouped by codebase and reconciliation totals
+  │    └─ Return environments grouped by codebase; read only, nothing is reconciled
   │
   ├─ Name each project with its remote masked (maskRemoteCredentials)
   │
@@ -277,9 +276,10 @@ ownership. A failed lookup is logged and displayed as `run lookup failed`.
 ```text
 archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCleanup(n)
   │
-  ├─ Reconcile missing worktrees (preserve container rows)
+  ├─ For each project: reconcile missing worktrees (preserve container rows);
+  │    a project whose records cannot be read is reported failed
   │
-  ├─ findStaleEnvironments(days)
+  ├─ findStaleEnvironments(days), read after reconciliation, grouped by project
   │    └─ Filter provider = 'worktree'
   │         └─ For each stale worktree, the same owners as the server's stale sweep:
   │              ├─ checkRemoval (stale settlement)
@@ -294,7 +294,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
   │              └─ Report its typed outcome: removed is cleaned, refused or held is skipped,
   │                   incomplete or a thrown check is failed; the next one still runs
   │
-  └─ reapContainerEnvironments(days), even when no worktrees are stale
+  └─ For each project: reapContainerEnvironments(days, project), even when no worktrees
+     are stale; a throw fails that project only, and the next one is still swept
        ├─ Skip containers owned by resumable runs
        └─ Container backend removes container and volume
             └─ Mark destroyed only after successful removal
@@ -307,8 +308,8 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
 ## `isolation cleanup --merged` Flow
 
 1. The `cleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
-   worktree through `listWorktreeCodebases`, which reconciles nothing (unlike
-   `listEnvironments`, which `isolation list` uses), and calls `cleanupMergedWorktrees` for
+   worktree through `listWorktreeCodebases`, which reconciles nothing (unlike the stale
+   sweep's per-project reconciliation), and calls `cleanupMergedWorktrees` for
    each codebase. A codebase whose sweep throws is reported as `failed` and the next one is
    still swept; the result's `totals` are counted in core. When the
    codebase's checkout directory exists, `reconcileGhosts` first retires each unheld

@@ -737,7 +737,7 @@ describe('postgresDialect', () => {
   describe('daysSince()', () => {
     test('returns correct epoch extraction expression', () => {
       expect(postgresDialect.daysSince('created_at')).toBe(
-        'EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400'
+        '(EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400)::float8'
       );
     });
   });
