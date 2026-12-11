@@ -4,6 +4,7 @@ import {
   setDistinctUsers,
   makeUser,
   mockFindOrCreateUser,
+  mockSignalWorkflowWait,
   realGetUserById,
   mockGetUserById,
   mockGetWorkflowRun,
@@ -868,6 +869,42 @@ describe('signalling an event wait', () => {
       expect(run).toHaveBeenCalledTimes(1);
     } finally {
       run.mockRestore();
+    }
+  });
+
+  test('a member who did not start the run is not permitted, and nothing is signaled', async () => {
+    const [runId, pauseId] = body.ref.split(':');
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === runId
+        ? {
+            ...MOCK_RUNNING_RUN,
+            id,
+            status: 'paused',
+            user_id: 'starter-a',
+            metadata: {
+              wait: {
+                owner: 'node',
+                nodeId: 'checks',
+                kind: 'event',
+                event: 'checks.complete',
+                pauseId,
+                waitingSince: new Date().toISOString(),
+                resumeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+              },
+            },
+          }
+        : null
+    );
+    mockSignalWorkflowWait.mockClear();
+    setSessionUserId('member-b');
+    try {
+      const response = await signal('/api/waits/signal');
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
+    } finally {
+      setSessionUserId(undefined);
+      mockGetWorkflowRun.mockReset();
     }
   });
 
