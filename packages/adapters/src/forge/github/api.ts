@@ -5,6 +5,11 @@ import type { ForgeError } from '@archon/forge/operations';
 import { parseRemoteUrl, type RepoRef } from '@archon/forge';
 import { parseGitHubHost, resolveGitHubHost, type GitHubHost } from '@archon/git';
 
+export const githubRemoteAliases: ReadonlyMap<string, string> = new Map([
+  ['ssh.github.com', 'github.com'],
+  ['ssh.github.com:443', 'github.com'],
+]);
+
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 /** The wait between repeated reads; tests replace it so they do not sleep. */
@@ -272,21 +277,25 @@ function parseUrlRemote(value: string): RepoRef | null {
     repositoryPath(decodedPath) &&
     repositoryPath(decodeURIComponent(url.pathname));
   if (!repository) return null;
-  return { host, path: `${repository.owner}/${repository.repo}` };
+  return {
+    host: githubRemoteAliases.get(host) ?? host,
+    path: `${repository.owner}/${repository.repo}`,
+  };
 }
 
 export function parseRemote(remote: string | null): RepoRef | null {
   if (!remote?.trim()) return null;
   const value = remote.trim();
   if (value.includes('://')) return parseUrlRemote(value);
-
-  // Git's SCP-like SSH form has no URL scheme. Its optional user is transport identity,
-  // not an HTTP credential, and is deliberately discarded at this normalization boundary.
   const match = /^(?:[^@/:\s]+@)?([^/:\s]+):(.+)$/.exec(value);
   if (!match) return null;
   const repository = repositoryPath(match[2]);
   if (!repository) return null;
-  return { host: match[1].toLowerCase(), path: `${repository.owner}/${repository.repo}` };
+  const host = match[1].toLowerCase();
+  return {
+    host: githubRemoteAliases.get(host) ?? host,
+    path: `${repository.owner}/${repository.repo}`,
+  };
 }
 
 /**

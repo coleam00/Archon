@@ -8,6 +8,22 @@ export function parseRemoteUrl(value: string): { url: URL; host: string; pathnam
   return { url, host: host.toLowerCase(), pathname: parts[2] };
 }
 
+/** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
+export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
+  try {
+    const { url, host } = parseRemoteUrl(remote.trim());
+    // HTTPS :443 used to select bare-host claims before explicit ports were preserved.
+    if (url.protocol === 'https:' && host === `${url.hostname}:443`) {
+      // The URL parser already lowercases the host of a special scheme, so this module needs
+      // no host normalizer of its own; importing the forge's would cycle through its schemas.
+      return url.hostname;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 /**
  * `remote` without the userinfo of a `scheme://` URL, where a clone URL can carry a password
  * or token. What the forge routes on (scheme, host, port and path) is kept as written. An

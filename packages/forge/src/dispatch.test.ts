@@ -32,7 +32,7 @@ test.each(['github.com', 'ghes.example.test'])(
       const repo: RepoRef = {
         host: `${host}:443`,
         path: 'team/repo',
-        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true }),
+        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true, claimHost: host }),
       };
       expect(result.response).toMatchObject({
         ok: true,
@@ -61,7 +61,7 @@ test.each(['github.com', 'ghes.example.test'])(
   }
 );
 
-test('qualified operations use the retained HTTPS claim and its credential configuration', async () => {
+test('qualified operations use the retained claim and its credential configuration', async () => {
   const discovery = await discoverPlugins({
     config: {
       plugins: [
@@ -81,7 +81,7 @@ test('qualified operations use the retained HTTPS claim and its credential confi
       JSON.stringify({
         host: 'forge.example:443',
         path: 'team/repo',
-        hostClaim: true,
+        claimHost: 'forge.example',
       })
     )
   );
@@ -99,6 +99,13 @@ test('qualified operations use the retained HTTPS claim and its credential confi
     { discovery, env: {} }
   );
   expect(missing.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+  // Dispatch reads `claimHost` alone: a marker without it claims the repository's own host.
+  const marked = repoRefSchema.parse({ ...repo, claimHost: undefined, hostClaim: true });
+  const unmarked = await dispatchForge(
+    { operationId: 'marked', op: 'repo.labels.list', repo: marked },
+    { discovery, env: { BARE_TOKEN: 'fixture' } }
+  );
+  expect(unmarked.response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });
 
 test.each([

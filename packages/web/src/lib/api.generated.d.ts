@@ -8928,6 +8928,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -9749,6 +9750,7 @@ export interface components {
               path: string;
               /** @enum {boolean} */
               hostClaim?: true;
+              claimHost?: string;
             };
             number: number;
           };
@@ -12772,6 +12774,7 @@ export interface components {
                     path: string;
                     /** @enum {boolean} */
                     hostClaim?: true;
+                    claimHost?: string;
                   };
                   /** Format: date-time */
                   since: string;
@@ -12844,6 +12847,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };
@@ -12873,6 +12877,7 @@ export interface components {
                         path: string;
                         /** @enum {boolean} */
                         hostClaim?: true;
+                        claimHost?: string;
                       };
                       number: number;
                     };

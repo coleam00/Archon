@@ -19,6 +19,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly plugin: {
           readonly name: string;
@@ -37,6 +38,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -75,6 +77,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -119,6 +122,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly at: {
           readonly kind: 'revision';
@@ -162,6 +166,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly branch: string | null;
         readonly revision: string;
@@ -205,6 +210,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly unit: {
           readonly kind: 'check' | 'commit_status';
@@ -218,6 +224,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly unit: {
           readonly kind: 'check' | 'commit_status';
@@ -242,6 +249,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -252,6 +260,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -278,6 +287,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -287,11 +297,13 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly headRepo: {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly head: string;
           readonly base?: string;
@@ -304,6 +316,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -316,6 +329,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -343,6 +357,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
       };
       readonly result: {
@@ -350,6 +365,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly labels: ReadonlyArray<{
           readonly name: string;
@@ -363,6 +379,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -373,6 +390,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -401,6 +419,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -411,6 +430,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -444,6 +464,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly label: string;
       };
@@ -452,6 +473,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly label: string;
         readonly items: ReadonlyArray<{
@@ -460,6 +482,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -479,6 +502,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -489,6 +513,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -503,6 +528,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -513,6 +539,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -536,6 +563,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
       };
@@ -544,6 +572,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly items: ReadonlyArray<{
@@ -552,6 +581,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -574,6 +604,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly text: string;
         readonly kind?: 'issue' | 'pr';
@@ -585,6 +616,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly text: string;
         readonly items: ReadonlyArray<{
@@ -593,6 +625,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -614,6 +647,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -624,6 +658,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -636,6 +671,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -663,6 +699,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -673,6 +710,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -691,6 +729,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -701,6 +740,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -715,6 +755,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -725,6 +766,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -743,6 +785,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly path: string;
         readonly revision: string;
@@ -752,6 +795,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly path: string;
         readonly revision: string;
@@ -764,6 +808,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
       };
       readonly result: {
@@ -771,6 +816,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly actor: {
           readonly host: string;
@@ -786,6 +832,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly limit?: number;
@@ -795,6 +842,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly since: string;
         readonly url: string;
@@ -854,6 +902,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -877,6 +926,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -903,6 +953,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -919,6 +970,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -929,6 +981,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -941,6 +994,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -968,6 +1022,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -990,6 +1045,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1000,6 +1056,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1023,11 +1080,13 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly headRepo: {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly head: string;
         readonly headRevision: string;
@@ -1042,12 +1101,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1056,6 +1117,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1068,6 +1130,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1082,6 +1145,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1093,12 +1157,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1107,6 +1173,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1119,6 +1186,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1134,6 +1202,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1144,12 +1213,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1158,6 +1229,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1170,6 +1242,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1184,6 +1257,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1194,12 +1268,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1208,6 +1284,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1220,6 +1297,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1234,6 +1312,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1244,12 +1323,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1258,6 +1339,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
           readonly schemaVersion: 1;
@@ -1270,6 +1352,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           } | null;
           readonly head_revision: string | null;
           readonly base_revision: string | null;
@@ -1284,6 +1367,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1296,12 +1380,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1311,6 +1397,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1330,6 +1417,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1340,6 +1428,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1353,12 +1442,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1368,6 +1459,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1381,6 +1473,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1397,6 +1490,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly title: string;
         readonly body: string;
@@ -1409,12 +1503,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1424,6 +1520,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1444,6 +1541,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1455,12 +1553,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1470,6 +1570,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1487,6 +1588,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1498,12 +1600,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1513,6 +1617,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1532,6 +1637,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1542,6 +1648,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1554,12 +1661,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1569,6 +1678,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1588,6 +1698,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1598,6 +1709,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1610,12 +1722,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1625,6 +1739,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1642,6 +1757,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1653,12 +1769,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1668,6 +1786,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1685,6 +1804,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1696,12 +1816,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1711,6 +1833,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1727,6 +1850,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly name: string;
         readonly color: string;
@@ -1738,12 +1862,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1761,6 +1887,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1773,12 +1900,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1789,6 +1918,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1805,6 +1935,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1816,12 +1947,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1836,6 +1969,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1854,6 +1988,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1865,6 +2000,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1888,6 +2024,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -1899,12 +2036,14 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         } | {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1914,6 +2053,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };
@@ -1930,6 +2070,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly contentType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
         readonly content: string;
@@ -1939,6 +2080,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly outcome: 'applied';
         readonly changed: boolean;
@@ -1963,6 +2105,7 @@ declare module 'archon:script' {
         readonly protocol: 1;
         readonly forge: string;
         readonly hosts: ReadonlyArray<string>;
+        readonly remoteAliases?: Readonly<Record<string, string>>;
         readonly capabilities: ReadonlyArray<string>;
         readonly token_env: ReadonlyArray<string>;
         readonly remedies?: {
@@ -1992,6 +2135,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly host?: never;
         readonly remote?: never;
@@ -2026,12 +2170,14 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2078,6 +2224,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
         readonly schemaVersion: 1;
@@ -2090,6 +2237,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         } | null;
         readonly head_revision: string | null;
         readonly base_revision: string | null;
@@ -2101,6 +2249,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2120,12 +2269,14 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2172,6 +2323,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
         readonly schemaVersion: 1;
@@ -2184,6 +2336,7 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         } | null;
         readonly head_revision: string | null;
         readonly base_revision: string | null;
@@ -2195,6 +2348,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2213,6 +2367,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -2228,12 +2383,14 @@ declare module 'archon:script' {
           readonly host: string;
           readonly path: string;
           readonly hostClaim?: true;
+          readonly claimHost?: string;
         };
         readonly number: number;
       } | {
         readonly host: string;
         readonly path: string;
         readonly hostClaim?: true;
+        readonly claimHost?: string;
       };
       readonly merge?: {
         readonly method: 'merge' | 'squash';
@@ -2660,6 +2817,7 @@ declare module 'archon:script' {
             readonly host: string;
             readonly path: string;
             readonly hostClaim?: true;
+            readonly claimHost?: string;
           };
           readonly number: number;
         };
@@ -3747,6 +3905,7 @@ declare module 'archon:script' {
               readonly host: string;
               readonly path: string;
               readonly hostClaim?: true;
+              readonly claimHost?: string;
             };
             readonly number: number;
           };

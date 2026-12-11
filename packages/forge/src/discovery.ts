@@ -11,6 +11,7 @@ import {
   type ForgePluginConfig,
 } from './plugin-config';
 import { runPluginProcess, type PluginArgv } from './plugin-process';
+import { httpsDefaultPortRemoteHost } from './remote-url';
 
 /**
  * What launches a plugin, which decides how the operator replaces it: `scanned` is an
@@ -38,8 +39,46 @@ export interface PluginDiscovery {
   plugins: readonly DiscoveredPlugin[];
   unavailable: readonly PluginDiscoveryError[];
   byHost: ReadonlyMap<string, DiscoveredPlugin>;
+  remoteAliases: ReadonlyMap<string, string>;
   hostConfig: ReadonlyMap<string, Exclude<ForgeHostPlugin, string>>;
   pluginTokenEnv: ReadonlyMap<string, string>;
+}
+
+/** The hosts one dispatch reads: the identity a plugin's answer names, and the claim that selected it. */
+export interface DispatchHosts {
+  /** The repository host the plugin's answer must name, which a `resolve` retains. */
+  repository: string;
+  /** The claim whose plugin and credential serve the request. */
+  selected: string;
+  /** Whether the remote's authority is a declared alias, so its answer names the canonical host. */
+  aliased: boolean;
+}
+
+/**
+ * The binding one remote authority dispatches with, derived once from discovery.
+ *
+ * An exact host claim the plugin holds wins the plugin and the credential over an alias that
+ * same plugin declares for the authority, so a claim the operator configured keeps the
+ * credential they chose. The identity stays the alias's canonical host: that is what the
+ * plugin's own parser answers with, so an exact claim never makes a resolve fail. An authority
+ * no plugin claims and no alias names falls back to the bare host of an HTTPS remote on its
+ * default port, which released resolvers normalize away.
+ */
+export function remoteDispatchHosts(
+  discovery: PluginDiscovery,
+  remote: string,
+  authority: string
+): DispatchHosts {
+  const canonical = discovery.remoteAliases.get(authority);
+  const claimed = discovery.byHost.has(authority);
+  if (canonical !== undefined) {
+    return { repository: canonical, selected: claimed ? authority : canonical, aliased: true };
+  }
+  return {
+    repository: authority,
+    selected: claimed ? authority : (httpsDefaultPortRemoteHost(remote) ?? authority),
+    aliased: false,
+  };
 }
 
 export class PluginDiscoveryError extends Error {
@@ -260,13 +299,13 @@ export async function discoverPlugins(
     env,
     options
   );
-  const { byHost, hostConfig } = bindPluginHosts(plugins, config);
+  const { byHost, remoteAliases, hostConfig } = bindPluginHosts(plugins, config);
   const pluginTokenEnv = new Map(
     config.plugins.flatMap(plugin =>
       plugin.token_env ? ([[plugin.plugin, plugin.token_env]] as const) : []
     )
   );
-  return { plugins, unavailable, byHost, hostConfig, pluginTokenEnv };
+  return { plugins, unavailable, byHost, remoteAliases, hostConfig, pluginTokenEnv };
 }
 
 type DiscoveryOptions = NonNullable<Parameters<typeof discoverPlugins>[0]>;
@@ -399,7 +438,7 @@ async function discoverCandidateMetadata(
 function bindPluginHosts(
   plugins: readonly DiscoveredPlugin[],
   config: ParsedPluginConfig
-): Pick<PluginDiscovery, 'byHost' | 'hostConfig'> {
+): Pick<PluginDiscovery, 'byHost' | 'remoteAliases' | 'hostConfig'> {
   const byName = new Map(plugins.map(plugin => [plugin.metadata.name, plugin]));
   const byHost = new Map<string, DiscoveredPlugin>();
   const claim = (host: string, plugin: DiscoveredPlugin): void => {
@@ -426,5 +465,48 @@ function bindPluginHosts(
     claim(host, plugin);
     hostConfig.set(normalizeHost(host), value);
   }
-  return { byHost, hostConfig };
+  return { byHost, remoteAliases: bindRemoteAliases(plugins, byHost), hostConfig };
+}
+
+/**
+ * Every plugin's declared remote aliases, alias host to canonical host. Aliases do not
+ * chain: a canonical host that is itself an alias key would give one repository two
+ * identities, so discovery refuses it once every alias is bound, whichever order they
+ * were declared in.
+ */
+function bindRemoteAliases(
+  plugins: readonly DiscoveredPlugin[],
+  byHost: ReadonlyMap<string, DiscoveredPlugin>
+): Map<string, string> {
+  const remoteAliases = new Map<string, string>();
+  const bind = (plugin: DiscoveredPlugin, aliasHost: string, canonicalHost: string): void => {
+    const alias = normalizeHost(aliasHost);
+    const canonical = normalizeHost(canonicalHost);
+    const existing = remoteAliases.get(alias);
+    const owner = byHost.get(alias) ?? byHost.get(existing ?? '');
+    if ((owner && owner !== plugin) || (existing !== undefined && existing !== canonical)) {
+      throw new PluginDiscoveryError('duplicate_host', `duplicate forge plugin claim for ${alias}`);
+    }
+    if (byHost.get(canonical) !== plugin) {
+      throw new PluginDiscoveryError(
+        'invalid_response',
+        `plugin ${plugin.metadata.name} remote alias ${alias} targets an unserved host ${canonical}`
+      );
+    }
+    remoteAliases.set(alias, canonical);
+  };
+  for (const plugin of plugins) {
+    for (const [aliasHost, canonicalHost] of Object.entries(plugin.metadata.remoteAliases ?? {})) {
+      bind(plugin, aliasHost, canonicalHost);
+    }
+  }
+  for (const [alias, canonical] of remoteAliases) {
+    if (remoteAliases.has(canonical)) {
+      throw new PluginDiscoveryError(
+        'invalid_response',
+        `forge plugin remote alias ${alias} targets alias ${canonical}; aliases do not chain`
+      );
+    }
+  }
+  return remoteAliases;
 }
