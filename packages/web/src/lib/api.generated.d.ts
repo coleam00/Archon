@@ -2645,7 +2645,7 @@ export interface paths {
             'application/json': components['schemas']['ListBackupsResponse'];
           };
         };
-        /** @description The destination is not an absolute path, or is inside the home */
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2663,7 +2663,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The directory to list does not exist */
+        /** @description The directory to list, or the backup to restore, does not exist */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2716,7 +2716,7 @@ export interface paths {
             'application/json': components['schemas']['BackupHomeResponse'];
           };
         };
-        /** @description The destination is not an absolute path, or is inside the home */
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2734,7 +2734,101 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check */
+        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/home/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Restore the install from a backup (refused while a server holds the store) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['RestoreHomeBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RestoreHomeResponse'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The directory to list, or the backup to restore, does not exist */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -9088,6 +9182,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'store_in_use';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'store_unreadable';
           message: string;
           reason: string;
@@ -9134,6 +9233,41 @@ export interface components {
         name: string;
         reason: string;
       }[];
+    };
+    RestoreHomeResponse: {
+      backup: string;
+      takenAt: string;
+      fromHome: string;
+      database: {
+        /** @enum {string} */
+        quickCheck: 'ok';
+        bytes: number;
+      };
+      files: {
+        name: string;
+        secret: boolean;
+        path: string;
+      }[];
+      external: {
+        name: string;
+        path: string;
+        restored: boolean;
+        reason?: string;
+      }[];
+      replaced: string | null;
+      restoredStore: {
+        hold: {
+          setBy: string;
+          setAt: string;
+        } | null;
+        runs: {
+          live: string[];
+          paused: number;
+        };
+      };
+    };
+    RestoreHomeBody: {
+      backup: string;
     };
     ItemRead: {
       item: {

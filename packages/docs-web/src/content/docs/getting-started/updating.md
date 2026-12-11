@@ -200,7 +200,7 @@ says otherwise.
 ## Restore the install
 
 `archon home restore` puts a backup back: the database and the files you own,
-with secret files readable by you alone. Pick the backup from the list, then
+each with the permissions it had, and secret files readable by you alone. Pick the backup from the list, then
 restore it:
 
 ```bash
@@ -223,15 +223,21 @@ refuses, and changes nothing in the home, while:
 - any run is live or waiting on a hold in its own process. Wait for it to end;
   if its process is gone, settle it with `archon workflow abandon <id>`.
   Restore never marks a run;
-- the backup is missing, its manifest does not read, it lacks a file its
-  manifest lists, or its database copy does not check with `quick_check`;
+- any process has the database open, even one no record names, such as a
+  server whose discovery record did not write or a command still running.
+  Stop it and run restore again;
+- the backup is missing, its manifest does not read, a file its manifest
+  lists is missing or not the size the manifest records, or its database copy
+  does not check with `quick_check`;
 - the home's database does not open, so restore cannot read its runs. Once
   you are sure no Archon process uses the home, move `archon.db`,
   `archon.db-wal` and `archon.db-shm` aside yourself and run restore again.
 
 Only SQLite restores this way. On PostgreSQL restore with `pg_restore` or
-your provider; the file store is refused too. Restore is a CLI command only,
-with no HTTP route, since the server must be stopped.
+your provider; the file store is refused too. Over the HTTP API
+(`POST /api/home/restore`) restore always refuses, naming the server that
+answers it, since that server holds the store open: run it from the CLI with
+the server stopped.
 
 Restore never throws away what it replaces. It stages the backup inside the
 home, sets the install hold, checks once more that nothing started, and then

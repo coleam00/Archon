@@ -238,15 +238,16 @@ archon home backups --from ~/archon-backups --json
 `--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
 `takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
 oldest first, as its manifest records them; no file contents. The database and each file carry
-`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
+`present`: whether every item the manifest lists for it is in the backup, of the type and (for a
+file) the size the manifest records. `unreadable` names each
 directory that looks like a backup but whose manifest does not read, with the reason, such as an
 unfinished `.partial` directory. Other directories are ignored. A
 directory that does not exist is refused as `destination_missing`.
 
 ### `home restore`
 
-Put a backup back: the database and the operator-owned files of the home, secret files
-owner-only. Stop `archon serve` and remove the wake job first;
+Put a backup back: the database and the operator-owned files of the home, each with the mode it
+had in the home and secret files owner-only. Stop `archon serve` and remove the wake job first;
 [Restore the install](/getting-started/updating/#restore-the-install) says what comes back and
 how the rest is rebuilt.
 
@@ -258,7 +259,7 @@ echo '{"backup":"/srv/archon-backups/archon-backup-2026-12-11T07-00-00-000Z"}' |
 `--backup` takes the absolute path of a backup `archon home backups` lists. Restore copies the
 backup's database, checks the copy with `PRAGMA quick_check`, and stages it and the files inside
 the home. With a store in the home, it then sets the install hold and checks again that nothing
-uses the store. It moves the home's database and every operator-owned entry into
+uses the store, and, with its own connection closed, that no process has the store open. It moves the home's database and every operator-owned entry into
 `restores/<time>/replaced/`, moves the staged copies into place, and opens the restored store,
 which brings it to this version's schema. A file the backup holds from outside the home goes back
 to its original path only when nothing is there. `--json` prints
@@ -267,7 +268,9 @@ to its original path only when nothing is there. `--json` prints
 `restoredStore` names the install hold and the live runs the restored store records, which
 restore reports and never changes.
 
-Restore has no HTTP route: it replaces the store a running server holds open.
+Over HTTP (`POST /api/home/restore`) restore runs inside the server, which holds the store open, so
+it always refuses there, as `server_running` or, when the server's record is missing,
+`store_in_use`.
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
 Every refusal but `copy_failed` is decided before anything in the home is written, and
@@ -278,13 +281,14 @@ Every refusal but `copy_failed` is decided before anything in the home is writte
 | `store_not_copyable` | The install uses PostgreSQL (restore with `pg_restore` or your provider) or the file store; `store` says which |
 | `backup_missing` | There is no directory at `--backup` |
 | `backup_unreadable` | The directory is not named `archon-backup-*`, or its manifest does not read; `reason` says which |
-| `backup_incomplete` | The database or a file the manifest lists is not in the backup; `missing` names them |
+| `backup_incomplete` | The database or a file the manifest lists is not in the backup, or is not the type or size the manifest records; `missing` names them |
 | `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found) |
 | `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it |
 | `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
 | `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold lift` |
 | `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
-| `store_unreadable` | The home's database does not open read-only, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
+| `store_in_use` | A process has the store open that no server, waker or run record names, such as a server whose record did not write or a command still running: stop it |
+| `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
 | `input_invalid` | `--backup` is missing, empty or relative |
 
 ### `provider add`

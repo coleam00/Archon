@@ -131,6 +131,8 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     runs: z.array(z.object({ runId: z.string(), state: z.enum(['live', 'waiting']) })),
   }),
+  /** Restore: a connection, which no record names, has the store open. */
+  z.object({ code: z.literal('store_in_use'), message: z.string() }),
   /** Restore: the current store exists but does not open read-only, so its runs cannot be read. */
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
   inputInvalidRefusalSchema,
@@ -154,15 +156,17 @@ export const homeBackupRefusals = refusalSet({
     waker_may_run: 'conflict',
     install_held: 'conflict',
     runs_live: 'conflict',
+    store_in_use: 'conflict',
     store_unreadable: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     forbidden: 'Only the operator or an admin may back up, list or restore the install',
     conflict:
-      'The store cannot be copied consistently, does not exist yet, or its copy did not check',
-    invalid: 'The destination is not an absolute path, or is inside the home',
-    unknown: 'The directory to list does not exist',
+      'The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
+    invalid:
+      'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
+    unknown: 'The directory to list, or the backup to restore, does not exist',
   },
 });
 
@@ -184,12 +188,15 @@ export function notPermitted() {
 
 /**
  * One item a backup wrote under `files/`: a file with its size, or a directory. A backup holds
- * no links, so every item is inside the backup itself. `path` is relative to `files/`.
+ * no links, so every item is inside the backup itself. `path` is relative to `files/`. `mode`
+ * holds the permission bits the item had in the home, which a restore gives it back; a backup
+ * written before it was recorded has none.
  */
 const payloadItemSchema = z.looseObject({
   path: z.string(),
   type: z.enum(['file', 'dir']),
   bytes: z.number(),
+  mode: z.number().optional(),
 });
 type PayloadItem = z.infer<typeof payloadItemSchema>;
 
@@ -272,7 +279,9 @@ async function copyTree(
   if (target.isDirectory()) {
     await mkdir(dest, { mode: OWNER_ONLY_DIR });
     const children = (await readdir(src)).sort();
-    const items: PayloadItem[] = [{ path: stored, type: 'dir', bytes: 0 }];
+    const items: PayloadItem[] = [
+      { path: stored, type: 'dir', bytes: 0, mode: permissions(target) },
+    ];
     for (const child of children)
       items.push(
         ...(await copyTree(join(src, child), filesDir, join(stored, child), false, secret))
@@ -281,8 +290,11 @@ async function copyTree(
   }
   await copyFile(src, dest);
   if (secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
-  return [{ path: stored, type: 'file', bytes: target.size }];
+  return [{ path: stored, type: 'file', bytes: target.size, mode: permissions(target) }];
 }
+
+/** The permission bits of `entry`, as a manifest item records them. */
+const permissions = (entry: { mode: number }): number => entry.mode & 0o777;
 
 /** Copy one source into the backup's `files/`, and record it for the manifest. */
 async function copySource(
@@ -294,7 +306,14 @@ async function copySource(
   let items: PayloadItem[];
   if ('contents' in source) {
     await writeFile(join(filesDir, stored), source.contents, { mode: OWNER_ONLY_FILE });
-    items = [{ path: stored, type: 'file', bytes: Buffer.byteLength(source.contents) }];
+    items = [
+      {
+        path: stored,
+        type: 'file',
+        bytes: Buffer.byteLength(source.contents),
+        mode: OWNER_ONLY_FILE,
+      },
+    ];
   } else items = await copyTree(source.path, filesDir, stored, true, secret);
   const bytes = items.reduce((total, item) => total + item.bytes, 0);
   return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}), items };
@@ -559,7 +578,8 @@ type Listed =
 
 /**
  * What the backup at `path` holds, from its manifest, with whether the database and each item
- * the manifest lists is there: the one reader `listBackups` and a restore share.
+ * the manifest lists is there as the manifest records it (its type, and a file's size): the one
+ * reader `listBackups` and a restore share.
  */
 export type BackupRead =
   | { kind: 'missing' }
@@ -568,7 +588,7 @@ export type BackupRead =
       kind: 'read';
       manifest: HomeBackupManifest;
       databasePresent: boolean;
-      /** Per manifest file, in its order: whether every item written for it is there. */
+      /** Per manifest file, in its order: whether every item written for it is there whole. */
       filesPresent: boolean[];
     };
 
@@ -594,15 +614,18 @@ export async function readBackupAt(path: string): Promise<BackupRead> {
   if (!parsed.success)
     return { kind: 'unreadable', reason: `its ${MANIFEST_FILE} is not a backup manifest` };
   const manifest = parsed.data;
-  const present = async (stored: string[]) =>
-    (await Promise.all(stored.map(item => exists(join(path, item))))).every(Boolean);
+  const whole = async (relative: string, item: Pick<PayloadItem, 'type' | 'bytes'>) => {
+    const entry = await lstat(join(path, relative)).catch(() => undefined);
+    if (item.type === 'dir') return entry?.isDirectory() === true;
+    return entry?.isFile() === true && entry.size === item.bytes;
+  };
+  const allWhole = async (items: readonly PayloadItem[]) =>
+    (await Promise.all(items.map(item => whole(join(FILES_DIR, item.path), item)))).every(Boolean);
   return {
     kind: 'read',
     manifest,
-    databasePresent: await present([DATABASE_FILE]),
-    filesPresent: await Promise.all(
-      manifest.files.map(file => present(file.items.map(item => join(FILES_DIR, item.path))))
-    ),
+    databasePresent: await whole(DATABASE_FILE, { type: 'file', bytes: manifest.database.bytes }),
+    filesPresent: await Promise.all(manifest.files.map(file => allWhole(file.items))),
   };
 }
 

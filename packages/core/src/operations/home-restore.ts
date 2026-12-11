@@ -6,7 +6,12 @@
  * Restore runs only while nothing uses the store, and decides that from the facts the engine
  * already owns: the server record (`readLiveServerRecord`), the wakers' records
  * (`wakerAbsence`), the install hold, and the live runs and waiting hand starts
- * (`listLiveRuns`, `readHeldStarts`). It never marks a run to get there.
+ * (`listLiveRuns`, `readHeldStarts`), each a refusal that names what to stop. Records are
+ * advisory, so it also checks that no connection has the store open (`isSqliteStoreOpen`),
+ * before this process opens it and again just before the swap. It never marks a run.
+ *
+ * Over HTTP it runs inside the server, whose record and own connection hold the store, so it
+ * always refuses there, naming the server, and never touches the server's connection.
  *
  * It never destroys current state: everything it replaces is moved into
  * `<home>/restores/<stamp>/replaced/`. The backup is staged inside the same directory first, so
@@ -24,6 +29,7 @@ import { DatabaseAbsentError } from '../db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
 import { createWorkflowStore } from '../workflows/store-adapter';
+import { isSqliteStoreOpen } from './sqlite-backup';
 import { wakerAbsence, type WakerVerdict } from '../workflows/wake-last-pass';
 import {
   absolutePath,
@@ -122,7 +128,7 @@ async function readRestorable(backup: string) {
     return refuse({
       code: 'backup_incomplete',
       missing,
-      message: `The backup at ${backup} is missing ${missing.join(', ')}, which its manifest lists, so restore would put back only part of it. Nothing was changed.`,
+      message: `In the backup at ${backup}, ${missing.join(', ')} is missing or no longer what its manifest records, so restore would put back only part of it. Nothing was changed.`,
     });
   return { ok: true as const, manifest: read.manifest };
 }
@@ -196,6 +202,36 @@ function installHeld({ setBy, setAt }: { setBy: string; setAt: string }) {
   });
 }
 
+/** The refusal for a store that exists but does not open, so restore cannot read its runs. */
+function storeUnreadable(error: unknown) {
+  const reason = error instanceof Error ? error.message : String(error);
+  return refuse({
+    code: 'store_unreadable',
+    reason,
+    message: `The store at ${getSqliteDbPath()} does not open, so restore cannot read its runs: ${reason}. Once you have confirmed no archon process uses this home, move archon.db, archon.db-wal and archon.db-shm aside yourself, then run restore again.`,
+  });
+}
+
+/**
+ * The refusal while a connection has the store open, in this process or another, whether or not
+ * a record names its process: a server whose discovery record did not write, a command, a run.
+ * It is checked before this process opens the store, and again just before the swap.
+ */
+async function storeInUseRefusal() {
+  const path = getSqliteDbPath();
+  let open: boolean;
+  try {
+    open = await isSqliteStoreOpen(path);
+  } catch (error) {
+    return storeUnreadable(error);
+  }
+  if (!open) return undefined;
+  return refuse({
+    code: 'store_in_use',
+    message: `A process has the store at ${path} open, and no server, waker or run record names it. Stop every archon process that uses this home (\`archon serve\`, a wake watcher, a running workflow or command), then run restore again.`,
+  });
+}
+
 /**
  * Open the current store read-only and refuse while anything uses it, closing it again.
  * `absent` when the home has no store, so there is nothing to hold.
@@ -206,11 +242,7 @@ async function currentStoreRefusal() {
   } catch (error) {
     await closeDatabase();
     if (error instanceof DatabaseAbsentError) return { absent: true as const };
-    return refuse({
-      code: 'store_unreadable',
-      reason: (error as Error).message,
-      message: `The store at ${getSqliteDbPath()} does not open read-only, so restore cannot read its runs: ${(error as Error).message}. Once you have confirmed no archon process uses this home, move archon.db, archon.db-wal and archon.db-shm aside yourself, then run restore again.`,
-    });
+    return storeUnreadable(error);
   }
   try {
     const reader = storeReader();
@@ -238,18 +270,28 @@ function swapUnit(stored: string): string {
   return entry?.backup === 'copy' ? top : stored;
 }
 
-/** Copy the items the backup wrote for `file` from `backup` into `staged`, secret files 0600. */
+/**
+ * Copy the items the backup wrote for `file` from `backup` into `staged`, each with the mode it
+ * had in the home. A secret item is owner-only whatever it had. An item from a backup that
+ * recorded no mode keeps the default, owner-only when secret.
+ */
 async function stageFile(backup: string, staged: string, file: ManifestFile): Promise<void> {
+  const parentMode = file.secret ? OWNER_ONLY_DIR : undefined;
   for (const item of file.items) {
     const dest = join(staged, item.path);
-    const mode = file.secret ? OWNER_ONLY_DIR : undefined;
-    if (item.type === 'dir') {
-      await mkdir(dest, { recursive: true, ...(mode ? { mode } : {}) });
-      continue;
+    if (item.type === 'dir') await mkdir(dest, { recursive: true, mode: parentMode });
+    else {
+      await mkdir(dirname(dest), { recursive: true, mode: parentMode });
+      await copyFile(join(backup, FILES_DIR, item.path), dest);
     }
-    await mkdir(dirname(dest), { recursive: true, ...(mode ? { mode } : {}) });
-    await copyFile(join(backup, FILES_DIR, item.path), dest);
-    if (file.secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
+  }
+  if (process.platform === 'win32') return;
+  // Directories last and deepest first, so a directory without write access is set only once
+  // everything inside it is staged.
+  for (const item of [...file.items].reverse()) {
+    const owner = item.type === 'dir' ? OWNER_ONLY_DIR : OWNER_ONLY_FILE;
+    const mode = file.secret ? owner : item.mode;
+    if (mode !== undefined) await chmod(join(staged, item.path), mode);
   }
 }
 
@@ -345,6 +387,9 @@ async function preflight(deps: HomeBackupDeps, backup: string, actor: RunActor) 
   if (!restorable.ok) return restorable;
   const processRefused = await processRefusal(deps.install.now());
   if (processRefused) return processRefused;
+  // Before this process opens the store: inside a server, its own connection holds it.
+  const inUse = await storeInUseRefusal();
+  if (inUse) return inUse;
   const current = await currentStoreRefusal();
   if ('ok' in current) return current;
   return { ok: true as const, manifest: restorable.manifest, hasStore: !current.absent };
@@ -368,23 +413,33 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
 }
 
 /**
- * Set the install hold, the engine's word that this process owns the install, then check again
- * that nothing started while the backup was staged. On a refusal the hold is lifted and `work`
- * removed. Otherwise the hold stays in the store the swap replaces, which nothing opens again.
- * The connection is closed either way.
+ * Claim the store for the swap. With a store, set the install hold, the engine's word that this
+ * process owns the install, and check again that nothing started while the backup was staged.
+ * Then, with this process's connection closed, check that no connection has the store open. On a
+ * refusal the hold is lifted and `work` removed. Otherwise the hold stays in the store the swap
+ * replaces, which nothing opens again. The connection is closed either way.
  */
-async function holdInstall(deps: HomeBackupDeps, actor: RunActor, work: string) {
-  const reader = storeReader();
-  const { hold, alreadySet, setId } = await reader.deps.store.setHold({
-    target: INSTALL,
-    setBy: holder(actor),
-    reason: 'archon home restore',
-  });
-  const refused = alreadySet
-    ? installHeld(hold)
-    : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));
-  if (refused && setId !== null) await reader.deps.store.liftHold(INSTALL, { setId });
-  await closeDatabase();
+async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, hasStore: boolean) {
+  let setId: string | null = null;
+  let refused;
+  if (hasStore) {
+    const reader = storeReader();
+    const set = await reader.deps.store.setHold({
+      target: INSTALL,
+      setBy: holder(actor),
+      reason: 'archon home restore',
+    });
+    setId = set.setId;
+    refused = set.alreadySet
+      ? installHeld(set.hold)
+      : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));
+    await closeDatabase();
+  }
+  refused ??= await storeInUseRefusal();
+  if (refused && setId !== null) {
+    await storeReader().deps.store.liftHold(INSTALL, { setId });
+    await closeDatabase();
+  }
   if (refused) await discard(work);
   return refused;
 }
@@ -420,6 +475,7 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
       'waker_may_run',
       'install_held',
       'runs_live',
+      'store_in_use',
       'store_unreadable',
     ],
   },
@@ -436,8 +492,8 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
     const inHome = manifest.files.filter(file => !isExternal(file));
     const stageRefused = await stage(input.backup, work, staged, inHome);
     if (stageRefused) return stageRefused;
-    const holdRefused = checked.hasStore ? await holdInstall(deps, actor, work) : undefined;
-    if (holdRefused) return holdRefused;
+    const claimRefused = await claimStore(deps, actor, work, checked.hasStore);
+    if (claimRefused) return claimRefused;
 
     await swap(home, staged, replaced, [...new Set(inHome.map(file => swapUnit(file.stored)))]);
     const external = await placeExternal(input.backup, manifest.files.filter(isExternal));

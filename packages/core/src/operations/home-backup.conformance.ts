@@ -4,9 +4,11 @@
  * the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeServerRecord, writeServerRecord } from '@archon/paths/server-discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { BackupHomeResult, ListBackupsResult } from './home-backup';
 import type { ConformanceHost } from './operation.conformance';
@@ -63,7 +65,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
   });
 
   // Refusals only: a restore that runs swaps the store this suite's connection holds.
-  describe.skipIf(!host.serves('restore'))('restore refusals', () => {
+  describe('restore refusals', () => {
     const { call } = host;
     const track = trackTempRoots();
     const refusal = async (backup: string) => {
@@ -91,6 +93,42 @@ export function homeBackupConformance(host: ConformanceHost): void {
         ok: false,
         refusal: { code: 'backup_incomplete', missing: ['archon.db'] },
       });
+    });
+
+    test('refuses while a server or an open connection holds the store, naming the server', async () => {
+      const backedUp = await call('backup', {
+        to: track(await mkdtemp(join(tmpdir(), 'archon-restore-conformance-'))),
+      });
+      if (!backedUp.ok) throw new Error(backedUp.refusal.message);
+      const { path } = backedUp.result as BackupHomeResult;
+      // This process stands for the server: over HTTP it is the one serving the call.
+      writeServerRecord(
+        {
+          pid: process.pid,
+          port: 3090,
+          host: '127.0.0.1',
+          version: 'conformance',
+          startedAt: new Date().toISOString(),
+          storeId: 'conformance',
+        },
+        host.home
+      );
+      try {
+        expect(await call('restore', { backup: path })).toMatchObject({
+          ok: false,
+          refusal: { code: 'server_running', pid: process.pid, port: 3090 },
+        });
+      } finally {
+        removeServerRecord(process.pid, host.home);
+      }
+      // With no record, a connection that has the store open still holds it.
+      const other = new Database(join(host.home, 'archon.db'));
+      try {
+        other.query('SELECT 1').get();
+        expect(await refusal(path)).toBe('store_in_use');
+      } finally {
+        other.close();
+      }
     });
   });
 }
