@@ -356,7 +356,7 @@ describe('registerLocalProject from linked worktrees', () => {
     test(`a removed worktree row on another remote than the primary names the primary (${removal})`, async () => {
       const { root, codebases } = await setup();
       const { repo, wt1, wt2 } = await forkWorktrees(root);
-      await codebases.createCodebase({
+      const legacy = await codebases.createCodebase({
         name: 'repro/fork',
         repository_url: fork,
         default_cwd: wt1,
@@ -370,6 +370,11 @@ describe('registerLocalProject from linked worktrees', () => {
         repo
       );
       expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+
+      // The way out the file store has, which offers neither slash command: restore the checkout.
+      git(repo, 'worktree', 'prune');
+      git(repo, 'worktree', 'add', '-q', wt1, 'wt1');
+      expect(await codebaseId(codebases, wt2)).toBe(legacy.id);
     });
   }
 
@@ -404,6 +409,7 @@ async function expectRemovedRowRefusal(
   const message = (error as Error).message;
   expect(message).toContain(`/update-project ${quoteCommandArg(name)} ${quoteCommandArg(primary)}`);
   expect(message).toContain(`/remove-project ${quoteCommandArg(name)}`);
+  expect(message).toContain('restore a checkout of that project');
   expect(message).toContain('no longer exists');
   expect(message).not.toContain('a different clone');
   expect(message).not.toContain('git worktree add');

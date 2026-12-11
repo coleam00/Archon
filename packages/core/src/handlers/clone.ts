@@ -34,7 +34,7 @@ import {
   assertSavedCheckoutRemote,
   findRemoteOwner,
   effectiveRegistrationUrl,
-  isConfirmedAbsent,
+  isConfirmedRemoved,
   registrationRemotes,
   remoteOwnedError,
 } from '../services/registration-remote';
@@ -654,7 +654,7 @@ async function unclaimedRegistrationRemote(
   const { selected, names } = await registrationRemotes(registeredPath);
   // Another project's row owning one of this checkout's remotes refuses registration when
   // that remote is the selected one; when none is selected, as the checkout then registers
-  // without a URL and owns none of them; or when the row's checkout is confirmed gone.
+  // without a URL and owns none of them; or when the row's checkout is confirmed removed.
   // assertCheckoutRemote takes any remote as proof of ownership, and after
   // `git worktree remove` Git keeps no other link to a row an older version stored at a
   // linked worktree. A live clone owning only an unselected remote registers separately.
@@ -664,8 +664,9 @@ async function unclaimedRegistrationRemote(
     if (remote === selected) selectedUrl = url;
     const owner = url && (await findRegisteredRemote(codebases, url));
     if (!owner) continue;
-    if (remote === selected || !selected || (await isConfirmedAbsent(owner.default_cwd))) {
-      throw await remoteOwnedError(owner, registeredPath);
+    const removed = await isConfirmedRemoved(owner.default_cwd);
+    if (remote === selected || !selected || removed) {
+      throw remoteOwnedError(owner, registeredPath, removed);
     }
   }
   return selectedUrl;

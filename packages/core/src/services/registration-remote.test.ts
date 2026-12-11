@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectSourcePath } from '@archon/paths';
@@ -9,6 +9,7 @@ import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
+  isConfirmedRemoved,
   resolveSavedCheckout,
 } from './registration-remote';
 
@@ -201,4 +202,21 @@ test.each([
   const identity = await remoteIdentity(a);
   expect(identity).not.toBe(await remoteIdentity(b));
   expect(identity).not.toContain('synthetic-secret');
+});
+
+test('a checkout counts as removed only when it is missing from a readable parent', async () => {
+  const { root, source } = await fixture();
+  expect(await isConfirmedRemoved(source)).toBe(false);
+  expect(await isConfirmedRemoved(join(root, 'removed'))).toBe(true);
+
+  // An intact checkout behind a missing ancestor, as on an unmounted volume.
+  const volume = join(root, 'volume');
+  const checkout = join(volume, 'repo');
+  await mkdir(checkout, { recursive: true });
+  await rename(volume, join(root, 'unmounted'));
+  expect(await isConfirmedRemoved(checkout)).toBe(false);
+
+  // An inspection failure other than ENOENT (here ENOTDIR) is not proof of removal.
+  await writeFile(join(root, 'file'), '');
+  expect(await isConfirmedRemoved(join(root, 'file', 'repo'))).toBe(false);
 });
