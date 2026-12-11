@@ -11,6 +11,7 @@ import type {
   WorkflowExecutionResult,
   WorkflowRun,
 } from '../schemas';
+import { acceptedGateDecisions } from '../schemas/approval-context';
 import {
   isApprovalContext,
   isWorkflowWaitContext,
@@ -220,7 +221,7 @@ export async function pauseGateRespectingExternalTransition(
     runId,
     nodeId: approvalContext.nodeId,
     message: approvalContext.message,
-    decisions: approvalContext.decisions,
+    decisions: [...acceptedGateDecisions(approvalContext)],
     pauseId: approvalContext.pauseId,
   });
   return approvalContext;

@@ -6154,6 +6154,10 @@ export interface components {
           };
           message: string;
           occurrence: string;
+          decisions: {
+            id: string;
+            label?: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -8128,6 +8132,10 @@ export interface components {
             occurrence: string;
           };
           message: string;
+          decisions: {
+            id: string;
+            label?: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -8861,6 +8869,10 @@ export interface components {
               occurrence: string;
             };
             message: string;
+            decisions: {
+              id: string;
+              label?: string;
+            }[];
           }
         | {
             /** @enum {string} */
@@ -9902,6 +9914,10 @@ export interface components {
               occurrence: string;
             };
             message: string;
+            decisions: {
+              id: string;
+              label?: string;
+            }[];
           }
         | {
             /** @enum {string} */
@@ -11384,6 +11400,10 @@ export interface components {
               occurrence: string;
             };
             message: string;
+            decisions: {
+              id: string;
+              label?: string;
+            }[];
           }
         | {
             /** @enum {string} */
@@ -12522,6 +12542,10 @@ export interface components {
                   occurrence: string;
                 };
                 message: string;
+                decisions: {
+                  id: string;
+                  label?: string;
+                }[];
               }
             | {
                 /** @enum {string} */

@@ -1,9 +1,12 @@
-import { spellWorkflowCommand } from '../deps';
+import type { WorkflowCommandSurface } from '../deps';
+import { pauseAnswerLines } from '../pause-answer';
 import { describeUnmetCompletion } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ApprovalContext, LoopGroupNode, LoopNode } from '../schemas';
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
 import type { WorkflowRunStatus } from '../schemas/run-status';
+import { gateAwaitingResponse } from '../schemas/run-attention';
+import { gateOccurrence } from '../schemas/pause-occurrence';
 import { getLog } from './log';
 import { sendPauseNotice } from './pause';
 import type { RunLayersContext } from './run-context';
@@ -253,6 +256,24 @@ export function loopCompletedNotice(
 }
 
 /**
+ * The notice an interactive loop sends when it pauses at its gate: the iteration's message
+ * and how to answer it. Approving with text is the loop's feedback for its next iteration.
+ */
+export function loopGateNoticeText(
+  surface: WorkflowCommandSurface,
+  node: Pick<LoopNode | LoopGroupNode, 'kind' | 'id'>,
+  runId: string,
+  gate: { iteration: number; honestMessage: string; approval: ApprovalContext }
+): string {
+  return (
+    `⏸ **Input required** (${node.kind} \`${node.id}\`, iteration ${String(gate.iteration)}): ${gate.honestMessage}\n\n` +
+    `Run ID: \`${runId}\`\n` +
+    'Approve with text to give the loop feedback for another iteration; reject to cancel.\n' +
+    pauseAnswerLines(surface, gateAwaitingResponse(runId, gate.approval)).join('\n')
+  );
+}
+
+/**
  * Tell the operator an interactive loop paused at its gate, and record the
  * `approval_requested` event. Sent only once the pause is persisted.
  */
@@ -261,8 +282,8 @@ export async function sendLoopGateNotice(
   node: LoopNode | LoopGroupNode,
   gate: {
     stepName: string;
-    /** The paused gate's occurrence id, from `gateOccurrence`. */
-    occurrence: string;
+    /** The gate as the pause persisted it, its `pauseId` included. */
+    approval: ApprovalContext;
     iteration: number;
     honestMessage: string;
     completionDetected: boolean;
@@ -270,18 +291,14 @@ export async function sendLoopGateNotice(
 ): Promise<void> {
   const { deps, platform, conversationId, workflowRun } = ctx;
   const { stepName, iteration, honestMessage, completionDetected } = gate;
-  const gateMsg =
-    `⏸ **Input required** (${node.kind} \`${node.id}\`, iteration ${String(iteration)}): ${honestMessage}\n\n` +
-    `Run ID: \`${workflowRun.id}\`\n` +
-    `Respond: \`${spellWorkflowCommand(platform, `approve ${workflowRun.id} <your feedback>`)}\` | ` +
-    `Cancel: \`${spellWorkflowCommand(platform, `reject ${workflowRun.id}`)}\``;
+  const gateMsg = loopGateNoticeText(platform, node, workflowRun.id, gate);
   await sendPauseNotice(
     deps,
     platform,
     conversationId,
     workflowRun.id,
     node.id,
-    gate.occurrence,
+    gateOccurrence(gate.approval),
     stepName,
     gateMsg
   );

@@ -15,30 +15,6 @@ const gateRun = (approval: Record<string, unknown>): RunAttentionInput => ({
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 
 describe('runAttentionLines', () => {
-  test('a gate with authored decisions is answered by respond, never approve', () => {
-    const run = gateRun({
-      type: 'approval',
-      decisionsAuthored: true,
-      decisions: [{ id: 'ship' }, { id: 'rework', label: 'Send back' }],
-    });
-    expect(runAttentionLines(CHAT, run)).toEqual([
-      "Waiting for a response at gate 'review': Ship it?",
-      'ship: `archon workflow respond run-1 ship [text]`',
-      'Send back (rework): `archon workflow respond run-1 rework [text]`',
-    ]);
-    const cli = runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n');
-    expect(cli).toContain('`archon workflow respond run-1 ship [text]`');
-    expect(cli).not.toContain('approve');
-  });
-
-  test('a plain gate is answered by approve or reject', () => {
-    expect(runAttentionLines(CLI_WORKFLOW_SURFACE, gateRun({}))).toEqual([
-      "Waiting for a response at gate 'review': Ship it?",
-      'Approve: `archon workflow approve run-1 [text]`',
-      'Reject: `archon workflow reject run-1 <reason>`',
-    ]);
-  });
-
   test('a stall lists each call and the CLI-only next steps on every surface', () => {
     const run: RunAttentionInput = {
       id: ID,
@@ -132,17 +108,6 @@ describe('runAttentionLines', () => {
     expect(
       runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds: ['child-1', 'child-2'] }))
     ).toEqual(["Waiting on sub-runs child-1, child-2 at 'review'; continues when they finish"]);
-  });
-
-  test('pinned gate answers carry the occurrence of the pause shown', () => {
-    const lines = runAttentionLines(
-      CLI_WORKFLOW_SURFACE,
-      gateRun({ pauseId: 'gate-1', decisionsAuthored: true, decisions: [{ id: 'ship' }] }),
-      { pinGateAnswers: true }
-    );
-    expect(lines).toContain(
-      'ship: `archon workflow respond run-1 ship --occurrence gate-1 [text]`'
-    );
   });
 
   test('a terminal run needs nothing', () => {

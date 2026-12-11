@@ -38,6 +38,7 @@ function gateAttention(
     respondTo: { runId, nodeId },
     message: 'Approve?',
     occurrence,
+    decisions: [{ id: 'approve' }, { id: 'reject' }],
   };
 }
 
@@ -361,6 +362,7 @@ test('a new occurrence at the same gate alerts without an intermediate running c
     respondTo: { runId: 'r1', nodeId: 'review' },
     message: 'Approve?',
     occurrence: 'first',
+    decisions: [{ id: 'approve' }, { id: 'reject' }],
   };
   const h = harness([run('r1', { status: 'paused', attention })]);
   await h.seed();

@@ -5,7 +5,9 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
+import { gateOccurrence } from '@archon/workflows/schemas/pause-occurrence';
 import { parseRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { ChatRunEvent } from '@archon/chat-contract';
 import {
@@ -96,8 +98,14 @@ export function projectRunEvent(event: WorkflowEmitterEvent): ProjectedRunEvent 
         runId,
         nodeId: event.nodeId,
         message: event.message,
-        decisions: getApprovalDecisions(event),
+        decisions: event.decisions,
         pauseId: event.pauseId,
+        answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, {
+          kind: 'awaiting_response',
+          runId,
+          occurrence: gateOccurrence(event),
+          decisions: event.decisions,
+        }),
       };
     case 'workflow_completed':
       return { type: 'terminal', runId, status: 'completed' };

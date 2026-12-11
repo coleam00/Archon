@@ -52,11 +52,11 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
   test('the child redirect names the child run verbatim, for both verbs', () => {
     expect(() => assertApprovable(withMeta(childGate({ childRunId: 'child-9' })))).toThrow(
       "Run run-1 is paused waiting on sub-run child-9 ('workflow:' node 'sub'). " +
-        'Approve or reject the child run instead.'
+        'Answer the child run instead.'
     );
     expect(() => assertRejectable(withMeta(childGate({ childRunId: 'child-9' })))).toThrow(
       "Run run-1 is paused waiting on sub-run child-9 ('workflow:' node 'sub'). " +
-        'Reject the child run instead, or abandon this run to discard the whole tree.'
+        'Answer the child run instead, or abandon this run to discard the whole tree.'
     );
   });
 
@@ -93,11 +93,11 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
       expect(error.message).not.toContain('archon workflow ');
 
       const onSlack = error.messageFor(slack);
-      expect(onSlack).toContain(`/archon-workflow ${verb} child-9`);
+      expect(onSlack).toContain('`/archon-workflow attention child-9`');
       expect(onSlack.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
       expect(onSlack).not.toContain('archon workflow ');
       // A surface with no spelling of its own still goes through the one mechanism.
-      expect(error.messageFor({})).toContain(`archon workflow ${verb} child-9`);
+      expect(error.messageFor({})).toContain('`archon workflow attention child-9`');
     }
   });
 
@@ -122,8 +122,8 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
       expect(error.childRunIds).toEqual(['kid-0', 'kid-2']);
       expect(error.message).toContain("waiting on sub-runs kid-0, kid-2 ('fan_out' node 'work')");
       const spelled = error.messageFor({});
-      expect(spelled).toContain(`archon workflow ${error.action} kid-0`);
-      expect(spelled).toContain(`archon workflow ${error.action} kid-2`);
+      expect(spelled).toContain('`archon workflow attention kid-0`');
+      expect(spelled).toContain('`archon workflow attention kid-2`');
     }
   });
 

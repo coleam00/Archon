@@ -10,12 +10,23 @@ const id = z.string().min(1);
 const chatAttentionOptionSchema = chatApprovalDecisionSchema.extend({
   does: z.string().optional(),
 });
-const pausedRun = { runId: id, workflowName: id, nodeId: id, pauseId: id.optional() };
+const pausedRun = {
+  runId: id,
+  workflowName: id,
+  nodeId: id,
+  pauseId: id.optional(),
+  /**
+   * How to answer the pause outside chat, one CLI command line each: its ref and every
+   * choice it accepts. Display only; a host before this field sends none.
+   */
+  answerLines: z.array(z.string()).optional(),
+};
 
 /**
  * A run that needs attention, or the close of one a route was told about. `gate` is
- * answered with approve, reject or respond; `attention` with the `answer` run action,
- * or `resume` when it has no `pauseId` (a wait paused before answers existed). `stalled` is a
+ * answered with the `respond` run action and one of its decisions; `attention` with the
+ * `answer` run action, or `resume` when it has no `pauseId` (a wait paused before answers
+ * existed). `answerLines` says how to answer either from the CLI. `stalled` is a
  * run still running whose open tool calls report no progress. It takes no answer, gets no
  * follow-up, and is sent only to a plugin that declares `stallNotices`.
  */

@@ -24,7 +24,6 @@ import {
   recordDerivedExecution,
   recordNodeState,
 } from '../../../node-event-write';
-import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext } from '../../../schemas';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { declaredOutputPathsFromSchema } from '../../../output-ref';
@@ -409,7 +408,7 @@ async function pauseAtLoopGate(
       await recordDerivedExecution({ logDir }, suspended);
       await sendLoopGateNotice(ctx, node, {
         stepName: run.stepName,
-        occurrence: gateOccurrence(paused),
+        approval: paused,
         iteration: i,
         honestMessage,
         completionDetected,

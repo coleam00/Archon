@@ -165,6 +165,7 @@ function pausedRunItem(
         ...base,
         run: { ...held, node: attention.respondTo.nodeId, occurrence: attention.occurrence },
         message: attention.message,
+        decisions: attention.decisions,
       };
     case 'usage_limit':
       return {

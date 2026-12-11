@@ -4,11 +4,11 @@ import { toIsoTimestamp } from '@archon/core/db/timestamps';
 import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
+  acceptedGateDecisions,
   isApprovalContext,
   readSuppliedRunInputs,
   runAttention,
@@ -101,7 +101,7 @@ function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['me
   }
   const approval = projected.approval;
   return isApprovalContext(approval)
-    ? { ...projected, approval: { ...approval, decisions: getApprovalDecisions(approval) } }
+    ? { ...projected, approval: { ...approval, decisions: [...acceptedGateDecisions(approval)] } }
     : projected;
 }
 

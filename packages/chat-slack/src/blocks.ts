@@ -147,6 +147,7 @@ export function buildApprovalBlocks(input: {
   message: string;
   decisions: ApprovalEvent['decisions'];
   pauseId?: string;
+  answerLines?: string[];
 }): {
   blocks: KnownBlock[];
   fallbackText: string;
@@ -182,10 +183,12 @@ export function buildApprovalBlocks(input: {
       })),
     });
   }
-  const choices = decisions.map(decision => {
-    const display = decision.label ? `${decision.label} (${decision.id})` : decision.id;
-    return `${display}: archon workflow respond ${input.runId} ${decision.id} [text]`;
-  });
+  // The host's answer lines; a host before them sends none, so the decisions stand alone.
+  const choices =
+    input.answerLines ??
+    decisions.map(decision =>
+      decision.label ? `${decision.label} (${decision.id})` : decision.id
+    );
   return {
     blocks: controlsFit ? blocks : [],
     fallbackText: `Approval needed for run ${shortRunId(input.runId)}\n${input.message}\n${choices.join('\n')}`,
@@ -269,7 +272,7 @@ export function buildStatusBlocks(
   const blocks: KnownBlock[] = [buildStatusHeader(snapshot, header, elapsed)];
   const approvalRecovery =
     snapshot.status === 'paused' && snapshot.approvalDeliveryFailed
-      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or check \`archon workflow get ${snapshot.runId}\` for the gate and respond with \`archon workflow respond\`.`
+      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or run \`archon workflow attention ${snapshot.runId}\` for the command that answers it.`
       : undefined;
   if (approvalRecovery) {
     blocks.push({
@@ -583,6 +586,7 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
   fallbackText: string;
 } {
   const controls = noticeControls(notice);
+  const answerLines = notice.answerLines ?? [];
   return {
     blocks: [
       noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`),
@@ -594,6 +598,20 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
           ],
         },
       ]),
+      // How to answer from the CLI, including what no control offers (an answer in words).
+      ...(answerLines.length === 0
+        ? []
+        : [
+            {
+              type: 'context' as const,
+              elements: [
+                {
+                  type: 'mrkdwn' as const,
+                  text: truncate(`From the CLI:\n${answerLines.join('\n')}`, SECTION_TEXT_MAX),
+                },
+              ],
+            },
+          ]),
     ],
     fallbackText: truncate(
       `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,

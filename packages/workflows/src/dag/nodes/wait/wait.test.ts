@@ -198,7 +198,7 @@ describe('executeDagWorkflow -- durable wait node', () => {
     );
     expect(messages.join('\n')).toContain('Workflow run `attention-wait` needs attention');
     expect(messages.join('\n')).toContain('Re-run windows tests, then resume.');
-    expect(messages.join('\n')).toContain('approve attention-wait <your answer>');
+    expect(messages.join('\n')).toMatch(/answer --ref attention-wait:\S+ --text <your answer>/);
   });
 
   it('persists the recommendation and sends it, with what each option does, in the pause notice', async () => {
@@ -243,7 +243,9 @@ describe('executeDagWorkflow -- durable wait node', () => {
     const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(notice).toContain('Recommended: merge (high confidence). Review is ready.');
+    expect(notice).toContain(
+      'Accept the recommendation: merge (high confidence). Review is ready.'
+    );
     expect(notice).toContain('merge: Squash-merges it.');
   });
 
@@ -368,7 +370,7 @@ describe('executeDagWorkflow -- durable wait node', () => {
     const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(notice).toContain('respond attention-other other <text>');
+    expect(notice).toMatch(/answer --ref attention-other:\S+ --choose other --text <text>/);
 
     const plain = await pausedWait('attention-plain', false);
     expect(plain).toMatchObject({ options: [{ id: 'merge' }] });

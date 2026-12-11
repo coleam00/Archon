@@ -307,7 +307,7 @@ describe('workflowStatusCommand', () => {
     for (const line of lines) expect(printed).toContain(`  ${line.replace(/ \(running .*$/u, '')}`);
   });
 
-  it('advises approve and reject at a plain gate', async () => {
+  it('advises approve and reject by ref at a plain gate', async () => {
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
         {
@@ -324,8 +324,12 @@ describe('workflowStatusCommand', () => {
     );
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).toContain('`archon workflow approve run-plain [text]`');
-    expect(printed).toContain('`archon workflow reject run-plain <reason>`');
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-plain:legacy:review --choose approve [--text <text>]`'
+    );
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-plain:legacy:review --choose reject [--text <text>]`'
+    );
   });
 
   it("advises a gate's authored decisions, never approve", async () => {
@@ -344,8 +348,10 @@ describe('workflowStatusCommand', () => {
     );
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).toContain('`archon workflow respond run-gate ship [text]`');
-    expect(printed).toContain('`archon workflow respond run-gate rework [text]`');
+    expect(printed).toContain('`archon workflow answer --ref run-gate:legacy:review --choose ship');
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-gate:legacy:review --choose rework'
+    );
     expect(printed).not.toContain('approve');
   });
 
@@ -2057,7 +2063,7 @@ describe('workflowGetCommand', () => {
     expect(code).toBe(0);
   });
 
-  it('prints declared decisions and exact respond commands for a paused gate', async () => {
+  it('prints declared decisions and their answer commands for a paused gate', async () => {
     await queueRun({
       id: 'run-choices',
       workflow_name: 'review',
@@ -2080,13 +2086,12 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-choices');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Try again (revise): `archon workflow respond run-choices revise [text]`'
+      '  Try again (revise): `archon workflow answer --ref run-choices:legacy:review --choose revise [--text <text>]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  cancel: `archon workflow respond run-choices cancel [text]`'
+      '  cancel: `archon workflow answer --ref run-choices:legacy:review --choose cancel [--text <text>]`'
     );
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).not.toContain('archon workflow approve run-choices');
     expect(printed).not.toContain('reject');
   });
 
@@ -2101,10 +2106,10 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-legacy');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Approve: `archon workflow approve run-legacy [text]`'
+      '  approve: `archon workflow answer --ref run-legacy:legacy:review --choose approve [--text <text>]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Reject: `archon workflow reject run-legacy <reason>`'
+      '  reject: `archon workflow answer --ref run-legacy:legacy:review --choose reject [--text <text>]`'
     );
   });
 

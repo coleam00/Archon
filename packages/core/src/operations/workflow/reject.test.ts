@@ -562,7 +562,7 @@ describe('rejectWorkflow', () => {
     mockGetWorkflowRun.mockResolvedValueOnce(run);
 
     await expect(rejectWorkflow('run-1', undefined, operator, { via: 'cli' })).rejects.toThrow(
-      /waiting on sub-run child-run-9.*reject the child run instead/i
+      /waiting on sub-run child-run-9.*answer the child run instead/i
     );
     // A fall-through would cancel the parent and silently orphan the paused child.
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();

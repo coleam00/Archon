@@ -122,6 +122,7 @@ test('a list that could not be read again does not hide the question the run ask
         respondTo: { runId: 'run-1', nodeId: 'review' },
         message: 'Ship it?',
         occurrence: 'p2',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
       metadata: { approval: { nodeId: 'review', message: 'Ship it?', pauseId: 'p2' } },
     },

@@ -1,6 +1,7 @@
 import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
-import { attentionAnswerLines, spellWorkflowCommand } from './deps';
+import { spellWorkflowCommand } from './deps';
+import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
@@ -76,9 +77,7 @@ function pausedCheckoutState(
     actionLines = `• Resume it: \`${formatRunCommand(platform, 'resume', shortId)}\`\n`;
   } else if (attention?.kind === 'attention') {
     stateLine = `paused, needs attention (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines = `• Answer it: ${attention.message}\n${attentionAnswerLines(platform, attention)
-      .map(line => `• ${line}\n`)
-      .join('')}`;
+    actionLines = `• Answer it: ${attention.message}\n${bullets(pauseAnswerLines(platform, attention))}`;
   } else if (wait) {
     const waitingFor =
       wait.kind === 'event'
@@ -97,11 +96,15 @@ function pausedCheckoutState(
       attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
     stateLine = `paused waiting on sub-runs (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Check sub-runs ${childRunIds.map(id => `\`${id}\``).join(', ')}: \`${formatRunCommand(platform, 'status')}\`\n`;
-  } else {
+  } else if (attention?.kind === 'awaiting_response') {
     stateLine = `paused waiting for user input (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines =
-      `• Approve it: \`${formatRunCommand(platform, 'approve', shortId)}\`\n` +
-      `• Reject it: \`${formatRunCommand(platform, 'reject', shortId)}\`\n`;
+    actionLines = bullets(pauseAnswerLines(platform, attention));
+  } else {
+    // Resolved and awaiting resume, or nothing describes the pause: no answer to offer.
+    stateLine = `paused (${duration} since phase began, run \`${shortId}\`)`;
+    actionLines = `• Inspect it: \`${formatRunCommand(platform, 'get', activeWorkflow.id)}\`\n`;
   }
   return { stateLine, actionLines };
 }
+
+const bullets = (lines: readonly string[]): string => lines.map(line => `• ${line}\n`).join('');

@@ -631,6 +631,12 @@
               "type": "string",
               "minLength": 1
             },
+            "answerLines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "authoredOutcome": {
               "type": "string",
               "enum": [
@@ -724,6 +730,12 @@
               "type": "string",
               "minLength": 1
             },
+            "answerLines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "gateType": {
               "type": "string",
               "enum": [
@@ -774,6 +786,12 @@
             "pauseId": {
               "type": "string",
               "minLength": 1
+            },
+            "answerLines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "message": {
               "type": "string"

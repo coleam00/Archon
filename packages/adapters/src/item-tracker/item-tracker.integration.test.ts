@@ -898,9 +898,8 @@ test('a run paused at an attention wait gets one question comment with its optio
   const [question, ...rest] = newComments(fake);
   expect(rest).toEqual([]);
   expect(question).toContain('> Which base branch?');
-  expect(question).toContain('- `use-dev`: dev. Targets dev.');
   expect(question).toContain(
-    `archon workflow answer ${run} --occurrence pause-1 --choose <option>`
+    `- dev (use-dev): Targets dev. \`archon workflow answer --ref ${run}:pause-1 --choose use-dev [--text <text>]\``
   );
   // The status comment shows the paused run as in progress, and was not edited for the pause.
   expect(fake.status()?.edits).toBe(0);

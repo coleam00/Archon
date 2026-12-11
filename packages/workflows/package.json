@@ -39,6 +39,7 @@
     "./attention-query": "./src/attention-query.ts",
     "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",
+    "./pause-answer": "./src/pause-answer.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
     "./attention-counts": "./src/attention-counts.ts",

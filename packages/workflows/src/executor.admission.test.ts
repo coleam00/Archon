@@ -441,8 +441,12 @@ describe('checkout-in-use message', () => {
       })
     );
     expect(message).toContain('paused waiting for user input');
-    expect(message).toContain('archon workflow approve abc12345');
-    expect(message).toContain('archon workflow reject abc12345');
+    expect(message).toMatch(
+      /archon workflow answer --ref abc12345\S*:legacy:review --choose approve/
+    );
+    expect(message).toMatch(
+      /archon workflow answer --ref abc12345\S*:legacy:review --choose reject/
+    );
     expect(message).toContain('archon workflow abandon abc12345');
     expect(message).toContain('--branch <other>');
     expect(message).not.toContain('Wait for it to finish');
@@ -518,10 +522,10 @@ describe('checkout-in-use message', () => {
     expect(message).not.toContain('workflow cancel');
   });
 
-  it('offers approve, reject and abandon but no cancel for a paused blocker', async () => {
+  it('offers inspect and abandon but no answer or cancel for a pause nothing describes', async () => {
     const message = await blockedBy(blocker({ status: 'paused' }), makeCliPlatform());
-    expect(message).toContain('archon workflow approve abc12345');
-    expect(message).toContain('archon workflow reject abc12345');
+    expect(message).toContain('archon workflow get abc12345');
+    expect(message).not.toContain('answer --ref');
     // A paused run has no live work for cancel to stop; abandon discards it.
     expect(message).toContain('archon workflow abandon abc12345');
     expect(message).not.toContain('workflow cancel');
@@ -1162,8 +1166,7 @@ describe('a start on a held checkout', () => {
       "⏳ Waiting for this checkout, held by run holder-run of workflow 'holding'"
     );
     expect(messages[0]).toContain('That run is paused; to let it continue:');
-    expect(messages[0]).toContain('archon workflow approve holder-r');
-    expect(messages[0]).toContain('archon workflow reject holder-r');
+    expect(messages[0]).toContain('archon workflow get holder-run');
   });
 
   it('says so again when another run takes the checkout while it waits', async () => {

@@ -277,6 +277,7 @@ test.each(['all', 'web'])(
         respondTo: { runId: 'gate', nodeId: 'approve' },
         message: 'Ship it?',
         occurrence: 'g1',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
     const feed = {

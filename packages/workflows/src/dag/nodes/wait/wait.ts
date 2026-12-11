@@ -11,12 +11,12 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from '../../../node-event-write';
-import type { IWorkflowPlatform } from '../../../deps';
-import { attentionAnswerLines, spellWorkflowCommand } from '../../../deps';
+import { spellWorkflowCommand, type WorkflowCommandSurface } from '../../../deps';
+import { pauseAnswerLines } from '../../../pause-answer';
+import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
   attentionOccurrence,
-  attentionOptions,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -455,20 +455,13 @@ function attentionOutput(
 }
 
 /** The message an attention wait sends when it pauses: the question and how to answer it. */
-function attentionNotification(
-  surface: IWorkflowPlatform,
+export function attentionNotification(
+  surface: WorkflowCommandSurface,
   runId: string,
   wait: WorkflowAttentionWaitContext,
   discarded?: DiscardedAnswer
 ): string {
-  const answer = attentionAnswerLines(surface, {
-    runId,
-    form: attentionForm(wait),
-    options: [...attentionOptions(wait)],
-    ...(wait.other === true ? { other: true } : {}),
-    ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
-    occurrence: attentionOccurrence(wait),
-  });
+  const answer = pauseAnswerLines(surface, openAttention(runId, wait));
   const changed =
     discarded === undefined
       ? []

@@ -44,6 +44,8 @@ export const chatRunEventSchema = z.discriminatedUnion('type', [
     message: z.string(),
     decisions: z.array(chatApprovalDecisionSchema),
     pauseId: id.optional(),
+    /** How to answer the gate from the CLI, one command line each; display only. */
+    answerLines: z.array(z.string()).optional(),
     /** Kept for archon-chat/1; a paused run has no outcome, so the host never sets it. */
     authoredOutcome: chatAuthoredOutcomeSchema.optional(),
   }),

@@ -176,6 +176,7 @@ export class SlackWorkflowBridge {
       message: event.message,
       decisions: event.decisions,
       pauseId: event.pauseId,
+      ...(event.answerLines !== undefined ? { answerLines: event.answerLines } : {}),
     });
     const approval: ApprovalMessage = { message: event.message };
     state.approvals.set(event.nodeId, approval);
@@ -191,7 +192,7 @@ export class SlackWorkflowBridge {
       logFailure('slack.bridge_approval_post_failed', err);
       state.approvalDeliveryFailed = true;
       // With neither a card nor recovery text in Slack, only the operator can act on the
-      // pause, so the log names the run for the Web UI or `archon workflow approve`.
+      // pause, so the log names the run for the Web UI or `archon workflow attention`.
       if (!(await this.updateStatusMessage(state)))
         logFailure('slack.bridge_approval_undelivered', err, event.runId);
     }

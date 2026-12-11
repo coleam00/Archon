@@ -46,8 +46,8 @@ only `user` and `unidentified`; it is a host type, never a plugin-supplied actor
 Plugin message persistence is always owned by core.
 
 `ChatRunEvent` is a presentation projection: workflow start, node state, approval
-pending (including authored decisions and pause identity), and terminal status with
-outcome and cost. Engine events and database rows stay on the host.
+pending (including the decisions the gate accepts, its pause identity and `answerLines`),
+and terminal status with outcome and cost. Engine events and database rows stay on the host.
 A terminal event or notice of a run that completed with a declared outcome carries
 `completedOutcome`: `succeeded` or `failed` for a boolean outcome, or the value of a
 named one. `authoredOutcome` carries the boolean form only, for plugins that predate
@@ -69,7 +69,11 @@ a run's own conversation. `destination` is the route's opaque value. A `gate` no
 carries the gate type, message and decisions; an `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
-`value` is never sent to a plugin; a `terminal` notice closes a run the route was told about, with the
+`value` is never sent to a plugin. A `gate` or `attention` notice and `approval_pending`
+carry `answerLines`: how to answer the pause from the CLI, one line per choice, each with
+the pause's ref and only the choices it accepts, as the host renders them. A plugin shows
+them as given, for example where no control fits, and a host from before the field sends
+none. A `terminal` notice closes a run the route was told about, with the
 `conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
 notice says a running run's open tool calls report no progress: the node, the time of the
 last progress and the tool names, never a title or command line. It is sent once per stall,

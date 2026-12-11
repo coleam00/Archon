@@ -1,4 +1,4 @@
-import type { ApprovalContext } from './schemas/workflow-run';
+import type { ApprovalContext, ApprovalDecision } from './schemas/workflow-run';
 import type {
   ComposedNodeOrigin,
   NodeExecutionMetadata,
@@ -175,7 +175,8 @@ interface ApprovalPendingEvent {
   runId: string;
   nodeId: string;
   message: string;
-  decisions?: ApprovalContext['decisions'];
+  /** The decisions the gate accepts (`acceptedGateDecisions`). */
+  decisions: ApprovalDecision[];
   pauseId?: ApprovalContext['pauseId'];
 }
 

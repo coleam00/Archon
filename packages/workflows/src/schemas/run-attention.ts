@@ -3,6 +3,7 @@
  */
 import { z } from 'zod';
 import {
+  acceptedGateDecisions,
   type ApprovalContext,
   isApprovalContext,
   isGateResolved,
@@ -31,6 +32,7 @@ import {
   type AttentionRecommendation,
 } from './wait-node';
 import type { WorkflowRun } from './workflow-run';
+import { approvalDecisionConfigSchema } from './gate-node';
 
 // ---------------------------------------------------------------------------
 // RunAttention — "what does this run need from outside, if anything"
@@ -122,6 +124,8 @@ const nonTerminalRunAttentionSchemas = [
     respondTo: gateAddressSchema,
     message: z.string(),
     occurrence: z.string(),
+    /** The decisions the gate accepts (`acceptedGateDecisions`). */
+    decisions: z.array(approvalDecisionConfigSchema),
   }),
   z.object({
     kind: z.literal('attention'),
@@ -335,7 +339,10 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
 }
 
 /** The attention an unanswered attention wait asks for. */
-function openAttention(runId: string, wait: WorkflowAttentionWaitContext): RunAttention {
+export function openAttention(
+  runId: string,
+  wait: WorkflowAttentionWaitContext
+): Extract<RunAttention, { kind: 'attention' }> {
   return {
     kind: 'attention',
     runId,
@@ -377,12 +384,21 @@ function gateAttention(runId: string, raw: unknown): RunAttention | null {
   // and `undefined` for legacy plain gates — needs a response from outside the run.
   // Who supplies it is the host's business: a person, or an agent through
   // `archon workflow respond`. The engine only says that one is owed.
+  return gateAwaitingResponse(runId, raw);
+}
+
+/** What an unresolved gate the run sits at asks for: whom to answer, and what it accepts. */
+export function gateAwaitingResponse(
+  runId: string,
+  approval: ApprovalContext
+): Extract<RunAttention, { kind: 'awaiting_response' }> {
   return {
     kind: 'awaiting_response',
     runId,
-    respondTo: { runId, nodeId: raw.nodeId },
-    message: raw.message,
-    occurrence: gateOccurrence(raw),
+    respondTo: { runId, nodeId: approval.nodeId },
+    message: approval.message,
+    occurrence: gateOccurrence(approval),
+    decisions: [...acceptedGateDecisions(approval)],
   };
 }
 

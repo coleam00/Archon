@@ -107,7 +107,7 @@ async function driveChildWindow(
 
 /**
  * Some children are unfinished: pause the parent on them. Each child is its own run and
- * queue item, answered by its own run id; the engine never ends one for pausing. The
+ * queue item, answered by its own ref; the engine never ends one for pausing. The
  * parent continues through `maybeResumeParentRun` once `isFanOutBlockReleased` holds,
  * re-enters as a continuation, and joins when no child is held.
  */
@@ -126,7 +126,8 @@ async function suspendOnHeldChildren(
     `fan_out node '${node.id}' is waiting on ${String(held.length)} unfinished sub-run(s) of ` +
     `'${node.workflow}': ${held.map(([i, id]) => `item ${String(i)}: run ${id}`).join(', ')}` +
     (unspawnedItems > 0 ? `; ${String(unspawnedItems)} item(s) not started yet` : '') +
-    '. Answer each paused sub-run by its own run id; this run continues when they finish.';
+    '. Answer each paused sub-run by its own ref, which `archon workflow attention <run id>` ' +
+    'shows; this run continues when they finish.';
   const suspended = finishNodeExecution(
     execution,
     { status: 'suspended', point: 'fan_out' },

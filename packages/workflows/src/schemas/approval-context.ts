@@ -242,6 +242,20 @@ export function authoredGateDecisions(
   return approval.decisionsAuthored === true ? approval.decisions : undefined;
 }
 
+const DEFAULT_GATE_DECISIONS: readonly ApprovalDecision[] = [{ id: 'approve' }, { id: 'reject' }];
+
+/** One decision a gate offers: its id, and the label its author gave it. */
+export type ApprovalDecision = NonNullable<ApprovalContext['decisions']>[number];
+
+/**
+ * The decisions a paused gate accepts: those its author declared, else approve and reject.
+ * The same rule `respondToWorkflow` refuses an answer by, so a surface that offers these
+ * offers nothing the gate refuses.
+ */
+export function acceptedGateDecisions(approval: ApprovalContext): readonly ApprovalDecision[] {
+  return authoredGateDecisions(approval) ?? DEFAULT_GATE_DECISIONS;
+}
+
 /**
  * True when the run's current approval gate has already been resolved
  * (approved, or rejected with a staged on_reject rework) and the run is

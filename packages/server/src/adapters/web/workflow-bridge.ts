@@ -295,10 +295,12 @@ interface WorkflowStatusSsePayload {
   workflowName: string;
   status: RowWorkflowStatus;
   error?: string;
+  /** A row-mapped frame carries no decisions; the client refetches the run for them. */
   approval?: Pick<
     Extract<WorkflowEmitterEvent, { type: 'approval_pending' }>,
-    'nodeId' | 'message' | 'decisions' | 'pauseId'
-  >;
+    'nodeId' | 'message' | 'pauseId'
+  > &
+    Partial<Pick<Extract<WorkflowEmitterEvent, { type: 'approval_pending' }>, 'decisions'>>;
   timestamp: number;
 }
 

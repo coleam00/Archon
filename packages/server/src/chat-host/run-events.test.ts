@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS, removeTempTree } from '@archon/paths/test-utils';
 import { chatRunEventSchema, type ConnectedChat, type ChatRunEvent } from '@archon/chat-contract';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { terminalWorkflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -129,6 +128,7 @@ test.each([false, true])(
           runId: run.id,
           nodeId: 'gate',
           message: 'Choose',
+          decisions: [{ id: 'approve' }, { id: 'reject' }],
         });
         emitter.unregisterRun(run.id);
         await getDatabase().query(
@@ -521,17 +521,22 @@ test('suspended and prior-success nodes retain the Slack rendering states', () =
   ).toMatchObject({ type: 'node_state', state: 'completed' });
 });
 
-test('approval projections resolve choices through the workflow owner', () => {
-  for (const decisions of [undefined, [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }]]) {
-    const projected = projectRunEvent({
-      type: 'approval_pending',
-      runId: 'run',
-      nodeId: 'gate',
-      message: 'Choose',
-      decisions,
-    });
-    expect(projected).toMatchObject({ decisions: getApprovalDecisions({ decisions }) });
-  }
+test('an approval projection carries the decisions and how to answer them by ref', () => {
+  const projected = projectRunEvent({
+    type: 'approval_pending',
+    runId: 'run',
+    nodeId: 'gate',
+    pauseId: 'p1',
+    message: 'Choose',
+    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
+  });
+  expect(projected).toMatchObject({
+    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
+    answerLines: [
+      'Ship it (ship): `archon workflow answer --ref run:p1 --choose ship [--text <text>]`',
+      'hold: `archon workflow answer --ref run:p1 --choose hold [--text <text>]`',
+    ],
+  });
 });
 
 test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const)(
@@ -581,6 +586,7 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
         nodeId: identity === 'stale-node' ? 'other' : 'sub',
         pauseId: identity === 'stale-pause' ? 'old' : 'current',
         message: 'Waiting',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
       emitter.emit({
         type: 'workflow_completed',
@@ -592,7 +598,7 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
       const card = delivered.find(event => event.type === 'approval_pending');
       if (identity === 'matching') {
         // A run operation is a CLI command on every chat surface.
-        expect(card?.message).toContain('archon workflow approve child-full-id');
+        expect(card?.message).toContain('archon workflow attention child-full-id');
         expect(card?.message).not.toContain('/archon-workflow');
       } else if (identity === 'missing-platform') {
         expect(card).toBeUndefined();

@@ -997,8 +997,12 @@ describe('executeDagWorkflow -- approval node', () => {
       );
 
       const text = sentText(platform);
-      expect(text).toContain('Approve: `/archon-workflow approve gate-run`');
-      expect(text).toContain('Reject: `/archon-workflow reject gate-run`');
+      expect(text).toMatch(
+        /approve: `\/archon-workflow answer --ref gate-run:[0-9a-f-]{36} --choose approve \[--text <text>\]`/
+      );
+      expect(text).toMatch(
+        /reject: `\/archon-workflow answer --ref gate-run:[0-9a-f-]{36} --choose reject/
+      );
       expectSlackSpelling(text);
     });
 
@@ -1039,11 +1043,13 @@ describe('executeDagWorkflow -- approval node', () => {
       }
       const text = sentText(platform);
       expect(text).toContain('Ship it');
-      expect(text).toContain(
-        'Try again (revise): `/archon-workflow respond gate-run revise [text]`'
+      expect(text).toMatch(
+        /Try again \(revise\): `\/archon-workflow answer --ref gate-run:[0-9a-f-]{36} --choose revise/
       );
-      expect(text).toContain('cancel: `/archon-workflow respond gate-run cancel [text]`');
-      expect(text).not.toContain('reject gate-run');
+      expect(text).toMatch(
+        /cancel: `\/archon-workflow answer --ref gate-run:[0-9a-f-]{36} --choose cancel/
+      );
+      expect(text).not.toContain('reject');
       const pause = deps.store.pauseWorkflowRun.mock.calls[0]?.[1];
       expect(emitted.find(event => event.type === 'approval_pending')).toMatchObject({
         decisions: pause?.decisions,
@@ -1086,7 +1092,9 @@ describe('executeDagWorkflow -- approval node', () => {
       );
 
       const text = sentText(platform);
-      expect(text).toContain('`/archon-workflow approve loop-run <your feedback>`');
+      expect(text).toMatch(
+        /`\/archon-workflow answer --ref loop-run:[0-9a-f-]{36} --choose approve/
+      );
       expectSlackSpelling(text);
     });
 
@@ -1129,7 +1137,9 @@ describe('executeDagWorkflow -- approval node', () => {
       );
 
       const text = sentText(platform);
-      expect(text).toContain('`/archon-workflow approve group-run <your feedback>`');
+      expect(text).toMatch(
+        /`\/archon-workflow answer --ref group-run:[0-9a-f-]{36} --choose approve/
+      );
       expectSlackSpelling(text);
     });
   });
