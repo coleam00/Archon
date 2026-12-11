@@ -33,6 +33,8 @@ describe('an operation the server has no code for', () => {
     });
     const route = document.paths?.['/api/test/echo']?.post;
     expect(route?.summary).toBe('Echo a value');
+    // The handler refuses an absent body, so the contract says it is required.
+    expect(route?.requestBody).toMatchObject({ required: true });
     expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '415', '500']);
     expect(route?.responses['409']).toEqual({
       description: 'The echo refused this value',

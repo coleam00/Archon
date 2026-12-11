@@ -2202,7 +2202,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['AnswerAttentionItemBody'];
         };
@@ -2305,7 +2305,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['WithdrawAttentionItemBody'];
         };
@@ -2408,7 +2408,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['SetHoldBody'];
         };
@@ -2511,7 +2511,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['AllowHoldBody'];
         };
@@ -2614,7 +2614,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['LiftHoldBody'];
         };

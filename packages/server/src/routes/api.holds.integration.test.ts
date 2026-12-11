@@ -140,7 +140,7 @@ test('a member reads the holds but may not set, allow or lift one', async () => 
   expect((await post('/api/holds/lift', { project: PROJECT })).status).toBe(200);
 });
 
-test('an admin sets, allows and lifts a hold', async () => {
+test('an admin sets and allows a hold, and lifts one the operator set', async () => {
   const admin = await findOrCreateUserByPlatformIdentity('web', 'admin-1', 'admin-1');
   await setUserRole(admin.id, 'admin');
   const asAdmin = { [DEFAULT_WEB_AUTH_HEADER]: 'admin-1' };
@@ -151,6 +151,11 @@ test('an admin sets, allows and lifts a hold', async () => {
   expect(await holds()).toMatchObject({
     allows: [{ target: { scope: 'project' }, setBy: admin.id, excepts: { id: 'install' } }],
   });
-  expect((await post('/api/holds/lift', {}, asAdmin)).status).toBe(200);
+  expect((await post('/api/holds/lift', {})).status).toBe(200);
+
+  // A hold has no starter: an admin lifts the operator's as their own.
+  expect((await post('/api/holds/set', { project: PROJECT })).status).toBe(200);
+  expect(await holds()).toMatchObject({ holds: [{ target: { scope: 'project' }, setBy: 'api' }] });
+  expect((await post('/api/holds/lift', { project: PROJECT }, asAdmin)).status).toBe(200);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 });

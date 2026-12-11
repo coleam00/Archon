@@ -87,7 +87,8 @@ function registerOperation<Op extends AnyOperation>(
     request:
       input instanceof z.ZodObject && http.method === 'get'
         ? { query: input }
-        : { body: { content: { 'application/json': { schema: input } } } },
+        : // Required: the handler answers 415 to an absent body, so an install-wide write sends `{}`.
+          { body: { content: { 'application/json': { schema: input } }, required: true } },
     responses: {
       200: {
         content: {

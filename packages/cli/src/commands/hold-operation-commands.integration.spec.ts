@@ -13,6 +13,8 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { captureCli } from '../test-support/command';
 import { operatorOperationCommand } from './operator-operations';
+import { holdOperationEntries } from '@archon/core/operations/hold-operations';
+import { invokeOperation } from '@archon/core/operations/operation';
 import { triggerCommand } from './trigger';
 import { listLiveRuns, readHeldStarts } from './workflow-held-starts';
 import { workflowStatusCommand } from './workflow-query';
@@ -353,8 +355,54 @@ test('a fire on a held item is not admitted by a drain, and starts once after th
   );
   const receiptId = (fired as { id: string }).id;
 
-  // The host's own drain goes through preparation and admission, and the item hold keeps it.
+  // The host's own drain reads the hold before preparing, and leaves the start unclaimed.
+  const claim = spyOn(host.deps.store, 'claimStartBindingPreparation');
   await jsonLines(() => triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch }));
+  expect(claim).not.toHaveBeenCalled();
+  claim.mockRestore();
+  expect(dispatched).toEqual([]);
+  expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
+
+  expect((await holdOp(host, 'lift', onItem, dispatch)).status).toBe(0);
+  const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
+  if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
+  expect(dispatched).toEqual([admitted.requestId]);
+});
+
+test('an item hold set while a start is prepared refuses it at admission, under the lock', async () => {
+  const { host, config } = await firedProject();
+  const dispatched: string[] = [];
+  const dispatch = async (requestId: string): Promise<null> => {
+    dispatched.push(requestId);
+    return null;
+  };
+  const onItem = { project: 'portable', item: 'WO-1' };
+  // The hold arrives after the host's advisory read and its preparation, just before the
+  // locked decision that completes the binding.
+  const complete = host.deps.store.completeStartBindingPreparation.bind(host.deps.store);
+  const completing = spyOn(host.deps.store, 'completeStartBindingPreparation').mockImplementation(
+    async input => {
+      const deps = {
+        store: host.deps.store,
+        codebases: host.records.codebases,
+        users: host.records.users,
+      };
+      const set = await invokeOperation(
+        holdOperationEntries['hold-set'],
+        deps,
+        onItem,
+        { kind: 'operator' },
+        'cli'
+      );
+      if (!set.ok) throw new Error(`the item hold was refused: ${set.refusal.code}`);
+      return complete(input);
+    }
+  );
+  const [fired] = await jsonLines(() =>
+    triggerCommand(host, 'fire', [], { binding: config, item: 'WO-1' }, { dispatch })
+  );
+  completing.mockRestore();
+  const receiptId = (fired as { id: string }).id;
   expect(dispatched).toEqual([]);
   expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
