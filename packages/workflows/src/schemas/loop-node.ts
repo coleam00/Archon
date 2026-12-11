@@ -16,6 +16,31 @@ export const loopAiAuthoringSchema = dagNodeBaseSchema.pick({
 });
 
 /**
+ * `agents:` a loop declared that its own provider call drops. The node never carries the
+ * field — the loop runs without the role — but a loop calls its provider on every
+ * iteration, so the run still refuses one whose provider cannot start a role its author
+ * named. Only `agents:` is recorded: carrying the other fields a loop drops is a loader
+ * decision the maintainer has not ruled on.
+ *
+ * A symbol does not ride `structuredClone`, so `cloneNodeWithEngineMetadata` re-attaches it.
+ */
+const DROPPED_LOOP_AGENTS = Symbol('archon.loop-dropped-agents');
+
+interface NodeWithDroppedLoopAgents {
+  [DROPPED_LOOP_AGENTS]?: true;
+}
+
+/** Record that this loop declared `agents:`. @see DROPPED_LOOP_AGENTS */
+export function attachDroppedLoopAgents(node: object): void {
+  (node as NodeWithDroppedLoopAgents)[DROPPED_LOOP_AGENTS] = true;
+}
+
+/** Whether this loop declared an `agents:` its own provider call drops. @see DROPPED_LOOP_AGENTS */
+export function droppedLoopAgents(node: object): boolean {
+  return (node as NodeWithDroppedLoopAgents)[DROPPED_LOOP_AGENTS] === true;
+}
+
+/**
  * Loop node schema — extends base with `loop` config.
  * The authored AI projection selects fields consumed by each iteration; remaining
  * AI fields warn as ignored. Retry policy applies to each failed iteration.

@@ -32,6 +32,7 @@ import {
   skillDeclaration,
 } from '../schemas';
 import type { SkillUnavailable } from '../schemas/node-execution';
+import { droppedLoopAgents } from '../schemas/loop-node';
 import { type McpPathResolution, resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
 import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
@@ -762,7 +763,9 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
     case 'toolRestrictions':
       return node.allowed_tools !== undefined || node.denied_tools !== undefined;
     case 'agents':
-      return node.agents !== undefined;
+      // A loop drops `agents:` from the node its own call runs, so the declaration the
+      // loader recorded is what says the loop named a role.
+      return node.agents !== undefined || droppedLoopAgents(node);
     case 'costControl':
       return node.maxBudgetUsd !== undefined;
   }

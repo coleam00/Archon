@@ -21,6 +21,7 @@ import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
 import { collapseWorkflowScope } from '../include/workflow-scope';
+import { validateWorkflowResources } from '../validator';
 import {
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
@@ -808,7 +809,8 @@ nodes:
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
     expect(() =>
-      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+      // Claude at run start, so the body's Codex provider comes from the group alone.
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('claude'), {
         kind: 'host',
       })
     ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
@@ -852,6 +854,72 @@ nodes:
       await removeTempTree(testDir);
     }
   });
+
+  // The loader drops `agents:` from the loop it builds, so the declaration has to survive
+  // normalization for admission to refuse what the author named.
+  it('refuses a loaded loop that names a role its provider cannot start', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-loaded-loop-agents-'));
+    try {
+      const parsed = parseWorkflow(
+        `
+name: loop-agents
+description: a loop whose provider cannot start the role it names
+nodes:
+  - id: grind
+    provider: codex
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      max_iterations: 2
+      until_bash: "false"
+`,
+        'loop-agents.yaml',
+        providerRegistry
+      );
+      expect(parsed.error).toBeNull();
+      if (parsed.workflow === null) throw new Error(parsed.error.error);
+      expect(() =>
+        assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+          kind: 'host',
+        })
+      ).toThrow("Node 'grind' (provider 'codex') names agents");
+      const issues = await validateWorkflowResources(parsed.workflow, testDir, providerRegistry);
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([
+        expect.objectContaining({ nodeId: 'grind', field: 'agents' }),
+      ]);
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+
+  it('refuses a loaded loop that names only a tool restriction its provider cannot apply', () => {
+    const parsed = parseWorkflow(
+      `
+name: loop-restriction
+description: a loop whose provider cannot apply the restriction it names
+nodes:
+  - id: grind
+    provider: codex
+    denied_tools: [WebSearch]
+    loop:
+      prompt: work
+      max_iterations: 2
+      until_bash: "false"
+`,
+      'loop-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+        kind: 'host',
+      })
+    ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
+  });
 });
 
 describe('composed fan-out bodies reach the run preflight', () => {
@@ -884,7 +952,7 @@ nodes:
     depends_on: [scout]
     include: restricted-block
     fan_out:
-      items: "['a', 'b']"
+      items: '["a", "b"]'
       as: item
       max_parallel: 1
 `
@@ -909,6 +977,93 @@ nodes:
         )
       ).rejects.toThrow("Node 'work__review' (provider 'codex') names allowed_tools/denied_tools");
       expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+});
+
+describe('the dispatch re-check refuses a composed body the run-start walker cannot see', () => {
+  // The parent is built without the include expander, so the run-start walker finds no
+  // body to judge and admits the run; the fan-out discovers its target when it dispatches.
+  const blocks: Record<string, { refused: boolean; yaml: string }> = {
+    'role-block': {
+      refused: true,
+      yaml: `
+name: role-block
+description: a composed body that names a role Codex cannot start
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    agents:
+      helper:
+        description: d
+        prompt: p
+`,
+    },
+    'tools-block': {
+      refused: true,
+      yaml: `
+name: tools-block
+description: a composed body that restricts tools Codex cannot restrict
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    allowed_tools: [Read]
+`,
+    },
+    // The same shape on a provider that honours both, so a refusal above cannot pass
+    // because the fan-out never reached its body.
+    'claude-block': {
+      refused: false,
+      yaml: `
+name: claude-block
+description: a composed body Claude can honour
+nodes:
+  - id: review
+    provider: claude
+    prompt: review it
+    agents:
+      helper:
+        description: d
+        prompt: p
+    allowed_tools: [Read]
+`,
+    },
+  };
+
+  it('queries no provider for a field the body names', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-dispatch-capability-'));
+    try {
+      const workflowsDir = join(testDir, '.archon', 'workflows');
+      await mkdir(workflowsDir, { recursive: true });
+      for (const [name, block] of Object.entries(blocks)) {
+        await writeFile(join(workflowsDir, `${name}.yaml`), block.yaml);
+      }
+      for (const [name, block] of Object.entries(blocks)) {
+        mockSendQueryDag.mockClear();
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: {
+              name: 'composed-dispatch',
+              nodes: [
+                dagNodeSchema.parse({
+                  id: 'work',
+                  include: name,
+                  fan_out: { items: '["a"]', as: 'item', max_parallel: 1 },
+                }),
+              ],
+            },
+            workflowRun: makeWorkflowRun('composed-dispatch'),
+          })
+        );
+        if (block.refused) expect(mockSendQueryDag.mock.calls.length).toBe(0);
+        else expect(mockSendQueryDag.mock.calls.length).toBeGreaterThan(0);
+      }
     } finally {
       await removeTempTree(testDir);
     }
