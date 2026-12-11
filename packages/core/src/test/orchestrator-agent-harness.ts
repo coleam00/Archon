@@ -573,6 +573,12 @@ mock.module('../db/isolation-environments', () => ({
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,
 }));
+// Project deletion reads the project's live runs; these projects have none.
+const realIsolationEnvUsers = await import('../db/isolation-env-users');
+mock.module('../db/isolation-env-users', () => ({
+  ...realIsolationEnvUsers,
+  readLiveProjectRuns: mock(async () => []),
+}));
 mock.module('../db/messages', () => ({
   addMessage: mockAddMessage,
   listMessages: mock(() => Promise.resolve([])),
