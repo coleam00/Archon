@@ -15,10 +15,13 @@ import type {
 } from '../schemas';
 import { dagNodeSchema } from '../schemas';
 import { makeTestResolvedWorkflow, runStart } from '../test-utils';
+import { parseWorkflow } from '../loader';
+import { discoverWorkflows } from '../workflow-discovery';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
 import { collapseWorkflowScope } from '../include/workflow-scope';
+import { validateWorkflowResources } from '../validator';
 import {
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
@@ -37,10 +40,10 @@ import {
   mockProviderRegistry,
   mockSendQueryDag,
   minimalConfig,
+  ready,
   persistedEvents,
   withProviderCapabilities,
 } from './test-utils';
-import { discoverWorkflows } from '../workflow-discovery';
 
 describe('collectContainerIncompatibleProviders', () => {
   const promptNode = (id: string, provider?: string): DagNode =>
@@ -747,6 +750,326 @@ describe('assertRunCapabilities', () => {
   });
 });
 
+describe('a node kind that ignores the field it declares', () => {
+  it('warns at load and refuses nothing for a Codex loop_group tool restriction', () => {
+    const parsed = parseWorkflow(
+      `
+name: group-restriction
+description: a group whose own AI fields are inert
+nodes:
+  - id: group
+    provider: codex
+    allowed_tools: [Read]
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop_group:
+      max_iterations: 1
+      until_bash: "true"
+      nodes:
+        - id: body
+          provider: claude
+          prompt: work
+`,
+      'group-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(parsed.warnings).toContain(
+      "Node 'group': 'allowed_tools', 'agents' are not supported on this node type (loop_group) — they are ignored at run time."
+    );
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+        kind: 'host',
+      })
+    ).not.toThrow();
+  });
+
+  it('still refuses the same field on a body node that inherits the group provider', () => {
+    const parsed = parseWorkflow(
+      `
+name: group-body-restriction
+description: a body node that does apply the restriction
+nodes:
+  - id: group
+    provider: codex
+    loop_group:
+      max_iterations: 1
+      until_bash: "true"
+      nodes:
+        - id: body
+          prompt: work
+          allowed_tools: [Read]
+`,
+      'group-body-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(() =>
+      // Claude at run start, so the body's Codex provider comes from the group alone.
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('claude'), {
+        kind: 'host',
+      })
+    ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
+  });
+
+  // A `loop:` names the same ignored fields a loop_group does, but it calls the provider
+  // on every iteration, so a required capability it names must still fail the run before
+  // the first one rather than be exempted as inert.
+  it('refuses a loop that names a skill its provider cannot load, before its first iteration', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-loop-capability-'));
+    try {
+      mockSendQueryDag.mockClear();
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: {
+              name: 'loop-skills',
+              nodes: [
+                {
+                  id: 'grind',
+                  kind: 'loop',
+                  provider: 'codex',
+                  skills: ['required-skill'],
+                  loop: {
+                    prompt: 'work',
+                    fresh_context: false,
+                    max_iterations: 3,
+                    until_bash: 'false',
+                  },
+                },
+              ],
+            },
+            workflowRun: makeWorkflowRun('loop-capability'),
+          })
+        )
+      ).rejects.toThrow("Node 'grind' (provider 'codex') names skills");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+
+  // The loader drops `agents:` from the loop it builds, so the declaration has to survive
+  // normalization for admission to refuse what the author named.
+  it('refuses a loaded loop that names a role its provider cannot start', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-loaded-loop-agents-'));
+    try {
+      const parsed = parseWorkflow(
+        `
+name: loop-agents
+description: a loop whose provider cannot start the role it names
+nodes:
+  - id: grind
+    provider: codex
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop:
+      prompt: work
+      max_iterations: 2
+      until_bash: "false"
+`,
+        'loop-agents.yaml',
+        providerRegistry
+      );
+      expect(parsed.error).toBeNull();
+      if (parsed.workflow === null) throw new Error(parsed.error.error);
+      expect(() =>
+        assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+          kind: 'host',
+        })
+      ).toThrow("Node 'grind' (provider 'codex') names agents");
+      const issues = await validateWorkflowResources(parsed.workflow, testDir, providerRegistry);
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([
+        expect.objectContaining({ nodeId: 'grind', field: 'agents' }),
+      ]);
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+
+  it('refuses a loaded loop that names only a tool restriction its provider cannot apply', () => {
+    const parsed = parseWorkflow(
+      `
+name: loop-restriction
+description: a loop whose provider cannot apply the restriction it names
+nodes:
+  - id: grind
+    provider: codex
+    denied_tools: [WebSearch]
+    loop:
+      prompt: work
+      max_iterations: 2
+      until_bash: "false"
+`,
+      'loop-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+        kind: 'host',
+      })
+    ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
+  });
+});
+
+describe('composed fan-out bodies reach the run preflight', () => {
+  it('refuses a composed body before the upstream node spends', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-composed-capability-'));
+    try {
+      const workflowsDir = join(testDir, '.archon', 'workflows');
+      await mkdir(workflowsDir, { recursive: true });
+      await writeFile(
+        join(workflowsDir, 'restricted-block.yaml'),
+        `
+name: restricted-block
+description: a composed body that restricts the tools its node may use
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    allowed_tools: [Read]
+`
+      );
+      await writeFile(
+        join(workflowsDir, 'composed-parent.yaml'),
+        `
+name: composed-parent
+description: an upstream agent, then a composed fan-out over the restricted block
+nodes:
+  - id: scout
+    prompt: look around
+  - id: work
+    depends_on: [scout]
+    include: restricted-block
+    fan_out:
+      items: '["a", "b"]'
+      as: item
+      max_parallel: 1
+`
+      );
+      const discovered = await discoverWorkflows(testDir, {
+        providers: providerRegistry,
+        loadDefaults: false,
+      });
+      expect(discovered.errors).toEqual([]);
+      const parent = discovered.workflows.find(w => w.workflow.name === 'composed-parent');
+      if (!parent) throw new Error('composed-parent was not discovered');
+
+      mockSendQueryDag.mockClear();
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: parent.workflow,
+            workflowRun: makeWorkflowRun('composed-capability'),
+          })
+        )
+      ).rejects.toThrow("Node 'work__review' (provider 'codex') names allowed_tools/denied_tools");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+});
+
+describe('the dispatch re-check refuses a composed body the run-start walker cannot see', () => {
+  // The parent is built without the include expander, so the run-start walker finds no
+  // body to judge and admits the run; the fan-out discovers its target when it dispatches.
+  const blocks: Record<string, { refused: boolean; yaml: string }> = {
+    'role-block': {
+      refused: true,
+      yaml: `
+name: role-block
+description: a composed body that names a role Codex cannot start
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    agents:
+      helper:
+        description: d
+        prompt: p
+`,
+    },
+    'tools-block': {
+      refused: true,
+      yaml: `
+name: tools-block
+description: a composed body that restricts tools Codex cannot restrict
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    allowed_tools: [Read]
+`,
+    },
+    // The same shape on a provider that honours both, so a refusal above cannot pass
+    // because the fan-out never reached its body.
+    'claude-block': {
+      refused: false,
+      yaml: `
+name: claude-block
+description: a composed body Claude can honour
+nodes:
+  - id: review
+    provider: claude
+    prompt: review it
+    agents:
+      helper:
+        description: d
+        prompt: p
+    allowed_tools: [Read]
+`,
+    },
+  };
+
+  it('queries no provider for a field the body names', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-dispatch-capability-'));
+    try {
+      const workflowsDir = join(testDir, '.archon', 'workflows');
+      await mkdir(workflowsDir, { recursive: true });
+      for (const [name, block] of Object.entries(blocks)) {
+        await writeFile(join(workflowsDir, `${name}.yaml`), block.yaml);
+      }
+      for (const [name, block] of Object.entries(blocks)) {
+        mockSendQueryDag.mockClear();
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: {
+              name: 'composed-dispatch',
+              nodes: [
+                dagNodeSchema.parse({
+                  id: 'work',
+                  include: name,
+                  fan_out: { items: '["a"]', as: 'item', max_parallel: 1 },
+                }),
+              ],
+            },
+            workflowRun: makeWorkflowRun('composed-dispatch'),
+          })
+        );
+        if (block.refused) expect(mockSendQueryDag.mock.calls.length).toBe(0);
+        else expect(mockSendQueryDag.mock.calls.length).toBeGreaterThan(0);
+      }
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+});
+
 describe('providerInvocation', () => {
   type Kind = (DagNode | IncludeDirective)['kind'];
   // One authored node per kind; the Record type makes a new kind a compile error here too.
@@ -1015,8 +1338,8 @@ describe('assertRunCapabilities — node maxBudgetUsd needs cost control', () =>
     );
 
   it('refuses it on a provider that cannot cap spend, and admits it on Claude', () => {
-    expect(assert('codex')).toThrow("Node 'capped' (provider 'codex') names costControl");
-    expect(assert('pi')).toThrow("Node 'capped' (provider 'pi') names costControl");
+    expect(assert('codex')).toThrow("Node 'capped' (provider 'codex') names maxBudgetUsd");
+    expect(assert('pi')).toThrow("Node 'capped' (provider 'pi') names maxBudgetUsd");
     expect(assert('claude')).not.toThrow();
   });
 });

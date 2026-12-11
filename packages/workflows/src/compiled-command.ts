@@ -7,6 +7,7 @@ import type {
   WorkflowBase,
 } from './schemas';
 import { isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
+import { attachDroppedLoopAgents, droppedLoopAgents } from './schemas/loop-node';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
 import type { WorkflowPack } from './schemas/pack-settings';
@@ -353,6 +354,7 @@ function preserveEngineMetadata(
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
   attachWorkflowScopedFields(target, readWorkflowScopedFields(source));
+  if (droppedLoopAgents(source)) attachDroppedLoopAgents(target);
   // Each copy gets its own body: a block included at two sites runs in two scopes, and
   // the provider walk and the validator key what they resolve by node object.
   const fanOutBody = readComposedFanOutBody(source);

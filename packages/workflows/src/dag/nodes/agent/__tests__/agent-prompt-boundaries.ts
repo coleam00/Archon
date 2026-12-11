@@ -68,7 +68,7 @@ export function registerToolPromptTests(fixture: ReturnType<typeof setupToolRest
     ).toBe(true);
   });
 
-  it('warns user when Codex DAG node has denied_tools only', async () => {
+  it('refuses a Codex DAG node with denied_tools only before any node runs', async () => {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
@@ -81,32 +81,33 @@ export function registerToolPromptTests(fixture: ReturnType<typeof setupToolRest
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
 
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: fixture.testDir,
-        workflow: {
-          name: 'dag-codex-denied',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'codex',
-              denied_tools: ['WebSearch'],
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
-
-    expect(deliveredMessages(platform)).toContain(
-      "Warning: Node 'review' uses allowed_tools/denied_tools but codex doesn't support it — this will be ignored."
-    );
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: fixture.testDir,
+          workflow: {
+            name: 'dag-codex-denied',
+            nodes: [
+              {
+                id: 'review',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                denied_tools: ['WebSearch'],
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'review' (provider 'codex') names allowed_tools/denied_tools");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+    // The field left the ignored list with the refusal, so nothing may still warn about it.
+    expect(deliveredMessages(platform).join('\n')).not.toContain('will be ignored');
   });
 
   it('passes empty allowed_tools: [] (disable all tools) to sendQuery', async () => {

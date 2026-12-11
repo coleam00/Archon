@@ -28,7 +28,7 @@ import {
   discoverAvailableCommands,
   scriptRuntimesOf,
 } from './validator';
-import type { WorkflowDefinition, DagNode } from './schemas';
+import type { WorkflowDefinition, AgentNode, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
 import { collapseWorkflowScope } from './include/workflow-scope';
@@ -914,7 +914,7 @@ describe('scriptRuntimesOf', () => {
 });
 
 // =============================================================================
-// validateWorkflowResources — inline agents capability warning
+// validateWorkflowResources — inline agents capability
 // =============================================================================
 
 describe('validateWorkflowResources — agents capability', () => {
@@ -922,7 +922,7 @@ describe('validateWorkflowResources — agents capability', () => {
     'brief-gen': { description: 'd', prompt: 'p' },
   };
 
-  test('warns when provider does not support inline agents (codex)', async () => {
+  test('fails when provider does not support inline agents (codex)', async () => {
     const workflow = makeWorkflow(
       'test',
       [
@@ -936,9 +936,46 @@ describe('validateWorkflowResources — agents capability', () => {
       'codex'
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
-    expect(warning).toBeDefined();
-    expect(warning!.message).toContain("codex doesn't support it");
+    const error = issues.find(i => i.level === 'error' && i.field === 'agents');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain("Node 'step1' (provider 'codex') names agents");
+  });
+});
+
+// =============================================================================
+// validateWorkflowResources — tool restrictions capability
+// =============================================================================
+
+describe('validateWorkflowResources — tool restrictions capability', () => {
+  const nodeWith = (fields: Pick<AgentNode, 'allowed_tools' | 'denied_tools'>): AgentNode => ({
+    id: 'step1',
+    kind: 'agent',
+    source: { kind: 'inline', prompt: 'p' },
+    ...fields,
+  });
+
+  test('fails when the provider cannot apply a tool restriction (codex)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const error = issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain(
+      "Node 'step1' (provider 'codex') names allowed_tools/denied_tools"
+    );
+  });
+
+  test('fails on denied_tools alone', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ denied_tools: ['Bash'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools')
+    ).toBeDefined();
+  });
+
+  test('no tool-restriction issue when the provider applies them (claude)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'claude');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.find(i => i.field === 'allowed_tools/denied_tools')).toBeUndefined();
   });
 });
 
@@ -1497,7 +1534,7 @@ describe('validateWorkflowResources — skills search roots', () => {
         level: 'error',
         nodeId: 'step1',
         field: 'maxBudgetUsd',
-        message: expect.stringContaining("(provider 'codex') names costControl"),
+        message: expect.stringContaining("(provider 'codex') names maxBudgetUsd"),
         hint: expect.stringContaining('budget.max_spend_usd'),
       }),
     ]);

@@ -285,6 +285,23 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
   required names and write the explicit `$skill-name` invocation instead. An
   all-optional list runs without those skills and records why (see
   [Optional skills](#optional-skills)).
+- **`agents:` and tool restrictions fail the run on Codex** — Codex cannot start a
+  declared role or apply `allowed_tools`/`denied_tools`, so a node naming either on
+  Codex is refused by the run's preflight, naming the field, before any node starts.
+  The exception is a composed `include:` with `fan_out:` whose body file does not exist
+  yet when the run starts: that node is blocked at its own dispatch with an error naming
+  the include target rather than the field, after earlier nodes have run. The refusal
+  that names `allowed_tools`/`denied_tools`/`agents:` at dispatch happens only once the
+  body exists and reaches the affected node. A node kind that never applies the field (a
+  `loop_group:`, an approval gate) warns at load instead. A `loop:` calls its provider on
+  every iteration, so `allowed_tools`/`denied_tools` and `agents:` on one are refused on
+  Codex too, even though the loop's own call applies neither role nor restriction;
+  `mcp:`, `skills:`, `plugins:` and `tools:` on a loop are still dropped with a load-time
+  warning and the loop runs.
+- **Codex's own collaboration tools** are unchanged — see
+  [AI Assistants](/getting-started/ai-assistants/).
+- **Pi** applies `allowed_tools`/`denied_tools` to its own tools; see
+  [Tool Restrictions](/reference/workflow-language/#allowed_tools-and-denied_tools-for-tool-restrictions).
 - **Omission and `skills: []`** — both keep the automatic catalog off on Codex
   workflow nodes. Exact-loading providers interpret `[]` as an empty declared set.
 - **SKILL.md format** — Codex parses the same `name`/`description` frontmatter
