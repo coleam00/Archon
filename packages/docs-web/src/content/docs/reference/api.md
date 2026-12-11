@@ -898,7 +898,7 @@ Subscription writes require a resolved Web identity, including on solo installs.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/home/backups` | Back up the install, while it runs, into a new directory under `to`, from `{ to, "inside-home"? }`. `to` is an absolute path on the server's machine. 200 with `{ path, takenAt, database: { quickCheck: "ok", bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`, the result `archon home backup --json` prints ([what a backup holds](/getting-started/updating/#back-up-the-install)); a refusal otherwise, as below |
+| POST | `/api/home/backups` | Back up the install, while it runs, into a new directory under `to`, from `{ to, "inside-home"?, schedule? }`. `to` is an absolute path on the server's machine; `schedule` records the backup as taken by that [backup schedule](/reference/cli/#home-backup-schedule), whose retention may then remove it. 200 with `{ path, takenAt, database: { quickCheck: "ok", bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`, the result `archon home backup --json` prints ([what a backup holds](/getting-started/updating/#back-up-the-install)); a refusal otherwise, as below |
 | GET | `/api/home/backups` | List the backups in the directory the `from` query parameter names (an absolute path on the server's machine), read from their manifests. 200 with `{ backups, unreadable }`, as `archon home backups --json` prints them; a refusal otherwise, as below |
 
 Both are the backup operations `archon home backup` and `archon home backups` call, and only the

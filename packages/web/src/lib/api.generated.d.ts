@@ -8885,14 +8885,17 @@ export interface components {
       to: string;
       /** @enum {boolean} */
       'inside-home'?: true;
+      schedule?: string;
     };
     ListBackupsResponse: {
       backups: {
         name: string;
         path: string;
         takenAt: string;
+        schedule?: string;
         install: {
           home: string;
+          storeId?: string;
         };
         engineVersion: string;
         database: {

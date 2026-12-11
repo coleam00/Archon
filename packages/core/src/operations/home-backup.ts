@@ -24,6 +24,7 @@ import {
 import { dirname, isAbsolute, join } from 'node:path';
 import { getArchonHome, isPathInside, type ArchonStoreKind } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { readStoreId } from '@archon/paths/server-discovery';
 import {
   envFileBackupSources,
   namedFileBackupSource,
@@ -166,7 +167,13 @@ const notHeldSchema = z.looseObject({ name: z.string(), path: z.string(), reason
 export const homeBackupManifestSchema = z.looseObject({
   schemaVersion: z.literal(1),
   takenAt: z.string(),
-  install: z.looseObject({ home: z.string() }),
+  /**
+   * The schedule that took this backup; only that schedule's retention may remove it. Absent
+   * from a backup taken by hand or by `archon update`.
+   */
+  schedule: z.string().optional(),
+  /** `storeId`: the home's store id (`store-id`), when it had one. */
+  install: z.looseObject({ home: z.string(), storeId: z.string().optional() }),
   engine: z.looseObject({ version: z.string() }),
   database: z.looseObject({
     file: z.literal(DATABASE_FILE),
@@ -189,6 +196,11 @@ export const backupHomeInputSchema = z.strictObject({
   to: absolutePath,
   /** Allow a destination inside the home, which deleting the home would delete too. */
   'inside-home': z.literal(true).optional(),
+  /**
+   * The schedule taking this backup, recorded in its manifest: that schedule's retention may
+   * remove it (`pruneScheduledBackups`). The backup schedule's job passes it; no flag does.
+   */
+  schedule: z.string().min(1).optional(),
 });
 type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
@@ -298,7 +310,7 @@ function storeRefusal(store: ArchonStoreKind) {
 /** The refusal for a destination inside the home or inside an entry the backup copies. */
 function destinationRefusal(
   home: string,
-  input: BackupHomeInput,
+  input: Pick<BackupHomeInput, 'to' | 'inside-home'>,
   sources: readonly HomeFileSource[]
 ) {
   // Real paths, so a link into the home is inside it too.
@@ -321,6 +333,18 @@ function destinationRefusal(
       message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
     });
   return undefined;
+}
+
+/**
+ * Why a backup of a `store` install into `input.to` is refused before anything is written, or
+ * undefined. The backup operation decides by it, and so does installing the backup schedule.
+ */
+export function backupTargetRefusal(
+  store: ArchonStoreKind,
+  input: Pick<BackupHomeInput, 'to' | 'inside-home'>
+) {
+  const home = getArchonHome();
+  return storeRefusal(store) ?? destinationRefusal(home, input, homeBackupSources(home));
 }
 
 /** Copy the database into `partial` and check the copy; a refusal when either fails. */
@@ -415,8 +439,8 @@ const backup = operation(operatorDeclarations.backup, {
   run: async (deps, input, actor) => {
     // Every refusal but a failed copy is decided before anything is written.
     if (!(await permitted(deps, actor))) return notPermitted();
-    const storeRefused = storeRefusal(await deps.install.storeKind());
-    if (storeRefused) return storeRefused;
+    const targetRefused = backupTargetRefusal(await deps.install.storeKind(), input);
+    if (targetRefused) return targetRefused;
     const database = getSqliteDbPath();
     if (!(await exists(database)))
       return refuse({
@@ -425,8 +449,6 @@ const backup = operation(operatorDeclarations.backup, {
       });
     const home = getArchonHome();
     const sources = homeBackupSources(home);
-    const destinationRefused = destinationRefusal(home, input, sources);
-    if (destinationRefused) return destinationRefused;
 
     const takenAt = deps.install.now().toISOString();
     const name = `${BACKUP_PREFIX}${takenAt.replace(/[:.]/g, '-')}`;
@@ -441,10 +463,12 @@ const backup = operation(operatorDeclarations.backup, {
       const { files, notHeld } = await copyFiles(home, sources, join(partial, FILES_DIR));
       const { skipped, unclassified } = uncopiedEntries(present, files);
       const databaseBytes = (await stat(join(partial, DATABASE_FILE))).size;
+      const storeId = readStoreId(home);
       const manifest: HomeBackupManifest = {
         schemaVersion: 1,
         takenAt,
-        install: { home: archonHomeIdentity(home) },
+        ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
+        install: { home: archonHomeIdentity(home), ...(storeId === null ? {} : { storeId }) },
         engine: { version: deps.install.engineVersion },
         database: { file: DATABASE_FILE, bytes: databaseBytes, quickCheck: 'ok' },
         files,
@@ -492,7 +516,9 @@ export const listBackupsResultSchema = z.object({
       name: z.string(),
       path: z.string(),
       takenAt: z.string(),
-      install: z.object({ home: z.string() }),
+      /** The schedule that took the backup, which alone may remove it; absent when none did. */
+      schedule: z.string().optional(),
+      install: z.object({ home: z.string(), storeId: z.string().optional() }),
       engineVersion: z.string(),
       database: z.object({ quickCheck: z.literal('ok'), bytes: z.number(), present: z.boolean() }),
       files: z.array(listedFileSchema),
@@ -541,7 +567,11 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
       name,
       path,
       takenAt: manifest.takenAt,
-      install: { home: manifest.install.home },
+      ...(manifest.schedule === undefined ? {} : { schedule: manifest.schedule }),
+      install: {
+        home: manifest.install.home,
+        ...(manifest.install.storeId === undefined ? {} : { storeId: manifest.install.storeId }),
+      },
       engineVersion: manifest.engine.version,
       database: {
         quickCheck: manifest.database.quickCheck,
@@ -562,6 +592,24 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
   };
 }
 
+/**
+ * The backups in `from`, oldest first, and the directories that look like one but do not read.
+ * Only real directories are read: a link is never a backup. Throws when `from` cannot be read.
+ */
+async function readBackups(from: string): Promise<ListBackupsResult> {
+  const children = await readdir(from, { withFileTypes: true });
+  const listed = await Promise.all(
+    children.filter(child => child.isDirectory()).map(child => readBackup(from, child.name))
+  );
+  const backups = listed.flatMap(entry => (entry && 'backup' in entry ? [entry.backup] : []));
+  const unreadable = listed.flatMap(entry =>
+    entry && 'unreadable' in entry ? [entry.unreadable] : []
+  );
+  backups.sort((a, b) => a.takenAt.localeCompare(b.takenAt));
+  unreadable.sort((a, b) => a.name.localeCompare(b.name));
+  return { backups, unreadable };
+}
+
 /** List the backups in a directory, from their manifests. */
 const listBackups = operation(operatorDeclarations.listBackups, {
   input: listBackupsInputSchema,
@@ -569,25 +617,59 @@ const listBackups = operation(operatorDeclarations.listBackups, {
   refusals: { set: homeBackupRefusals, codes: ['not_permitted', 'destination_missing'] },
   run: async (deps, { from }, actor) => {
     if (!(await permitted(deps, actor))) return notPermitted();
-    let children;
     try {
-      children = await readdir(from, { withFileTypes: true });
+      return { ok: true, result: await readBackups(from) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return refuse({ code: 'destination_missing', message: `There is no directory at ${from}.` });
     }
-    const listed = await Promise.all(
-      children.filter(child => child.isDirectory()).map(child => readBackup(from, child.name))
-    );
-    const backups = listed.flatMap(entry => (entry && 'backup' in entry ? [entry.backup] : []));
-    const unreadable = listed.flatMap(entry =>
-      entry && 'unreadable' in entry ? [entry.unreadable] : []
-    );
-    backups.sort((a, b) => a.takenAt.localeCompare(b.takenAt));
-    unreadable.sort((a, b) => a.name.localeCompare(b.name));
-    return { ok: true, result: { backups, unreadable } };
   },
 });
+
+/** What one retention pass removed, by backup name, and what it could not remove, and why. */
+export interface PruneResult {
+  removed: string[];
+  failed: { name: string; reason: string }[];
+}
+
+/**
+ * Retention for one schedule: keep the `keep` newest backups in `from` that `schedule` took of
+ * the home whose store id is `storeId`, counting `written`, the backup this pass just took and
+ * checked, as one of them, and remove the rest. Run only after a backup checked.
+ *
+ * Only a backup whose manifest names both is a candidate: a backup taken by hand, by another
+ * schedule or of another home, a manifest that does not read, an unfinished copy and a link are
+ * never touched. The store id matters because the schedule's definition lives outside the home:
+ * a home lost and recreated empty at the same path keeps the same schedule id, and without the
+ * store id its first runs would remove every backup of the home it lost. `written` is kept
+ * whatever its `takenAt`, so a clock set back can never remove the backup just taken.
+ */
+export async function pruneScheduledBackups(options: {
+  from: string;
+  schedule: string;
+  storeId: string;
+  keep: number;
+  written: string;
+}): Promise<PruneResult> {
+  const { from, schedule, storeId, keep, written } = options;
+  const candidates = (await readBackups(from)).backups.filter(
+    backup =>
+      backup.schedule === schedule && backup.install.storeId === storeId && backup.path !== written
+  );
+  // Oldest first, so the ones past the newest `keep - 1` lead the list.
+  const doomed = candidates.slice(0, Math.max(0, candidates.length - (keep - 1)));
+  const result: PruneResult = { removed: [], failed: [] };
+  for (const backup of doomed) {
+    try {
+      await rm(backup.path, { recursive: true });
+      result.removed.push(backup.name);
+    } catch (error) {
+      const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+      result.failed.push({ name: backup.name, reason });
+    }
+  }
+  return result;
+}
 
 /** The backup operations; each is an entry on the operator table. */
 export const homeBackupOperationEntries = { backup, listBackups } as const;

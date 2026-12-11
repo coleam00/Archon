@@ -45,6 +45,8 @@ const commandArgOptions = {
   event: { type: 'string' },
   'resume-at': { type: 'string' },
   interval: { type: 'string' },
+  // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
+  keep: { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },
