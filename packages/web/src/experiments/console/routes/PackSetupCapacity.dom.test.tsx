@@ -35,7 +35,7 @@ beforeEach(() => {
         holders: [holder],
         queued: [waiting],
       },
-      { resource: 'elsewhere', limit: 3, source: 'declared', holders: [], queued: [] },
+      { resource: 'elsewhere', limit: 3, source: 'start', holders: [], queued: [] },
     ],
   };
   posted = [];

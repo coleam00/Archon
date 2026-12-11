@@ -22,12 +22,12 @@ afterEach(async () => {
 
 function deps(role: UserRole | undefined, drained: string[]): CapacityDeps {
   return {
+    drainQueuedStarts: async () => {
+      drained.push('drained');
+      return { hostIds: [], failures: [] };
+    },
     capacity: {
       store: { listResourceSlots: async () => [] },
-      drainStarts: async () => {
-        drained.push('drained');
-        return { hostIds: [], failures: [] };
-      },
       roleOf: async () => role,
     },
   };

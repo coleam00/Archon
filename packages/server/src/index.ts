@@ -53,7 +53,7 @@ import {
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
-import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -247,7 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     adapters,
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
-    drainResourceStarts: resourceStarts.drain,
+    drainQueuedStarts: resourceStarts.drain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
     wakes,
@@ -497,7 +497,7 @@ async function createResourceStarts(): Promise<{
   triggerHost: TriggerHost;
   requestDrain: () => void;
   /** Drain this server's host and say how it went: what a capacity change waits on. */
-  drain: () => Promise<CapacityDrain>;
+  drain: () => Promise<QueuedStartDrain>;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();

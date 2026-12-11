@@ -198,7 +198,7 @@ bindings:
       {
         resource: resource?.resource,
         limit: 1,
-        source: 'declared',
+        source: 'start',
         holders: [],
         queued: [],
       },

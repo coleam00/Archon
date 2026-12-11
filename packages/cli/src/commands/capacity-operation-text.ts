@@ -9,7 +9,7 @@ import type { OperationText } from './operator-operations';
 
 const SOURCE_TEXT: Record<ResourceSlotInspection['source'], string> = {
   install_config: 'install config',
-  declared: 'declared by its starts',
+  start: 'from its starts (what they declare, or the default)',
 };
 
 /** One resource on one line: how many runs hold it of its limit, and how many wait. */

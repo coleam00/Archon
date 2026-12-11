@@ -3927,13 +3927,13 @@ Holds need the database store; with `store: files` setting one is refused. A bin
 See and change how many runs each [resource](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy) admits at once.
 
 ```bash
-archon capacity list [<resource>] [--json]
-archon capacity set <resource> <n> [--json]
+archon capacity list [--resource <name>] [--json]
+archon capacity set --resource <name> --limit <n> [--json]
 ```
 
-Each word can be given as its flag instead (`--resource <name>`, `--limit <n>`), or the whole input as JSON with `--data-file <path|->`.
+Either takes its whole input as JSON with `--data-file <path|->` instead of the flags.
 
-`capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `declared` when it is the capacity the resource's last start declared (the default, 1, when that start named none). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts waiting, in the order a drain admits them, each `{ requestId, hostId, workflowName }`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
+`capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it comes from its starts: the capacity the resource's last start declared, or the default, 1, when that start named none. `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts waiting, in the order a drain admits them, each `{ requestId, hostId, workflowName }`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold lift` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). A start still in `slot.queued` for a host not in `drainedHosts` waits for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 

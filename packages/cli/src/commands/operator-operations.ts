@@ -6,7 +6,7 @@
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import {
   depsOf,
   parseOperationInput,
@@ -181,7 +181,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
  * capacity, each failure as the operator reads it. Preparing a binding start reads the
  * trusted forge env, so the drain builds its own executing host, as `hold` does.
  */
-async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<CapacityDrain> {
+async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
   const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, drainFailureReasons }] =
     await Promise.all([
       import('../utils/workflow-host'),
@@ -212,9 +212,9 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,
-      drainStarts: () => drainInstallStarts(forgeTrustedEnv),
       roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
     },
     store: host.deps.store,

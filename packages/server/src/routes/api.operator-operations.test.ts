@@ -70,11 +70,11 @@ test('the API serves the capacity operations over the drain the server gives it'
     refusal,
   }));
   try {
-    const drainStarts = async () => ({ hostIds: ['server-host'], failures: [] });
+    const drainQueuedStarts = async () => ({ hostIds: ['server-host'], failures: [] });
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
     // `run` is stubbed, so nothing reads the store or the config; registration reads neither.
     registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
-      drainStarts,
+      drainQueuedStarts,
     });
     const response = await app.request('/api/capacity/set', {
       method: 'POST',
@@ -83,7 +83,7 @@ test('the API serves the capacity operations over the drain the server gives it'
     });
     expect(response.status).toBe(403);
     expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
-    expect(set.mock.calls[0]?.[0].capacity.drainStarts).toBe(drainStarts);
+    expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
   } finally {
     set.mockRestore();
   }

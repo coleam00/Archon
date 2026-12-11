@@ -13,7 +13,7 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
-import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -35,7 +35,7 @@ export interface ServerRouteDeps {
    * Drain this server's resource-start host and report how it went: a webhook receipt
    * requests one without waiting, `capacity set` waits for its outcome.
    */
-  drainResourceStarts: () => Promise<CapacityDrain>;
+  drainQueuedStarts: () => Promise<QueuedStartDrain>;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
   /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
@@ -62,7 +62,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     {
       observing: deps.webhookSources?.observing,
       wakes: deps.wakes,
-      drainStarts: deps.drainResourceStarts,
+      drainQueuedStarts: deps.drainQueuedStarts,
     }
   );
 
@@ -72,7 +72,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('github_webhook_registered');
   }
   if (deps.webhookSources) {
-    registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainResourceStarts());
+    registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainQueuedStarts());
     getLog().info('webhook_sources_registered');
   }
 

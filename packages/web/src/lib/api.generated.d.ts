@@ -9128,7 +9128,7 @@ export interface components {
         resource: string;
         limit: number;
         /** @enum {string} */
-        source: 'install_config' | 'declared';
+        source: 'install_config' | 'start';
         holders: {
           runId: string;
           workflowName: string | null;
@@ -9173,7 +9173,7 @@ export interface components {
         resource: string;
         limit: number;
         /** @enum {string} */
-        source: 'install_config' | 'declared';
+        source: 'install_config' | 'start';
         holders: {
           runId: string;
           workflowName: string | null;

@@ -1,9 +1,9 @@
 // @archon-test-isolated
 /**
- * `archon capacity set <resource> <n>` as it ships: the CLI's dispatch builds the operation's
- * production deps, so the set writes the install config and drains the hosts the install's
- * trigger files name, handing each start that now fits to its executor (here the in-process
- * one, which queues it instead of spawning `trigger execute`).
+ * `archon capacity set --resource <name> --limit <n>` as it ships: the CLI's dispatch builds
+ * the operation's production deps, so the set writes the install config and drains the hosts
+ * the install's trigger files name, handing each start that now fits to its executor (here the
+ * in-process one, which queues it instead of spawning `trigger execute`).
  */
 import '../test-support/in-process-executor';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -84,7 +84,7 @@ test('a raise on a full resource starts its queued start before the command retu
   expect(await store.admitResourceStart(waiting)).toMatchObject({ status: 'queued' });
 
   const { status, stdout } = await captureCli(
-    ['capacity', 'set', 'checks', '2', '--json', '--cwd', home],
+    ['capacity', 'set', '--resource', 'checks', '--limit', '2', '--json', '--cwd', home],
     { ARCHON_HOME: home }
   );
   expect(JSON.parse(stdout)).toMatchObject({

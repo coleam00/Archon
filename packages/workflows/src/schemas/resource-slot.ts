@@ -2,10 +2,11 @@ import { z } from 'zod';
 
 /**
  * Where the limit admission applies to a resource comes from: the install config's
- * `concurrency.resources.<resource>`, or the capacity the slot recorded from its last start's
- * declaration, which is the default (1) when that start named none.
+ * `concurrency.resources.<resource>`, or its starts (`start`): the capacity the slot recorded
+ * from its last start, what that start declared or the default (1) when it named none. A slot
+ * records the default as it records a declared number, so the two are one source.
  */
-export const resourceCapacitySourceSchema = z.enum(['install_config', 'declared']);
+export const resourceCapacitySourceSchema = z.enum(['install_config', 'start']);
 export type ResourceCapacitySource = z.infer<typeof resourceCapacitySourceSchema>;
 
 /**

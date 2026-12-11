@@ -109,7 +109,7 @@ export function admissionCapacity(
   recorded: number
 ): { limit: number; source: ResourceCapacitySource } {
   return installed === undefined
-    ? { limit: recorded, source: 'declared' }
+    ? { limit: recorded, source: 'start' }
     : { limit: installed, source: 'install_config' };
 }
 

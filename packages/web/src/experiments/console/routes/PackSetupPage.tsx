@@ -218,7 +218,7 @@ type ResourceSlot = ListCapacityResponse['resources'][number];
 
 const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
   install_config: 'install config',
-  declared: 'declared by its starts',
+  start: 'from its starts (what they declare, or the default)',
 };
 
 /**

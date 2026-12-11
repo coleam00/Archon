@@ -22,9 +22,7 @@ const echo = operationOver<object>()(
     cli: {
       command: ['test', 'echo'],
       input: { value: 'string', times: 'integer' },
-      positionals: ['value', 'times'],
-      usage:
-        'Usage: archon test echo [<value> [<n>]] [--value <value>] [--times <n>] | --data-file <path|->',
+      usage: 'Usage: archon test echo --value <value> [--times <n>] | --data-file <path|->',
     },
     http: {
       method: 'post',

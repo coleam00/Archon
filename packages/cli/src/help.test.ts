@@ -580,8 +580,9 @@ Commands:
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
                              hold, or lift either and start what it kept; running runs continue
-  capacity list [resource]   Show each resource's limit and its source, holders and queue
-  capacity set <resource> <n> Set how many runs a resource admits at once in the install config, then drain, so queued
+  capacity list              Show each resource's limit and its source, holders and queue (--resource <name> for one)
+  capacity set --resource <name> --limit <n>
+                             Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)

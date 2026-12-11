@@ -49,7 +49,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       const full = {
         resource: 'resource',
         limit: 1,
-        source: 'declared' as const,
+        source: 'start' as const,
         holders: [holderOf(holder)],
         queued: [queuedOf(first), queuedOf(second)],
       };

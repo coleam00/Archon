@@ -62,7 +62,7 @@ export function capacityConformance(host: ConformanceHost): void {
         {
           resource: 'listed',
           limit: 1,
-          source: 'declared',
+          source: 'start',
           holders: [holder(held)],
           queued: [queued(waiting)],
         },

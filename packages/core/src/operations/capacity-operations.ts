@@ -25,30 +25,20 @@ import { ConfigParseError, InvalidConfigError } from '../config/config-validatio
 import type { UserRole } from '../schemas/user';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
 import { authorizeRunAction } from './run-authorization';
 
-/** A drain failure: the host whose drain failed, or none when a trigger file did not read. */
-const drainFailureSchema = z.object({ hostId: z.string().optional(), error: z.string() });
-
-/** What a drain did: the hosts it drained and the drains that failed. */
-export interface CapacityDrain {
-  hostIds: string[];
-  failures: z.infer<typeof drainFailureSchema>[];
-}
-
-export interface CapacityDeps {
+/**
+ * What the capacity operations read: the store's slot read and a caller's role, beside the
+ * drain of queued starts a set runs once the number is written.
+ */
+export type CapacityDeps = QueuedStartDrainDeps & {
   capacity: {
     store: Pick<IResourceStartStore, 'listResourceSlots'>;
-    /**
-     * Drain the hosts this process drains, so starts waiting on a raised resource are admitted
-     * now. Each surface drains what it already drains: the CLI every host its install's trigger
-     * files name, a server its own host. A start on any other host waits for that host's drain.
-     */
-    drainStarts(): Promise<CapacityDrain>;
     /** The role of a signed-in caller, for the operator-or-admin rule. */
     roleOf(userId: string): Promise<UserRole | undefined>;
   };
-}
+};
 
 export const capacityRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may change how many runs a resource admits. */
@@ -138,7 +128,7 @@ export const setCapacityResultSchema = z.object({
   limit: z.number().int(),
   previous: z.number().int().nullable(),
   drainedHosts: z.array(z.string()),
-  failures: z.array(drainFailureSchema),
+  failures: z.array(queuedStartDrainFailureSchema),
   slot: resourceSlotInspectionSchema.nullable(),
 });
 
@@ -164,7 +154,7 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
     } catch (error) {
       return configRefused(error);
     }
-    const drained = await deps.capacity.drainStarts();
+    const drained = await deps.drainQueuedStarts();
     const [slot] = await deps.capacity.store.listResourceSlots({ resources: [resource] });
     return {
       ok: true,

@@ -32,21 +32,13 @@ function flagsOf(key: string, value: unknown): string[] | undefined {
 }
 
 /**
- * The argv that spells `input` for `cli`: its positional keys as words while each is given
- * (and does not read as a flag), the rest as `--key=value` flags; or undefined when a flag
- * cannot carry it, or no flag would select the operation.
+ * The argv that spells `input` for `cli`, each key as its `--key=value` flags; or undefined
+ * when a flag cannot carry it, or no flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {
   if (cli.selectedBy !== undefined && input[cli.selectedBy] === undefined) return undefined;
   const argv: string[] = [...cli.command];
-  const rest = new Set(Object.keys(input));
-  for (const key of cli.positionals ?? []) {
-    const value = input[key];
-    if (!isWord(value) || String(value).startsWith('-')) break;
-    argv.push(String(value));
-    rest.delete(key);
-  }
-  for (const key of rest) {
+  for (const key of Object.keys(input)) {
     const flags = key in cli.input ? flagsOf(key, input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);

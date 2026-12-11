@@ -47,7 +47,7 @@ export interface ConformanceInstall {
  * whose outcome comes back through JSON as the wire would carry it.
  */
 export interface ConformanceHost extends ConformanceInstall {
-  /** The one host the install's capacity drain drains (`deps.capacity.drainStarts`). */
+  /** The one host the install's drain of queued starts drains (`deps.drainQueuedStarts`). */
   hostId: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
@@ -155,17 +155,17 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        // A real drain of one host; an admitted start is left pending, as nothing executes it.
+        drainQueuedStarts: async () => {
+          await drainResourceStartHost({
+            ...workflowHost,
+            hostId: CONFORMANCE_HOST_ID,
+            startAdmitted: async () => null,
+          });
+          return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
+        },
         capacity: {
           store,
-          // A real drain of one host; an admitted start is left pending, as nothing executes it.
-          drainStarts: async () => {
-            await drainResourceStartHost({
-              ...workflowHost,
-              hostId: CONFORMANCE_HOST_ID,
-              startAdmitted: async () => null,
-            });
-            return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
-          },
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
         },
       };

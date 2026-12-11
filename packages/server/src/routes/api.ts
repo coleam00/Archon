@@ -56,7 +56,7 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
-import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
@@ -108,16 +108,17 @@ export function registerApiRoutes(
     /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
     wakes?: boolean;
     /**
-     * Drain this server's resource-start host, for `capacity set`. Without one (a server
+     * Drain this server's resource-start host, for an operation that opens room for queued
+     * starts (`capacity set`). Without one (a server
      * that hosts no starts, the API-types generator) a set drains nothing and says so.
      */
-    drainStarts?: () => Promise<CapacityDrain>;
+    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
   } = {}
 ): ApiRoutes {
   const {
     observing = [],
     wakes = true,
-    drainStarts = async () => ({ hostIds: [], failures: [] }),
+    drainQueuedStarts = async () => ({ hostIds: [], failures: [] }),
   } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
@@ -182,9 +183,9 @@ export function registerApiRoutes(
   registerRunAttentionRoutes(app, attentionItems, operations);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
+    drainQueuedStarts,
     capacity: {
       store: createWorkflowStore(),
-      drainStarts,
       roleOf: async (userId: string) => (await userDb.getUserById(userId))?.role,
     },
   });
