@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { cliArgOptionsServing } from '../args';
 import type { CliOperations } from '../routes/operator-operations';
 import { captureCli } from '../test-support/command';
 import { runOperationCommand } from './operator-operations';
@@ -89,4 +91,10 @@ test('a flag it does not read, a positional, or no input at all is a usage error
     error: echoOperations.echo.cli.usage,
   });
   expect(none.status).toBe(1);
+});
+
+test("every operator operation's flags agree with the commands' flags of the same name", () => {
+  // The CLI adds an entry's flags only when the commands' options do not cover the argv, so
+  // a disagreement would otherwise surface on the first invocation that needs one.
+  expect(() => cliArgOptionsServing(operatorOperations)).not.toThrow();
 });
