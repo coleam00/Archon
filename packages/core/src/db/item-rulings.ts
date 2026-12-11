@@ -63,10 +63,17 @@ const RULINGS_SELECT = `SELECT r.*, w.id AS w_id, w.by_declared AS w_by_declared
   WHERE r.withdraws IS NULL`;
 
 export async function listItemRulings(itemId: string): Promise<ItemRulingRead[]> {
-  const result = await pool.query<RulingRow>(
-    `${RULINGS_SELECT} AND r.item_id = $1 ORDER BY r.seq`,
-    [itemId]
-  );
+  return readItemRulingsIn(pool.query, itemId);
+}
+
+/** Inside a transaction: the item's rulings, withdrawn ones included, in recording order. */
+export async function readItemRulingsIn(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemRulingRead[]> {
+  const result = await query<RulingRow>(`${RULINGS_SELECT} AND r.item_id = $1 ORDER BY r.seq`, [
+    itemId,
+  ]);
   return result.rows.map(rulingRead);
 }
 

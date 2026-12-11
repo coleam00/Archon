@@ -53,6 +53,7 @@ import {
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -246,7 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     adapters,
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
-    requestResourceStartDrain: resourceStarts.requestDrain,
+    drainQueuedStarts: resourceStarts.drain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
   });
@@ -494,6 +495,8 @@ async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
+  /** Drain this server's host and say how it went: what a capacity change waits on. */
+  drain: () => Promise<QueuedStartDrain>;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -535,7 +538,7 @@ async function createResourceStarts(): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, triggerHost, requestDrain, observeWaits };
+  return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

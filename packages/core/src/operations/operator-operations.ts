@@ -8,6 +8,7 @@
  */
 import { attentionOperationEntries } from './attention-operations';
 import { projectOperationEntries } from './project-operations';
+import { capacityOperationEntries } from './capacity-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
@@ -29,6 +30,7 @@ function operatorTable<
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
   ...projectOperationEntries,
+  ...capacityOperationEntries,
   ...homeBackupOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
