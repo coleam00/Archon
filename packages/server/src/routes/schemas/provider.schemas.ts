@@ -3,7 +3,13 @@
  */
 import { z } from '@hono/zod-openapi';
 import { EFFORT_LADDER } from '@archon/provider-contract';
-import { credentialStatusSchema, providerCapabilitiesSchema } from '@archon/provider-contract';
+import {
+  credentialStatusSchema,
+  modelCatalogScopeSchema,
+  providerCapabilitiesSchema,
+  providerModelCatalogSchema,
+  providerModelSchema,
+} from '@archon/provider-contract';
 
 /** A single provider info entry (API-safe projection of ProviderRegistration). */
 export const providerInfoSchema = z
@@ -25,26 +31,6 @@ export const providerListResponseSchema = z
   })
   .openapi('ProviderListResponse');
 
-/** One Pi catalog model — metadata only (no credentials). */
-export const piModelInfoSchema = z
-  .object({
-    ref: z.string(),
-    provider: z.string(),
-    id: z.string(),
-    name: z.string(),
-    reasoning: z.boolean(),
-    cost: z.object({ input: z.number(), output: z.number() }),
-    contextWindow: z.number(),
-  })
-  .openapi('PiModelInfo');
-
-/** Response for GET /api/providers/pi/models — `[]` when the catalog can't load. */
-export const piModelListResponseSchema = z
-  .object({
-    models: z.array(piModelInfoSchema),
-  })
-  .openapi('PiModelListResponse');
-
 /** Path param for the agent-keyed provider routes. */
 export const providerIdParamsSchema = z.object({ id: z.string() });
 
@@ -60,3 +46,25 @@ export const credentialCheckResponseSchema = z
     ]
   )
   .openapi('CredentialStatus');
+
+/** Query for GET /api/providers/{id}/models: the Settings scope whose connection lists. */
+export const providerModelsQuerySchema = z.object({
+  scope: z.enum(modelCatalogScopeSchema.options).openapi('ModelCatalogScope'),
+});
+
+const providerModelResponseSchema = z.object(providerModelSchema.shape).openapi('ProviderModel');
+
+/**
+ * Response for GET /api/providers/{id}/models: the provider's answer for the scope.
+ * Rebuilt from the contract's shapes for the same `.openapi` reason as `capabilities`.
+ */
+export const providerModelCatalogResponseSchema = z
+  .discriminatedUnion(
+    'state',
+    providerModelCatalogSchema.options.map(option =>
+      option.shape.state.value === 'models'
+        ? z.object({ ...option.shape, models: z.array(providerModelResponseSchema) })
+        : z.object(option.shape)
+    ) as [...typeof providerModelCatalogSchema.options]
+  )
+  .openapi('ProviderModelCatalog');

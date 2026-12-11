@@ -55,15 +55,14 @@ export function registerProvider(entry: ProviderRegistration): void {
       const provider = entry.factory();
       const resolveCredentialModel = provider.resolveCredentialModel?.bind(provider);
       const diagnose = provider.diagnose?.bind(provider);
-      const listModels = provider.listModels?.bind(provider);
       const adapter = {
         checkCredential: provider.checkCredential.bind(provider),
+        listModels: provider.listModels.bind(provider),
         sendQuery: provider.sendQuery.bind(provider),
         getType: provider.getType.bind(provider),
         getCapabilities: () => registration.capabilities,
         ...(resolveCredentialModel ? { resolveCredentialModel } : {}),
         ...(diagnose ? { diagnose } : {}),
-        ...(listModels ? { listModels } : {}),
       } satisfies IAgentProvider;
       return adapter satisfies Record<Exclude<keyof IAgentProvider, keyof typeof adapter>, never>;
     },

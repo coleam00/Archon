@@ -124,6 +124,7 @@ function registerFixtureProvider() {
     parseConfig: raw => raw,
     factory: () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture',
       getCapabilities: () => descriptor.capabilities,
       async *sendQuery() {
@@ -164,6 +165,7 @@ function registerPiLikeProvider(nativeDefault?: string) {
             ? { state: 'not_connected', source: 'native' }
             : { state: 'usable', source: 'native' };
       },
+      listModels: async () => ({ state: 'unsupported' }),
       getType: () => 'fixture-pi',
       getCapabilities: () => descriptor.capabilities,
       diagnose: async request => {
@@ -317,10 +319,12 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   );
   const bin = join(root, 'bin');
   await mkdir(bin);
-  const stub = (runtime: string) =>
-    writeFile(join(bin, runtime), '#!/bin/sh\nexit 0\n').then(() =>
-      chmod(join(bin, runtime), 0o755)
-    );
+  // Windows finds a command by its extension, POSIX by its mode bit.
+  const stub = async (runtime: string) => {
+    const file = join(bin, process.platform === 'win32' ? `${runtime}.exe` : runtime);
+    await writeFile(file, '#!/bin/sh\nexit 0\n');
+    await chmod(file, 0o755);
+  };
   const withPath = async (path: string) => {
     await writeFile(
       join(project, '.archon/config.yaml'),

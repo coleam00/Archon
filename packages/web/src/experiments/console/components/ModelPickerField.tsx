@@ -1,9 +1,10 @@
 import { useState, type ReactElement } from 'react';
-import type { AgentCredentials, PiModelInfo } from '../skills';
+import type { AgentCredentials, ProviderModelCatalog } from '../skills';
 import {
   curatedOptionsForAgent,
   filterModelOptions,
   findPiModel,
+  listedModels,
   modelPickerShape,
   piDisconnectedBackendHint,
   piModelHint,
@@ -14,7 +15,7 @@ import {
 } from '../lib/model-options';
 import { INPUT_CLASS } from './SettingsFormPrimitives';
 
-/** Cap on rendered Pi suggestions — the catalog is ~920 models. */
+/** Cap on rendered Pi suggestions: a connection can offer hundreds of models. */
 const PI_SUGGESTION_LIMIT = 30;
 
 const DROPDOWN_CLASS =
@@ -24,7 +25,7 @@ const DROPDOWN_CLASS =
 const OPTION_CLASS =
   // Stacked two-line row (same shape as ArtifactPanel's list rows): the model
   // name is the primary identifier and keeps the full row width; the
-  // cost/context hint rides a muted second line so it can never crowd the
+  // reasoning hint rides a muted second line so it can never crowd the
   // name out (#2031).
   'flex w-full flex-col gap-0.5 px-3 py-2 text-left font-mono text-console-12 transition-colors hover:bg-surface-hover';
 const FOOTER_BUTTON_CLASS =
@@ -42,16 +43,19 @@ interface ModelPickerFieldProps {
   className?: string;
   /** Agents matrix (K.providerConnections) — undefined means no readiness data (401 or error). */
   agents?: AgentCredentials[];
-  /** Pi catalog (K.piModels) — best-effort, undefined/[] means no Pi suggestions. */
-  piModels?: PiModelInfo[];
+  /**
+   * Pi's model listing for the scope this field edits (K.providerModels). Undefined while
+   * it loads or when the request failed; only a `models` answer gives suggestions.
+   */
+  piCatalog?: ProviderModelCatalog;
 }
 
 /**
  * Agent-aware model input (#1957). One component, two shapes:
- * - Pi: searchable picker over the baked catalog, default-filtered to usable
- *   backends per the agents matrix, with an explicit "show all backends"
- *   toggle. Cost/context/reasoning hints ride each suggestion and the exact
- *   match. Custom models.json providers are free-typed.
+ * - Pi: searchable picker over the models the scope's connection offers,
+ *   default-filtered to usable backends per the agents matrix, with an explicit
+ *   "show all backends" toggle. Reasoning-level hints ride each suggestion and
+ *   the exact match. Models the listing does not report are free-typed.
  * - Claude/Codex (and unknown agents): free text; Claude/Codex surface their
  *   curated common options as suggestions.
  *
@@ -95,7 +99,7 @@ function ModelCombobox({
   ariaLabel,
   className = '',
   agents,
-  piModels,
+  piCatalog,
 }: ModelPickerFieldProps): ReactElement {
   const [open, setOpen] = useState(false);
   // Pi only: include backends without a usable credential in the suggestions.
@@ -104,6 +108,7 @@ function ModelCombobox({
 
   // Suggestions per shape; the field's text doubles as the search query.
   const backends = shape === 'pi' ? usablePiBackends(agents) : null;
+  const piModels = listedModels(piCatalog);
   const pi =
     shape === 'pi' ? piModelOptions(piModels, value, backends, showAll, PI_SUGGESTION_LIMIT) : null;
   const options =
@@ -116,6 +121,7 @@ function ModelCombobox({
 
   // Under-field hints (outside the dropdown, so they show while typing too).
   const exactPi = shape === 'pi' ? findPiModel(piModels, value) : undefined;
+  const exactPiHint = exactPi !== undefined ? piModelHint(exactPi) : undefined;
   const disconnectedHint =
     shape === 'pi' && !disabled ? piDisconnectedBackendHint(value, agents) : null;
 
@@ -162,7 +168,7 @@ function ModelCombobox({
             <PiDropdownFooter
               pi={pi}
               optionCount={options.length}
-              catalogLoaded={piModels !== undefined}
+              catalog={piCatalog}
               filterable={backends !== null}
               showAll={showAll}
               onToggleShowAll={() => {
@@ -173,8 +179,8 @@ function ModelCombobox({
         </div>
       ) : null}
 
-      {exactPi !== undefined ? (
-        <p className="font-mono text-console-11 text-text-tertiary">{piModelHint(exactPi)}</p>
+      {exactPiHint !== undefined ? (
+        <p className="font-mono text-console-11 text-text-tertiary">{exactPiHint}</p>
       ) : null}
       {disconnectedHint !== null ? (
         <p className="font-mono text-console-11 text-warning">{disconnectedHint}</p>
@@ -183,22 +189,39 @@ function ModelCombobox({
   );
 }
 
-/** Pi dropdown footer: overflow count, the two empty states, and the backend filter toggle. */
+/** Why a Pi listing gave no suggestions, or null when it listed models. */
+function piCatalogNotice(catalog: ProviderModelCatalog | undefined): string | null {
+  switch (catalog?.state) {
+    case undefined:
+      return 'Model list unavailable — free text is fine.';
+    case 'not_connected':
+      return 'No Pi backend is connected for this scope — free text is fine.';
+    case 'unsupported':
+      return 'Pi cannot list its models — free text is fine.';
+    case 'failed':
+      return `Model lookup failed: ${catalog.reason} — free text is fine.`;
+    case 'models':
+      return null;
+  }
+}
+
+/** Pi dropdown footer: overflow count, the empty states, and the backend filter toggle. */
 function PiDropdownFooter({
   pi,
   optionCount,
-  catalogLoaded,
+  catalog,
   filterable,
   showAll,
   onToggleShowAll,
 }: {
   pi: PiPickerResult;
   optionCount: number;
-  catalogLoaded: boolean;
+  catalog: ProviderModelCatalog | undefined;
   filterable: boolean;
   showAll: boolean;
   onToggleShowAll: () => void;
 }): ReactElement {
+  const notice = piCatalogNotice(catalog);
   return (
     <>
       {pi.matchTotal > optionCount ? (
@@ -206,17 +229,14 @@ function PiDropdownFooter({
           …{pi.matchTotal - optionCount} more — keep typing to narrow.
         </p>
       ) : null}
-      {/* Two distinct empty states: an undefined catalog (still
-          loading, or the fetch failed — all panels read K.piModels
-          best-effort and drop the error) is NOT "no match". */}
-      {!catalogLoaded ? (
-        <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">
-          Catalog unavailable — free text is fine.
-        </p>
+      {/* A listing that gave no models (still loading, not connected, failed) is NOT
+          "no match": it says why instead. */}
+      {notice !== null ? (
+        <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">{notice}</p>
       ) : null}
-      {catalogLoaded && pi.matchTotal === 0 && pi.hiddenByFilter === 0 ? (
+      {notice === null && pi.matchTotal === 0 && pi.hiddenByFilter === 0 ? (
         <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">
-          No catalog match — custom models.json refs are fine as free text.
+          No listed match — custom models.json refs are fine as free text.
         </p>
       ) : null}
       {filterable ? (
