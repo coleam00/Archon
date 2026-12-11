@@ -16,7 +16,7 @@ import * as isolation from '@archon/isolation';
 import * as git from '@archon/git';
 import * as credentials from '@archon/workflows/run-preflight';
 import * as subprocess from '@archon/workflows/subprocess';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { isWorkflowWaitContext, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
@@ -24,6 +24,7 @@ import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
+import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
@@ -84,7 +85,7 @@ async function prepare(root: string) {
   );
   const destroy = watch(spyOn(ContainerBackend.prototype, 'destroy')).mockResolvedValue();
   const suspend = watch(spyOn(ContainerBackend.prototype, 'suspend')).mockResolvedValue();
-  watch(spyOn(ContainerBackend.prototype, 'finalize')).mockResolvedValue({
+  const finalize = watch(spyOn(ContainerBackend.prototype, 'finalize')).mockResolvedValue({
     requiresApproval: false,
   });
   const apply = watch(spyOn(ContainerBackend.prototype, 'applyChanges')).mockImplementation(
@@ -151,6 +152,44 @@ async function prepare(root: string) {
     if (!candidate) throw new Error('Missing paused run');
     return candidate;
   }
+  /**
+   * Launch a fresh container run whose overlay holds a change, so it runs both nodes and
+   * stops at the engine-raised write-back wait. Returns the run and the wait's occurrence.
+   */
+  async function launchToWriteBack() {
+    watch(spyOn(ContainerBackend.prototype, 'prepare')).mockResolvedValue({
+      cwd,
+      execContext: { kind: 'container', containerId: 'restarted' },
+      envId,
+      overlayMode: 'native',
+    });
+    finalize.mockResolvedValue({
+      requiresApproval: true,
+      changeSummary: {
+        added: ['notes.md'],
+        modified: [],
+        deleted: [],
+        symlinks: [],
+        skipped: [],
+        totalCount: 1,
+        truncated: false,
+      },
+    });
+    await workflowRunCommand(host, cwd, 'resume', '', {
+      folder: true,
+      container: true,
+      quiet: true,
+    });
+    const [listed] = (await store.listWorkflowRuns()).runs;
+    const run = listed && (await store.getWorkflowRun(listed.id));
+    if (!run) throw new Error('The launch recorded no run');
+    const wait = run.metadata.wait;
+    if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
+      throw new Error(`The launch did not stop at the write-back wait: ${run.status}`);
+    return { run, wait: { ...wait, pauseId: wait.pauseId } };
+  }
+  /** A second host on the same store: what a restarted server or CLI process opens. */
+  const restarted = () => createFileWorkflowHost(join(root, 'store'));
   const accepted = mock((_runId: string) => {});
   watch(spyOn(receipts, 'consumeDetachedResumeReceiptRequest')).mockReturnValue(accepted);
   const command = (run: WorkflowRun) =>
@@ -178,6 +217,8 @@ async function prepare(root: string) {
     execute,
     node,
     paused,
+    launchToWriteBack,
+    restarted,
     command,
   };
 }
@@ -297,6 +338,95 @@ test.each([undefined, 'approved', 'rejected'] as const)(
     });
   }
 );
+
+test.each(['apply', 'discard'] as const)(
+  'a fresh container run waits at write-back with its volume kept, and %s after a restart settles it once',
+  async decision => {
+    await fixture(async f => {
+      const { run, wait } = await f.launchToWriteBack();
+      expect(run.status).toBe('paused');
+      expect(run.metadata.approval).toBeUndefined();
+      expect(run.metadata.pending_writeback).toEqual({ envId: f.envId });
+      expect(wait).toMatchObject({ owner: 'node', nodeId: '__writeback__', form: 'select' });
+      expect(f.execute).toHaveBeenCalledTimes(2);
+      expect(f.suspend).toHaveBeenCalledTimes(1);
+      // The overlay volume is the only copy of the changes until the answer settles them.
+      expect(f.destroy).not.toHaveBeenCalled();
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(f.discard).not.toHaveBeenCalled();
+
+      const host = await f.restarted();
+      await workflowAnswerCommand(host, run.id, wait.pauseId, { choose: [decision] }, undefined);
+      const done = await host.deps.store.getWorkflowRun(run.id);
+      expect(done?.status).toBe('completed');
+      expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
+      expect(f.execute).toHaveBeenCalledTimes(2);
+      expect(f.destroy).toHaveBeenCalledTimes(1);
+      // A second answer cannot apply or discard again.
+      await expect(
+        workflowAnswerCommand(host, run.id, wait.pauseId, { choose: ['apply'] }, undefined)
+      ).rejects.toThrow();
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
+    });
+  }
+);
+
+test.each(['apply', 'discard'] as const)(
+  'a remote %s answer is recorded with the volume kept, and a CLI resume settles it once',
+  async decision => {
+    await fixture(async f => {
+      const { run, wait } = await f.launchToWriteBack();
+      const host = await f.restarted();
+      // What the HTTP, Web and chat routes call: the shared answer operation, API origin.
+      await host.operations.answerWorkflow(
+        run.id,
+        { choose: [decision] },
+        { kind: 'operator' },
+        { via: 'api' }
+      );
+      const answered = await host.deps.store.getWorkflowRun(run.id);
+      expect(answered?.status).toBe('paused');
+      expect(answered?.metadata.pending_writeback).toEqual({ envId: f.envId });
+      expect(answered?.metadata.wait).toMatchObject({
+        pauseId: wait.pauseId,
+        answer: { decision },
+        answeredVia: 'api',
+      });
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(f.discard).not.toHaveBeenCalled();
+      expect(f.destroy).not.toHaveBeenCalled();
+
+      expect(await workflowResumeCommand(host, run.id)).toBe(0);
+      const done = await host.deps.store.getWorkflowRun(run.id);
+      expect(done?.status).toBe('completed');
+      expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
+      expect(f.destroy).toHaveBeenCalledTimes(1);
+    });
+  }
+);
+
+test('a failed apply after an answered write-back wait fails the run and keeps the overlay', async () => {
+  await fixture(async f => {
+    const { run, wait } = await f.launchToWriteBack();
+    f.apply.mockRejectedValueOnce(new Error('cp: No space left on device'));
+    const host = await f.restarted();
+    await expect(
+      workflowAnswerCommand(host, run.id, wait.pauseId, { choose: ['apply'] }, undefined)
+    ).rejects.toThrow();
+    const failed = await host.deps.store.getWorkflowRun(run.id);
+    expect(failed?.status).toBe('failed');
+    expect(failed?.metadata.pending_writeback).toEqual({ envId: f.envId });
+    expect(failed?.metadata.writeback_resolved).toBeUndefined();
+    expect(f.apply).toHaveBeenCalledTimes(1);
+    // The overlay volume is the only copy of the unapplied changes.
+    expect(f.destroy).not.toHaveBeenCalled();
+  });
+});
 
 test.each(['restart', 'credentials'] as const)(
   '%s rejection fails the run, preserves decisions and overlay and permits retry',

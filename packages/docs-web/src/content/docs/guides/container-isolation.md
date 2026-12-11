@@ -22,10 +22,10 @@ prepare → container (root mounted read-only, overlay upper on a per-run volume
         │
    … approval gate?  →  docker stop (0 RAM while stopped)  →  approve/resume → docker start
         │
-   nodes done → WRITE-BACK GATE: overlay diff summarized, run pauses
+   nodes done → WRITE-BACK WAIT: overlay diff summarized, run pauses at an attention wait
         │
-   approve → diff applied to the live root → run completed
-   reject  → diff discarded, live root untouched → run completed (noted)
+   answer apply   → resume → diff applied to the live root → run completed
+   answer discard → resume → diff discarded, live root untouched → run completed (noted)
         │
    teardown → container + volume removed
 ```
@@ -55,30 +55,32 @@ cd /path/to/ops-root
 bun run cli workflow run my-workflow --folder --container "reorganize the invoices"
 ```
 
-You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back gate**:
+You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back wait**: an [attention wait](/reference/workflow-language/#attention-waits) that the engine raises itself, carrying the change summary and two choices, `apply` and `discard`:
 
 ```
-Container run finished — review before applying to the live folder.
-7 file(s) changed (3 added, 3 modified, 1 deleted):
-  + invoices/2026-06/summary.md
-  ~ invoices/index.md
-  - invoices/stale.tmp
+Container run finished — review the changes before they touch the live folder.
+7 change(s): 3 added, 3 modified, 1 deleted, 0 symlink(s):
+  + `invoices/2026-06/summary.md`
+  ~ `invoices/index.md`
+  - `invoices/stale.tmp`
   … and 3 more
-Approve to APPLY these changes to the live folder, or reject to discard them.
+Answer apply to write these changes to the live folder, or discard to drop them (the live folder stays untouched).
 ```
 
-Drive it like any other pause:
+It sits in the attention queue (`archon workflow attention`, the Web UI) like any attention wait. Answer it with [`workflow answer`](/reference/cli/#workflow-answer), passing the ref the pause notice or `workflow attention` shows, then continue the run from the CLI:
 
 ```bash
-bun run cli workflow approve <run-id>   # apply the diff to the live root, then complete
-bun run cli workflow reject  <run-id>   # discard the overlay, live root untouched, complete
+bun run cli workflow answer --ref <run-id>:<occurrence> --choose apply    # or --choose discard
+bun run cli workflow resume <run-id>   # applies the diff to the live root, or discards the overlay, then completes
 ```
 
-Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The gate is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the gate. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
+The answer only records the decision, as it does for every wait on a container run, and says to continue with `workflow resume`. The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. `archon workflow resume <run-id>` before an answer is refused and tells you to answer first, so nothing is applied without a decision.
+
+Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The wait is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the summary. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
 ## Pause economics
 
-On a normal pause, including unreadable-source recovery before or inside the DAG, an approval/interactive gate mid-run, or the write-back gate at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. Approve/reject/resume rediscover the container by its `diy.archon.env-id` label and `docker start` it (or recreate one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
+On a normal pause, including unreadable-source recovery before or inside the DAG, an approval/interactive gate mid-run, or the write-back wait at the end, Archon **`docker stop`s the container**. Once stopped, a multi-day wait costs ~0 CPU/RAM. Failed resume setup or suspension can leave the container running, as described below. Answer/approve/reject/resume rediscover the container by its `diy.archon.env-id` label and `docker start` it (or recreate one over the persisted upper volume if the container is gone). If the volume itself is gone — the only place the un-applied work lived — resume **fails loudly** rather than silently restarting from an empty overlay.
 
 The CLI acquires the run's authoritative resume claim before restarting its container, including write-back-only continuations. A stale or competing attempt that loses admission cannot restart or suspend the container. If restart or container credential setup fails before execution, the engine marks the admitted run failed and surfaces the setup error. The overlay and write-back decision remain available for ordinary failed-run resume; the prior pause reason is cleared and failed nodes replay on retry. During setup, SIGINT and SIGTERM wait for the in-flight operation to settle, then fail the admitted run before exiting with an error. Setup can fail or be interrupted after restart succeeds; in that case the container may remain running, and its overlay is preserved.
 
@@ -86,7 +88,9 @@ Unreadable-source suspension uses a one-second Docker stop grace and a two-secon
 
 Stopping is best-effort: a backend failure is logged and reported to the operator, and the run stays paused for retry. No `container_stopped` event is emitted on failure; the container may keep consuming resources until resume or teardown.
 
-Container pauses are only resumable **from the CLI**, where the Docker backend is wired. Approving or rejecting a container run from chat or the Web UI records the decision but cannot continue the container. The run stays paused until you run `archon workflow resume <run-id>` from the CLI in the same project. Do not re-send the decision: the gate is already resolved.
+Container pauses are only resumable **from the CLI**, where the Docker backend is wired. Answering a container run from chat, the Web UI or the HTTP API records the answer but cannot continue the container. The run stays paused until you run `archon workflow resume <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
+
+A run that was paused at the earlier write-back approval gate, before write-back became an attention wait, still resolves with `workflow approve` and `workflow reject`.
 
 ## Selection and configuration
 
