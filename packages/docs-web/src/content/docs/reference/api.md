@@ -266,9 +266,12 @@ Returns the active isolation environments (worktrees and containers) associated 
 | POST | `/api/isolation/cleanup/merged` | Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote, from `{ includeClosed?, releaseGone? }`, both false by default, across every project. 200 with `{ projects, totals }`, the result `archon isolation cleanup --merged --json` prints, also when a project failed; a project whose checkout is gone is released only with `releaseGone: true`, and otherwise reported with the `reason` and that `release` call. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
 
 These are the operations `archon isolation list`, `isolation cleanup --days <n>` and
-`isolation cleanup --merged` call ([fields](/reference/cli/#isolation-cleanup)). They refuse only
+`isolation cleanup --merged` call ([fields](/reference/cli/#isolation-cleanup)). They refuse
 a query or body their schema does not take, with 400 and
-`{ error, refusal: { code: "input_invalid", message } }`. What could not be cleaned is
+`{ error, refusal: { code: "input_invalid", message } }`. The two cleanups also refuse a
+caller who is neither the operator nor an admin, with 403 and
+`{ error, refusal: { code: "not_permitted", message } }`, before anything is removed; listing
+is open to any caller ([Security](/reference/security/#worktree-cleanup)). What could not be cleaned is
 reported in the result. A file-store install answers 500: only the database store keeps
 isolation records.
 
