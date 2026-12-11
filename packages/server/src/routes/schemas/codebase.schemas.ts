@@ -47,18 +47,22 @@ export const addCodebaseBodySchema = z
   )
   .openapi('AddCodebaseBody');
 
-/** PATCH /api/codebases/:id request body: at least one of `name` and `base_branch`. */
+/**
+ * PATCH /api/codebases/:id request body: `name` or `base_branch`, not both, so a refusal of
+ * one never follows a write of the other. `base_branch` is passed on as sent, untrimmed, to
+ * the check `archon project set` runs.
+ */
 export const updateCodebaseBodySchema = z
   .object({
     name: z.string().trim().min(1).max(255).optional(),
-    base_branch: z.string().trim().min(1).nullable().optional().openapi({
+    base_branch: z.string().min(1).nullable().optional().openapi({
       description:
         "The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks.",
     }),
   })
   .strict()
-  .refine(body => body.name !== undefined || body.base_branch !== undefined, {
-    message: 'Set name, base_branch, or both.',
+  .refine(body => (body.name === undefined) !== (body.base_branch === undefined), {
+    message: 'Set either name or base_branch, not both.',
   })
   .openapi('UpdateCodebaseBody');
 
@@ -66,7 +70,7 @@ export const updateCodebaseBodySchema = z
 export const deleteCodebaseQuerySchema = z.object({
   force: z.enum(['true', 'false']).optional().openapi({
     description:
-      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed.',
+      '`true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree with uncommitted or untracked work still keep the project. Without it such a request is refused with 409 and nothing is removed.',
   }),
 });
 

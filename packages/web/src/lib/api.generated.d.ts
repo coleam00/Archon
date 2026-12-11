@@ -1480,7 +1480,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
-          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed. */
+          /** @description `true` removes the project and its checkouts even while a run of the project is not terminal, a waiting start or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree with uncommitted or untracked work still keep the project. Without it such a request is refused with 409 and nothing is removed. */
           force?: 'true' | 'false';
         };
         header?: never;
@@ -1518,7 +1518,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
+        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run of the project is not terminal; a waiting start, or open asks or waits, hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -1542,7 +1542,7 @@ export interface paths {
     head?: never;
     /**
      * Rename a codebase or set its base branch
-     * @description `base_branch` is applied first, then `name`. A base branch is refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts). A refused rename keeps a base branch the same request set; both changes are idempotent, so a retry converges.
+     * @description Send `name` or `base_branch`, not both. A base branch is refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
      */
     patch: {
       parameters: {
@@ -1568,7 +1568,7 @@ export interface paths {
             'application/json': components['schemas']['Codebase'];
           };
         };
-        /** @description Empty body, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks */
+        /** @description Neither or both fields sent, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks */
         400: {
           headers: {
             [name: string]: unknown;

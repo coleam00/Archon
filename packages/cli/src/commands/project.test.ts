@@ -337,75 +337,78 @@ describe('projectAddCommand', () => {
   });
 });
 
-describe('projectRemoveCommand', () => {
-  let stdout: string[];
-  let stdoutSpy: ReturnType<typeof spyOn>;
+describe('archon project remove', () => {
+  const trackTempRoot = trackTempRoots();
   let remove: ReturnType<typeof spyOn<typeof projectDelete, 'deleteProject'>>;
-  const store = {
-    listCodebaseClaims: async () => ROWS,
-    getCodebase: async (id: string) => ROWS.find(row => row.id === id) ?? null,
-  };
 
   beforeEach(() => {
-    stdout = [];
-    stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
-      chunk: string,
-      callback?: () => void
-    ) => {
-      stdout.push(chunk);
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
     remove = spyOn(projectDelete, 'deleteProject').mockResolvedValue(undefined);
   });
 
   afterEach(() => {
-    stdoutSpy.mockRestore();
     remove.mockRestore();
   });
 
+  /** A scratch database home with one registered folder project, and the CLI run in it. */
+  async function registered() {
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
+    const cli = async (...args: string[]) => {
+      const result = await captureCli([...args, '--json', '--cwd', tmpdir()], {
+        ARCHON_HOME: home,
+        DATABASE_URL: '',
+      });
+      return { status: result.status, body: JSON.parse(result.stdout || result.stderr) };
+    };
+    const added = await cli('project', 'add', dir, '--folder');
+    expect(added.status, JSON.stringify(added.body)).toBe(0);
+    return { cli, id: (added.body as { project: Codebase }).project.id };
+  }
+
   // DELETE /api/codebases/{id} runs the same cases (packages/server/src/routes/api.codebases.test.ts).
   for (const [kind, refusal] of Object.entries(PROJECT_REMOVAL_REFUSAL_CASES)) {
-    it(`exits 1 on a ${kind} refusal, naming its kind and reason`, async () => {
+    it(`exits 1 on a ${kind} refusal, naming its kind and reason, without forcing`, async () => {
+      const { cli, id } = await registered();
       const error = refusal();
       remove.mockRejectedValueOnce(error);
-      expect(await projectRemoveCommand(store, 'acme/widget', { json: true })).toBe(1);
-      expect(JSON.parse(stdout.join(''))).toEqual({
-        ok: false,
-        error: error.message,
-        refusal: kind,
-      });
+      const result = await cli('project', 'remove', id);
+      expect(result.status).toBe(1);
+      expect(result.body).toEqual({ ok: false, error: error.message, refusal: kind });
+      expect(remove.mock.calls.map(([, options]) => options)).toEqual([{ force: false }]);
     });
   }
 
   it('removes the named project, forced only with --force', async () => {
-    expect(await projectRemoveCommand(store, 'cb-repo', { json: true })).toBe(0);
-    expect(await projectRemoveCommand(store, 'notes', { force: true, json: true })).toBe(0);
+    const { cli, id } = await registered();
+    expect((await cli('project', 'remove', id)).body).toMatchObject({ removed: { id } });
+    expect((await cli('project', 'remove', id, '--force')).status).toBe(0);
     expect(remove.mock.calls.map(([codebase, options]) => [codebase.id, options])).toEqual([
-      ['cb-repo', { force: false }],
-      ['cb-folder', { force: true }],
+      [id, { force: false }],
+      [id, { force: true }],
     ]);
-    expect(stdout.map(line => JSON.parse(line))).toEqual([
-      { removed: { id: 'cb-repo', name: 'acme/widget' } },
-      { removed: { id: 'cb-folder', name: 'notes' } },
-    ]);
-  });
-
-  it('rethrows an error that is not a refusal', async () => {
-    remove.mockRejectedValueOnce(new Error('database is locked'));
-    await expect(projectRemoveCommand(store, 'cb-repo', {})).rejects.toThrow('database is locked');
   });
 
   it('refuses an unknown or ambiguous project before removing anything', async () => {
-    const ambiguous = {
+    const store = {
       listCodebaseClaims: async () => [
         ...ROWS,
         codebase({ id: 'cb-two', name: 'notes', kind: 'folder' }),
       ],
-      getCodebase: store.getCodebase,
+      getCodebase: async (id: string) => ROWS.find(row => row.id === id) ?? null,
     };
-    expect(await projectRemoveCommand(store, 'nope', { json: true })).toBe(1);
-    expect(await projectRemoveCommand(ambiguous, 'notes', { json: true })).toBe(1);
+    const write = spyOn(process.stdout, 'write').mockImplementation(((
+      _chunk: string,
+      callback?: () => void
+    ) => {
+      callback?.();
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      expect(await projectRemoveCommand(store, 'nope', { json: true })).toBe(1);
+      expect(await projectRemoveCommand(store, 'notes', { json: true })).toBe(1);
+    } finally {
+      write.mockRestore();
+    }
     expect(remove).not.toHaveBeenCalled();
   });
 });

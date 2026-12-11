@@ -134,11 +134,10 @@ const updateCodebaseRoute = createRoute({
   tags: ['Codebases'],
   summary: 'Rename a codebase or set its base branch',
   description:
-    '`base_branch` is applied first, then `name`. A base branch is refused with 400 for a folder ' +
+    'Send `name` or `base_branch`, not both. A base branch is refused with 400 for a folder ' +
     "project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is " +
     'refused with 409 when another codebase already uses the name, or when the new name would move ' +
-    'the project storage (worktrees, state, logs, artifacts). A refused rename keeps a base branch ' +
-    'the same request set; both changes are idempotent, so a retry converges.',
+    'the project storage (worktrees, state, logs, artifacts).',
   request: {
     params: codebaseIdParamsSchema,
     body: {
@@ -152,7 +151,7 @@ const updateCodebaseRoute = createRoute({
       description: 'Updated codebase',
     },
     400: jsonError(
-      'Empty body, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks'
+      'Neither or both fields sent, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks'
     ),
     404: jsonError('Codebase not found'),
     409: jsonError('Name already used, or the rename would move project storage'),
@@ -174,7 +173,7 @@ const deleteCodebaseRoute = createRoute({
     400: jsonError('Invalid force value: only "true" or "false" is accepted'),
     404: jsonError('Not found'),
     409: jsonError(
-      "The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved"
+      "The project is kept. Refused before anything is removed when: active container environments remain; a run of the project is not terminal; a waiting start, or open asks or waits, hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved"
     ),
     500: jsonError('Server error'),
   },
@@ -413,12 +412,12 @@ export function registerCodebaseRoutes(
     const id = c.req.param('id') ?? '';
     const { name, base_branch } = getValidatedBody(c, updateCodebaseBodySchema);
     try {
-      let codebase = await codebaseDb.getCodebase(id);
+      if (name !== undefined)
+        return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, name)), 200);
+      const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      if (base_branch !== undefined)
-        codebase = await setProjectBaseBranch(codebaseDb, codebase, base_branch);
-      if (name !== undefined) codebase = await codebaseDb.renameCodebase(id, name);
-      return c.json(toApiCodebase(codebase), 200);
+      const updated = await setProjectBaseBranch(codebaseDb, codebase, base_branch ?? null);
+      return c.json(toApiCodebase(updated), 200);
     } catch (error) {
       if (error instanceof codebaseDb.CodebaseNotFoundError) {
         return apiError(c, 404, 'Codebase not found');
