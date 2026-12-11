@@ -564,14 +564,19 @@ describe('workflow answer flag rejection and command discovery', () => {
     // A ref in a JSON body does not stand in for --ref: the input is refused before any lookup.
     const body = join(home, 'answer.json');
     writeFileSync(body, JSON.stringify({ ref: 'run-id:pause', text: 'done' }));
-    for (const args of [
-      ['answer'],
-      ['answer', 'run-id', '--occurrence', 'o'],
-      ['answer', '--data-file', body],
-    ]) {
+    const refusals: [string[], string][] = [
+      [['answer'], 'Usage: archon workflow answer --ref <ref>'],
+      [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
+      [
+        ['answer', 'run-id', '--occurrence', 'o'],
+        '--occurrence does not apply to archon workflow answer',
+      ],
+      [['answer', '--data-file', body], '--data-file does not apply to archon workflow answer'],
+    ];
+    for (const [args, refusal] of refusals) {
       const result = await invoke(args);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('Usage: archon workflow answer --ref <ref>');
+      expect(result.stderr).toContain(refusal);
     }
   });
 
