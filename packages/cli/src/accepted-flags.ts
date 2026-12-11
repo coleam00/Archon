@@ -79,7 +79,7 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   hold: ['project', 'item', 'reason'],
   home: [],
   isolation: [],
-  'isolation cleanup': ['merged', 'include-closed'],
+  'isolation cleanup': ['merged', 'include-closed', 'release-gone'],
   // remove and status take no flag of their own; only install reads --interval.
   'isolation cleanup schedule': [],
   'isolation cleanup schedule install': ['interval'],
