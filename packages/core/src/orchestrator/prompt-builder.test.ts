@@ -360,8 +360,8 @@ describe('buildRunManagementSection', () => {
       'archon workflow get',
       'archon workflow status',
       'archon workflow run',
-      'archon workflow approve',
-      'archon workflow reject',
+      'archon workflow answer --ref',
+      'archon workflow attention',
       'archon workflow resume',
       'archon workflow cancel',
       'archon workflow abandon',
@@ -426,10 +426,10 @@ describe('formatPausedGateSection', () => {
       const section = formatPausedGateSection({ ...gate, agentCanResolve });
       expect(section).toContain('Accept plan');
       expect(section).toContain('Revise plan');
-      expect(section).toContain('respond run-abc accept');
-      expect(section).toContain('respond run-abc revise');
-      expect(section).not.toContain('approve run-abc');
-      expect(section).not.toContain('reject run-abc');
+      expect(section).toContain('answer --ref run-abc:legacy:review --choose accept');
+      expect(section).toContain('answer --ref run-abc:legacy:review --choose revise');
+      expect(section).not.toContain('--choose approve');
+      expect(section).not.toContain('--choose reject');
       expect(section).not.toContain('APPROVED');
       expect(section).not.toContain('REJECTED');
       if (agentCanResolve) {
@@ -452,7 +452,7 @@ describe('formatPausedGateSection', () => {
 
   test('authored container guidance records the decision and directs continuation to the CLI', () => {
     const section = formatPausedGateSection(pausedRun(authoredGate, { isolation: 'container' }));
-    expect(section).toContain('respond run-abc accept');
+    expect(section).toContain('answer --ref run-abc:legacy:review --choose accept');
     expect(section).toContain('records the decision but CANNOT continue the run from here');
     expect(section).toContain('`archon workflow resume run-abc`');
     expect(section).not.toContain('no separate resume step');
@@ -466,8 +466,12 @@ describe('formatPausedGateSection', () => {
         agentCanResolve,
         surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
       });
-      expect(section).toContain('`/archon-workflow respond run-abc accept [text]`');
-      expect(section).toContain('`/archon-workflow respond run-abc revise [text]`');
+      expect(section).toContain(
+        '`/archon-workflow answer --ref run-abc:legacy:review --choose accept [--text <text>]`'
+      );
+      expect(section).toContain(
+        '`/archon-workflow answer --ref run-abc:legacy:review --choose revise [--text <text>]`'
+      );
       expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
     }
   );
@@ -580,7 +584,9 @@ describe('formatPausedGateSection', () => {
     expect(section).toContain('## Paused Approval Gate');
     expect(section).toContain('Approve the plan above.');
     expect(section).toContain('no project is attached');
-    expect(section).toContain('archon workflow approve run-abc');
+    expect(section).toContain(
+      'archon workflow answer --ref run-abc:legacy:review --choose approve'
+    );
     // It must not hand out the decision policy for verbs it cannot reach.
     expect(section).not.toContain('resolve the gate as APPROVED');
     expect(section).not.toContain('no separate resume step');
@@ -593,7 +599,9 @@ describe('formatPausedGateSection', () => {
       surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
     });
 
-    expect(section).toContain('`/archon-workflow approve run-abc [text]`');
+    expect(section).toContain(
+      '`/archon-workflow answer --ref run-abc:legacy:review --choose approve [--text <text>]`'
+    );
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 
@@ -697,8 +705,12 @@ describe('formatPausedGateSection', () => {
     });
 
     expect(section).toContain("in the 'approval' form");
-    expect(section).toContain('Approve: `archon workflow approve run-abc [text]`');
-    expect(section).toContain('Reject: `archon workflow reject run-abc [text]`');
+    expect(section).toContain(
+      'approve: `archon workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+    );
+    expect(section).toContain(
+      'reject: `archon workflow answer --ref run-abc:pause-1 --choose reject [--text <text>]`'
+    );
     expect(section).not.toContain('archon workflow resume');
   });
 });

@@ -10,7 +10,8 @@ import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../event-emitter';
 import type { DagNode } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { isApprovalContext } from '../schemas/workflow-run';
+import { approvalContextSchema, isApprovalContext } from '../schemas/workflow-run';
+import { pauseGateRespectingExternalTransition } from './pause';
 import type { IWorkflowStore } from '../store';
 import { WorkflowRunPauseConflictError } from '../store';
 import {
@@ -808,5 +809,43 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
     ).mock.calls.map((c: unknown[]) => (c[0] as { event_type: string }).event_type);
     expect(events).toContain('node_failed');
     expect(store.failWorkflowRun).toHaveBeenCalled();
+  });
+});
+
+describe('approval_pending', () => {
+  it.each([
+    ['a gate', { nodeId: 'review', message: 'Ship?', type: 'approval' }, true],
+    [
+      'a parent on one sub-run',
+      { nodeId: 'sub', message: 'Waiting', type: 'child_workflow', childRunId: 'child-1' },
+      false,
+    ],
+    [
+      'a parent on fan-out sub-runs',
+      { nodeId: 'each', message: 'Waiting', type: 'fan_out', childRunIds: ['c-1', 'c-2'] },
+      false,
+    ],
+  ] as const)('carries an answer only for %s', async (_name, approval, answerable) => {
+    const emitted: WorkflowEmitterEvent[] = [];
+    const unsubscribe = getWorkflowEventEmitter().subscribe(event => emitted.push(event));
+    try {
+      await pauseGateRespectingExternalTransition(
+        createMockDeps(),
+        'run-1',
+        approvalContextSchema.parse(approval),
+        {
+          event: {
+            workflow_run_id: 'run-1',
+            event_type: 'writeback_requested',
+            step_name: approval.nodeId,
+          },
+        }
+      );
+    } finally {
+      unsubscribe();
+    }
+    const pending = emitted.find(event => event.type === 'approval_pending');
+    expect(pending).toBeDefined();
+    expect(pending?.type === 'approval_pending' && pending.gate !== undefined).toBe(answerable);
   });
 });

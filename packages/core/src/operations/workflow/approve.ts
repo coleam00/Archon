@@ -1,6 +1,6 @@
 import { captureApprovalResolved } from '@archon/paths';
 import {
-  authoredGateDecisions,
+  acceptedGateDecisions,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -124,18 +124,17 @@ export function assertApprovableContext(run: WorkflowRun): ApprovalContext {
   }
 }
 
+/** Refuse a decision the paused gate does not accept (`acceptedGateDecisions`). */
 export function assertDeclaredDecision(
   run: WorkflowRun,
   approval: ApprovalContext,
   decision: string
 ): void {
-  const declared = authoredGateDecisions(approval);
-  if (declared === undefined) return;
-  const declaredIds = declared.map(d => d.id);
-  if (!declaredIds.includes(decision)) {
+  const accepted = acceptedGateDecisions(approval).map(d => d.id);
+  if (!accepted.includes(decision)) {
     throw new Error(
       `Run ${run.id}'s gate does not declare decision '${decision}'. Declared decisions: ` +
-        `${declaredIds.join(', ')}.`
+        `${accepted.join(', ')}.`
     );
   }
 }

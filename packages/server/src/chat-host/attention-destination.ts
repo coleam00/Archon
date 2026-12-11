@@ -3,7 +3,7 @@ import { getDatabase } from '@archon/core/db/connection';
 import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeRouteId, type AttentionNoticeRoute } from '@archon/core/config';
-import { getApprovalDecisions, OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
+import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
 import {
   isApprovalContext,
   isTerminalRunStatus,
@@ -13,7 +13,8 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -39,14 +40,15 @@ function gateNotice(run: WorkflowRun): ChatAttentionNotice {
     ...(approval.pauseId ? { pauseId: approval.pauseId } : {}),
     gateType,
     message: approval.message,
-    decisions: getApprovalDecisions(approval),
+    decisions: attention.decisions,
+    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
   };
 }
 
 /**
  * A chat control sends an option with no text, and the reserved `other` option of a wait
  * declared with `other: true` is refused without text. So it is never offered as a
- * control: the message says how to answer in words, and the plugin gets the rest.
+ * control: `answerLines` says how to answer it in words.
  */
 function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
@@ -59,10 +61,8 @@ function waitNotice(run: WorkflowRun): ChatAttentionNotice {
     workflowName: run.workflow_name,
     nodeId: attention.nodeId,
     ...(pauseId ? { pauseId } : {}),
-    message:
-      attention.other === true
-        ? `${attention.message}\n\nNone of these? Answer in your own words: \`${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `respond ${run.id} ${OTHER_ATTENTION_OPTION.id} <your answer>`)}\``
-        : attention.message,
+    message: attention.message,
+    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
     options: (attention.other === true

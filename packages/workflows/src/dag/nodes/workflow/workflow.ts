@@ -186,10 +186,10 @@ export async function executeWorkflowNode(
   // — the block reason lives on the run itself (metadata.approval), and there
   // is no human decision to audit for a gate that resolves automatically on
   // child completion.
-  // A paused child waits on its own gate, so approving it unblocks the parent. A child
-  // still marked running lost its owner with the parent (a crash during the parent's
-  // first node, say) or is still being driven; resume refuses while an owner is live, so
-  // naming resume is safe either way, and approve would be refused for a running child.
+  // A paused child waits on its own pause, so answering it unblocks the parent; its own
+  // attention item says how. A child still marked running lost its owner with the parent
+  // (a crash during the parent's first node, say) or is still being driven; resume refuses
+  // while an owner is live, so naming resume is safe either way.
   const pauseParentOnChild = async (
     childRunId: string,
     childStatus: WorkflowRunStatus = 'paused'
@@ -199,9 +199,9 @@ export async function executeWorkflowNode(
       childStatus === 'paused'
         ? `${childLabel} is paused awaiting review. `
         : `${childLabel} is still ${childStatus}. `;
-    const approveChild = (surface: WorkflowCommandSurface): string =>
+    const childNextStep = (surface: WorkflowCommandSurface): string =>
       childStatus === 'paused'
-        ? `${blocked}Approve it by run id: \`${spellWorkflowCommand(surface, `approve ${childRunId}`)}\``
+        ? `${blocked}See how to answer it: \`${spellWorkflowCommand(surface, `attention ${childRunId}`)}\``
         : `${blocked}If its process stopped, resume it by run id: \`${spellWorkflowCommand(surface, `resume ${childRunId}`)}\``;
     const suspended = finishNodeExecution(
       execution,
@@ -227,7 +227,7 @@ export async function executeWorkflowNode(
         await safeSendMessage(
           platform,
           conversationId,
-          `⏸ **Blocked on sub-run** \`${node.workflow}\`: ${approveChild(platform)}`,
+          `⏸ **Blocked on sub-run** \`${node.workflow}\`: ${childNextStep(platform)}`,
           msgContext
         );
         return serializeNodeOutput(suspended);

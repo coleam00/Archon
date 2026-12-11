@@ -15,6 +15,7 @@ import {
 } from './schemas/attention-degraded';
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
+import { approvalDecisionConfigSchema } from './schemas/gate-node';
 import {
   attentionFormSchema,
   attentionLabelsSchema,
@@ -122,7 +123,7 @@ const startCheckoutSchema = z.string().nullable();
 
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
- * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
+ * `answer`; `awaiting_response` is a gate, answered by ref with one of its `decisions`;
  * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
  * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
  * computed backoff for a rate limit) and needs no answer; `stalled`, which takes no answer,
@@ -188,6 +189,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     run: answerableRunSchema,
     message: z.string(),
+    decisions: z.array(approvalDecisionConfigSchema),
   }),
   z.object({
     kind: z.literal('usage_limit'),

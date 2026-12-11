@@ -50,20 +50,22 @@ export class ChildRunRedirectError extends Error {
         : `Run ${parentRunId} is paused waiting on sub-runs ${childRunIds.join(', ')} ` +
           `('fan_out' node '${nodeId}'). `) +
         (action === 'approve'
-          ? `Approve or reject ${one ? 'the child run' : 'each paused child run'} instead.`
-          : `Reject ${one ? 'the child run' : 'a paused child run'} instead, or abandon this run ` +
+          ? `Answer ${one ? 'the child run' : 'each paused child run'} instead.`
+          : `Answer ${one ? 'the child run' : 'a paused child run'} instead, or abandon this run ` +
             'to discard the whole tree.')
     );
     this.name = 'ChildRunRedirectError';
   }
 
-  /** The same refusal with the redirect commands spelled for `surface`. */
+  /**
+   * The same refusal with the commands that show how to answer each child, spelled for
+   * `surface`: a child's attention item names its ref and the choices its pause accepts.
+   */
   messageFor(surface: WorkflowCommandSurface): string {
-    const label = this.action === 'approve' ? 'Approve' : 'Reject';
     const commands = this.childRunIds
-      .map(id => `\`${spellWorkflowCommand(surface, `${this.action} ${id}`)}\``)
+      .map(id => `\`${spellWorkflowCommand(surface, `attention ${id}`)}\``)
       .join(', ');
-    return `${this.message} ${label} ${this.childRunIds.length === 1 ? 'it' : 'each'} by run id: ${commands}`;
+    return `${this.message} See how to answer ${this.childRunIds.length === 1 ? 'it' : 'each'}: ${commands}`;
   }
 }
 

@@ -71,6 +71,7 @@ const web: RunsAttention = {
       respondTo: { runId: 'gate', nodeId: 'gate' },
       message: 'Ship it?',
       occurrence: 'p2',
+      decisions: [{ id: 'approve' }, { id: 'reject' }],
     }),
     paused('limit', 'issue-4', {
       kind: 'usage_limit',

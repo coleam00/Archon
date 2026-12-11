@@ -654,7 +654,7 @@ describe('workflowApproveCommand', () => {
 
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(blockedParent);
     await expect(workflowApproveCommand(createTestWorkflowHost(), 'run-blocked')).rejects.toThrow(
-      'Approve it by run id: `archon workflow approve child-42`'
+      'See how to answer it: `archon workflow attention child-42`'
     );
 
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(blockedParent);
@@ -663,7 +663,7 @@ describe('workflowApproveCommand', () => {
       await workflowApproveCommand(createTestWorkflowHost(), 'run-blocked', undefined, true);
       const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { ok: boolean; error: string };
       expect(payload.ok).toBe(false);
-      expect(payload.error).toContain('archon workflow approve child-42');
+      expect(payload.error).toContain('archon workflow attention child-42');
       expect(payload.error).not.toContain('/workflow ');
     } finally {
       stdoutSpy.mockRestore();
@@ -1596,7 +1596,7 @@ describe('workflowRespondCommand', () => {
         'revise',
         'needs more detail'
       )
-    ).rejects.toThrow('Approve it by run id: `archon workflow approve child-55`');
+    ).rejects.toThrow('See how to answer it: `archon workflow attention child-55`');
   });
 
   it('--detach validates read-only via assertRespondable before forking', async () => {

@@ -12,6 +12,7 @@ import {
   skipCauseSchema,
   type NodeSkipReason,
   type SkipCause,
+  type RunAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import {
@@ -135,7 +136,7 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
         approval: {
           nodeId: event.nodeId,
           message: event.message,
-          decisions: event.decisions,
+          ...(event.gate !== undefined ? { decisions: event.gate.decisions } : {}),
           pauseId: event.pauseId,
         },
       } satisfies WorkflowStatusSsePayload);
@@ -295,10 +296,14 @@ interface WorkflowStatusSsePayload {
   workflowName: string;
   status: RowWorkflowStatus;
   error?: string;
+  /**
+   * `decisions` only for a pause that takes an answer, and never on a row-mapped frame; the
+   * client refetches the run for them.
+   */
   approval?: Pick<
     Extract<WorkflowEmitterEvent, { type: 'approval_pending' }>,
-    'nodeId' | 'message' | 'decisions' | 'pauseId'
-  >;
+    'nodeId' | 'message' | 'pauseId'
+  > & { decisions?: Extract<RunAttention, { kind: 'awaiting_response' }>['decisions'] };
   timestamp: number;
 }
 

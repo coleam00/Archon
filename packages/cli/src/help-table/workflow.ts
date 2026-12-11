@@ -254,23 +254,23 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'answer',
-      spec: 'workflow answer <run-id> --occurrence <id>',
-      description: 'Answer a paused attention wait in its declared form',
+      spec: 'workflow answer --ref <ref>',
+      description: 'Answer a paused gate or attention wait, or an ask, by its ref',
       scopedFlags: [
         {
           spec: '--choose <id>',
           description:
-            'A declared option to choose; repeat for a multi_select (omit for a message form)',
+            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
         },
         {
           spec: '--recommended',
-          description: 'In place of --choose: the option the wait recommends',
+          description: 'In place of --choose: the option the wait or ask recommends',
         },
         { spec: '--text <text>', description: 'Free text recorded with the answer' },
         {
-          spec: '--ref <ref>',
+          spec: '<run-id> --occurrence <id>',
           description:
-            "In place of <run-id> --occurrence: the item's ref as workflow attention lists it.\nThe only way to answer an ask a completed run left",
+            'In place of --ref, for an attention wait only: its run and the occurrence workflow wait --json reports',
         },
         {
           spec: '--withdraw <ref>',

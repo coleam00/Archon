@@ -16,7 +16,6 @@ import {
 import { finishNodeExecution, executionMetadata } from '../../../node-execution';
 import { serializeNodeStateRecord, serializeNodeOutput } from '../../../node-record-serialization';
 import { recordDerivedExecution } from '../../../node-event-write';
-import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend, isGateNode } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
@@ -649,7 +648,7 @@ async function pauseAtGroupGate(
       await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
       await sendLoopGateNotice(ctx, node, {
         stepName: run.stepName,
-        occurrence: gateOccurrence(paused),
+        approval: paused,
         iteration: i,
         honestMessage,
         completionDetected,

@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { chatAttentionNoticeSchema } from '@archon/chat-contract';
+import { expect, spyOn, test } from 'bun:test';
+import { chatAttentionNoticeSchema, type ChatAttentionNotice } from '@archon/chat-contract';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeKindSchema } from '@archon/workflows/schemas/attention-notice';
 import { attentionFormSchema } from '@archon/workflows/schemas/dag-node';
@@ -8,6 +8,12 @@ import {
   terminalWorkflowRunStatusSchema,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import * as owner from '@archon/workflows/pause-answer';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+} from '@archon/workflows/test-utils';
 import { chatAttentionNotice } from './attention-destination';
 
 test('wire copies of engine vocabularies match the engine', () => {
@@ -88,6 +94,10 @@ test('a loop gate without authored decisions gets the default pair', () => {
     gateType: 'interactive_loop',
     message: 'Iterate?',
     decisions: [{ id: 'approve' }, { id: 'reject' }],
+    answerLines: [
+      'approve: `archon workflow answer --ref run:p1 --choose approve [--text <text>]`',
+      'reject: `archon workflow answer --ref run:p1 --choose reject [--text <text>]`',
+    ],
   });
 });
 
@@ -100,10 +110,11 @@ test('a wait paused before forms is a message with no options and no pause ident
     message: 'Pick a base',
     form: 'message',
     options: [],
+    answerLines: ['When it is done, resume: `archon workflow resume run`'],
   });
 });
 
-test("the reserved 'other' option is an instruction in the message, never a control", () => {
+test("the reserved 'other' option is an answer line, never a control", () => {
   const projected = chatAttentionNotice(
     notice('attention', 'paused', {
       wait: {
@@ -115,12 +126,45 @@ test("the reserved 'other' option is an instruction in the message, never a cont
       },
     })
   );
-  expect(projected).toMatchObject({
-    options: [{ id: 'use-main' }],
-    message:
-      'Pick a base\n\nNone of these? Answer in your own words: `archon workflow respond run other <your answer>`',
-  });
+  expect(projected).toMatchObject({ options: [{ id: 'use-main' }], message: 'Pick a base' });
+  expect(projected.type === 'attention' && projected.answerLines).toContain(
+    'Other (other): `archon workflow answer --ref run:p2 --choose other --text <text>`'
+  );
 });
+
+function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
+  return chatAttentionNotice({
+    kind: run.metadata.wait === undefined ? 'gate' : 'attention',
+    destination: 'fixture-chat:ops',
+    key: 'key',
+    run,
+  });
+}
+
+const answerText = (projected: ChatAttentionNotice): string =>
+  (projected.type === 'gate' || projected.type === 'attention'
+    ? (projected.answerLines ?? [])
+    : []
+  ).join('\n');
+
+test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  'a %s notice says how to answer it: exactly its answers, by its ref',
+  (_name, fixture) => {
+    expect(pauseAnswerProblems(answerText(fixtureNotice(fixture.run)), fixture)).toEqual([]);
+  }
+);
+
+test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  "a %s notice's answer lines are what the owner returns",
+  (_name, fixture) => {
+    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
+    try {
+      expect(answerText(fixtureNotice(fixture.run))).toBe(OWNER_SENTINEL);
+    } finally {
+      lines.mockRestore();
+    }
+  }
+);
 
 test('an attention notice carries the recommendation and what options do, never their value', () => {
   const recommendation = { option: 'use-main', why: 'Main has the fix.' };

@@ -2868,6 +2868,10 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly decisions: ReadonlyArray<{
+        readonly id: string;
+        readonly label?: string;
+      }>;
     } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
@@ -3946,6 +3950,10 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly decisions: ReadonlyArray<{
+          readonly id: string;
+          readonly label?: string;
+        }>;
       } | {
         readonly kind: 'usage_limit';
         readonly ref: string;

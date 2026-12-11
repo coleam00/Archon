@@ -1,8 +1,9 @@
 import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
-import { attentionAnswerLines, spellWorkflowCommand } from './deps';
+import { spellWorkflowCommand } from './deps';
+import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
-import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
+import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
@@ -76,9 +77,7 @@ function pausedCheckoutState(
     actionLines = `• Resume it: \`${formatRunCommand(platform, 'resume', shortId)}\`\n`;
   } else if (attention?.kind === 'attention') {
     stateLine = `paused, needs attention (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines = `• Answer it: ${attention.message}\n${attentionAnswerLines(platform, attention)
-      .map(line => `• ${line}\n`)
-      .join('')}`;
+    actionLines = `• Answer it: ${attention.message}\n${bullets(pauseAnswerLines(platform, attention))}`;
   } else if (wait) {
     const waitingFor =
       wait.kind === 'event'
@@ -98,10 +97,35 @@ function pausedCheckoutState(
     stateLine = `paused waiting on sub-runs (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Check sub-runs ${childRunIds.map(id => `\`${id}\``).join(', ')}: \`${formatRunCommand(platform, 'status')}\`\n`;
   } else {
-    stateLine = `paused waiting for user input (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines =
-      `• Approve it: \`${formatRunCommand(platform, 'approve', shortId)}\`\n` +
-      `• Reject it: \`${formatRunCommand(platform, 'reject', shortId)}\`\n`;
+    ({ stateLine, actionLines } = gateCheckoutState(
+      platform,
+      activeWorkflow.id,
+      attention,
+      `${duration} since phase began, run \`${shortId}\``
+    ));
   }
   return { stateLine, actionLines };
 }
+
+/**
+ * A run paused at a gate: how to answer it. A gate resolved and awaiting resume, or a pause
+ * nothing describes, takes no answer, so it offers the read that shows more.
+ */
+function gateCheckoutState(
+  platform: IWorkflowPlatform,
+  runId: string,
+  attention: RunAttention | null,
+  when: string
+): { stateLine: string; actionLines: string } {
+  return attention?.kind === 'awaiting_response'
+    ? {
+        stateLine: `paused waiting for user input (${when})`,
+        actionLines: bullets(pauseAnswerLines(platform, attention)),
+      }
+    : {
+        stateLine: `paused (${when})`,
+        actionLines: `• Inspect it: \`${formatRunCommand(platform, 'get', runId)}\`\n`,
+      };
+}
+
+const bullets = (lines: readonly string[]): string => lines.map(line => `• ${line}\n`).join('');

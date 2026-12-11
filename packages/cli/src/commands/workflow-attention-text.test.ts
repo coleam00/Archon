@@ -51,10 +51,11 @@ test('an ask can be answered from its watch text alone', () => {
   expect(block).toContain('merge=pr');
   expect(block).toContain('Merge pull request 42?');
   expect(block).toContain('merge (high confidence). Review is ready.');
-  expect(block).toContain('option merge: Squash-merge it.');
-  expect(block).toContain('option hold');
-  expect(block).toContain('archon workflow respond run-1 --recommended --occurrence occ-7');
-  expect(block).toContain('archon workflow respond run-1 <option> --occurrence occ-7');
+  expect(block).toContain('merge: Squash-merge it.');
+  expect(block).toContain('Hold (hold)');
+  expect(block).toContain('archon workflow answer --ref run-1:occ-7 --recommended');
+  expect(block).toContain('archon workflow answer --ref run-1:occ-7 --choose merge');
+  expect(block).toContain('archon workflow answer --ref run-1:occ-7 --choose hold');
   // The rest of the message and an option's value stay behind the pointer.
   expect(block).toContain('archon workflow attention run-1');
   expect(block).not.toContain('Evidence');
@@ -66,13 +67,13 @@ test('the single read prints the whole message, and an ask without a recommendat
   const block = attentionItemLines(unadvised, 'full').join('\n');
   expect(block).toContain('Evidence: three paragraphs');
   expect(block).not.toContain('--recommended');
-  expect(block).toContain('--occurrence occ-7');
+  expect(block).toContain('answer --ref run-1:occ-7');
 });
 
 test.each([
-  ['message', 'archon workflow answer run-1 --occurrence occ-7 --text'],
-  ['approval', 'archon workflow respond run-1 approve|reject --occurrence occ-7'],
-  ['multi_select', 'archon workflow answer run-1 --occurrence occ-7 --choose'],
+  ['message', 'archon workflow answer --ref run-1:occ-7 --text <your answer>'],
+  ['approval', 'archon workflow answer --ref run-1:occ-7 --choose merge'],
+  ['multi_select', 'archon workflow answer --ref run-1:occ-7 --choose merge [--choose <id>]'],
 ] as const)('a %s ask names the command that answers its form', (form, answer) => {
   const { recommendation: _, ...unadvised } = ask;
   expect(opened({ ...unadvised, form })).toContain(answer);
@@ -124,15 +125,18 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   );
 });
 
-test('a gate names its occurrence in the answer command', () => {
+test('a gate is answered by its ref with the decisions it accepts', () => {
   const block = opened({
     ...base,
     kind: 'awaiting_response',
     ref: 'run-1:gate-3',
     run: { ...held, node: 'review', occurrence: 'gate-3' },
     message: 'Ship?',
+    decisions: [{ id: 'ship' }, { id: 'hold' }],
   });
-  expect(block).toContain('archon workflow approve run-1 --occurrence gate-3');
+  expect(block).toContain('archon workflow answer --ref run-1:gate-3 --choose ship');
+  expect(block).toContain('archon workflow answer --ref run-1:gate-3 --choose hold');
+  expect(block).not.toContain('approve');
 });
 
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {

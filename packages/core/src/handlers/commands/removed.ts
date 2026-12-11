@@ -15,6 +15,9 @@ export interface RemovedCommand {
 
 const cli = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
 
+/** A pause is answered by its ref, which `attention <run-id>` shows with its choices. */
+const ANSWER_BY_REF = `${cli('attention <run-id>')}, then ${cli('answer --ref <ref> --choose <decision> [--text <text>]')}`;
+
 /** Removed `/workflow` verbs. Routing, the `/workflow` dispatcher and `/help` read this. */
 export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'status', instead: [cli('status')] },
@@ -22,9 +25,7 @@ export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'cancel', instead: [cli('cancel <run-id>')] },
   { name: 'resume', instead: [cli('resume <run-id>')] },
   { name: 'abandon', instead: [cli('abandon <run-id>')] },
-  { name: 'approve', instead: [cli('approve <run-id> [comment]')] },
-  { name: 'reject', instead: [cli('reject <run-id> [reason]')] },
-  { name: 'respond', instead: [cli('respond <run-id> <decision> [text]')] },
+  ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];
 
 /** Removed top-level chat commands. */

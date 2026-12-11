@@ -17,13 +17,7 @@ import type {
 } from '@archon/provider-contract';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
 import type { EffortLevel, WebSearchMode } from './schemas';
-import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
-import {
-  describeAttentionRecommendation,
-  legacyOccurrenceStep,
-  type RunAttention,
-  type WorkflowRun,
-} from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorktreeDisposition } from './schemas/terminal-record';
 import type {
   AsksCheckout,
@@ -181,64 +175,6 @@ export function sourceReleaseNotice(
     `Resume: \`${spellWorkflowCommand(surface, `resume ${runId}`)}\` | ` +
     `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``
   );
-}
-
-/**
- * How to answer an attention wait, one line per way, spelled for `surface`. The verbs are
- * the `approve`, `reject` and `respond` sugar every surface parses. A `multi_select`
- * answer carries several options at once, which only the CLI's `answer` verb (and its
- * HTTP route) takes, so that line is spelled for the CLI. A recommendation leads, and each
- * option's `does` text precedes the way to choose it. A wait paused before answers existed
- * (a legacy occurrence) takes no answer; it resumes.
- */
-export function attentionAnswerLines(
-  surface: WorkflowCommandSurface,
-  attention: Pick<
-    Extract<RunAttention, { kind: 'attention' }>,
-    'runId' | 'form' | 'options' | 'other' | 'occurrence' | 'recommendation'
-  >
-): string[] {
-  const { runId, options, recommendation } = attention;
-  const command = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
-  if (legacyOccurrenceStep(attention.occurrence) !== undefined)
-    return [`When it is done, resume: ${command(`resume ${runId}`)}`];
-  const choice = (option: AttentionOption): string =>
-    option.label === undefined ? option.id : `${option.label} (${option.id})`;
-  // What choosing an option does, before the way to choose it.
-  const does = (option: AttentionOption): string =>
-    option.does === undefined ? '' : `${option.does} `;
-  const recommended =
-    recommendation === undefined
-      ? []
-      : [`Recommended: ${describeAttentionRecommendation(recommendation)}`];
-  switch (attention.form) {
-    case 'message':
-      return [`Answer: ${command(`approve ${runId} <your answer>`)}`];
-    case 'approval':
-      return [
-        ...recommended,
-        `Approve: ${command(`approve ${runId} [text]`)}`,
-        `Reject: ${command(`reject ${runId} [text]`)}`,
-      ];
-    case 'select':
-      return [
-        ...recommended,
-        ...options.map(
-          option =>
-            `${choice(option)}: ${does(option)}${command(
-              `respond ${runId} ${option.id} ${attention.other === true && option.id === OTHER_ATTENTION_OPTION.id ? '<text>' : '[text]'}`
-            )}`
-        ),
-      ];
-    case 'multi_select':
-      return [
-        ...options
-          .filter(option => option.does !== undefined)
-          .map(option => `${choice(option)}: ${option.does ?? ''}`),
-        `Choose one or more of: ${options.map(choice).join(', ')}`,
-        `Answer: \`archon workflow answer ${runId} --occurrence ${attention.occurrence} --choose <id> [--choose <id>]… [--text <text>]\``,
-      ];
-  }
 }
 
 // ---------------------------------------------------------------------------

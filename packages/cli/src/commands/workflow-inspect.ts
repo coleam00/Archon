@@ -37,7 +37,8 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
@@ -221,14 +222,17 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
     case 'terminal':
       return `Run ${watchedRunId} ${attention.status}.`;
     case 'awaiting_response':
-      return attention.respondTo.runId === watchedRunId
-        ? `Run ${watchedRunId} is waiting for a response at gate '${attention.respondTo.nodeId}'.`
-        : `Run ${watchedRunId} is blocked on sub-run ${attention.respondTo.runId}, which is waiting ` +
-            `for a response at gate '${attention.respondTo.nodeId}'.`;
+      return [
+        attention.respondTo.runId === watchedRunId
+          ? `Run ${watchedRunId} is waiting for a response at gate '${attention.respondTo.nodeId}'.`
+          : `Run ${watchedRunId} is blocked on sub-run ${attention.respondTo.runId}, which is waiting ` +
+            `for a response at gate '${attention.respondTo.nodeId}'.`,
+        ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
+      ].join('\n');
     case 'attention':
       return [
         `Run ${watchedRunId} needs attention: ${attention.message}`,
-        ...attentionAnswerLines(CLI_WORKFLOW_SURFACE, attention),
+        ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
       ].join('\n');
     case 'blocked_on_child':
       // Unreachable through the waiter, which resolves the chain before returning.

@@ -66,9 +66,9 @@ describe('CommandHandler', () => {
         { command: '/workflow cancel abc', cli: 'archon workflow cancel <run-id>' },
         { command: '/workflow resume abc', cli: 'archon workflow resume <run-id>' },
         { command: '/workflow abandon abc', cli: 'archon workflow abandon <run-id>' },
-        { command: '/workflow approve abc ok', cli: 'archon workflow approve <run-id>' },
-        { command: '/workflow reject abc no', cli: 'archon workflow reject <run-id>' },
-        { command: '/workflow respond abc ship', cli: 'archon workflow respond <run-id>' },
+        { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
+        { command: '/workflow reject abc no', cli: 'archon workflow answer --ref <ref>' },
+        { command: '/workflow respond abc ship', cli: 'archon workflow answer --ref <ref>' },
       ]) {
         test(`${command} is unknown and names ${cli}`, async () => {
           const result = await handleCommand(

@@ -584,7 +584,7 @@ describe('workflowRunCommand — progress rendering', () => {
     const text = await runPauseFixture({ pause_cause: 'wait', wait: attentionWait });
     expect(text).toContain('Needs attention');
     expect(text).toContain('archon workflow attention run-ask');
-    expect(text).toContain('archon workflow approve run-ask <your answer>');
+    expect(text).toContain('archon workflow answer --ref run-ask:ask-1 --text <your answer>');
     expect(text).not.toContain('Waiting for a response');
     expect(text).not.toContain('Usage');
     expect(text).not.toContain('Authored outcome');
@@ -596,8 +596,12 @@ describe('workflowRunCommand — progress rendering', () => {
       approval: { nodeId: 'review', message: 'Ready to proceed?', pauseId: 'gate-1', type },
     });
     expect(text).toContain("Waiting for a response at gate 'review': Ready to proceed?");
-    expect(text).toContain('Approve: `archon workflow approve run-ask --occurrence gate-1 [text]`');
-    expect(text).toContain('Reject: `archon workflow reject run-ask --occurrence gate-1 <reason>`');
+    expect(text).toContain(
+      'approve: `archon workflow answer --ref run-ask:gate-1 --choose approve [--text <text>]`'
+    );
+    expect(text).toContain(
+      'reject: `archon workflow answer --ref run-ask:gate-1 --choose reject [--text <text>]`'
+    );
     expect(text).toContain('Read the full question: archon workflow attention run-ask');
   });
 
@@ -621,31 +625,36 @@ describe('workflowRunCommand — progress rendering', () => {
       },
     });
     expect(text).toContain("Waiting for a response at gate 'revise'");
-    expect(text).toContain('archon workflow approve run-ask --occurrence loop-1 [text]');
+    expect(text).toContain(
+      'archon workflow answer --ref run-ask:loop-1 --choose approve [--text <text>]'
+    );
   });
 
   it.each([
-    { form: 'approval', command: 'archon workflow approve run-ask [text]' },
-    { form: 'select', command: 'archon workflow respond run-ask email [text]' },
+    {
+      form: 'approval',
+      command: 'archon workflow answer --ref run-ask:ask-1 --choose approve [--text <text>]',
+    },
+    {
+      form: 'select',
+      command: 'archon workflow answer --ref run-ask:ask-1 --choose email [--text <text>]',
+    },
     {
       form: 'multi_select',
-      command: 'archon workflow answer run-ask --occurrence ask-1 --choose <id>',
+      command: 'archon workflow answer --ref run-ask:ask-1 --choose email [--choose <id>]',
     },
-  ] as const)(
-    'uses the existing answer command for an attention $form',
-    async ({ form, command }) => {
-      const text = await runPauseFixture({
-        wait: {
-          ...attentionWait,
-          form,
-          options: [{ id: 'email', does: 'Send the report by email' }],
-        },
-      });
-      expect(text).toContain('Needs attention');
-      expect(text).toContain(command);
-      expect(text).not.toContain('Waiting for a response');
-    }
-  );
+  ] as const)('answers an attention $form by its ref', async ({ form, command }) => {
+    const text = await runPauseFixture({
+      wait: {
+        ...attentionWait,
+        form,
+        options: [{ id: 'email', does: 'Send the report by email' }],
+      },
+    });
+    expect(text).toContain('Needs attention');
+    expect(text).toContain(command);
+    expect(text).not.toContain('Waiting for a response');
+  });
 
   it('gives legacy attention waits their usable resume command', async () => {
     const { pauseId: _pauseId, form: _form, ...legacyWait } = attentionWait;

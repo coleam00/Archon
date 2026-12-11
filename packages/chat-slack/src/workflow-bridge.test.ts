@@ -619,7 +619,7 @@ test('approval delivery recovery survives paused edits and clears after resume',
   expect(update?.ts).toBe('msg-1');
   const text = update && 'text' in update ? update.text : undefined;
   expect(text).toContain('Approval card could not be delivered');
-  expect(text).toContain('archon workflow get run');
+  expect(text).toContain('archon workflow attention run');
   expect(text).toContain('Web UI');
   expect(JSON.stringify(update)).toContain('Approval card could not be delivered');
   expect(JSON.stringify(update)).not.toContain('private SDK details');
@@ -649,7 +649,7 @@ test('approval delivery recovery survives paused edits and clears after resume',
   const paused = JSON.stringify(slack.updates.at(-1));
   expect(paused).toContain('Workflow paused');
   expect(paused).toContain('Approval card could not be delivered');
-  expect(paused).toContain('archon workflow get run');
+  expect(paused).toContain('archon workflow attention run');
 
   await nodeUpdate('running');
   expect(slack.updates).toHaveLength(4);
@@ -693,7 +693,7 @@ for (const [cause, setup] of [
 
 test('child card and refused approve preserve host-rendered guidance', async () => {
   await started();
-  const message = 'Review the child: `archon workflow approve child-full-id`';
+  const message = 'Review the child: `archon workflow attention child-full-id`';
   await plugin.onRunEvent({
     type: 'approval_pending',
     runId: 'run',
@@ -704,10 +704,10 @@ test('child card and refused approve preserve host-rendered guidance', async () 
   });
   const card = slack.posts.at(-1);
   expect(card && 'text' in card ? card.text : undefined).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   expect(JSON.stringify(card && 'blocks' in card ? card.blocks : undefined)).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   const updates = slack.updates.length;
   runAction.mockResolvedValue({ status: 'refused', message });
@@ -717,7 +717,7 @@ test('child card and refused approve preserve host-rendered guidance', async () 
   );
   const note = slack.posts.at(-1);
   expect(note && 'text' in note ? note.text : undefined).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   expect(note && 'text' in note ? note.text : undefined).not.toContain('Could not record');
   expect(slack.updates).toHaveLength(updates);
@@ -733,4 +733,28 @@ test('cancel cascade guidance names the CLI command', async () => {
   expect(slack.posts.at(-1)).toMatchObject({
     text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running — check `archon workflow status`.",
   });
+});
+
+test("an approval card shows the host's answer lines in its blocks and its text", async () => {
+  await started();
+  const answerLines = [
+    'Ship it (ship): `archon workflow answer --ref run:pause --choose ship [--text <text>]`',
+    'hold: `archon workflow answer --ref run:pause --choose hold [--text <text>]`',
+  ];
+  await plugin.onRunEvent({
+    type: 'approval_pending',
+    runId: 'run',
+    nodeId: 'review',
+    pauseId: 'pause',
+    message: 'Ship?',
+    decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
+    answerLines,
+  });
+  const card = slack.posts.at(-1);
+  const text = card && 'text' in card ? card.text : undefined;
+  const blocks = JSON.stringify(card && 'blocks' in card ? card.blocks : []);
+  for (const line of answerLines) {
+    expect(text).toContain(line);
+    expect(blocks).toContain(JSON.stringify(line).slice(1, -1));
+  }
 });

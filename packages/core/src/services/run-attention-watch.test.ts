@@ -531,6 +531,7 @@ describe('waitForRunAttention', () => {
         respondTo: { runId: 'r1', nodeId: 'review' },
         occurrence: 'legacy:review',
         message: 'Approve the plan.',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
   });
@@ -619,6 +620,7 @@ describe('waitForRunAttention', () => {
           respondTo: { runId: 'child', nodeId: 'child-gate' },
           occurrence: 'legacy:child-gate',
           message: 'Approve the plan.',
+          decisions: [{ id: 'approve' }, { id: 'reject' }],
         },
       });
     });

@@ -91,6 +91,7 @@ describe('workflowWaitCommand', () => {
         respondTo: { runId: 'child-9', nodeId: 'review' },
         occurrence: 'legacy:review',
         message: 'Approve?',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
 
@@ -100,6 +101,9 @@ describe('workflowWaitCommand', () => {
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain('blocked on sub-run child-9');
     expect(printed).toContain("gate 'review'");
+    expect(printed).toContain(
+      'archon workflow answer --ref child-9:legacy:review --choose approve'
+    );
   });
 
   it('sends an attention wait from before answers to resume', async () => {
@@ -143,9 +147,11 @@ describe('workflowWaitCommand', () => {
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain(`Run ${FULL_ID} needs attention: Which checks?`);
-    expect(printed).toContain('Choose one or more of: lint, Tests (test)');
     expect(printed).toContain(
-      `archon workflow answer ${FULL_ID} --occurrence pause-7 --choose <id>`
+      `archon workflow answer --ref ${FULL_ID}:pause-7 --choose lint [--choose <id>]`
+    );
+    expect(printed).toContain(
+      `Tests (test): \`archon workflow answer --ref ${FULL_ID}:pause-7 --choose test [--choose <id>]`
     );
     expect(printed).not.toContain('workflow resume');
   });
@@ -172,9 +178,11 @@ describe('workflowWaitCommand', () => {
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain('Recommended: merge (high confidence). Review is ready.');
     expect(printed).toContain(
-      `Merge it (merge): Squash-merges the pull request. \`archon workflow respond ${FULL_ID} merge [text]\``
+      'Accept the recommendation: merge (high confidence). Review is ready.'
+    );
+    expect(printed).toContain(
+      `Merge it (merge): Squash-merges the pull request.\n  \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
     );
   });
 

@@ -1198,7 +1198,7 @@ nodes:
     });
   });
 
-  it('blocked-on-child notice spells the approve command for the surface; the persisted gate stays neutral', async () => {
+  it('blocked-on-child notice spells the command that shows how to answer the child; the persisted gate stays neutral', async () => {
     await writeWorkflow(
       'child-gated-spelling',
       `
@@ -1244,7 +1244,7 @@ nodes:
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => (call as unknown[])[1] as string)
       .join('\n');
-    expect(sent).toContain(`Approve it by run id: \`/archon-workflow approve ${child!.id}\``);
+    expect(sent).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
     expect(sent.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
     expect(parentRun?.metadata.approval).toMatchObject({
       type: 'child_workflow',
@@ -1420,7 +1420,7 @@ nodes:
         .filter(message => message.includes('**Approval required**'));
       expect(prompts).toHaveLength(2);
       for (const child of children)
-        expect(prompts.some(message => message.includes(`approve ${child.id}`))).toBe(true);
+        expect(prompts.some(message => message.includes(`answer --ref ${child.id}:`))).toBe(true);
       const approval = parent.metadata.approval;
       if (!isApprovalContext(approval)) throw new Error('Missing parent block');
       const active = children.find(child => child.id === approval.childRunId)!;

@@ -90,6 +90,7 @@ const read: ItemRead = {
         occurrence: 'gate-3',
       },
       message: 'Ship the fix?',
+      decisions: [{ id: 'approve' }, { id: 'reject' }],
     },
   ],
   answers: [
@@ -293,7 +294,7 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(endLine).toContain('alice');
   expect(text).toContain('result: archon workflow get run-done-1 --json, holds at a1b2c3d4e5f6');
   expect(text).toContain('Ship the fix?');
-  expect(text).toContain('archon workflow approve run-ask-1 --occurrence gate-3');
+  expect(text).toContain('archon workflow answer --ref run-ask-1:gate-3 --choose approve');
   const answerLine = lines.find(line => line.includes('needs tests'));
   expect(answerLine).toContain('2026-11-01T09:20Z');
   expect(answerLine).toContain('rejected');

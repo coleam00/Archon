@@ -941,6 +941,7 @@ describe('workflowRunsCommand', () => {
         respondTo: { runId: 'run-gate', nodeId: 'approve' },
         occurrence: 'legacy:approve',
         message: 'Ship it?',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
       expect(parsed.runs[1]?.attention).toEqual({
         kind: 'attention',

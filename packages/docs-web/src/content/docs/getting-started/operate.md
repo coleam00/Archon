@@ -338,18 +338,19 @@ The text form is the one to sit on, for a person or an agent: an ask prints as a
 
 ```text
 Needs attention now:
-  7c1e4f0a  archon-merge  acme/web  paused 2m ago
+  7c1e4f0a-3b2d-4e6f-9a1b-2c3d4e5f6a7b  archon-merge  acme/web  paused 2m ago
     labels: merge=pr, pr=5496
     ask: Merge pull request 5496?
-    recommended: merge (high confidence). Review is ready and checks are green.
-    option merge: Squash-merge it into dev.
-    option hold: Leave it open and stop.
-    accept the recommendation: archon workflow respond 7c1e4f0a --recommended --occurrence e0f4a2 [--text <why>]
-    answer: archon workflow respond 7c1e4f0a <option> --occurrence e0f4a2 [text]
-    full question: archon workflow attention 7c1e4f0a
+    Accept the recommendation: merge (high confidence). Review is ready and checks are green.
+      `archon workflow answer --ref 7c1e4f0a-3b2d-4e6f-9a1b-2c3d4e5f6a7b:e0f4a2c8-5d1b-4f3a-8c6e-1b2d3e4f5a6b --recommended [--text <why>]`
+    merge: Squash-merge it into dev.
+      `archon workflow answer --ref 7c1e4f0a-3b2d-4e6f-9a1b-2c3d4e5f6a7b:e0f4a2c8-5d1b-4f3a-8c6e-1b2d3e4f5a6b --choose merge [--text <text>]`
+    hold: Leave it open and stop.
+      `archon workflow answer --ref 7c1e4f0a-3b2d-4e6f-9a1b-2c3d4e5f6a7b:e0f4a2c8-5d1b-4f3a-8c6e-1b2d3e4f5a6b --choose hold [--text <text>]`
+    full question: archon workflow attention 7c1e4f0a-3b2d-4e6f-9a1b-2c3d4e5f6a7b
 ```
 
-The block carries the workflow, the labels, the first line of the question under the node's id, the recommendation with its reason, each option with what it does, and the commands that answer this occurrence. The rest of the message is one command away: `archon workflow attention <run-id>` prints it in full. A gate prints its approve command with its occurrence. A failed run, a lost owner and an unreadable item name the run and the command that shows more (`archon workflow get <run-id>`). The close of an ask is one line, and says who answered when that was recorded. `archon workflow attention` without `--watch` prints the same blocks. `--json` is the complete machine form and carries every field.
+The block carries the workflow, the labels, the first line of the question under the node's id, the recommendation with its reason, each option with what it does, and one command per choice on its own line, each answering this occurrence by its ref, `<run-id>:<occurrence>` with the full run id. The rest of the message is one command away: `archon workflow attention <run-id>` prints it in full. A gate prints one command per decision it accepts, by its ref the same way; a sub-run's or fan-out child's gate is answered by the child's own ref. A failed run, a lost owner and an unreadable item name the run and the command that shows more (`archon workflow get <run-id>`). The close of an ask is one line, and says who answered when that was recorded. `archon workflow attention` without `--watch` prints the same blocks. `--json` is the complete machine form and carries every field.
 
 Read the watch unfiltered. A filter between the watch and its reader can hold lines back: some shells replace `grep` with a tool that writes nothing to a pipe until its input closes, so an ask would arrive only when the watch ends.
 

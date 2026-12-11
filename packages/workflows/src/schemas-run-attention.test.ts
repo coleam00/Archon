@@ -167,6 +167,7 @@ describe('runAttention', () => {
         respondTo: { runId: 'run-1', nodeId: 'review' },
         occurrence: 'legacy:review',
         message: 'Approve the plan.',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
     });
   });

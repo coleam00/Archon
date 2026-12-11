@@ -66,7 +66,7 @@ const statusRun: StatusRun = {
 
 test('question, ask and ruling free text cannot form a mention', () => {
   for (const body of [
-    renderQuestion({ id: 'run-1', workflow_name: 'plan', metadata: {} }, wait).body,
+    renderQuestion({ id: 'run-1', workflow_name: 'plan' }, wait).body,
     renderAsk(ask).body,
     renderRuling(ruling).body,
     renderItemStatus([statusRun], 0, undefined, false),
@@ -80,9 +80,7 @@ test('question, ask and ruling free text cannot form a mention', () => {
 
 test('the rendered free text reads as written after removing the separator', () => {
   expect(
-    withoutSeparators(
-      renderQuestion({ id: 'run-1', workflow_name: 'plan', metadata: {} }, wait).body
-    )
+    withoutSeparators(renderQuestion({ id: 'run-1', workflow_name: 'plan' }, wait).body)
   ).toContain('Ask @reviewer which base to use.');
   const askBody = withoutSeparators(renderAsk(ask).body);
   expect(askBody).toContain('Ping @reviewer about this?');
@@ -124,7 +122,7 @@ test('an outcome that names an account is separated in both outputs', () => {
 
 test('a structured workflow name keeps its bytes in question and result headings', () => {
   const named = '@scope/build';
-  expect(renderQuestion({ id: 'run-1', workflow_name: named, metadata: {} }, wait).body).toContain(
+  expect(renderQuestion({ id: 'run-1', workflow_name: named }, wait).body).toContain(
     `\`${named}\``
   );
   expect(

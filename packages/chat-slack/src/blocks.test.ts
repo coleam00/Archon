@@ -58,9 +58,25 @@ describe('buildApprovalBlocks', () => {
         { text: { text: 'cancel' }, action_id: 'respond:2' },
       ],
     });
-    expect(fallbackText).toContain('archon workflow respond r1 revise [text]');
+    // A host before answer lines sends none: the decisions stand alone.
     expect(fallbackText).toContain('Try again (revise)');
     expect(fallbackText).not.toContain('reject');
+  });
+
+  test("the fallback prints the host's answer lines verbatim", () => {
+    const answerLines = [
+      'approve: `archon workflow answer --ref r1:p1 --choose approve [--text <text>]`',
+      'reject: `archon workflow answer --ref r1:p1 --choose reject [--text <text>]`',
+    ];
+    const { fallbackText } = buildApprovalBlocks({
+      runId: 'r1',
+      nodeId: 'review',
+      message: 'Choose',
+      decisions: [{ id: 'approve' }, { id: 'reject' }],
+      pauseId: 'p1',
+      answerLines,
+    });
+    expect(fallbackText).toBe(`Approval needed for run r1\nChoose\n${answerLines.join('\n')}`);
   });
 
   test('renders all 26 decisions across bounded action blocks', () => {
@@ -119,7 +135,7 @@ describe('buildApprovalBlocks', () => {
       decisions: [{ id: 'approve' }, { id: decision }],
     });
     expect(blocks.some(block => block.type === 'actions')).toBe(false);
-    expect(fallbackText).toContain(`archon workflow respond r1 ${decision} [text]`);
+    expect(fallbackText).toContain(decision);
     expect(blocks).toEqual([]);
   });
 
@@ -360,17 +376,7 @@ describe('buildStatusBlocks', () => {
   });
 });
 
-test('approval and recovery hints name the CLI commands', () => {
-  expect(
-    buildApprovalBlocks({
-      runId: 'run',
-      nodeId: 'review',
-      message: 'Choose',
-      decisions: [{ id: 'approve' }],
-    }).fallbackText
-  ).toBe(
-    'Approval needed for run run\nChoose\napprove: archon workflow respond run approve [text]'
-  );
+test('the recovery hint names the CLI command that shows how to answer', () => {
   const recovery = buildStatusBlocks(
     {
       runId: 'run',
@@ -382,7 +388,7 @@ test('approval and recovery hints name the CLI commands', () => {
     },
     0
   );
-  expect(recovery.fallbackText).toContain('`archon workflow get run`');
-  expect(recovery.fallbackText).toContain('`archon workflow respond`');
-  expect(JSON.stringify(recovery.blocks)).toContain('`archon workflow get run`');
+  expect(recovery.fallbackText).toContain('`archon workflow attention run`');
+  expect(recovery.fallbackText).not.toContain('respond`');
+  expect(JSON.stringify(recovery.blocks)).toContain('`archon workflow attention run`');
 });

@@ -3,7 +3,7 @@
  */
 import { z } from 'zod';
 import { tokenUsageSchema } from '@archon/provider-contract';
-import { approvalDecisionConfigSchema } from './gate-node';
+import { approvalDecisionConfigSchema, getApprovalDecisions } from './gate-node';
 import { nodeExecutionMetadataSchema } from './node-execution';
 import { suspendReasonSchema } from './node-state';
 import { recordSurfaceSchema } from './record-surface';
@@ -240,6 +240,18 @@ export function authoredGateDecisions(
 ): NonNullable<ApprovalContext['decisions']> | undefined {
   if (approval.type !== 'approval' && approval.type !== undefined) return undefined;
   return approval.decisionsAuthored === true ? approval.decisions : undefined;
+}
+
+/** One decision a gate offers: its id, and the label its author gave it. */
+export type ApprovalDecision = NonNullable<ApprovalContext['decisions']>[number];
+
+/**
+ * The decisions a paused gate accepts: those its author declared, else the default pair
+ * `getApprovalDecisions` gives a gate that declares none. Admission refuses any other
+ * (`assertDeclaredDecision`), so a surface that offers these offers nothing the gate refuses.
+ */
+export function acceptedGateDecisions(approval: ApprovalContext): readonly ApprovalDecision[] {
+  return authoredGateDecisions(approval) ?? getApprovalDecisions({});
 }
 
 /**

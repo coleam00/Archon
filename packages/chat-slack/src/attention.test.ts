@@ -419,3 +419,56 @@ test('options beyond Slack limits render the notice without controls', async () 
   expect(buttons()).toEqual([]);
   expect(JSON.stringify(blocksOf(0))).toContain('answer in Archon');
 });
+
+/** Every mrkdwn text the last post shows, block by block. */
+function shownTexts(): string[] {
+  return blocksOf(-1).flatMap(block => {
+    if (block.type === 'section' && 'text' in block && block.text) return [block.text.text];
+    if (block.type === 'context' && 'elements' in block)
+      return (block.elements as { text?: string }[]).flatMap(element =>
+        element.text === undefined ? [] : [element.text]
+      );
+    return [];
+  });
+}
+
+test.each([2, 40])(
+  "a notice shows each of the host's %s answer lines whole, in its blocks",
+  async count => {
+    const decisions = Array.from({ length: count }, (_, i) => ({ id: `choice-${String(i)}` }));
+    const answerLines = decisions.map(
+      ({ id }) =>
+        `${id}: \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--text <text>]\``
+    );
+    await notify({
+      type: 'gate',
+      ...paused,
+      gateType: 'approval',
+      message: 'Pick one',
+      decisions,
+      answerLines,
+    });
+    const shown = shownTexts();
+    for (const line of answerLines)
+      expect(shown.some(text => text.split('\n').includes(line))).toBe(true);
+    // The controls still fit beside the lines.
+    expect(buttons()).toHaveLength(count);
+  }
+);
+
+test('a long description is cut, never the command line after it', async () => {
+  const options = Array.from({ length: 40 }, (_, i) => ({
+    id: `check-${String(i)}`,
+    does: i === 0 ? 'x'.repeat(4000) : 'Runs this check.',
+  }));
+  // The host's shape: a choice's description on its own line, its command indented under it.
+  const commands = options.map(
+    ({ id }) =>
+      `  \`archon workflow answer --ref run-1-0000-4000-8000-000000000000:p1 --choose ${id} [--choose <id>]… [--text <text>]\``
+  );
+  const answerLines = options.flatMap(({ id, does }, i) => [`${id}: ${does}`, commands[i] ?? '']);
+  await notify({ ...wait('multi_select', options), answerLines });
+  const shown = shownTexts();
+  for (const command of commands)
+    expect(shown.some(text => text.split('\n').includes(command))).toBe(true);
+});

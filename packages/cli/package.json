@@ -223,6 +223,9 @@
       "src/commands/workflow-item-text.test.ts"
     ],
     [
+      "src/commands/pause-answer-surfaces.test.ts"
+    ],
+    [
       "src/adapters/cli-adapter.test.ts"
     ],
     [

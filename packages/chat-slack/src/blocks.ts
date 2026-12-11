@@ -147,6 +147,7 @@ export function buildApprovalBlocks(input: {
   message: string;
   decisions: ApprovalEvent['decisions'];
   pauseId?: string;
+  answerLines?: string[];
 }): {
   blocks: KnownBlock[];
   fallbackText: string;
@@ -182,18 +183,42 @@ export function buildApprovalBlocks(input: {
       })),
     });
   }
-  const choices = decisions.map(decision => {
-    const display = decision.label ? `${decision.label} (${decision.id})` : decision.id;
-    return `${display}: archon workflow respond ${input.runId} ${decision.id} [text]`;
-  });
+  blocks.push(...answerLineBlocks(input.answerLines ?? []));
+  // The host's answer lines; a host before them sends none, so the decisions stand alone.
+  const choices =
+    input.answerLines ??
+    decisions.map(decision =>
+      decision.label ? `${decision.label} (${decision.id})` : decision.id
+    );
   return {
-    blocks: controlsFit ? blocks : [],
+    // Past Slack's 50 blocks the message is its text alone, which carries every line.
+    blocks: controlsFit && blocks.length <= MESSAGE_BLOCKS_MAX ? blocks : [],
     fallbackText: `Approval needed for run ${shortRunId(input.runId)}\n${input.message}\n${choices.join('\n')}`,
   };
 }
 
 /** Slack rejects section text over 3000 characters. */
 const SECTION_TEXT_MAX = 3000;
+
+/** Slack rejects a message with more than 50 blocks. */
+const MESSAGE_BLOCKS_MAX = 50;
+
+/**
+ * The host's lines saying how to answer a pause from the CLI, as context blocks. Lines are
+ * split between blocks, never inside one, so every command a block shows is whole.
+ */
+function answerLineBlocks(lines: readonly string[]): KnownBlock[] {
+  const chunks: string[] = [];
+  let chunk = 'Answer from the CLI:';
+  for (const line of lines) {
+    if (chunk.length + 1 + line.length > SECTION_TEXT_MAX) {
+      chunks.push(chunk);
+      chunk = truncate(line, SECTION_TEXT_MAX);
+    } else chunk = `${chunk}\n${line}`;
+  }
+  if (lines.length > 0) chunks.push(chunk);
+  return chunks.map(text => ({ type: 'context', elements: [{ type: 'mrkdwn', text }] }));
+}
 
 export function buildApprovalResolutionBlocks(input: {
   runId: string;
@@ -269,7 +294,7 @@ export function buildStatusBlocks(
   const blocks: KnownBlock[] = [buildStatusHeader(snapshot, header, elapsed)];
   const approvalRecovery =
     snapshot.status === 'paused' && snapshot.approvalDeliveryFailed
-      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or check \`archon workflow get ${snapshot.runId}\` for the gate and respond with \`archon workflow respond\`.`
+      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or run \`archon workflow attention ${snapshot.runId}\` for the command that answers it.`
       : undefined;
   if (approvalRecovery) {
     blocks.push({
@@ -582,18 +607,28 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
   blocks: KnownBlock[];
   fallbackText: string;
 } {
+  const intro = noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`);
+  // How to answer from the CLI, including what no control offers (an answer in words).
+  const answers = answerLineBlocks(notice.answerLines ?? []);
   const controls = noticeControls(notice);
+  const fits = controls !== undefined && 1 + controls.length + answers.length <= MESSAGE_BLOCKS_MAX;
   return {
     blocks: [
-      noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`),
-      ...(controls ?? [
-        {
-          type: 'context',
-          elements: [
-            { type: 'mrkdwn', text: 'Too many choices to answer in Slack; answer in Archon.' },
-          ],
-        },
-      ]),
+      intro,
+      ...(fits
+        ? controls
+        : [
+            {
+              type: 'context' as const,
+              elements: [
+                {
+                  type: 'mrkdwn' as const,
+                  text: 'Too many choices to answer in Slack; answer in Archon.',
+                },
+              ],
+            },
+          ]),
+      ...answers,
     ],
     fallbackText: truncate(
       `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,
