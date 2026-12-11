@@ -8,7 +8,7 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { type CliFlag, GLOBAL_FLAGS } from './args';
-import { ATTENTION_COMMAND_ROUTES, OPERATION_FLAGS } from './routes/attention-operations';
+import { ATTENTION_COMMAND_ROUTES, operationFlags } from './routes/attention-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -53,13 +53,10 @@ const WORKFLOW_RUN_FLAGS = [
 /** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
 const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
 
-/** A gate answer's flags. Run flags are refused first, with what the run keeps instead. */
-const GATE_ANSWER = [CHAT, 'detach', 'occurrence', 'as'] as const satisfies Flags;
-
 /** The attention operation flags of a command, as its own table declares them. */
 const attentionOperation = (name: keyof typeof ATTENTION_COMMAND_ROUTES): Flags => [
   ...ATTENTION_COMMAND_ROUTES[name].input,
-  ...OPERATION_FLAGS,
+  ...operationFlags(name),
 ];
 
 /**
@@ -149,16 +146,7 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   workflow: [],
   'workflow abandon': [CHAT, 'item', 'all-runs'],
   // The ref mode refuses the chat project scope itself, saying why.
-  'workflow answer': [
-    CHAT,
-    'occurrence',
-    'choose',
-    'recommended',
-    'text',
-    'as',
-    ...attentionOperation('answer'),
-  ],
-  'workflow approve': [...GATE_ANSWER, 'comment'],
+  'workflow answer': [CHAT, ...attentionOperation('answer')],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,
@@ -191,9 +179,7 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow notice': ['label'],
   'workflow pause': [CHAT, 'as'],
   'workflow priority': [...ITEM_TARGET, 'clear'],
-  'workflow reject': [...GATE_ANSWER, 'reason'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
-  'workflow respond': [...GATE_ANSWER, 'recommended', 'text'],
   'workflow result': [CHAT, 'project-of'],
   'workflow resume': [CHAT, 'detach'],
   'workflow rule': [CHAT, 'item', 'withdraw', 'as'],

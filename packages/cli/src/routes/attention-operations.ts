@@ -30,9 +30,15 @@ interface AttentionCommandRoute<Name extends AttentionOperationName> {
   selects(flags: Flags): boolean;
   /**
    * The flags that carry the operation's input, each named as the input key it fills. These,
-   * `--data-file`, `--as` and the global flags are all the command takes.
+   * `--data-file` when `dataFile` is set, `--as` and the global flags are all the command
+   * takes.
    */
   input: readonly (keyof InputOf<Name> & string)[];
+  /**
+   * Whether the whole input may come as JSON from `--data-file <path|->` instead. `answer`
+   * takes none: a pause is answered only with `--ref` (issue 7573).
+   */
+  dataFile: boolean;
   usage: string;
 }
 
@@ -44,6 +50,7 @@ export const ATTENTION_COMMAND_ROUTES = {
     argv: ['workflow', 'attention'],
     selects: byRef,
     input: ['ref'],
+    dataFile: true,
     usage:
       'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
   },
@@ -51,21 +58,27 @@ export const ATTENTION_COMMAND_ROUTES = {
     argv: ['workflow', 'answer'],
     selects: () => true,
     input: ['ref', 'choose', 'recommended', 'text'],
+    dataFile: false,
     usage:
-      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-      '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
+      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]',
   },
   withdraw: {
     argv: ['workflow', 'withdraw'],
     selects: () => true,
     input: ['ref'],
+    dataFile: true,
     usage:
       'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
   },
 } as const satisfies { [Name in AttentionOperationName]: AttentionCommandRoute<Name> };
 
-/** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
-export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
+/**
+ * The flags operation `name`'s command takes besides its input flags: the answerer, and its
+ * input as JSON where the command takes that (`dataFile`).
+ */
+export function operationFlags(name: AttentionOperationName): readonly CliFlag[] {
+  return ATTENTION_COMMAND_ROUTES[name].dataFile ? ['data-file', 'as'] : ['as'];
+}
 
 const NAMES = Object.keys(ATTENTION_COMMAND_ROUTES) as AttentionOperationName[];
 
@@ -93,7 +106,7 @@ export async function runAttentionOperation(
   const { usage } = ATTENTION_COMMAND_ROUTES[name];
   const accepted: readonly string[] = [
     ...ATTENTION_COMMAND_ROUTES[name].input,
-    ...OPERATION_FLAGS,
+    ...operationFlags(name),
     ...GLOBAL_FLAGS,
   ];
   const given = Object.keys(values).filter(flag => values[flag] !== undefined);

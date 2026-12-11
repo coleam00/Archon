@@ -664,16 +664,54 @@ function parseEventData(rawData: string | undefined): Record<string, unknown> | 
   }
 }
 
+/**
+ * Every `workflow` subcommand the CLI dispatches. `cli.test.ts` holds it to the dispatch in
+ * `run-cli.ts`, so an unknown subcommand is refused before the project gate, wherever it runs.
+ */
+export const WORKFLOW_SUBCOMMANDS: readonly string[] = [
+  'list',
+  'run',
+  'test',
+  'types',
+  'status',
+  'get',
+  'artifacts',
+  'logs',
+  'wait',
+  'runs',
+  'pause',
+  'resume',
+  'cancel',
+  'abandon',
+  'end-turn',
+  'answer',
+  'withdraw',
+  'attention',
+  'rule',
+  'end',
+  'link',
+  'items',
+  'result',
+  'merged',
+  'landing',
+  'change',
+  'title',
+  'priority',
+  'cleanup',
+  'reset-sessions',
+  'event',
+  'notice',
+  'wake',
+  'signal',
+];
+
 export async function runUnknownWorkflowSubcommand({
   subcommand,
   json,
-}: WorkflowRoute): Promise<number> {
+}: Pick<CliRouteContext, 'subcommand' | 'json'>): Promise<number> {
   const problem =
     subcommand === undefined
       ? 'Missing workflow subcommand'
       : `Unknown workflow subcommand: ${subcommand}`;
-  return await fail(
-    json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, answer, withdraw, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
-  );
+  return await fail(json, `${problem}\nAvailable: ${WORKFLOW_SUBCOMMANDS.join(', ')}`);
 }

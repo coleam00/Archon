@@ -352,6 +352,9 @@ async function dispatchCommand(base: CliRouteContext): Promise<number> {
     return await workflowRoutes.runWorkflowTypes(ctx);
   }
 
+  // An unknown subcommand is refused as such, not by the project gate below.
+  if (command === 'workflow' && !workflowRoutes.WORKFLOW_SUBCOMMANDS.includes(subcommand ?? ''))
+    return await workflowRoutes.runUnknownWorkflowSubcommand(ctx);
   const effectiveCwd = await resolveEffectiveCwd(ctx);
   if (typeof effectiveCwd === 'number') return effectiveCwd;
   return await dispatchGatedCommand({ ...ctx, effectiveCwd });

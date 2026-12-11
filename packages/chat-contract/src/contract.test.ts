@@ -471,12 +471,16 @@ test('schemas constrain actor, identity, protocol, events and answers by ref', (
   ] satisfies ChatRunEvent[])
     expect(chatRunEventSchema.parse(event)).toEqual(event);
   // A pause is decided only by `answer`, by the ref a notice or gate event carries.
+  // Each legacy payload is complete, so only the removal of its variant refuses it.
   const sender = { platformUserId: 'user' };
-  for (const action of ['approve', 'reject', 'respond'])
-    expect(chatRunActionSchema.safeParse({ action, runId: 'run', sender }).success).toBe(false);
-  expect(
-    chatRunActionSchema.safeParse({ action: 'answer', runId: 'run', sender, choose: ['a'] }).success
-  ).toBe(false);
+  const gate = { nodeId: 'node', pauseId: 'pause' };
+  for (const legacy of [
+    { action: 'approve', runId: 'run', sender, response: { ...gate, text: 'ok' } },
+    { action: 'reject', runId: 'run', sender, response: { ...gate, text: 'no' } },
+    { action: 'respond', runId: 'run', sender, response: { ...gate, decision: 'ship' } },
+    { action: 'answer', runId: 'run', sender, response: { ...gate, choose: ['a'] } },
+  ])
+    expect(chatRunActionSchema.safeParse(legacy).success).toBe(false);
   expect(
     chatRunActionSchema.parse({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] })
   ).toEqual({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] });

@@ -238,7 +238,7 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/item?ref=<ref>` |
 | Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/item?ref=<ref>` |
 | Label | `archon workflow attention label <run-id> --occurrence <id> [--set k=v]… [--unset k]…` | `POST /api/runs/<run-id>/attention/labels` |
-| Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]`, or `--data-file <path\|->` with the answer as JSON | `POST /api/attention/answer` |
+| Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
 | Give up on the run | `archon workflow abandon <run-id>` | `POST /api/workflows/runs/<run-id>/abandon` |
 

@@ -1,7 +1,10 @@
 // @archon-test-isolated
 /**
- * The attention operations through the CLI: each input goes in as `--data-file`, and the
- * outcome is read back from stdout and the exit code, as a script would read them.
+ * The attention operations through the CLI's command layer: each input goes in as JSON, as
+ * `--data-file` carries it, so a key the operation does not take reaches its schema, and the
+ * outcome is read back from stdout and the exit code, as a script would read them. Which
+ * flags each command takes is the route's (`ATTENTION_COMMAND_ROUTES`): `answer` takes no
+ * `--data-file`, and `cli.test.ts` proves the route refuses it.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

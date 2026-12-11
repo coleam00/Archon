@@ -69,7 +69,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Every change in the queue, for a program that syncs it | `archon workflow attention --watch --protocol --json [--all] [--label k=v] [--after <cursor>]` |
 | Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
-| Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` (also takes `--data-file <path\|->` with the JSON input) |
+| Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause <run-id>` |

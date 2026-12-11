@@ -2220,14 +2220,10 @@ then the answer is held to the rule of the run behind the item: whoever started 
 archon workflow answer --ref ask:<id> --choose keep --as planner --json   # answer an ask
 archon workflow answer --ref ask:<id> --recommended --text "Agreed"       # accept its recommendation
 archon workflow answer --ref ask:<id> --choose other --text "Split it"   # none of its options
-archon workflow answer --data-file answer.json --json                     # the same, as the operation's JSON
 ```
 
-`--data-file <path|->` reads the answer as the operation's JSON input, from a file or, for
-`-`, from stdin: `{ "ref": "<ref>", "choose": ["<id>"], "recommended": true, "text": "<text>" }`,
-with `choose` or `recommended` and optional `text`. It takes the place of `--ref`, `--choose`,
-`--recommended` and `--text`, so text with quotes or parentheses never passes through a shell.
-`--as` stays a flag: it names who answers, not what the answer is.
+`answer` takes the ref only as `--ref`; it takes no `--data-file`. `--as` names who answers, not
+what the answer is.
 
 An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or
@@ -2288,8 +2284,8 @@ on `code`, never on `message`:
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
 
-Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
-flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
+Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an input
+flag on `attention` or `withdraw`, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
 `--verbose`; `--chat-project-id` is refused, since a ref names one item across the install and
 project scope on refs comes in a later change).

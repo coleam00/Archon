@@ -546,7 +546,29 @@ describe('workflow answer flag rejection and command discovery', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
     }
-    for (const args of [['answer'], ['answer', 'run-id', '--occurrence', 'o']]) {
+    // From a directory that is no project, the verb is still unknown, not a project error.
+    const plain = mkdtempSync(join(tmpdir(), 'archon-cli-plain-'));
+    try {
+      for (const subcommand of ['approve', 'reject', 'respond']) {
+        const result = await captureCli(['workflow', subcommand, 'run-id', '--cwd', plain], {
+          ARCHON_HOME: home,
+          GITHUB_APP_ID: '',
+          TOKEN_ENCRYPTION_KEY: '',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
+      }
+    } finally {
+      await removeTempTree(plain);
+    }
+    // A ref in a JSON body does not stand in for --ref: the input is refused before any lookup.
+    const body = join(home, 'answer.json');
+    writeFileSync(body, JSON.stringify({ ref: 'run-id:pause', text: 'done' }));
+    for (const args of [
+      ['answer'],
+      ['answer', 'run-id', '--occurrence', 'o'],
+      ['answer', '--data-file', body],
+    ]) {
       const result = await invoke(args);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('Usage: archon workflow answer --ref <ref>');

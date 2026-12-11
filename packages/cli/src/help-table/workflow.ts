@@ -257,11 +257,6 @@ export const workflowHelp: HelpGroup = {
           description: 'In place of --choose: the option the wait or ask recommends',
         },
         { spec: '--text <text>', description: 'Free text recorded with the answer' },
-        {
-          spec: '--data-file <path|->',
-          description:
-            'With no other answer flag: the answer as JSON { ref, choose?, recommended?, text? },\nfrom a file or stdin, so its text needs no shell quoting',
-        },
       ],
     },
     {

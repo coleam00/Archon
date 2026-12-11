@@ -25,20 +25,6 @@ import {
 import { attentionItemLines, type AttentionItemDetail } from './workflow-attention-text';
 import { formatWaitOutcome } from './workflow-inspect';
 
-/**
- * Throws unless the engine accepts `choice` at `run`'s pause: an attention wait validates it
- * against its form, and a gate accepts only the decisions run-attention reports for it.
- */
-function assertEngineAccepts(run: WorkflowRun, choice: string): void {
-  const attention = runAttention(run);
-  if (attention?.kind === 'awaiting_response') {
-    if (!attention.decisions.some(decision => decision.id === choice))
-      throw new Error(`The gate does not accept '${choice}'`);
-    return;
-  }
-  attentionAnswerFor(run, assertAnswerable(run), { choose: [choice], text: 'because' });
-}
-
 function pause(run: WorkflowRun) {
   const attention = runAttention(run);
   if (attention?.kind !== 'awaiting_response' && attention?.kind !== 'attention')
@@ -73,15 +59,18 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
     const { run } = fixture;
 
     test.each(SURFACES)(
-      '%s prints exactly its answers by its ref, each one the engine accepts',
+      "%s prints exactly its answers by its ref, and a wait's choices fit its form",
       (_surface, render) => {
         const text = render(run);
         expect(pauseAnswerProblems(text, fixture)).toEqual([]);
+        // A wait's form is checked by the engine's own answer validation; a gate's decisions
+        // are the fixture's, checked by `pauseAnswerProblems` above.
+        if (runAttention(run)?.kind !== 'attention') return;
         for (const { answer } of printedAnswers(text)) {
           if (answer.startsWith('--')) continue;
-          expect(() => {
-            assertEngineAccepts(run, answer);
-          }).not.toThrow();
+          expect(() =>
+            attentionAnswerFor(run, assertAnswerable(run), { choose: [answer], text: 'because' })
+          ).not.toThrow();
         }
       }
     );
