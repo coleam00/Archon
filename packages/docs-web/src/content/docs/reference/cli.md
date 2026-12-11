@@ -2632,19 +2632,20 @@ outside its job fails to start it.
 
 For a detached container run, cancel must also confirm container teardown after stopping
 the owner and before recording cancellation. If that teardown fails, cancel fails and
-leaves the run's state unchanged, even though the owner process has stopped. With
-`--json`, this returns `ok: false` and an error, without `cleanupWarnings`.
+leaves the run's state unchanged, even though the owner process has stopped. It is refused
+as `not_stopped` (exit `2`, and `{ "ok": false, "refusal": { "code": "not_stopped", "message" } }`
+with `--json`), and nothing reports cleanup warnings.
 
 Once cancellation is recorded, further managed container reclamation is best-effort. If it fails,
 the run stays `cancelled`, but container resources may remain allocated. Every cancel
 surface reports a warning identifying the run and environment; inspect the managed
-containers before retrying cleanup. Successful `--json` responses include an optional
-`cleanupWarnings` array for container reclamation failures, owner-stop cleanup failures,
-output pipes still held by an unsignalled process, and possible untracked background
-work from started or completed host commands; the field is omitted when there are no
-cleanup warnings. Owner-stop warnings retain run scratch and owned checkouts for
-inspection. Inspect processes using the checkout, verify ownership, and stop any
-leftovers before reusing or removing it. A cleanup warning does not change `ok: true`.
+containers before retrying cleanup. Each cancelled run in a successful `--json` response
+carries a `cleanupWarnings` array, empty when there are none, for container reclamation
+failures, owner-stop cleanup failures, output pipes still held by an unsignalled process,
+and possible untracked background work from started or completed host commands.
+Owner-stop warnings retain run scratch and owned checkouts for inspection. Inspect
+processes using the checkout, verify ownership, and stop any leftovers before reusing or
+removing it. A cleanup warning does not change `ok: true`.
 
 ### `workflow abandon`
 
@@ -2740,7 +2741,8 @@ The run is cancelled even when removal fails; the failure is reported as a clean
 warning. Retry `workflow abandon <run-id>` on that cancelled run to retry removal
 without repeating cancellation; unresolved sub-run ownership still retains the checkout.
 
-Managed container reclamation and the `cleanupWarnings` array behave as they do for [`workflow cancel`](#workflow-cancel).
+Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
+warnings are in a `cleanupWarnings` array that `--json` omits when there are none.
 
 **Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs attempts to cancel discovered descendants except completed and cancelled runs, within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. These are database transitions, not process termination; an in-flight host command can continue until it returns. The command reports cascade failures for failed child cancellations, failed lookups, or unresolved subtrees beyond the bound, so you know descendants may still be alive. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
 

@@ -76,7 +76,8 @@ async function confirmedRunContainer(
     throw new CancelRefusedError(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
-        'The run was not changed; its container tracking ID is missing.'
+        'The run was not changed; its container tracking ID is missing, so cancel cannot stop it. ' +
+        'Stop its process and container yourself, confirm both are gone, then abandon the run.'
     );
   }
   const env = await ctx.hostStore.isolation.getById(envId);

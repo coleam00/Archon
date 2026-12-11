@@ -156,7 +156,9 @@ export function selectTargetRuns(
       ok: false,
       refusal: {
         code: 'no_run',
-        message: `No ${statePhrase} run on item '${key}'.`,
+        message:
+          `No ${statePhrase} run on item '${key}', so there is nothing on it to act on. ` +
+          'Its runs are listed with their states; name one by run id with the operation its state takes.',
         runs: runs.map(targetRun),
       },
     };

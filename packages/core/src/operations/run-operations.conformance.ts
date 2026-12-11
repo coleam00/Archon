@@ -7,6 +7,8 @@ import { describe, expect, test } from 'bun:test';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
 import { startRunLiveOwner } from '../services/run-live-owner';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { invokeOperation } from './operation';
+import { operatorOperations } from './operator-operations';
 import { RunActionForbiddenError } from './run-authorization';
 import type { RunCancelRefusal } from './run-operations';
 
@@ -147,10 +149,11 @@ export function runOperationsConformance(host: ConformanceHost): void {
       );
     });
 
-    test('all with one run cancelled and one refused is refused some_refused, saying which', async () => {
+    test('all with one run refused and a later one cancelled is refused some_refused, saying which', async () => {
       const item = newItem();
-      const pending = await pendingRun('plan', item);
+      // The refused run starts first, so a cancel that stopped at a refusal would miss the other.
       const running = await ownerlessRun('build', item);
+      const pending = await pendingRun('plan', item);
       expect(await call('run_cancel', { project: 'conformance', item, all: true })).toEqual(
         refused('some_refused', {
           cancelled: [pendingCancelled(pending, 'plan')],
@@ -164,6 +167,61 @@ export function runOperationsConformance(host: ConformanceHost): void {
       );
       expect(await statusOf(pending)).toBe('cancelled');
       expect(await statusOf(running)).toBe('running');
+    });
+
+    test('a project name two codebases share is refused with their ids', async () => {
+      // Registration refuses a second codebase of the same name; an install from before it can
+      // still hold two, so the rows go in directly.
+      const { getDatabase } = await import('../db/connection');
+      const twins = [`twin-a-${String(items)}`, `twin-b-${String(items)}`];
+      for (const id of twins)
+        await getDatabase().query(
+          "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'twin', $2)",
+          [id, `${host.home}/${id}`]
+        );
+      expect(await call('run_cancel', { project: 'twin', item: 'x' })).toEqual(
+        refused('project_ambiguous', { candidates: expect.arrayContaining(twins) })
+      );
+    });
+
+    test('an item one of whose runs does not read is refused, naming that run', async () => {
+      const item = newItem();
+      const live = await pendingRun('build', item);
+      const lost = await pendingRun('plan', item);
+      const { getDatabase } = await import('../db/connection');
+      await getDatabase().query(
+        "UPDATE remote_agent_workflow_runs SET metadata = '{bad' WHERE id = $1",
+        [lost]
+      );
+      expect(await call('run_cancel', { project: 'conformance', item })).toEqual(
+        refused('item_unreadable', { runIds: [lost] })
+      );
+      expect(await statusOf(live)).toBe('pending');
+    });
+
+    test("a user who neither started the run nor is an admin is refused by the engine's own check", async () => {
+      const { getDatabase } = await import('../db/connection');
+      for (const id of ['starter-a', 'member-b'])
+        await getDatabase().query(
+          "INSERT INTO remote_agent_users (id, role) VALUES ($1, 'member') ON CONFLICT DO NOTHING",
+          [id]
+        );
+      const runId = await pendingRun('build');
+      await getDatabase().query(
+        'UPDATE remote_agent_workflow_runs SET user_id = $1 WHERE id = $2',
+        ['starter-a', runId]
+      );
+      // The surfaces' callers are the operator, so the caller goes in at the entry every surface
+      // shares, and the real `cancelWorkflow` decides.
+      const outcome = await invokeOperation(
+        operatorOperations.run_cancel,
+        host.deps,
+        { run: runId },
+        { kind: 'user', userId: 'member-b' },
+        'conformance'
+      );
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
+      expect(await statusOf(runId)).toBe('pending');
     });
 
     test('a caller the run refuses is refused not_permitted, and the run is unchanged', async () => {

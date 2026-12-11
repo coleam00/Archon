@@ -146,7 +146,7 @@ async function cancelOne(
     // operator's explicit call that its process is gone.
     const next =
       error.reason === 'no_owner_answered'
-        ? `\nAbandon it: ${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `abandon ${run.id}`)}`
+        ? `\nOnly once you have confirmed its process is gone, abandon it: ${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `abandon ${run.id}`)}`
         : '';
     return { ok: false, refusal: { code: error.reason, message: `${error.message}${next}` } };
   }
