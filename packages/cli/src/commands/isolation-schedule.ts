@@ -8,13 +8,19 @@ import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { envPath } from '@archon/paths/env-path';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds } from '../utils/command-flags';
-import { writeStdout } from '../utils/stdout';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
   removeNativeSchedule,
   type NativeScheduleConfig,
 } from '../triggers/native-schedule';
+import {
+  describeScheduleHealth,
+  parseScheduleOperation,
+  runScheduleCommand,
+  type ScheduleOperation,
+  type ScheduleOutcome,
+} from './schedule-command';
 
 /** Six hours. */
 export const ISOLATION_CLEANUP_INTERVAL_SECONDS = 21600;
@@ -46,107 +52,68 @@ export function isolationCleanupScheduleConfig(
 }
 
 type Values = Record<string, unknown>;
-type Operation = 'install' | 'remove' | 'status';
 
 const USAGE =
   'Usage: archon isolation cleanup schedule <install|remove|status> [--interval <seconds>] [--json]';
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function parseOperation(args: string[]): Operation {
-  const [operation] = args;
-  if (
-    args.length !== 1 ||
-    (operation !== 'install' && operation !== 'remove' && operation !== 'status')
-  ) {
-    throw new Error(USAGE);
-  }
-  return operation;
-}
-
-interface Outcome {
-  result: Record<string, unknown>;
-  text: string;
-}
-
 const NOT_INSTALLED = 'No merged cleanup timer is installed.';
 
-async function install(config: NativeScheduleConfig): Promise<Outcome> {
+async function install(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const { path, log } = await installNativeSchedule(config);
   const every = String(config.schedule.intervalSeconds);
   return {
+    ok: true,
     result: { path, log },
     text: `Installed the merged cleanup timer (every ${every}s): ${path}`,
   };
 }
 
-async function remove(config: NativeScheduleConfig): Promise<Outcome> {
+async function remove(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const removed = await removeNativeSchedule(config);
   return {
+    ok: true,
     result: { removed },
     text: removed ? 'Removed the merged cleanup timer.' : NOT_INSTALLED,
   };
 }
 
-async function status(config: NativeScheduleConfig): Promise<Outcome> {
+async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const installed = await inspectNativeSchedule(config);
-  if (!installed) return { result: { installed: false }, text: NOT_INSTALLED };
+  if (!installed) return { ok: true, result: { installed: false }, text: NOT_INSTALLED };
   const result = { installed: true, ...installed };
   const reinstall =
     installed.intervalSeconds === null
       ? 'archon isolation cleanup schedule install'
       : `archon isolation cleanup schedule install --interval ${String(installed.intervalSeconds)}`;
-  // Install refuses a definition that differs from the installed one, which an older
-  // job's executable can, so the repair is always remove, then install.
   const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
-  if (installed.executableMissing)
-    return {
-      result,
-      text: `The merged cleanup timer runs ${installed.executable}, which no longer exists, so the scheduler cannot start it: ${installed.path}. ${repair}`,
-    };
-  if (!installed.registered)
-    return {
-      result,
-      text: `The merged cleanup timer is installed, but the scheduler has not loaded it: ${installed.path}. ${repair}`,
-    };
+  const unhealthy = describeScheduleHealth('merged cleanup timer', installed, repair);
+  if (unhealthy !== undefined) return { ok: true, result, text: unhealthy };
   const every =
     installed.intervalSeconds === null ? '' : ` (every ${String(installed.intervalSeconds)}s)`;
   const ran = installed.lastRunAt ? `Last ran ${installed.lastRunAt}` : 'It has not run yet';
   return {
+    ok: true,
     result,
     text: `The merged cleanup timer is installed${every}: ${installed.path}. ${ran} (output: ${installed.log}).`,
   };
 }
 
 const OPERATIONS = { install, remove, status } satisfies Record<
-  Operation,
-  (config: NativeScheduleConfig) => Promise<Outcome>
+  ScheduleOperation,
+  (config: NativeScheduleConfig) => Promise<ScheduleOutcome>
 >;
-
-async function runOperation(operation: Operation, values: Values): Promise<string> {
-  const interval = parseIntervalSeconds(values, ISOLATION_CLEANUP_INTERVAL_SECONDS);
-  const { result, text } = await OPERATIONS[operation](isolationCleanupScheduleConfig(interval));
-  if (values.json !== true) return text;
-  return JSON.stringify({ ok: true, action: `isolation cleanup schedule ${operation}`, ...result });
-}
 
 export async function isolationCleanupScheduleCommand(
   args: string[],
   values: Values
 ): Promise<number> {
-  const json = values.json === true;
-  const operation = args[0] ?? '';
-  try {
-    await writeStdout(`${await runOperation(parseOperation(args), values)}\n`);
-    return 0;
-  } catch (error) {
-    if (json)
-      await writeStdout(
-        `${JSON.stringify({ ok: false, action: `isolation cleanup schedule ${operation}`.trim(), error: errorMessage(error) })}\n`
-      );
-    else console.error(errorMessage(error));
-    return 1;
-  }
+  return runScheduleCommand(
+    `isolation cleanup schedule ${args[0] ?? ''}`.trim(),
+    values.json === true,
+    async () => {
+      const operation = parseScheduleOperation(args, USAGE);
+      const interval = parseIntervalSeconds(values, ISOLATION_CLEANUP_INTERVAL_SECONDS);
+      return OPERATIONS[operation](isolationCleanupScheduleConfig(interval));
+    }
+  );
 }

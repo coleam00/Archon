@@ -25,8 +25,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
-
-export type ScheduleOperation = 'install' | 'remove' | 'status';
+import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
 export interface TimerRequest {

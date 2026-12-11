@@ -32,16 +32,11 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { getArchonVersion } from './version';
-
-/**
- * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
- * The JSON `refusal.code` says which refusal; scripts branch on it, never on the message.
- */
-const OPERATION_REFUSAL_EXIT = 2;
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;

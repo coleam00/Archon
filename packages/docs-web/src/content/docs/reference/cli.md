@@ -141,7 +141,9 @@ archon home backups --from ~/archon-backups --json
 
 `--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
 `takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
-oldest first, as its manifest records them; no file contents. The database and each file carry
+oldest first, as its manifest records them; no file contents. A backup a
+[backup schedule](#home-backup-schedule) took also has `schedule`, the schedule's id, and
+`install.storeId`, the home's store id when it had one. The database and each file carry
 `present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
 directory that looks like a backup but whose manifest does not read, with the reason, such as an
 unfinished `.partial` directory. Other directories are ignored. A
@@ -242,6 +244,72 @@ A path it cannot read, check or remove is printed with the error to stderr, the 
 belongs to are marked incomplete (`complete: false` in `--json`), and the command exits 1;
 the rest of the report stands. The report walks every file in the home, so a home with
 large worktrees takes a few seconds.
+
+### `home backup-schedule`
+
+Install, inspect and remove the OS timer that backs up the install on an interval and keeps
+only its newest backups.
+
+```bash
+archon home backup-schedule install --to ~/archon-backups --keep 7
+archon home backup-schedule install --to /srv/archon-backups --keep 30 --interval 3600
+archon home backup-schedule status [--json]
+archon home backup-schedule remove
+```
+
+`install` takes `--to`, an absolute directory, and `--keep`, how many of its own backups the
+schedule keeps there (a whole number, at least 1). `--interval` is a positive integer in
+seconds, defaulting to 86400 (one day); `--inside-home` allows a `--to` inside the home, as
+for [`home backup`](#home-backup). Before it installs anything, `install` refuses what every
+run would be refused: a PostgreSQL or file-store install (`store_not_copyable`) and a `--to`
+inside the home (`destination_inside_home`), with the backup's own message, exit 2 and,
+with `--json`, `{ ok: false, action, refusal }`. A SQLite database that does not exist yet
+is not refused: the job reports `store_absent` as its result until it does.
+
+The job runs `archon home backup-schedule run --to <dir> --keep <n> --schedule-id <id>` (with
+`--inside-home` when it was installed so), at load (so `install` takes a first backup at once)
+and then every interval, from the Archon home. Its command line holds every setting `install`
+gave it, and the job reads nothing else, so it runs the same whatever user home the scheduler
+starts it with. Started by hand, `run` does what its flags say: it marks its backup with
+`--schedule-id` and prunes that schedule's backups of this home at `--to` down to `--keep`,
+after the new backup checked. Each run:
+
+1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
+   are exactly those of `home backup`, and records the schedule's id and the home's store id
+   in its manifest. Only the job can record a schedule's id: `home backup` and
+   `POST /api/home/backups` refuse a `schedule` key. A home with no `store-id` gets one
+   first;
+2. only when that backup checked, removes the oldest backups this schedule took of this home
+   beyond `--keep`, counting the new one among those kept, so the new backup is never
+   removed;
+3. records the result in `ARCHON_HOME/schedules/home-backup-<hash>.last-result.json`, and
+   prints it as one JSON line to the job's log.
+
+Retention removes only a backup whose manifest names this schedule's id and this home's
+store id. It never removes a backup taken by hand or by `archon update`, one another schedule
+or another home took, one whose manifest does not read, an unfinished `.partial` directory or
+a link. A home recreated empty at the same path keeps the schedule's id, because the job's
+definition lives outside the home, but gets a new store id, so the schedule does not remove
+the backups of the home it replaced. A failed backup removes nothing.
+
+`status` prints the interval, the destination and the count, read from the installed timer's
+command line, and the job's last result: when it ran, and either the backup it wrote and the
+backups it removed, or why it failed (the refusal's code and message, or the error).
+`status --json` prints `installed` and, for an installed job, the fields
+[`isolation cleanup schedule status`](#isolation-cleanup-schedule) prints,
+`settings: { to, keep, insideHome, scheduleId }` from that command line, `lastResult`
+(`at`, `ok`, `to`, `keep`, `backup: { path, takenAt }`, `refusal: { code, message }`,
+`error`, `retention: { removed, failed }`), or `lastResultUnreadable` with the reason when
+the record does not read. `ok` is true only when the backup checked and every backup
+retention meant to remove was removed; a run that is not ok exits 1. The record and the log
+hold paths, backup names, codes and messages, never a file's contents or an environment
+value. `remove` removes the job and its record, and keeps the backups and the log.
+
+There is one backup schedule per install, keyed on the real path of `ARCHON_HOME`. Its
+settings are in the installed timer's command line, so to change the destination, the count or the
+interval, remove it and install again; installing different settings over an installed job
+is refused with those commands. The timer is the one [`trigger schedule`](#trigger-schedules)
+installs, on the same platforms and with the same files and log.
 
 ### `provider add`
 
@@ -3828,7 +3896,7 @@ archon trigger schedule remove --config <timer-binding.json>
 
 `--config` names the binding file here, as it always has: an installed job is written with that spelling, and a reinstall compares the job definition before replacing one. `--binding` names the same file. On `trigger fire` alone, `--config` is a run config layer instead, and `--binding` is the binding file.
 
-The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job runs `archon` by the link that outlives an upgrade, when there is one: of the directories above the binary, the outermost whose `bin/archon` resolves to the running binary itself. On Homebrew that is `<prefix>/bin/archon`, which `brew upgrade` repoints, not the versioned file the upgrade deletes. The choice does not depend on how `archon` was started, its `PATH`, or the directory it ran in. Without such a link, as for the quick installer, the job records the binary's resolved path. A source install records `bun` the same way. A job an earlier version installed names the versioned file; `status` reports it once an upgrade deletes that file, and the `remove` and `install` commands replace it, once. The job's name is `com.archon.trigger.<id>`, where the id is derived from the real path of `ARCHON_HOME`, the source instance and the binding. So `install`, `status` and `remove` under any spelling of the same home (a trailing slash, a symlink) name the same job; a home that does not exist yet is named by the real path of its nearest existing parent, so the id does not change when `install` creates it. The job records `ARCHON_HOME` as spelled at install. The [wake job](#wake-timers) and the [merged cleanup job](#isolation-cleanup-schedule) are named the same way.
+The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job runs `archon` by the link that outlives an upgrade, when there is one: of the directories above the binary, the outermost whose `bin/archon` resolves to the running binary itself. On Homebrew that is `<prefix>/bin/archon`, which `brew upgrade` repoints, not the versioned file the upgrade deletes. The choice does not depend on how `archon` was started, its `PATH`, or the directory it ran in. Without such a link, as for the quick installer, the job records the binary's resolved path. A source install records `bun` the same way. A job an earlier version installed names the versioned file; `status` reports it once an upgrade deletes that file, and the `remove` and `install` commands replace it, once. The job's name is `com.archon.trigger.<id>`, where the id is derived from the real path of `ARCHON_HOME`, the source instance and the binding. So `install`, `status` and `remove` under any spelling of the same home (a trailing slash, a symlink) name the same job; a home that does not exist yet is named by the real path of its nearest existing parent, so the id does not change when `install` creates it. The job records `ARCHON_HOME` as spelled at install. The [wake job](#wake-timers), the [merged cleanup job](#isolation-cleanup-schedule) and the [backup schedule](#home-backup-schedule) are named the same way.
 
 A version before this one keyed the id on `ARCHON_HOME` as written, so a job it installed under a spelling that is not the home's real path has an id this version never computes, under any spelling. Remove such a job with the earlier version, under the spelling it was installed with, before upgrading. After upgrading, remove it through the scheduler and install it again: on macOS `launchctl bootout gui/$(id -u)/<label>`, then delete its plist; on Linux `systemctl --user disable --now <label>.timer`, then delete its `.timer` and `.service` and run `systemctl --user daemon-reload`; on Windows `schtasks.exe /Delete /TN \Archon\<label> /F`, then delete its `.xml` and `.cmd`. The labels start with `com.archon.trigger.`, followed by `workflow-wake-` for the wake job and `isolation-cleanup-` for the cleanup job, and `trigger check` lists such a trigger timer with its file under `timer`.
 

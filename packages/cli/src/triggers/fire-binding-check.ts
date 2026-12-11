@@ -136,7 +136,7 @@ async function readFireBindingFiles(schedules: NativeScheduleOptions): Promise<F
       continue;
     }
     const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: a workflow wake or isolation cleanup job.
+    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
     if (configPath === undefined) continue;
     const listed = files.find(entry => entry.file === configPath);
     if (!listed) files.push(await readTimerConfig(job, configPath));

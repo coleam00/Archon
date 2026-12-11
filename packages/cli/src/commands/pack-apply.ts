@@ -385,7 +385,7 @@ async function ownedTimerJobs(
     // `trigger check` reports an unreadable job; what it fires cannot be told here.
     if ('unreadable' in job) continue;
     const configPath = timerConfigPath(job.programArguments);
-    // Not a trigger timer: a workflow wake or isolation cleanup job.
+    // Not a trigger timer: another native job of this install (wake, isolation cleanup, home backup).
     if (configPath === undefined) continue;
     fired.add(configPath);
     const file = await readRegisteredTriggerFile(configPath);

@@ -22,5 +22,28 @@ export const homeHelp: HelpGroup = {
       description:
         'List the backups in <dir>: when, by which install and version, and what each holds',
     },
+    {
+      command: 'home',
+      subcommand: 'backup-schedule',
+      spec: 'home backup-schedule install|remove|status',
+      description:
+        'Manage the OS timer that backs up the install to a directory and keeps its newest backups there',
+      scopedFlags: [
+        { spec: 'install --to <dir>', description: 'Where it backs up to (absolute)' },
+        {
+          spec: 'install --keep <n>',
+          description:
+            'How many of its own backups it keeps there (at least 1); it never removes another backup',
+        },
+        {
+          spec: 'install --interval <seconds>',
+          description: 'Timer interval (positive integer, default: 86400)',
+        },
+        {
+          spec: 'install --inside-home',
+          description: 'Allow <dir> inside the home, which deleting the home would delete too',
+        },
+      ],
+    },
   ],
 };
