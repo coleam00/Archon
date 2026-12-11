@@ -52,7 +52,6 @@ const brewInfoSchema = z.object({
   formulae: z
     .array(
       z.object({
-        full_name: z.string(),
         pinned: z.boolean(),
         outdated: z.boolean(),
         linked_keg: z.string().nullable(),
@@ -60,7 +59,7 @@ const brewInfoSchema = z.object({
         versions: z.object({ stable: z.string() }),
       })
     )
-    .min(1),
+    .nonempty(),
 });
 
 type BrewFormula = z.infer<typeof brewInfoSchema>['formulae'][number];
@@ -128,8 +127,8 @@ export class HomebrewMove implements Move {
         tail(result)
       );
     }
-    // `min(1)` above: brew answers one formula for the one name it was given.
-    return parsed.formulae[0] as BrewFormula;
+    // Brew answers one formula for the one name it was given.
+    return parsed.formulae[0];
   }
 
   async inspect(): Promise<void> {
@@ -143,7 +142,7 @@ export class HomebrewMove implements Move {
     if (install.brew === null)
       steps.fail(
         'preflight',
-        `brew is not in the Homebrew prefix this archon was installed under (${homebrewPrefix(install.executable) ?? 'unknown'}); nothing was changed`
+        `brew is not in the Homebrew prefix ${install.executable} was installed under; nothing was changed`
       );
     // `stableExecutable` found no `<prefix>/bin/archon` leading to the running keg.
     if (homebrewPrefix(install.executable) !== undefined)
