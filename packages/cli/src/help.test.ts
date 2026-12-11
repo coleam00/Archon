@@ -677,8 +677,11 @@ Commands:
                              (defaults to the current project)
   workflow attention label <run-id> --occurrence <id>
                              Set or remove labels on the attention wait a run is paused at
-  workflow pause <run-id>    Request a pause before a running run's next node; a run with no node left completes
+  workflow pause --run <run-id> | --project <project> --item <key>
+                             Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
+                             With --item: the item's running run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
@@ -789,7 +792,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
+                             operations (attention --ref, answer --ref, withdraw, cancel, pause), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -833,8 +836,8 @@ Options:
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
                              occurrence (the 'occurrence' that 'workflow wait --json' reports)
-  --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
+  --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
+                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
@@ -878,7 +881,7 @@ Examples:
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
-  archon workflow pause <run-id>
+  archon workflow pause --run <run-id>
   archon workflow resume <run-id>
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42

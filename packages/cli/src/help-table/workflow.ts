@@ -153,9 +153,9 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'pause',
-      spec: 'workflow pause <run-id>',
+      spec: 'workflow pause --run <run-id> | --project <project> --item <key>',
       description:
-        "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'",
+        "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',

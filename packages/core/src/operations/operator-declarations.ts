@@ -141,6 +141,44 @@ export const operatorDeclarations = {
       failure: 'Failed to cancel the run',
     },
   },
+  run_pause: {
+    name: 'run_pause',
+    cli: {
+      command: ['workflow', 'pause'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The run to pause, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose running run to pause',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: pause each running run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow pause --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope:
+        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/pause',
+      summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
+      names: { input: 'PauseRunBody', result: 'PauseRunResponse' },
+      failure: 'Failed to pause the run',
+    },
+  },
   capacityList: {
     name: 'capacityList',
     cli: {

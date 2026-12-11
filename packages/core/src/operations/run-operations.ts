@@ -6,6 +6,7 @@
  * holds them, and every surface reaches them through it.
  */
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -21,17 +22,19 @@ import {
   runTargetRefusalKinds,
   runTargetRefusalSchemas,
   runTargetSchema,
+  type RunTarget,
   type RunTargetDeps,
 } from './run-target';
 import {
   CancelRefusedError,
   isCancellableRun,
+  PauseRefusedError,
   type CancelWorkflowResult,
   type WorkflowOperations,
 } from './workflow-operations';
 
 export type RunOperationDeps = RunTargetDeps & {
-  operations: Pick<WorkflowOperations, 'cancelWorkflow'>;
+  operations: Pick<WorkflowOperations, 'cancelWorkflow' | 'pauseWorkflow'>;
 };
 
 /**
@@ -103,7 +106,6 @@ export const runCancelRefusals = refusalSet({
 });
 
 const operation = operationOver<RunOperationDeps>();
-const { refuse } = runCancelRefusals;
 
 function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled {
   const base = {
@@ -152,6 +154,38 @@ async function cancelOne(
   }
 }
 
+/**
+ * Act on each run a target resolved to, in start order, and settle the operation: done when
+ * nothing was refused; otherwise a single target's refusal, or with `all` every run is
+ * attempted and the operation is refused with `someRefused`, so a result always means
+ * everything asked was done.
+ */
+async function settleEach<Done extends { runId: string }, R extends { message: string }, S>(
+  input: RunTarget,
+  runs: readonly WorkflowRun[],
+  actOne: (run: WorkflowRun) => Promise<{ ok: true; run: Done } | { ok: false; refusal: R }>,
+  verb: { done: string; refused: string },
+  someRefused: (message: string, done: Done[], refused: { runId: string; refusal: R }[]) => S
+): Promise<{ ok: true; done: Done[] } | { ok: false; refusal: R | S }> {
+  const done: Done[] = [];
+  const refused: { runId: string; refusal: R }[] = [];
+  for (const run of runs) {
+    const outcome = await actOne(run);
+    if (outcome.ok) done.push(outcome.run);
+    else refused.push({ runId: run.id, refusal: outcome.refusal });
+  }
+  if (refused.length === 0) return { ok: true, done };
+  if (!('item' in input) || input.all !== true) return { ok: false, refusal: refused[0].refusal };
+  const message = [
+    `${verb.done} ${String(done.length)} of ${String(runs.length)} runs on item '${input.item}'` +
+      (done.length > 0 ? `: ${done.map(run => run.runId).join(', ')}.` : '.'),
+    ...refused.map(
+      ({ runId, refusal }) => `Run ${runId} was not ${verb.refused}: ${refusal.message}`
+    ),
+  ].join('\n');
+  return { ok: false, refusal: someRefused(message, done, refused) };
+}
+
 export const runCancelResultSchema = z.object({
   /** Each run cancelled, in start order. */
   runs: z.array(runCancelledSchema),
@@ -188,30 +222,166 @@ const run_cancel = operation(operatorDeclarations.run_cancel, {
       applies: isCancellableRun,
       statePhrase: 'pending or running',
     });
-    if (!target.ok) return refuse(target.refusal);
-    const runs: RunCancelled[] = [];
-    const refused: { runId: string; refusal: RunCancelRunRefusal }[] = [];
-    for (const run of target.runs) {
-      const outcome = await cancelOne(deps, run, actor);
-      if (outcome.ok) runs.push(outcome.run);
-      else refused.push({ runId: run.id, refusal: outcome.refusal });
-    }
-    if (refused.length === 0) return { ok: true, result: { runs } };
-    if (!('all' in input && input.all === true)) return refuse(refused[0].refusal);
-    return refuse({
-      code: 'some_refused',
-      message: [
-        `Cancelled ${String(runs.length)} of ${String(target.runs.length)} runs on item '${input.item}'` +
-          (runs.length > 0 ? `: ${runs.map(run => run.runId).join(', ')}.` : '.'),
-        ...refused.map(
-          ({ runId, refusal }) => `Run ${runId} was not cancelled: ${refusal.message}`
-        ),
-      ].join('\n'),
-      cancelled: runs,
-      refused,
+    if (!target.ok) return runCancelRefusals.refuse(target.refusal);
+    const settled = await settleEach(
+      input,
+      target.runs,
+      run => cancelOne(deps, run, actor),
+      { done: 'Cancelled', refused: 'cancelled' },
+      (message, cancelled, refused) => ({
+        code: 'some_refused' as const,
+        message,
+        cancelled,
+        refused,
+      })
+    );
+    return settled.ok
+      ? { ok: true, result: { runs: settled.done } }
+      : runCancelRefusals.refuse(settled.refusal);
+  },
+});
+
+/**
+ * Why one run was not paused: `not_permitted`, or `pauseWorkflow`'s own reason
+ * (`PauseRefusal`), with its message.
+ */
+const runPauseRunRefusalSchema = z.discriminatedUnion('code', [
+  notPermittedRefusalSchema,
+  z.object({ code: z.literal('not_running'), message: z.string() }),
+  z.object({ code: z.literal('sub_run'), message: z.string() }),
+  z.object({ code: z.literal('no_owner_answered'), message: z.string() }),
+  z.object({ code: z.literal('owner_unreachable'), message: z.string() }),
+]);
+type RunPauseRunRefusal = z.infer<typeof runPauseRunRefusalSchema>;
+
+/**
+ * A run whose pause is requested. `alreadyRequested`: an earlier request was pending, so
+ * nothing was written and `requestedAt` is that request's.
+ */
+export const runPauseRequestedSchema = z.object({
+  runId: z.string(),
+  workflowName: z.string(),
+  requestedAt: z.string(),
+  alreadyRequested: z.boolean(),
+});
+export type RunPauseRequested = z.infer<typeof runPauseRequestedSchema>;
+
+export const runPauseRefusalSchema = z.discriminatedUnion('code', [
+  ...runTargetRefusalSchemas,
+  ...runPauseRunRefusalSchema.options,
+  /** With `all`, some runs' pauses were requested and some refused; `requested` and `refused` say which. */
+  z.object({
+    code: z.literal('some_refused'),
+    message: z.string(),
+    requested: z.array(runPauseRequestedSchema),
+    refused: z.array(z.object({ runId: z.string(), refusal: runPauseRunRefusalSchema })),
+  }),
+  inputInvalidRefusalSchema,
+]);
+export type RunPauseRefusal = z.infer<typeof runPauseRefusalSchema>;
+
+export const runPauseRefusals = refusalSet({
+  name: 'RunPauseRefusal',
+  schema: runPauseRefusalSchema,
+  kinds: {
+    ...runTargetRefusalKinds,
+    not_permitted: 'forbidden',
+    not_running: 'conflict',
+    sub_run: 'conflict',
+    no_owner_answered: 'conflict',
+    owner_unreachable: 'conflict',
+    some_refused: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    unknown: 'No run, project or item matches the target',
+    forbidden: 'The caller may not pause the run',
+    conflict:
+      'A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause',
+    invalid: 'The target is not one run or one item of one project',
+  },
+});
+
+/** Request a pause of one run through `pauseWorkflow`, which owns every lifecycle and permission rule. */
+async function pauseOne(
+  deps: RunOperationDeps,
+  run: WorkflowRun,
+  actor: RunActor,
+  via: RecordSurface
+): Promise<{ ok: true; run: RunPauseRequested } | { ok: false; refusal: RunPauseRunRefusal }> {
+  try {
+    const { requested, alreadyRequested } = await deps.operations.pauseWorkflow(run.id, actor, via);
+    return {
+      ok: true,
+      run: {
+        runId: run.id,
+        workflowName: run.workflow_name,
+        requestedAt: requested.at,
+        alreadyRequested,
+      },
+    };
+  } catch (error) {
+    if (error instanceof RunActionForbiddenError)
+      return { ok: false, refusal: notPermittedRefusal(error) };
+    if (!(error instanceof PauseRefusedError)) throw error;
+    return { ok: false, refusal: { code: error.reason, message: error.message } };
+  }
+}
+
+export const runPauseResultSchema = z.object({
+  /** Each run whose pause is requested, in start order. */
+  runs: z.array(runPauseRequestedSchema),
+});
+
+/**
+ * Ask the executor that owns a running run to pause it at its next node boundary, or an
+ * item's: its one running run, or with `all` each of them, in start order. Only the request
+ * is recorded; the executor moves the run to `paused` itself.
+ */
+const run_pause = operation(operatorDeclarations.run_pause, {
+  input: runTargetSchema,
+  result: runPauseResultSchema,
+  refusals: {
+    set: runPauseRefusals,
+    codes: [
+      'unknown_run',
+      'unknown_project',
+      'project_ambiguous',
+      'unknown_item',
+      'item_unreadable',
+      'no_run',
+      'several_runs',
+      'not_permitted',
+      'not_running',
+      'sub_run',
+      'no_owner_answered',
+      'owner_unreachable',
+      'some_refused',
+    ],
+  },
+  run: async (deps, input, actor, via) => {
+    const target = await resolveRunTarget(deps, input, {
+      applies: run => run.status === 'running',
+      statePhrase: 'running',
     });
+    if (!target.ok) return runPauseRefusals.refuse(target.refusal);
+    const settled = await settleEach(
+      input,
+      target.runs,
+      run => pauseOne(deps, run, actor, via),
+      { done: 'Requested a pause of', refused: 'paused' },
+      (message, requested, refused) => ({
+        code: 'some_refused' as const,
+        message,
+        requested,
+        refused,
+      })
+    );
+    return settled.ok
+      ? { ok: true, result: { runs: settled.done } }
+      : runPauseRefusals.refuse(settled.refusal);
   },
 });
 
 /** The run operations; each is an entry on the operator table. */
-export const runOperationEntries = { run_cancel } as const;
+export const runOperationEntries = { run_cancel, run_pause } as const;

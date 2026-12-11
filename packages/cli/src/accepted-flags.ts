@@ -168,7 +168,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow logs': [CHAT, 'follow', 'format'],
   'workflow merged': [...ITEM_TARGET, 'change', 'at', 'commit'],
   'workflow notice': ['label'],
-  'workflow pause': [CHAT, 'as'],
   'workflow priority': [...ITEM_TARGET, 'clear'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
   'workflow result': [CHAT, 'project-of'],

@@ -72,7 +72,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
-| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause <run-id>` |
+| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon <run-id>` (or `--item <key>`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume <run-id>` |

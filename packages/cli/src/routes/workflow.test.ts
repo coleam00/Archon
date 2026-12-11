@@ -2,19 +2,13 @@ import { expect, mock, spyOn, test } from 'bun:test';
 import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  runWorkflowAbandon,
-  runWorkflowCleanup,
-  runWorkflowPause,
-  type WorkflowRoute,
-} from './workflow';
+import { runWorkflowAbandon, runWorkflowCleanup, type WorkflowRoute } from './workflow';
 
 function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
     workflowAbandonCommand: mock(async () => 0),
     workflowAbandonItemCommand: mock(async () => 0),
     workflowWaitCommand: mock(async () => 0),
-    workflowPauseCommand: mock(async () => 0),
     workflowRetentionCommand: mock(async () => 0),
     workflowCleanupCommand: mock(async () => 0),
     workflowOrphanCleanupCommand: mock(async () => 0),
@@ -61,25 +55,6 @@ test('--item routes abandon to the item form with --all-runs', async () => {
     { json: undefined, allRuns: true }
   );
   expect(commands.workflowAbandonCommand).not.toHaveBeenCalled();
-});
-
-test('pause passes the run id and the declared name, and refuses without a run id', async () => {
-  const { context, commands } = route(['pause', 'run-1'], { as: 'ops' });
-  expect(await runWorkflowPause(context)).toBe(0);
-  expect(commands.workflowPauseCommand).toHaveBeenCalledWith(context.host, 'run-1', {
-    json: undefined,
-    cwd: '/repo',
-    as: 'ops',
-  });
-
-  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const missing = route(['pause'], {});
-    expect(await runWorkflowPause(missing.context)).toBe(1);
-    expect(missing.commands.workflowPauseCommand).not.toHaveBeenCalled();
-  } finally {
-    errorSpy.mockRestore();
-  }
 });
 
 /** A route from a real command line, through the strict parser `archon` uses. */

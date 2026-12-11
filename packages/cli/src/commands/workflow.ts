@@ -176,11 +176,6 @@ export async function workflowAbandonCommand(
 ): ReturnType<ControlModule['workflowAbandonCommand']> {
   return (await import('./workflow-control')).workflowAbandonCommand(...args);
 }
-export async function workflowPauseCommand(
-  ...args: Parameters<ControlModule['workflowPauseCommand']>
-): ReturnType<ControlModule['workflowPauseCommand']> {
-  return (await import('./workflow-control')).workflowPauseCommand(...args);
-}
 export async function workflowResumeCommand(
   ...args: Parameters<ControlModule['workflowResumeCommand']>
 ): ReturnType<ControlModule['workflowResumeCommand']> {

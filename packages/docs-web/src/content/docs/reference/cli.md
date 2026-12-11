@@ -2377,10 +2377,20 @@ equivalent is `POST /api/attention/withdraw`.
 Request a pause of a running run before its next node. The nodes running now finish and the run starts no node after them: it waits paused until you resume it, or completes when no node is left to start.
 
 ```bash
-archon workflow pause <run-id>
-archon workflow pause <run-id> --as ops   # record who asked
-archon workflow pause <run-id> --json
+archon workflow pause --run <run-id> [--json]
+archon workflow pause --project <project> --item <key> [--all] [--json]
+archon workflow pause --data-file <path|-> [--json]
+archon workflow pause --run <run-id> --as ops   # record who asked
 ```
+
+`workflow pause` is an operator operation: the CLI, the HTTP API
+([`POST /api/workflows/runs/pause`](/reference/api/)) and the Web console's Pause action reach
+the same `run_pause` entry, take the same input and give the same result and refusals. It
+takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
+names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
+`{ "project", "item", "all"? }`. With `--project <project> --item <key>`, pause acts on the
+[item's](#items) running run, chosen as [`workflow cancel`](#workflow-cancel) chooses: when
+several are running it refuses and lists them, and `--all` pauses each in start order.
 
 The command records the request and returns at once. The process that executes the run honours it: before the next layer of the graph starts, or before the next node of a layer it runs one node at a time, it moves the run to `paused`. Until then the run reads `pause requested` in `workflow status`, `workflow get` and `workflow runs`. A pause never interrupts an agent mid-turn or a command mid-execution. A `loop`, `loop_group` or `workflow:` node counts as one node: the pause waits for the whole node to end. A request that arrives when no node is left to start lets the run complete.
 
@@ -2388,16 +2398,33 @@ A paused run keeps its checkout and worktree, the results of the nodes it finish
 
 End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). `workflow cancel` refuses a paused run.
 
-Pause refuses, and leaves the run unchanged, when:
-
-- the run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which;
-- the run is a sub-run: it runs inside a node of its root run, so pause the root, which pauses when that node ends;
-- no live owner answers for the run on this host: nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it;
-- the recorded owner runs on another host or as another user: pause it from there.
-
 A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a gate or wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
-`--json` prints `{ "ok": true, "runId", "action": "pause", "state": "requested", "alreadyRequested", "requestedAt" }`, or `{ "ok": false, "runId", "action": "pause", "error" }` with exit code 1. `--as <name>` records the name you declare as who asked; it is a claim, never checked.
+Under `--json` a pause prints `{ "ok": true, "runs": [...] }`, one entry per run, in start
+order: `{ "runId", "workflowName", "requestedAt", "alreadyRequested" }`. `alreadyRequested` is
+true when an earlier request was still pending; nothing was written, and `requestedAt` is that
+request's. `--as <name>` records the name you declare as who asked; it is a claim, never
+checked.
+
+A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Pause each run by `--run`. |
+| `no_run`, `several_runs` | The item has no running run, or several without `--all`; `runs` lists them. |
+| `not_permitted` | Only the user who started the run, or an admin, may pause it. |
+| `not_running` | The run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which. |
+| `sub_run` | The run runs inside a node of its root run; pause the root, which pauses when that node ends. The message names the root. |
+| `no_owner_answered` | No live owner answers for the run on this host, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
+| `owner_unreachable` | The recorded owner runs on another host or as another user; pause it from there. |
+| `some_refused` | With `--all`: `requested` lists the runs whose pause was requested, `refused` each other with its refusal. |
+| `input_invalid` | The input names neither one run nor one item. |
+
+A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
