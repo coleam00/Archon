@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { readSourceCommit } from '@archon/paths/source-commit';
+import { cliProgramArguments, stableExecutable } from './cli-program-arguments';
 
 /**
  * Names the revision of the Archon engine installed right now; `installationOf` names which
@@ -29,15 +30,45 @@ export function engineFingerprint(
   }
 }
 
+/** The engine a process loaded, and how to run whatever install replaces it. */
+export interface LoadedEngine {
+  /** The argv that runs the installed engine, resolved while the loaded file exists. */
+  readonly programArguments: readonly [string, ...string[]];
+  /** Whether the installed engine is no longer this one. */
+  changed(): boolean;
+}
+
+/**
+ * Name the engine at `execPath` as this process loads it. A binary's argv is resolved now, not
+ * when it is needed: a Homebrew upgrade deletes the versioned file this process runs, after
+ * which its realpath fails and `stableExecutable` can only return the deleted path. A source
+ * install runs as it was started, by the runtime and `cli.ts` it runs now.
+ */
+export function loadEngine(
+  execPath: string = process.execPath,
+  binary: boolean = BUNDLED_IS_BINARY
+): LoadedEngine {
+  const fingerprint = engineFingerprint(execPath, binary);
+  return {
+    programArguments: binary ? [stableExecutable(execPath)] : cliProgramArguments(),
+    changed: () => fingerprint !== undefined && engineFingerprint(execPath, binary) !== fingerprint,
+  };
+}
+
 // The engine this process loaded, recorded once at start; null until recorded.
-let loadedEngine: string | undefined | null = null;
+let loaded: LoadedEngine | null = null;
 
 /**
  * Record the engine this process loaded. Called when a CLI workflow host is built, before
  * any run executes, so a run that ends after an update compares against the code it runs.
  */
 export function recordLoadedEngine(): void {
-  if (loadedEngine === null) loadedEngine = engineFingerprint();
+  loaded ??= loadEngine();
+}
+
+/** The engine this process recorded loading; null before `recordLoadedEngine`. */
+export function loadedEngine(): LoadedEngine | null {
+  return loaded;
 }
 
 /**
@@ -47,7 +78,5 @@ export function recordLoadedEngine(): void {
  * which counts as changed.
  */
 export function engineChangedSinceLoad(): boolean {
-  return (
-    loadedEngine !== null && loadedEngine !== undefined && engineFingerprint() !== loadedEngine
-  );
+  return loaded?.changed() ?? false;
 }
