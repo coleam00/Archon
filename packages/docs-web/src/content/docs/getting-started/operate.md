@@ -238,7 +238,7 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Count | `archon workflow attention --json --count-by project\|label:<key>\|answerer [--since <duration\|ISO>]` | `GET /api/runs/attention?countBy=…` |
 | Notices | `archon workflow attention --notices --since <duration\|ISO> --json [--label k=v]… [--count-by project\|label:<key>]` | none yet |
 | Stream | `archon workflow attention --watch [--notices \| --protocol [--after <cursor>]] --json [--project … \| --all] [--label k=v]…` | `GET /api/runs/attention/stream?project=…&label=…&level=…` (SSE) |
-| Read one | `archon workflow attention <run-id> --json` | `GET /api/runs/<run-id>/attention` |
+| Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/item?ref=<ref>` |
 | Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/item?ref=<ref>` |
 | Label | `archon workflow attention label <run-id> --occurrence <id> [--set k=v]… [--unset k]…` | `POST /api/runs/<run-id>/attention/labels` |
 | Answer | `archon workflow answer <run-id> --occurrence <id> …`, or `respond`, `approve`, `reject` | `POST /api/workflows/runs/<run-id>/answer` |

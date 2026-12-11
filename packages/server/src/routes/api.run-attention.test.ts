@@ -282,7 +282,8 @@ describe('the attention queue over HTTP', () => {
       );
       for (const item of items) {
         expect(item.kind).toBe('attention');
-        const read = await app.request(`/api/runs/${heldRunOf(item)?.id}/attention`);
+        // Each child reads by its own ref, the one read of a single item.
+        const read = await app.request(`/api/attention/item?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);
         expect(await read.json()).toEqual({ item });
       }
@@ -292,16 +293,10 @@ describe('the attention queue over HTTP', () => {
     }
   });
 
-  test('reads one item, and refuses a stale label write with 409', async () => {
+  test('refuses a stale label write with 409', async () => {
     mockGetWorkflowRun.mockImplementation(async id => (id === other.id ? other : null));
     try {
       const { app } = makeApp();
-      const read = await app.request(`/api/runs/${other.id}/attention`);
-      expect(read.status).toBe(200);
-      expect(await read.json()).toMatchObject({
-        item: { run: { id: other.id }, labels: { ci: 'other' } },
-      });
-      expect((await app.request('/api/runs/missing/attention')).status).toBe(404);
 
       const label = (body: unknown): Promise<Response> =>
         Promise.resolve(

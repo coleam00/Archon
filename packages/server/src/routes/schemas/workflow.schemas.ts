@@ -626,11 +626,6 @@ export const itemEndRefusedResponseSchema = z
   .object({ error: z.string(), blocker: itemEndBlockerSchema })
   .openapi('ItemEndRefused');
 
-/** GET /api/runs/{runId}/attention response: null when the run needs no one now. */
-export const attentionQueueItemResponseSchema = z
-  .object({ item: attentionQueueItemSchema.nullable() })
-  .openapi('AttentionQueueItemResponse');
-
 /** POST /api/runs/{runId}/attention/labels body. */
 export const labelAttentionBodySchema = z
   .object({

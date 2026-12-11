@@ -20,12 +20,7 @@ import {
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
-import {
-  listAttentionQueue,
-  readAttentionQueueItem,
-  heldRunOf,
-  isHeldByRun,
-} from '@archon/workflows/attention-queue';
+import { listAttentionQueue, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
   selectAttentionQueue,
@@ -49,7 +44,6 @@ import {
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
   attentionQueueCountsResponseSchema,
-  attentionQueueItemResponseSchema,
   attentionQueueQuerySchema,
   attentionStreamLineResponseSchema,
   attentionStreamQuerySchema,
@@ -76,22 +70,6 @@ const getRunsNeedingAttentionRoute = createRoute({
     400: jsonError('Bad request'),
     500: jsonError('Server error'),
     503: jsonError('The caller could not be looked up'),
-  },
-});
-
-const getRunAttentionItemRoute = createRoute({
-  method: 'get',
-  path: '/api/runs/{runId}/attention',
-  tags: ['Workflows'],
-  summary: 'Read the attention queue item a run stands for',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: attentionQueueItemResponseSchema } },
-      description: 'The item, or null when the run needs no one now',
-    },
-    404: jsonError('Not found'),
-    500: jsonError('Server error'),
   },
 });
 
@@ -334,20 +312,6 @@ export function registerRunAttentionRoutes(
       if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
       getLog().error({ err: error }, 'list_runs_needing_attention_failed');
       return apiError(c, 500, 'Failed to list runs needing attention');
-    }
-  });
-
-  // GET /api/runs/:runId/attention - The item a run stands for; a parent blocked on
-  // sub-runs resolves to its child's item.
-  registerOpenApiRoute(getRunAttentionItemRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const item = await readAttentionQueueItem(attentionQueue, runId);
-      if (item === undefined) return apiError(c, 404, 'Workflow run not found');
-      return c.json({ item });
-    } catch (error) {
-      getLog().error({ err: error, runId }, 'api.run_attention_item_failed');
-      return apiError(c, 500, 'Failed to read the attention queue item');
     }
   });
 

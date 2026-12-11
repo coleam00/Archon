@@ -2024,62 +2024,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/runs/{runId}/attention': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Read the attention queue item a run stands for */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description The item, or null when the run needs no one now */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['AttentionQueueItemResponse'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/{runId}/attention/labels': {
     parameters: {
       query?: never;
@@ -6273,6 +6217,10 @@ export interface components {
           };
           message: string;
           occurrence: string;
+          decisions: {
+            id: string;
+            label?: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -6305,13 +6253,6 @@ export interface components {
           nodeId: string;
           /** Format: date-time */
           resumeAt: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'blocked_on_child';
-          runId: string;
-          childRunId: string;
-          nodeId: string;
         }
       | {
           /** @enum {string} */
@@ -7890,6 +7831,18 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          owner: 'node';
+          nodeId: string;
+          /** @enum {string} */
+          kind: 'children';
+          pauseId: string;
+          /** Format: date-time */
+          waitingSince: string;
+          childRunIds: string[];
+          unspawnedItems?: number;
+        }
+      | {
+          /** @enum {string} */
           owner: 'loop_group';
           nodeId: string;
           bodyWaitId: string;
@@ -8268,6 +8221,10 @@ export interface components {
         occurrence: string;
       };
       message: string;
+      decisions: {
+        id: string;
+        label?: string;
+      }[];
     };
     AttentionQueueUsageLimitItem: {
       /**
@@ -8904,9 +8861,6 @@ export interface components {
             };
           }[];
         };
-    AttentionQueueItemResponse: {
-      item: components['schemas']['AttentionQueueItem'];
-    };
     LabelAttentionResponse: {
       runId: string;
       occurrence: string;
@@ -12570,6 +12524,9 @@ export interface components {
           error: string;
         };
         sources?: string;
+        key?: string;
+        installation?: string;
+        revision?: string;
       } | null;
       lastPassUnreadable: string | null;
     };
