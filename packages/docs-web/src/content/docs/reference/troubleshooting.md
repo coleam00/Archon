@@ -494,21 +494,16 @@ The engine reads the remote's live HEAD advertisement, so a renamed default is p
 without refreshing local `origin/HEAD`. An unreachable remote or unknown HEAD fails resolution
 with configuration guidance rather than guessing a branch.
 
-Until project settings support editing this value, look up the project in your database:
+Find the project with `archon project list`, then make it follow its remote default:
 
-```sql
-SELECT id, name, default_branch FROM remote_agent_codebases;
+```bash
+archon project set <id|name> --clear-base-branch
 ```
 
-To make that project follow its remote default, replace the ID below with the selected ID:
-
-```sql
-UPDATE remote_agent_codebases SET default_branch = NULL WHERE id = '<project-id>';
-```
-
-This leaves other projects unchanged. `worktree.baseBranch` in `.archon/config.yaml` still
-outranks the project choice, and `--base` overrides the base for a single dispatch.
-`--base-branch` is for initial CLI registration, not editing an existing project.
+or pin the branch it should use with `archon project set <id|name> --base-branch <name>`
+(see [`project set`](/reference/cli/#project-set)). This leaves other projects unchanged.
+`worktree.baseBranch` in `.archon/config.yaml` still outranks the project choice, and `--base`
+overrides the base for a single dispatch.
 No database migration is needed: older binaries already accept `NULL` as auto-detection,
 although they retain their older cached remote-HEAD behavior.
 

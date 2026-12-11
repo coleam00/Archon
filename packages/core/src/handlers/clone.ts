@@ -150,7 +150,8 @@ function localCloneSource(url: string): string | null {
 export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
+      '--base-branch applies only to initial registration. This project is already registered; ' +
+        'change it with archon project set <project> --base-branch <name>, or use --base for a run override.'
     );
 }
 
@@ -179,12 +180,13 @@ async function findRegisteredRemote(
   return owner;
 }
 
-async function validateRegistrationChoice(
-  path: string,
-  options: RegistrationOptions
-): Promise<void> {
-  if (options.baseBranch === undefined) return;
-  await validateBaseBranchSyntax(options.baseBranch);
+/**
+ * Refuse a base branch a repository project cannot use: an invalid name, or a branch its
+ * selected remote lacks. A missing or unreachable remote only warns, so an offline checkout
+ * can still pin a branch. Registration and `setProjectBaseBranch` both apply this one rule.
+ */
+export async function validateBaseBranch(path: string, branch: string): Promise<void> {
+  await validateBaseBranchSyntax(branch);
   const { selected: remote } = await registrationRemotes(path);
   if (!remote) {
     getLog().warn({ path }, 'registration.base_branch_no_remote');
@@ -192,7 +194,7 @@ async function validateRegistrationChoice(
   }
   const result = await inspectRemoteBranch(
     { kind: 'local', repoPath: toRepoPath(path), remote },
-    options.baseBranch
+    branch
   );
   if (result.status === 'unavailable') {
     getLog().warn(
@@ -200,7 +202,7 @@ async function validateRegistrationChoice(
       'registration.base_branch_remote_unavailable'
     );
   } else if (!result.exists) {
-    throw new ConfiguredBaseBranchNotFoundError(options.baseBranch, remote);
+    throw new ConfiguredBaseBranchNotFoundError(branch, remote);
   }
 }
 
@@ -510,7 +512,7 @@ export async function cloneRepository(
   try {
     getLog().debug({ path: targetPath }, 'safe_directory_added');
     if (appSource) await setupAppRepository(targetPath);
-    await validateRegistrationChoice(targetPath, options);
+    if (options.baseBranch !== undefined) await validateBaseBranch(targetPath, options.baseBranch);
     codebase = await codebases.createCodebase({
       name,
       repository_url: workingUrl,
@@ -591,7 +593,8 @@ export async function registerRepository(
   // The registered checkout's settings choose the remote, as they govern the project's runs
   // and every later ownership check of the stored row.
   const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
-  await validateRegistrationChoice(registeredPath, options);
+  if (options.baseBranch !== undefined)
+    await validateBaseBranch(registeredPath, options.baseBranch);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
     name: options.name?.trim() || registrationName(registeredPath, remoteUrl),

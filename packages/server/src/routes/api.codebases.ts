@@ -15,6 +15,7 @@ import {
   projectRemovalRefusalOf,
   type ProjectRemovalRefusal,
 } from '@archon/core/operations/project-delete';
+import { setProjectBaseBranch } from '@archon/core/operations/project-base-branch';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
 import {
   inspectLocalProject,
@@ -38,7 +39,7 @@ import {
   codebaseSchema,
   codebaseIdParamsSchema,
   addCodebaseBodySchema,
-  renameCodebaseBodySchema,
+  updateCodebaseBodySchema,
   inspectBaseBranchBodySchema,
   inspectBaseBranchResponseSchema,
   deleteCodebaseQuerySchema,
@@ -127,27 +128,32 @@ const addCodebaseRoute = createRoute({
   },
 });
 
-const renameCodebaseRoute = createRoute({
+const updateCodebaseRoute = createRoute({
   method: 'patch',
   path: '/api/codebases/{id}',
   tags: ['Codebases'],
-  summary: 'Rename a codebase',
+  summary: 'Rename a codebase or set its base branch',
   description:
-    'Changes the display name. Refused with 409 when another codebase already uses the name, ' +
-    'or when the new name would move the project storage (worktrees, state, logs, artifacts).',
+    '`base_branch` is applied first, then `name`. A base branch is refused with 400 for a folder ' +
+    "project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is " +
+    'refused with 409 when another codebase already uses the name, or when the new name would move ' +
+    'the project storage (worktrees, state, logs, artifacts). A refused rename keeps a base branch ' +
+    'the same request set; both changes are idempotent, so a retry converges.',
   request: {
     params: codebaseIdParamsSchema,
     body: {
-      content: { 'application/json': { schema: renameCodebaseBodySchema } },
+      content: { 'application/json': { schema: updateCodebaseBodySchema } },
       required: true,
     },
   },
   responses: {
     200: {
       content: { 'application/json': { schema: codebaseSchema } },
-      description: 'Renamed codebase',
+      description: 'Updated codebase',
     },
-    400: jsonError('Bad request'),
+    400: jsonError(
+      'Empty body, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks'
+    ),
     404: jsonError('Codebase not found'),
     409: jsonError('Name already used, or the rename would move project storage'),
     500: jsonError('Server error'),
@@ -402,15 +408,26 @@ export function registerCodebaseRoutes(
     }
   });
 
-  // PATCH /api/codebases/:id - Rename a project
-  registerOpenApiRoute(renameCodebaseRoute, async c => {
+  // PATCH /api/codebases/:id - Rename a project or set its base branch
+  registerOpenApiRoute(updateCodebaseRoute, async c => {
     const id = c.req.param('id') ?? '';
-    const { name } = getValidatedBody(c, renameCodebaseBodySchema);
+    const { name, base_branch } = getValidatedBody(c, updateCodebaseBodySchema);
     try {
-      return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, name)), 200);
+      let codebase = await codebaseDb.getCodebase(id);
+      if (!codebase) return apiError(c, 404, 'Codebase not found');
+      if (base_branch !== undefined)
+        codebase = await setProjectBaseBranch(codebaseDb, codebase, base_branch);
+      if (name !== undefined) codebase = await codebaseDb.renameCodebase(id, name);
+      return c.json(toApiCodebase(codebase), 200);
     } catch (error) {
       if (error instanceof codebaseDb.CodebaseNotFoundError) {
         return apiError(c, 404, 'Codebase not found');
+      }
+      if (
+        error instanceof ProjectRegistrationError ||
+        error instanceof ConfiguredBaseBranchNotFoundError
+      ) {
+        return apiError(c, 400, error.message);
       }
       if (
         error instanceof codebaseDb.CodebaseNameTakenError ||
@@ -418,8 +435,8 @@ export function registerCodebaseRoutes(
       ) {
         return apiError(c, 409, error.message);
       }
-      getLog().error({ err: error, codebaseId: id }, 'rename_codebase_failed');
-      return apiError(c, 500, 'Failed to rename codebase');
+      getLog().error({ err: error, codebaseId: id }, 'update_codebase_failed');
+      return apiError(c, 500, 'Failed to update codebase');
     }
   });
 

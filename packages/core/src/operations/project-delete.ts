@@ -1,5 +1,6 @@
 /**
- * Deleting a project: the one operation the HTTP API and chat `/remove-project` share.
+ * Deleting a project: the one operation the HTTP API, `archon project remove` and chat
+ * `/remove-project` share.
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
@@ -114,7 +115,7 @@ export class ProjectWorkspaceRetainedError extends Error {
 /**
  * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
  * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
- * it has one; chat shows the message.
+ * it has one; the CLI prints the message and names the kind in JSON; chat shows the message.
  *
  * The project registration is kept:
  * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts.

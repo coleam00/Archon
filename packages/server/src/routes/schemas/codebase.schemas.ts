@@ -47,11 +47,20 @@ export const addCodebaseBodySchema = z
   )
   .openapi('AddCodebaseBody');
 
-/** PATCH /api/codebases/:id request body. */
-export const renameCodebaseBodySchema = z
-  .object({ name: z.string().trim().min(1).max(255) })
+/** PATCH /api/codebases/:id request body: at least one of `name` and `base_branch`. */
+export const updateCodebaseBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(255).optional(),
+    base_branch: z.string().trim().min(1).nullable().optional().openapi({
+      description:
+        "The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks.",
+    }),
+  })
   .strict()
-  .openapi('RenameCodebaseBody');
+  .refine(body => body.name !== undefined || body.base_branch !== undefined, {
+    message: 'Set name, base_branch, or both.',
+  })
+  .openapi('UpdateCodebaseBody');
 
 /** DELETE /api/codebases/:id query. */
 export const deleteCodebaseQuerySchema = z.object({

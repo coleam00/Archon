@@ -1541,8 +1541,8 @@ export interface paths {
     options?: never;
     head?: never;
     /**
-     * Rename a codebase
-     * @description Changes the display name. Refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
+     * Rename a codebase or set its base branch
+     * @description `base_branch` is applied first, then `name`. A base branch is refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. A rename is refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts). A refused rename keeps a base branch the same request set; both changes are idempotent, so a retry converges.
      */
     patch: {
       parameters: {
@@ -1555,11 +1555,11 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['RenameCodebaseBody'];
+          'application/json': components['schemas']['UpdateCodebaseBody'];
         };
       };
       responses: {
-        /** @description Renamed codebase */
+        /** @description Updated codebase */
         200: {
           headers: {
             [name: string]: unknown;
@@ -1568,7 +1568,7 @@ export interface paths {
             'application/json': components['schemas']['Codebase'];
           };
         };
-        /** @description Bad request */
+        /** @description Empty body, or a base branch refused for a folder project, an invalid name, or a branch the remote lacks */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6640,8 +6640,10 @@ export interface components {
           base_branch?: string | null;
           folder?: boolean;
         };
-    RenameCodebaseBody: {
-      name: string;
+    UpdateCodebaseBody: {
+      name?: string;
+      /** @description The branch the project's worktrees start from. `null` follows the remote's default branch when a run starts. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks it. Refused with 400 for a folder project, an invalid branch name, or a branch the project's reachable remote lacks. */
+      base_branch?: string | null;
     };
     DeleteCodebaseResponse: {
       success: boolean;

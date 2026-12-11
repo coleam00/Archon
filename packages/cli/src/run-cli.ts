@@ -213,14 +213,20 @@ async function runParsedCommand(
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
-  const registers =
+  const setsBaseBranch =
     (command === 'workflow' && subcommand === 'run') ||
-    (command === 'project' && subcommand === 'add');
-  if (values['base-branch'] !== undefined && !registers) {
+    (command === 'project' && (subcommand === 'add' || subcommand === 'set'));
+  if (values['base-branch'] !== undefined && !setsBaseBranch) {
     await fail(
       values.json === true,
-      '--base-branch is only supported by workflow run and project add for initial project registration.'
+      '--base-branch is only supported by workflow run and project add, for initial project registration, ' +
+        'and by project set, for a registered project.'
     );
+    await shutdownTelemetry();
+    return 1;
+  }
+  if (values['clear-base-branch'] === true && !(command === 'project' && subcommand === 'set')) {
+    await fail(values.json === true, '--clear-base-branch is only supported by project set.');
     await shutdownTelemetry();
     return 1;
   }

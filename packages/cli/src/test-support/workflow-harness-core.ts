@@ -123,6 +123,7 @@ const {
   rejectExistingChoice,
   repositoryCredentials,
   setupAppRepository,
+  validateBaseBranch,
 } = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
   existingRegistration,
@@ -130,6 +131,7 @@ mock.module('@archon/core/handlers/clone', () => ({
   rejectExistingChoice,
   repositoryCredentials,
   setupAppRepository,
+  validateBaseBranch,
   registerRepository: (
     _records: unknown,
     ...args: Parameters<typeof mockedCore.registerRepository>
