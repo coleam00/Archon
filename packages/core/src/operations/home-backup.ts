@@ -14,12 +14,13 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { getArchonHome, isPathInside, type ArchonStoreKind } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import {
-  APP_KEY_ENV,
+  appKeyBackupSource,
   classifyHomeEntry,
   homeBackupSources,
   type HomeBackupSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
+import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
 import type { UserRole } from '../schemas/user';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -36,6 +37,14 @@ export interface HomeBackupDeps {
     getUserRole(userId: string): Promise<UserRole | undefined>;
     now(): Date;
   };
+}
+
+/** The install as the server and the CLI hand it to the backup operations. */
+export function homeBackupInstall(
+  engineVersion: string,
+  getUserRole: HomeBackupDeps['install']['getUserRole']
+): HomeBackupDeps['install'] {
+  return { engineVersion, storeKind: loadOpenedStoreKind, getUserRole, now: () => new Date() };
 }
 
 const BACKUP_PREFIX = 'archon-backup-';
@@ -173,23 +182,26 @@ async function sizeOf(path: string): Promise<number> {
   return sizes.reduce((total, size) => total + size, 0);
 }
 
-/** Copy one source into the backup's `files/`, secret files owner-only. */
+/**
+ * Copy one source into the backup's `files/`, secret files owner-only. Links are followed, so
+ * the backup holds the files themselves, independent of what a link pointed at.
+ */
 async function copySource(source: HomeBackupSource, filesDir: string): Promise<number> {
   const dest = join(filesDir, source.stored);
-  try {
-    await mkdir(dirname(dest), { recursive: true, mode: OWNER_ONLY_DIR });
-    await cp(source.path, dest, { recursive: true, preserveTimestamps: true });
-    if (source.secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
+  await mkdir(dirname(dest), { recursive: true, mode: OWNER_ONLY_DIR });
+  if ('contents' in source) {
+    await writeFile(dest, source.contents, { mode: OWNER_ONLY_FILE });
     return await sizeOf(dest);
-  } catch (error) {
-    // The App key's path may be a key pasted into the wrong variable, so only its env key and
-    // the errno code are named.
-    if (source.name === APP_KEY_ENV)
-      throw new Error(
-        `Failed to copy the file ${APP_KEY_ENV} names (${(error as NodeJS.ErrnoException).code ?? 'unknown error'}).`
-      );
-    throw error;
   }
+  await cp(source.path, dest, { recursive: true, dereference: true, preserveTimestamps: true });
+  if (source.secret && process.platform !== 'win32') await chmod(dest, OWNER_ONLY_FILE);
+  return await sizeOf(dest);
+}
+
+/** What the manifest records of a copied source: names and sizes, never contents. */
+function storedFile(source: HomeBackupSource, bytes: number): HomeBackupManifest['files'][number] {
+  const { name, stored, kind, secret, originalPath } = source;
+  return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}) };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -248,6 +260,19 @@ const backup = operation(operatorDeclarations.backup, {
         message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass inside-home to mean it.`,
       });
 
+    // Even where the home is meant, a backup cannot go inside an entry it copies.
+    const sources = homeBackupSources(home);
+    const copiedInto = sources.find(source =>
+      isPathInside(archonHomeIdentity(source.path), archonHomeIdentity(input.to), {
+        includeRoot: true,
+      })
+    );
+    if (copiedInto !== undefined)
+      return refuse({
+        code: 'destination_inside_home',
+        message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
+      });
+
     const takenAt = deps.install.now().toISOString();
     const name = `${BACKUP_PREFIX}${takenAt.replace(/[:.]/g, '-')}`;
     const partial = join(input.to, `.${name}.partial`);
@@ -273,23 +298,25 @@ const backup = operation(operatorDeclarations.backup, {
       // The database holds the install's stored credentials, encrypted with its credential key.
       if (process.platform !== 'win32') await chmod(join(partial, DATABASE_FILE), OWNER_ONLY_FILE);
 
-      const sources = homeBackupSources(home);
       const present = (await readdir(home)).sort();
       const files: HomeBackupManifest['files'] = [];
       const filesDir = join(partial, FILES_DIR);
-      for (const source of sources) {
-        // A home entry is optional; the App key file the env names must be there.
-        if (source.name !== APP_KEY_ENV && !(await exists(source.path))) continue;
-        const { name: sourceName, stored, kind, secret, originalPath } = source;
-        const bytes = await copySource(source, filesDir);
-        files.push({
-          name: sourceName,
-          stored,
-          kind,
-          bytes,
-          secret,
-          ...(originalPath ? { originalPath } : {}),
-        });
+      // A home entry is optional; the App key the install uses must be copied.
+      for (const source of sources)
+        if (await exists(source.path))
+          files.push(storedFile(source, await copySource(source, filesDir)));
+      const appKey = appKeyBackupSource(home);
+      if (appKey !== undefined) {
+        let bytes: number;
+        try {
+          bytes = await copySource(appKey, filesDir);
+        } catch (error) {
+          // The key's path may be a key pasted into the wrong variable, so only its env key and
+          // the errno code are named.
+          const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+          throw new Error(`Failed to copy the file ${appKey.name} names (${code}).`);
+        }
+        files.push(storedFile(appKey, bytes));
       }
       const skipped = present.flatMap(entry => {
         const classified = classifyHomeEntry(entry);
@@ -381,9 +408,11 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
     return {
       unusable: { name, reason: `its ${MANIFEST_FILE} does not read as a backup manifest` },
     };
-  if (!(await exists(join(path, DATABASE_FILE))))
-    return { unusable: { name, reason: `its ${DATABASE_FILE} is missing` } };
   const manifest = parsed.data;
+  // The manifest says what the backup holds; a payload it lists that is gone makes it unusable.
+  for (const stored of [DATABASE_FILE, ...manifest.files.map(file => join(FILES_DIR, file.stored))])
+    if (!(await exists(join(path, stored))))
+      return { unusable: { name, reason: `${stored}, which its manifest lists, is missing` } };
   return {
     backup: {
       name,

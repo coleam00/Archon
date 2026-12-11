@@ -1600,6 +1600,26 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
+  it('home backup and home backups reach the backup operations of the install', async () => {
+    const dest = mkdtempSync(join(tmpdir(), 'archon-home-backup-cli-'));
+    try {
+      const env = { GITHUB_APP_PRIVATE_KEY: '', GITHUB_APP_PRIVATE_KEY_PATH: '' };
+      const backup = await jsonError(['home', 'backup', '--to', dest, '--json'], env);
+      expect(backup.status).toBe(0);
+      const backedUp = backup.envelope() as { ok: true; path: string; database: unknown };
+      expect(backedUp).toMatchObject({ ok: true, database: { quickCheck: 'ok' } });
+      const listed = await jsonError(['home', 'backups', '--from', dest, '--json'], env);
+      expect(listed.status).toBe(0);
+      expect(listed.envelope()).toMatchObject({
+        ok: true,
+        backups: [{ path: backedUp.path }],
+        unusable: [],
+      });
+    } finally {
+      await removeTempTree(dest);
+    }
+  });
+
   it('home status reads a SQLite home while another connection holds a write transaction', async () => {
     const home = mkdtempSync(join(tmpdir(), 'archon-home-status-busy-'));
     try {

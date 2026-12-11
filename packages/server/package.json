@@ -70,6 +70,9 @@
       "src/routes/api.health.test.ts"
     ],
     [
+      "src/routes/api.home-backups.integration.test.ts"
+    ],
+    [
       "src/routes/api.workflow-runs.test.ts"
     ],
     [

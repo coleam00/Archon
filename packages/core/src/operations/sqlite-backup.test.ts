@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -25,17 +25,20 @@ describe('the SQLite backup', () => {
     copy.close();
   });
 
-  it('fails on a malformed database rather than returning a copy', async () => {
+  it('reports what quick_check finds in a copy that VACUUM INTO wrote', async () => {
+    // A NULL under a NOT NULL column: VACUUM INTO copies the row as it is, and only the
+    // check on the copy finds it.
     const dir = tempDir();
     const path = join(dir, 'archon.db');
     const db = new Database(path);
-    db.run('CREATE TABLE runs (id INTEGER PRIMARY KEY, body TEXT)');
-    for (let i = 0; i < 500; i += 1)
-      db.run('INSERT INTO runs (body) VALUES (?)', ['x'.repeat(100)]);
+    db.run('CREATE TABLE runs (id TEXT /*nullable*/)');
+    db.run('INSERT INTO runs VALUES (NULL)');
     db.close();
     const bytes = readFileSync(path);
-    bytes.fill(0xab, 4096 * 3, 4096 * 3 + 200);
+    bytes.write('NOT NULL    ', bytes.indexOf('/*nullable*/'));
     writeFileSync(path, bytes);
-    await expect(backupSqlite(path, join(dir, 'backup.db'))).rejects.toThrow(/malformed/);
+    const dest = join(dir, 'backup.db');
+    expect(await backupSqlite(path, dest)).toBe('NULL value in runs.id');
+    expect(existsSync(dest)).toBe(true);
   });
 });

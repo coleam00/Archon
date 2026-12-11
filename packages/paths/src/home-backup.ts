@@ -6,7 +6,7 @@
  * until it is classified here.
  */
 import { basename, join, relative, resolve } from 'node:path';
-import { readGitHubAppEnv } from './github-token-env';
+import { githubAppPrivateKeySource } from './github-token-env';
 import { getArchonHome, isPathInside } from './home-paths';
 
 export type HomeEntry =
@@ -78,52 +78,66 @@ export function classifyHomeEntry(name: string): HomeEntry | { backup: 'unclassi
     : { backup: 'skip', reason: family.reason };
 }
 
-/** The env key that names the GitHub App key file, which may live anywhere. */
-export const APP_KEY_ENV = 'GITHUB_APP_PRIVATE_KEY_PATH';
-
 /**
- * A file a backup copies: where it is, and where it goes under the backup's `files/`
- * directory. `originalPath` is set for a file outside the home, so a restore knows where it
+ * A file or directory a backup copies, and where it goes under the backup's `files/`
+ * directory: read from `path`, or, for an App key set inline in the environment, written from
+ * `contents`. `originalPath` is set for a file outside the home, so a restore knows where it
  * came from.
  */
-export interface HomeBackupSource {
+export type HomeBackupSource = HomeFileSource | (BackupSourceBase & { contents: string });
+
+interface BackupSourceBase {
   name: string;
-  path: string;
   kind: 'file' | 'dir';
   secret: boolean;
   stored: string;
   originalPath?: string;
 }
 
-/**
- * Every operator-owned entry a backup of the home copies, present or not: the `copy` entries
- * of {@link HOME_ENTRIES}, and the GitHub App key file `env` names, wherever it lives. An
- * inline App key lives in `.env`, which is copied anyway.
- */
-export function homeBackupSources(
-  home: string = getArchonHome(),
-  env: NodeJS.ProcessEnv = process.env
-): HomeBackupSource[] {
-  const sources: HomeBackupSource[] = Object.entries(HOME_ENTRIES).flatMap(([name, entry]) =>
+/** A source read from a file or directory. */
+export type HomeFileSource = BackupSourceBase & { path: string };
+
+/** The `copy` entries of {@link HOME_ENTRIES} under `home`, present or not. */
+export function homeBackupSources(home: string = getArchonHome()): HomeFileSource[] {
+  return Object.entries(HOME_ENTRIES).flatMap(([name, entry]) =>
     entry.backup === 'copy'
       ? [{ name, path: join(home, name), kind: entry.kind, secret: entry.secret, stored: name }]
       : []
   );
-  const appKey = readGitHubAppEnv(env)[APP_KEY_ENV]?.trim();
-  if (appKey) {
-    const path = resolve(appKey);
-    const inHome = isPathInside(home, path);
-    const stored = inHome
-      ? relative(resolve(home), path)
-      : join('external', APP_KEY_ENV, basename(path));
-    sources.push({
-      name: APP_KEY_ENV,
-      path,
+}
+
+/**
+ * The GitHub App private key the install uses, as a backup holds it, by the runtime's own
+ * precedence (`githubAppPrivateKeySource`): an inline key, which may be set only in the
+ * process environment, is stored as `external/GITHUB_APP_PRIVATE_KEY`; a key file is stored at
+ * its place in the home, or under `external/GITHUB_APP_PRIVATE_KEY_PATH/` from elsewhere.
+ * Undefined when the install sets no App key.
+ */
+export function appKeyBackupSource(
+  home: string = getArchonHome(),
+  env: NodeJS.ProcessEnv = process.env
+): HomeBackupSource | undefined {
+  const source = githubAppPrivateKeySource(env);
+  if (source === undefined) return undefined;
+  if (source.kind === 'inline') {
+    const name = 'GITHUB_APP_PRIVATE_KEY';
+    return {
+      name,
       kind: 'file',
       secret: true,
-      stored,
-      ...(inHome ? {} : { originalPath: path }),
-    });
+      stored: join('external', name),
+      contents: source.value,
+    };
   }
-  return sources;
+  const name = 'GITHUB_APP_PRIVATE_KEY_PATH';
+  const path = resolve(source.path);
+  const inHome = isPathInside(home, path);
+  return {
+    name,
+    path,
+    kind: 'file',
+    secret: true,
+    stored: inHome ? relative(resolve(home), path) : join('external', name, basename(path)),
+    ...(inHome ? {} : { originalPath: path }),
+  };
 }

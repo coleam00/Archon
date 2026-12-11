@@ -124,7 +124,7 @@ A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, mess
 |---|---|
 | `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
 | `store_absent` | The SQLite database does not exist yet |
-| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed |
+| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
 | `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
 | `input_invalid` | `--to` is missing, empty or relative |
 
@@ -141,7 +141,8 @@ archon home backups --from ~/archon-backups --json
 `takenAt`, `install.home`, `engineVersion`, `database`, `files` and `unclassified`, oldest
 first; no file contents. `unusable` names each directory that looks like a backup but is not
 a complete one, with the reason: an unfinished `.partial` directory, or an `archon-backup-*`
-directory without a readable manifest or database copy. Other directories are ignored. A
+directory without a readable manifest, or missing the database copy or a file its manifest
+lists. Other directories are ignored. A
 directory that does not exist is refused as `destination_missing`.
 
 ```text

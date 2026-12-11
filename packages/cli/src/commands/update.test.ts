@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -51,7 +52,7 @@ import {
   type UpdateReport,
   type UpdateResult,
 } from './update-report';
-import { readServices } from './update-deps';
+import { backupHome, readServices } from './update-deps';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
 import {
   installWakeJob,
@@ -2360,5 +2361,50 @@ describe('the update flags', () => {
     expect(parseUpdateFlags({}, `${home}/`).backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
     );
+  });
+});
+
+describe('the update backup', () => {
+  it('backs up through the backup operation, beside the home by default, with a checked copy', async () => {
+    const home = join(tempDir(), '.archon');
+    mkdirSync(home);
+    writeFileSync(join(home, 'config.yaml'), 'defaultAssistant: claude\n');
+    const db = new Database(join(home, 'archon.db'));
+    db.run('PRAGMA journal_mode = WAL');
+    db.run("CREATE TABLE runs (id TEXT); INSERT INTO runs VALUES ('r1')");
+    const keys = [
+      'ARCHON_HOME',
+      'DATABASE_URL',
+      'GITHUB_APP_PRIVATE_KEY',
+      'GITHUB_APP_PRIVATE_KEY_PATH',
+    ];
+    const saved = keys.map(key => process.env[key]);
+    Object.assign(process.env, {
+      ARCHON_HOME: home,
+      DATABASE_URL: '',
+      GITHUB_APP_PRIVATE_KEY: '',
+      GITHUB_APP_PRIVATE_KEY_PATH: '',
+    });
+    try {
+      const dir = parseUpdateFlags({}, home).backupDir;
+      const outcome = await backupHome(dir);
+      if (!outcome.ok) throw new Error(outcome.refusal.message);
+      expect(dirname(outcome.result.path)).toBe(dir);
+      expect(outcome.result.database.quickCheck).toBe('ok');
+      expect(readFileSync(join(outcome.result.path, 'files', 'config.yaml'), 'utf8')).toBe(
+        'defaultAssistant: claude\n'
+      );
+      const copy = new Database(join(outcome.result.path, 'archon.db'), { readonly: true });
+      expect(copy.query('SELECT id FROM runs').values()).toEqual([['r1']]);
+      copy.close();
+      expect(existsSync(join(outcome.result.path, 'manifest.json'))).toBe(true);
+    } finally {
+      db.close();
+      keys.forEach((key, index) => {
+        const value = saved[index];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
+    }
   });
 });

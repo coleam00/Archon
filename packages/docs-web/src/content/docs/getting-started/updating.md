@@ -155,10 +155,13 @@ tool:
   check is reported as a failure and leaves nothing behind.
 - `files/`: the files you own: `config.yaml`, `.env`, `credential-key`,
   `bindings/`, `triggers/`, home-scoped `workflows/`, `commands/` and
-  `scripts/`, the web push keys, `store-id`, and the GitHub App key file
-  `GITHUB_APP_PRIVATE_KEY_PATH` names, even when it lives outside the home
-  (under `files/external/`). Secret files keep owner-only permissions, and the
-  backup directory is readable by you alone.
+  `scripts/`, the web push keys, `store-id`, and the GitHub App private key the
+  install uses: an inline `GITHUB_APP_PRIVATE_KEY`, even one set only in the
+  environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
+  and either is stored under `files/external/` unless the key file lives in
+  the home. Links are followed, so the backup holds the files themselves.
+  Secret files keep owner-only permissions, and the backup directory is
+  readable by you alone.
 - `manifest.json`: when the backup was taken, by which install and version,
   each file by name and size, what was left out and why, and any entry of the
   home the backup does not know (`unclassified`). It never holds a file's
@@ -172,14 +175,15 @@ result and the manifest, so nothing is skipped silently.
 
 - `--to` takes an absolute path outside the home, so deleting the home does not
   delete the backup. A path inside the home is refused unless you pass
-  `--inside-home`.
+  `--inside-home`, and a path inside an entry the backup copies, such as
+  `bindings/`, is refused either way.
 - Only SQLite can be copied this way. On PostgreSQL the backup is refused,
   because Archon does not own that server's dumps: take one with `pg_dump` or
   your provider. The file store (`store: files`) is refused too, because it
   cannot be copied consistently while runs write to it.
 - `archon home backups` lists each backup with its time, install, version and
   files, and names any directory that looks like a backup but is not a complete
-  one under `unusable`.
+  one under `unusable`, such as one missing a file its manifest lists.
 
 `archon update` takes its pre-upgrade backup the same way, into
 `<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`

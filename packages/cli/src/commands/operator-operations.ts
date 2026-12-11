@@ -5,9 +5,8 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
-import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import type { HomeBackupDeps } from '@archon/core/operations/home-backup';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -157,15 +156,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
  * pre-upgrade backup through the same deps.
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps> {
-  return {
-    install: {
-      engineVersion: await getArchonVersion(),
-      storeKind: loadOpenedStoreKind,
-      // The CLI acts as the operator (`cliActor`), whose permission reads no role.
-      getUserRole: async () => undefined,
-      now: () => new Date(),
-    },
-  };
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
 }
 
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */

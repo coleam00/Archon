@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { classifyHomeEntry, HOME_ENTRIES, homeBackupSources } from './home-backup';
+import {
+  appKeyBackupSource,
+  classifyHomeEntry,
+  HOME_ENTRIES,
+  homeBackupSources,
+} from './home-backup';
 import * as envLoader from './env-loader';
 import * as homePaths from './home-paths';
 import * as serverDiscovery from './server-discovery';
@@ -34,22 +39,18 @@ describe('the home backup classification', () => {
     expect(classifyHomeEntry('toString').backup).toBe('unclassified');
   });
 
-  test('the secret files are the env file, the credential key, the web push keys and the App key file', () => {
-    const sources = homeBackupSources(home, { GITHUB_APP_PRIVATE_KEY_PATH: '/keys/app.pem' });
-    expect(sources.filter(source => source.secret).map(source => source.name)).toEqual([
-      '.env',
-      'credential-key',
-      'web-push-vapid.json',
-      'GITHUB_APP_PRIVATE_KEY_PATH',
-    ]);
+  test('the secret home files are the env file, the credential key and the web push keys', () => {
+    expect(
+      homeBackupSources(home)
+        .filter(source => source.secret)
+        .map(source => source.name)
+    ).toEqual(['.env', 'credential-key', 'web-push-vapid.json']);
     expect(HOME_ENTRIES['archon.db'].backup).toBe('database');
   });
 
   test('an App key file is stored at its place in the home, or under external/ with its path', () => {
     const appKey = (path: string) =>
-      homeBackupSources(home, { GITHUB_APP_PRIVATE_KEY_PATH: path }).find(
-        source => source.name === 'GITHUB_APP_PRIVATE_KEY_PATH'
-      );
+      appKeyBackupSource(home, { GITHUB_APP_PRIVATE_KEY_PATH: path });
     expect(appKey(join(home, 'github-app', 'key.pem'))).toEqual({
       name: 'GITHUB_APP_PRIVATE_KEY_PATH',
       path: join(home, 'github-app', 'key.pem'),
@@ -57,15 +58,28 @@ describe('the home backup classification', () => {
       secret: true,
       stored: join('github-app', 'key.pem'),
     });
-    expect(appKey('/keys/app.pem')).toMatchObject({
+    const outside = join(tmpdir(), 'keys', 'app.pem');
+    expect(appKey(outside)).toMatchObject({
+      secret: true,
       stored: join('external', 'GITHUB_APP_PRIVATE_KEY_PATH', 'app.pem'),
-      originalPath: '/keys/app.pem',
+      originalPath: outside,
     });
   });
 
-  test('no App key entry when the env names none', () => {
-    expect(homeBackupSources(home, {}).map(source => source.name)).not.toContain(
-      'GITHUB_APP_PRIVATE_KEY_PATH'
-    );
+  test('an inline App key wins over a key file, as at runtime, and is held by value', () => {
+    expect(
+      appKeyBackupSource(home, {
+        GITHUB_APP_PRIVATE_KEY: 'inline-pem',
+        GITHUB_APP_PRIVATE_KEY_PATH: join(tmpdir(), 'stale.pem'),
+      })
+    ).toEqual({
+      name: 'GITHUB_APP_PRIVATE_KEY',
+      kind: 'file',
+      secret: true,
+      stored: join('external', 'GITHUB_APP_PRIVATE_KEY'),
+      contents: 'inline-pem',
+    });
+    expect(appKeyBackupSource(home, { GITHUB_APP_PRIVATE_KEY: ' ' })).toBeUndefined();
+    expect(appKeyBackupSource(home, {})).toBeUndefined();
   });
 });

@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { classifyHomeEntry } from '@archon/paths/home-backup';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { getSqliteDbPath } from '../db/connection';
 import { getTriggersPath } from '../workflows/trigger-files';
 import {
@@ -27,10 +27,8 @@ const OPERATOR: RunActor = { kind: 'operator' };
 const ENV_SECRET = 'env-secret-value-4417';
 const KEY_SECRET = 'credential-secret-value-9021';
 
-const saved = {
-  home: process.env.ARCHON_HOME,
-  appKey: process.env.GITHUB_APP_PRIVATE_KEY_PATH,
-};
+const SAVED_ENV = ['ARCHON_HOME', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_PRIVATE_KEY_PATH'] as const;
+const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
 let home: string;
 let tick = 0;
 
@@ -60,6 +58,45 @@ async function backedUp(to: string): Promise<BackupHomeResult> {
   return outcome.result;
 }
 
+/**
+ * Another connection, on its own thread, committing a row at a time until stopped: the install
+ * going on writing while a backup runs.
+ */
+function startWriter(path: string): {
+  started: Promise<void>;
+  committed(): number;
+  stop(): Promise<void>;
+} {
+  const source = `import { Database } from 'bun:sqlite';
+self.onmessage = ({ data: { path, shared } }) => {
+  const state = new Int32Array(shared);
+  const db = new Database(path);
+  db.run('PRAGMA busy_timeout = 5000');
+  while (Atomics.load(state, 1) === 0) {
+    db.run("INSERT INTO runs VALUES ('during')");
+    Atomics.add(state, 0, 1);
+  }
+  db.close();
+  postMessage('stopped');
+};`;
+  const worker = new Worker(URL.createObjectURL(new Blob([source])));
+  const state = new Int32Array(new SharedArrayBuffer(8));
+  const stopped = new Promise<void>(resolve => worker.addEventListener('message', () => resolve()));
+  worker.postMessage({ path, shared: state.buffer });
+  const committed = (): number => Atomics.load(state, 0);
+  return {
+    committed,
+    started: (async () => {
+      while (committed() === 0) await Bun.sleep(1);
+    })(),
+    stop: async () => {
+      Atomics.store(state, 1, 1);
+      await stopped;
+      worker.terminate();
+    },
+  };
+}
+
 /** A SQLite store in WAL mode, as a running install keeps it, with one committed row. */
 function openStore(): Database {
   const db = new Database(join(home, 'archon.db'));
@@ -73,6 +110,7 @@ beforeEach(async () => {
   tick = 0;
   home = await scratch('home');
   process.env.ARCHON_HOME = home;
+  delete process.env.GITHUB_APP_PRIVATE_KEY;
   delete process.env.GITHUB_APP_PRIVATE_KEY_PATH;
   await writeFile(join(home, 'config.yaml'), 'defaultAssistant: claude\n');
   await writeFile(join(home, '.env'), `ANTHROPIC_API_KEY=${ENV_SECRET}\n`, { mode: 0o644 });
@@ -86,40 +124,47 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  for (const [key, value] of [
-    ['ARCHON_HOME', saved.home],
-    ['GITHUB_APP_PRIVATE_KEY_PATH', saved.appKey],
-  ] as const) {
+  for (const key of SAVED_ENV) {
+    const value = saved[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
 });
 
 describe('backup', () => {
-  test('copies a store that is being written to, with the operator files and owner-only secrets', async () => {
-    const db = openStore();
+  test('copies a store another connection writes to throughout, with the files byte for byte', async () => {
+    openStore().close();
     const to = await scratch('dest');
-    // A writer that keeps committing while the backup runs, and one transaction held open
-    // across it: the copy takes what was committed, and the install never stops.
-    const writer = setInterval(() => db.run("INSERT INTO runs VALUES ('during')"), 1);
-    db.run('BEGIN IMMEDIATE');
-    db.run("INSERT INTO runs VALUES ('uncommitted')");
+    const writer = startWriter(join(home, 'archon.db'));
     let result: BackupHomeResult;
+    let during: { before: number; after: number };
+    const logs = captureLogLines();
+    const consoleLines: unknown[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+      spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        consoleLines.push(args);
+      })
+    );
     try {
+      await writer.started;
+      const before = writer.committed();
       result = await backedUp(to);
+      during = { before, after: writer.committed() };
     } finally {
-      clearInterval(writer);
-      db.run('COMMIT');
-      db.close();
+      for (const spy of spies) spy.mockRestore();
+      logs.restore();
+      await writer.stop();
     }
 
+    // The writer committed while the backup ran, and the copy is one consistent point of it.
+    expect(during.after).toBeGreaterThan(during.before);
     expect(result.database.quickCheck).toBe('ok');
     const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
     try {
       expect(copy.query('PRAGMA quick_check').values()).toEqual([['ok']]);
-      const ids = copy.query('SELECT id FROM runs').values().flat();
-      expect(ids).toContain('committed');
-      expect(ids).not.toContain('uncommitted');
+      const [[copied]] = copy.query("SELECT count(*) FROM runs WHERE id = 'during'").values();
+      expect(Number(copied)).toBeGreaterThanOrEqual(during.before);
+      expect(Number(copied)).toBeLessThanOrEqual(during.after);
     } finally {
       copy.close();
     }
@@ -132,7 +177,9 @@ describe('backup', () => {
       join('bindings', 'acme', 'widgets.json'),
       join('triggers', 'nightly.json'),
     ])
-      expect(existsSync(join(files, stored))).toBe(true);
+      expect(await readFile(join(files, stored), 'utf8')).toBe(
+        await readFile(join(home, stored), 'utf8')
+      );
     expect(existsSync(join(files, 'logs'))).toBe(false);
     expect(existsSync(join(files, 'stray-dir'))).toBe(false);
     if (posix) {
@@ -157,9 +204,35 @@ describe('backup', () => {
     expect(manifest.skipped.map(entry => entry.name)).toEqual(
       expect.arrayContaining(['archon.db-wal', 'logs'])
     );
-    for (const text of [manifestText, JSON.stringify(result)]) {
+    for (const text of [
+      manifestText,
+      JSON.stringify(result),
+      JSON.stringify(logs.lines),
+      JSON.stringify(consoleLines),
+    ]) {
       expect(text).not.toContain(ENV_SECRET);
       expect(text).not.toContain(KEY_SECRET);
+    }
+  });
+
+  test('holds what a transaction committed, not what one still open wrote', async () => {
+    const db = openStore();
+    db.run('BEGIN IMMEDIATE');
+    db.run("INSERT INTO runs VALUES ('uncommitted')");
+    let result: BackupHomeResult;
+    try {
+      result = await backedUp(await scratch('dest'));
+    } finally {
+      db.run('COMMIT');
+      db.close();
+    }
+    const copy = new Database(join(result.path, 'archon.db'), { readonly: true });
+    try {
+      const ids = copy.query('SELECT id FROM runs').values().flat();
+      expect(ids).toContain('committed');
+      expect(ids).not.toContain('uncommitted');
+    } finally {
+      copy.close();
     }
   });
 
@@ -177,6 +250,42 @@ describe('backup', () => {
       secret: true,
       bytes: 3,
     });
+  });
+
+  test('holds the App key a link names as a file of its own, leaving the original as it was', async () => {
+    openStore().close();
+    const keys = await scratch('keys');
+    await writeFile(join(keys, 'app.pem'), 'pem', { mode: 0o644 });
+    await symlink(join(keys, 'app.pem'), join(keys, 'current.pem'));
+    process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(keys, 'current.pem');
+    const result = await backedUp(await scratch('dest'));
+    const stored = join(
+      result.path,
+      'files',
+      'external',
+      'GITHUB_APP_PRIVATE_KEY_PATH',
+      'current.pem'
+    );
+    expect(lstatSync(stored).isSymbolicLink()).toBe(false);
+    if (posix) expect(statSync(join(keys, 'app.pem')).mode & 0o777).toBe(0o644);
+    await rm(join(keys, 'app.pem'));
+    expect(await readFile(stored, 'utf8')).toBe('pem');
+  });
+
+  test('holds an inline App key set only in the environment, ignoring a stale key path as the runtime does', async () => {
+    openStore().close();
+    process.env.GITHUB_APP_PRIVATE_KEY = 'inline-pem';
+    process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(home, 'stale.pem');
+    const result = await backedUp(await scratch('dest'));
+    const stored = join(result.path, 'files', 'external', 'GITHUB_APP_PRIVATE_KEY');
+    expect(await readFile(stored, 'utf8')).toBe('inline-pem');
+    if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
+    expect(result.files).toContainEqual({
+      name: 'GITHUB_APP_PRIVATE_KEY',
+      secret: true,
+      bytes: 10,
+    });
+    expect(await readFile(join(result.path, 'manifest.json'), 'utf8')).not.toContain('inline-pem');
   });
 
   test('fails on an App key file that is not there, naming the env key and never its value', async () => {
@@ -207,6 +316,16 @@ describe('backup', () => {
     });
   });
 
+  test('refuses a destination inside an entry it copies, even inside the home on purpose', async () => {
+    openStore().close();
+    const to = join(home, 'bindings', 'backups');
+    expect(await run({ to, 'inside-home': true })).toMatchObject({
+      ok: false,
+      refusal: { code: 'destination_inside_home' },
+    });
+    expect(existsSync(to)).toBe(false);
+  });
+
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {
     const to = join(await scratch('dest'), 'backups');
     const postgres = await run({ to }, OPERATOR, 'postgresql');
@@ -229,18 +348,37 @@ describe('backup', () => {
     });
   });
 
-  test('a copy that fails is a refusal and leaves nothing that could pass for a backup', async () => {
-    const db = new Database(join(home, 'archon.db'));
-    db.run('CREATE TABLE runs (id INTEGER PRIMARY KEY, body TEXT)');
-    for (let i = 0; i < 500; i += 1)
-      db.run('INSERT INTO runs (body) VALUES (?)', ['x'.repeat(100)]);
+  test('a copy that fails or does not check is a refusal and leaves nothing that could pass for a backup', async () => {
+    const database = join(home, 'archon.db');
+    // A NULL under a NOT NULL column: VACUUM INTO copies it, and quick_check on the copy finds it.
+    const db = new Database(database);
+    db.run('CREATE TABLE runs (id TEXT /*nullable*/)');
+    db.run('INSERT INTO runs VALUES (NULL)');
     db.close();
-    const bytes = await readFile(join(home, 'archon.db'));
-    bytes.fill(0xab, 4096 * 3, 4096 * 3 + 200);
-    await writeFile(join(home, 'archon.db'), bytes);
-    const to = await scratch('dest');
-    expect(await run({ to })).toMatchObject({ ok: false, refusal: { code: 'copy_failed' } });
-    expect(await readdir(to)).toEqual([]);
+    const bytes = await readFile(database);
+    bytes.write('NOT NULL    ', bytes.indexOf('/*nullable*/'));
+    await writeFile(database, bytes);
+    const unchecked = await scratch('dest');
+    expect(await run({ to: unchecked })).toMatchObject({
+      ok: false,
+      refusal: { code: 'copy_failed', verdict: 'NULL value in runs.id' },
+    });
+    expect(await readdir(unchecked)).toEqual([]);
+
+    // A malformed page: VACUUM INTO itself fails.
+    const pages = new Database(database);
+    pages.run('CREATE TABLE pages (body TEXT)');
+    for (let i = 0; i < 500; i += 1) pages.run('INSERT INTO pages VALUES (?)', ['x'.repeat(100)]);
+    pages.close();
+    const malformed = await readFile(database);
+    malformed.fill(0xab, 4096 * 3, 4096 * 3 + 200);
+    await writeFile(database, malformed);
+    const failed = await scratch('dest');
+    expect(await run({ to: failed })).toMatchObject({
+      ok: false,
+      refusal: { code: 'copy_failed' },
+    });
+    expect(await readdir(failed)).toEqual([]);
   });
 
   test('only the operator or an admin may back up or list', async () => {
@@ -274,12 +412,24 @@ describe('listBackups', () => {
     await mkdir(join(to, 'archon-backup-broken'));
     await writeFile(join(to, 'archon-backup-broken', 'manifest.json'), '{"schemaVersion": 2}');
     await mkdir(join(to, 'unrelated'));
+    // Readable manifests whose payload is gone: the database, and a file the manifest lists.
+    for (const [name, gone] of [
+      ['archon-backup-no-database', 'archon.db'],
+      ['archon-backup-no-env', join('files', '.env')],
+    ]) {
+      await cp(first.path, join(to, name), { recursive: true });
+      await rm(join(to, name, gone));
+    }
+    const sourceHome = realpathSync(home);
+    // Listed from another install, so what it reports comes from the manifests.
+    process.env.ARCHON_HOME = await scratch('other-home');
 
     const outcome = await list(to);
     if (!outcome.ok) throw new Error(outcome.refusal.message);
     const { backups, unusable }: ListBackupsResult = outcome.result;
     expect(backups.map(entry => entry.path)).toEqual([first.path, second.path]);
     expect(backups[0]).toMatchObject({
+      install: { home: sourceHome },
       takenAt: first.takenAt,
       engineVersion: '9.9.9',
       database: { quickCheck: 'ok' },
@@ -289,6 +439,8 @@ describe('listBackups', () => {
     expect(unusable.map(entry => entry.name)).toEqual([
       '.archon-backup-2026-12-11T00-00-09-000Z.partial',
       'archon-backup-broken',
+      'archon-backup-no-database',
+      'archon-backup-no-env',
     ]);
     const text = JSON.stringify(outcome.result);
     expect(text).not.toContain(ENV_SECRET);

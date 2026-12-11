@@ -61,6 +61,16 @@ async function exec(
   return { code, stdout, stderr };
 }
 
+/** The update's backup: the backup operation, as the operator, into `dir`. */
+export const backupHome: UpdateDeps['backupHome'] = async dir =>
+  invokeOperation(
+    operatorOperations.backup,
+    await cliInstallDeps(),
+    { to: dir },
+    { kind: 'operator' },
+    'cli'
+  );
+
 /**
  * Open the store read-only. A SQLite file not created yet is reported, not created; one at
  * another schema is refused (`DatabaseSchemaNotCurrentError`) rather than migrated.
@@ -169,14 +179,7 @@ export async function connectUpdateDeps(
     services: async () => readServices(),
     discoverSources,
     openForWrites,
-    backupHome: async dir =>
-      invokeOperation(
-        operatorOperations.backup,
-        await cliInstallDeps(),
-        { to: dir },
-        { kind: 'operator' },
-        'cli'
-      ),
+    backupHome,
     latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
     release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
     installedPlugins: () => scanReceipts(getPluginsPath()),

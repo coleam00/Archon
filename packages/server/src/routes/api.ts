@@ -11,7 +11,7 @@ import {
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
-import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { listSlotOccupancy } from '@archon/core/db/resource-slots';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
@@ -175,12 +175,7 @@ export function registerApiRoutes(
   registerRunAttentionRoutes(app, attentionItems, operations);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
-    install: {
-      engineVersion: appVersion,
-      storeKind: loadOpenedStoreKind,
-      getUserRole: async userId => (await getUserById(userId))?.role,
-      now: () => new Date(),
-    },
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
