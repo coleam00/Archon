@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, test } from 'bun:test';
 import { installDom } from './test-dom.test-helpers';
 
 function SessionReader({ useSession }: { useSession: () => unknown }): null {
@@ -20,8 +20,15 @@ describe('a fixture that mounted the real useSession', async () => {
 });
 
 test('installDom teardown leaves nothing that touches window after it is gone', async () => {
-  expect('window' in globalThis).toBe(false);
-  // Outlive Nano Stores' 1 s unmount delay. A cleanup still pending from the block above would
-  // call window.removeEventListener now and fail this test with "window is not defined".
-  await new Promise(resolve => setTimeout(resolve, 1100));
+  // Another file in this process may have left its own `window` global behind, which would hide
+  // a pending cleanup. Remove it for longer than Nano Stores' 1 s unmount delay: a cleanup still
+  // pending from the block above would call window.removeEventListener now and fail this test
+  // with "window is not defined".
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Reflect.deleteProperty(globalThis, 'window');
+  try {
+    await new Promise(resolve => setTimeout(resolve, 1100));
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+  }
 });
