@@ -24,20 +24,25 @@ Multiple Codex processes can try to refresh the same native ChatGPT login. One
 process may keep a rejected refresh token after another has saved a working login,
 causing a credential check to report "no usable login".
 
-Archon first reads the native account with `refreshToken: false`. A normal read
-proves that Codex can resolve its native account, not that a server-side token
+The Codex login check runs in `archon doctor` and before a run. A Codex API key,
+or a ChatGPT login Archon delivers, is usable once resolved, with no read. Otherwise Archon first
+reads the native account with `refreshToken: false`. A normal read proves that
+Codex can resolve its native account (`usable`), not that a server-side token
 refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
+When Codex is configured for a model provider that needs no OpenAI login, a read
+that returns no account reports `not_checked` and stops, without refreshing.
 
 A no-account result that requires OpenAI authentication then asks Codex whether it
 stores a login at all (`getAuthStatus`, without the token). When it stores none,
-the check reports Codex as not connected and stops: there is nothing to refresh,
+the check reports Codex as `not_connected` and stops: there is nothing to refresh,
 and the fix is to run `codex login` or connect a credential. When a login is
 stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
 no account, Archon reads once more in a fresh process without forcing a refresh, so
 it can recover a login another process just saved. All three stages share the
-caller's deadline. Three no-account results for a stored login remain unusable and
-block the run. When the final fresh read returns a
-status, `codex.native_login_rechecked` logs only the resulting credential state.
+caller's deadline. Three no-account results for a stored login remain `unusable` and
+block the run until you run `codex login` again. When the final fresh read returns a
+status, `codex.native_login_rechecked` logs only the resulting credential state,
+without account or token values.
 No stage bypasses authentication or sends a model request. An error, timeout or
 malformed response at any stage makes the check inconclusive: the run starts with a
 `credential_check_inconclusive` warning, as any inconclusive credential check does.

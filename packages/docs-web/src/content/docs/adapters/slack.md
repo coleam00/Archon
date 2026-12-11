@@ -186,7 +186,8 @@ Once scoped, the assistant launches and manages runs through its native tools (C
 ### @Mention in Channels
 
 ```
-@your-bot /clone https://github.com/user/repo
+@your-bot /setproject my-app
+@your-bot What does the login flow do?
 ```
 
 ### Continue Work in Thread
