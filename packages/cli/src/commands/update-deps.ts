@@ -10,7 +10,7 @@
  * execution host `archon hold` uses, only when the update is allowed to write.
  */
 import { realpathSync } from 'node:fs';
-import { getPluginsPath } from '@archon/paths';
+import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { FIRST_PARTY_PLUGIN_REPO } from '@archon/plugin-manifest';
 import { scanReceipts } from '@archon/plugin-manifest/store';
@@ -121,10 +121,13 @@ async function discoverSources(): Promise<WorkflowSource[]> {
  * quick installer's swapped file, or Homebrew's `<prefix>/bin/archon` link. The revision is
  * read through that path too, not this process's own file: Homebrew's upgrade deletes the
  * versioned file this process runs, while the restarted wake watch loads the new one.
+ * `binary` says which kind of CLI `archon` is, as `installationOf` and `engineFingerprint`
+ * read it: this build's own kind outside tests.
  */
 export async function connectUpdateDeps(
-  archon: string[],
-  forgeTrustedEnv: NodeJS.ProcessEnv
+  archon: [string, ...string[]],
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  binary: boolean = BUNDLED_IS_BINARY
 ): Promise<UpdateDeps> {
   const store = await openReadOnly();
   // Every store function reads through whichever connection is open, so the reads below go
@@ -154,7 +157,8 @@ export async function connectUpdateDeps(
         (await host.deps.store.liftHold(INSTALL, { setId })).lifted === 'hold',
       startHeld: async () => {
         const { failures } = await drainInstallHosts(host, {
-          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+          // The updated CLI, not this process's own file, which the move may have removed.
+          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
         });
         return failures.map(failure =>
           drainFailureAdvice({
@@ -178,8 +182,8 @@ export async function connectUpdateDeps(
     },
     runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
-    installation: () => installationOf(archon),
-    revision: () => engineFingerprint(archon[0]),
+    installation: () => installationOf(archon, binary),
+    revision: () => engineFingerprint(archon[0], binary),
     services: async () => readServices(),
     discoverSources,
     openForWrites,

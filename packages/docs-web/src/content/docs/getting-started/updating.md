@@ -51,8 +51,9 @@ On a source, quick-installer or Homebrew install, `archon update`
 ([from source](#from-source), [quick installer](#quick-installer),
 [Homebrew](#homebrew)) holds, waits, backs up, updates, checks and lifts for
 you; you restart the server, and resume what failed (step 10). Its wake watcher
-restarts on the new code by itself. On a Docker install, follow these steps by
-hand:
+restarts on the new code by itself. On a Docker install, or a Homebrew install
+whose `archon update` still refuses Homebrew (an older release), follow these
+steps by hand:
 
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
@@ -256,7 +257,8 @@ providers you had installed and updates the GitHub forge and other
 code, waits for the wake job to pass again on it, and lifts the hold, only if
 it set the hold and every step passed. Homebrew keeps owning the files: in
 place of replacing the binary, `archon update` runs
-`brew upgrade coleam00/archon/archon`, which upgrades only archon.
+`brew upgrade coleam00/archon/archon` with
+`HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1`, so it upgrades only archon.
 
 ```bash
 archon update --dry-run
@@ -265,8 +267,8 @@ archon version
 ```
 
 - Before it holds anything, it runs `brew update`, so it sees the newest
-  published release. A dry run skips that and reads the tap as brew last
-  refreshed it.
+  published release; a dry run does too, so its plan is the one a run makes.
+  A new formula revision of the release you run counts as an update.
 - It uses the `brew` in the Homebrew prefix archon is installed under, and runs
   every check and plugin command through `<prefix>/bin/archon`, the link the
   upgrade moves to the new version.
@@ -277,9 +279,26 @@ archon version
   it and install it again from `archon`).
 - `--ref` is refused: Homebrew installs only its formula's version.
 - When `brew upgrade` fails, the hold the update set stays set, and the report
-  carries brew's output and the commands to run once you fixed it.
+  carries brew's output and the commands to run once you fixed it. If brew had
+  already moved archon to the new version, those commands finish the update
+  (`brew upgrade` again, the plugins, the checks) before you lift the hold.
 - It does not go back to an older release: Homebrew removes the old version
   when it upgrades.
+
+An `archon` from before Homebrew support refuses a Homebrew install and points
+here. Cross to a release that supports it once by hand: follow
+[update without breaking running work](#update-without-breaking-running-work),
+and in step 5 run:
+
+```bash
+brew update
+brew upgrade coleam00/archon/archon
+archon provider add claude codex   # the providers you use
+archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it
+archon version
+```
+
+From then on, `archon update` does this for you.
 
 ## Quick installer
 

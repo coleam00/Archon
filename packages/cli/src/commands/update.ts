@@ -10,7 +10,8 @@
  * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
  * install is refused before anything is read, with what to run instead.
  *
- * Preflight and a dry run only read. The install is opened for writes (`openForWrites`) only
+ * Preflight and a dry run change nothing the install runs: they read, and on Homebrew refresh
+ * brew's formula data with `brew update`. The install is opened for writes (`openForWrites`) only
  * once preflight and the move's preparation passed and this is no dry run. Holds, runs and the
  * wake job are read in-process through the engine's own functions. The checks run the new
  * CLI as subprocesses: their exit code decides the step, their output is evidence only. The
@@ -203,6 +204,8 @@ class Update {
   private writes: InstallWrites | undefined;
   /** The set id of the hold this update set; the lift compares it, nothing else. */
   private setId: string | undefined;
+  /** The installed revision as the move began, once it began; undefined before. */
+  private beforeMove: { revision: string | undefined } | undefined;
 
   constructor(
     private readonly flags: UpdateFlags,
@@ -229,6 +232,7 @@ class Update {
       // A paused run can be answered and resume while the update waits; check once more right
       // before the code changes.
       if ((await this.deps.runs()).live.length > 0) await this.waitForQuiet();
+      this.beforeMove = { revision: this.deps.revision() };
       const changedAt = await this.move.apply();
       await this.checks();
       const restartFrom = await this.wakeDefinition(changedAt);
@@ -263,12 +267,24 @@ class Update {
     // `DATABASE_URL` included, from there, so a lift pasted elsewhere could lift another hold.
     const lift = this.move.command(['hold', 'lift'], this.cwd);
     let next = kept;
-    if (this.steps.passed(this.move.changeStep)) next = this.afterChange(mine, kept, lift);
+    if (this.codeChanged()) next = this.afterChange(mine, kept, lift);
     else if (mine)
       next = ` ${this.move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, this.move.command(['update'], this.cwd)])}`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
+  }
+
+  /**
+   * Whether the stop left the install on other code than it ran: the installed revision moved
+   * since the move began. A move can fail after it changed the code (brew relinks, then exits
+   * nonzero), so the steps that passed do not say it. A revision that cannot be read is taken
+   * as changed, so the recovery still finishes everything before the hold is lifted.
+   */
+  private codeChanged(): boolean {
+    const before = this.beforeMove;
+    if (before === undefined) return false;
+    return before.revision === undefined || this.deps.revision() !== before.revision;
   }
 
   /**
@@ -762,7 +778,7 @@ export interface RunningArchon extends InstallKindInput {
  */
 export function updateEntry(
   running: RunningArchon,
-  connect: (archon: string[]) => Promise<UpdateDeps>
+  connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): UpdateEntry {
   const installKind = resolveInstallKind(running);
   if (installKind === 'docker') return { installKind };
@@ -802,7 +818,7 @@ export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,
   running: RunningArchon,
-  connect: (archon: string[]) => Promise<UpdateDeps>
+  connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): Promise<number> {
   const flags = parseUpdateFlags(values, archonHome);
   return updateCommand(values.json === true, flags, updateEntry(running, connect));

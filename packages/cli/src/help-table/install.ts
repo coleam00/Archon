@@ -40,7 +40,7 @@ export const installHelp: HelpGroup = {
       scopedFlags: [
         {
           spec: '--dry-run',
-          description: 'Print the plan; change nothing, not even a fetch or a download',
+          description: 'Print the plan; change nothing installed (Homebrew still runs brew update)',
         },
         {
           spec: '--ref <ref>',

@@ -13,10 +13,14 @@ import { readSourceCommit } from '@archon/paths/source-commit';
  *
  * `executable` is the binary to name, the running one by default. Its file is read through
  * any link, so a Homebrew `<prefix>/bin/archon` is named by the versioned file it leads to now:
- * after an upgrade, the file a process started from that link loads.
+ * after an upgrade, the file a process started from that link loads. `binary` is this build's
+ * kind, as `installationOf` takes it.
  */
-export function engineFingerprint(executable: string = process.execPath): string | undefined {
-  if (!BUNDLED_IS_BINARY) return readSourceCommit(import.meta.dir);
+export function engineFingerprint(
+  executable: string = process.execPath,
+  binary: boolean = BUNDLED_IS_BINARY
+): string | undefined {
+  if (!binary) return readSourceCommit(import.meta.dir);
   try {
     const file = statSync(executable);
     return `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}`;

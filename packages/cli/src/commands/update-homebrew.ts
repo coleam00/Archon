@@ -9,9 +9,12 @@
  * the one in the prefix this keg sits under, not one found on PATH.
  *
  * Brew's outcome is read from its exit status and its `info --json=v2` document only; its
- * output is kept as evidence and never matched. Preflight refreshes the tap with `brew update`
- * before it judges whether the install is current, so a stale tap never reads as current; that
- * changes no installed package and no Archon state, so a failure there leaves nothing to undo.
+ * output is kept as evidence and never matched. Whether the install is current is brew's own
+ * answer: the keg it links against the keg of the formula's stable version, so a formula
+ * revision at the same release is an upgrade too. Preflight, a dry run included, refreshes
+ * the tap with `brew update` before it reads that, so a stale tap never reads as current;
+ * `brew update` changes no installed package and no Archon state, so a failure there leaves
+ * nothing to undo.
  */
 import { z } from '@hono/zod-openapi';
 import { homebrewPrefix } from '@archon/paths/install-kind';
@@ -32,7 +35,7 @@ import type { Command, HomebrewReport } from './update-report';
 export const HOMEBREW_FORMULA = 'coleam00/archon/archon';
 
 // Brew refreshes every tap before most commands unless told not to. The update refreshes once,
-// explicitly, so the upgrade installs the target it resolved and touches nothing else.
+// explicitly, so the upgrade installs the target it resolved.
 const NO_AUTO_UPDATE = { HOMEBREW_NO_AUTO_UPDATE: '1' };
 
 /** The Homebrew install the update moves. */
@@ -41,7 +44,7 @@ export interface HomebrewInstall {
   executable: string;
   /** `<prefix>/bin/brew`, or null when the prefix has none. */
   brew: string | null;
-  /** The version the running executable was built as. */
+  /** The version the running executable was built as; the target may not be older. */
   version: string;
   /** The directory the CLI loaded its environment from; the checks and plugin commands run there. */
   invokedFrom: string;
@@ -53,7 +56,6 @@ const brewInfoSchema = z.object({
     .array(
       z.object({
         pinned: z.boolean(),
-        outdated: z.boolean(),
         linked_keg: z.string().nullable(),
         revision: z.number(),
         versions: z.object({ stable: z.string() }),
@@ -69,13 +71,12 @@ const stableKeg = ({ versions, revision }: BrewFormula): string =>
   revision > 0 ? `${versions.stable}_${revision}` : versions.stable;
 
 export class HomebrewMove implements Move {
-  readonly changeStep = 'brew-upgrade';
   readonly subject: string;
   private readonly plugins: PluginSync;
 
   constructor(
     private readonly install: HomebrewInstall,
-    private readonly flags: Pick<UpdateFlags, 'ref' | 'dryRun'>,
+    private readonly flags: Pick<UpdateFlags, 'ref'>,
     private readonly deps: UpdateDeps,
     private readonly steps: Steps,
     private readonly report: HomebrewReport
@@ -97,6 +98,24 @@ export class HomebrewMove implements Move {
     const { brew, invokedFrom } = this.install;
     if (brew === null) throw new Error('brew is not in the Homebrew prefix');
     return { argv: [brew, ...args], cwd: invokedFrom };
+  }
+
+  /**
+   * The upgrade, as the update runs it and as a recovery shows it: only the archon formula,
+   * without the auto-update, and without brew's default upgrade or reinstall of the installed
+   * formulas that depend on it.
+   */
+  private upgradeCommand(): Command {
+    const { argv, cwd } = this.brewCommand('upgrade', HOMEBREW_FORMULA);
+    return {
+      argv: [
+        'env',
+        'HOMEBREW_NO_AUTO_UPDATE=1',
+        'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1',
+        ...argv,
+      ],
+      cwd,
+    };
   }
 
   /** A brew command to fix what stopped the update, then the update again, as one operation. */
@@ -133,7 +152,6 @@ export class HomebrewMove implements Move {
 
   async inspect(): Promise<void> {
     const { install, steps, flags } = this;
-    this.report.from = install.version;
     if (flags.ref !== undefined)
       steps.fail(
         'preflight',
@@ -156,23 +174,29 @@ export class HomebrewMove implements Move {
         'preflight',
         `${HOMEBREW_FORMULA} is pinned, so brew will not upgrade it; nothing was changed. Unpin it, then update:\n\n${this.fixThenUpdate('unpin', HOMEBREW_FORMULA)}\n`
       );
+    // The link leads to the running keg (checked above), so the keg brew links is this one.
+    if (info.linked_keg === null)
+      return steps.fail(
+        'preflight',
+        `brew reports no linked keg of ${HOMEBREW_FORMULA}, though ${install.executable} leads to the running archon; nothing was changed`
+      );
+    this.report.from = info.linked_keg;
     await this.plugins.read();
   }
 
   async resolve(): Promise<void> {
-    const { steps, install, flags, report } = this;
-    // A dry run reads the tap as last refreshed, as a source dry run reads local refs.
-    if (!flags.dryRun) {
-      const { argv, cwd } = this.brewCommand('update');
-      const result = await this.deps.exec(argv, cwd);
-      if (result.code !== 0)
-        steps.fail(
-          'preflight',
-          `brew update exited ${result.code}, so the newest release is unknown; nothing was changed. Fix what brew reports, then:\n\n${this.fixThenUpdate('update')}\n`,
-          tail(result)
-        );
-    }
-    const target = (await this.brewInfo('preflight')).versions.stable;
+    const { steps, install, report } = this;
+    // A dry run refreshes too: its target is the one a run would choose.
+    const { argv, cwd } = this.brewCommand('update');
+    const refreshed = await this.deps.exec(argv, cwd);
+    if (refreshed.code !== 0)
+      steps.fail(
+        'preflight',
+        `brew update exited ${refreshed.code}, so the newest release is unknown; nothing was changed. Fix what brew reports, then:\n\n${this.fixThenUpdate('update')}\n`,
+        tail(refreshed)
+      );
+    const info = await this.brewInfo('preflight');
+    const target = info.versions.stable;
     report.targetRef = `v${target}`;
     let order: number;
     try {
@@ -188,7 +212,7 @@ export class HomebrewMove implements Move {
         'preflight',
         `${HOMEBREW_FORMULA} offers v${target}, older than this install (v${install.version}); archon update does not go back`
       );
-    report.target = target;
+    report.target = stableKeg(info);
   }
 
   async ready(): Promise<void> {
@@ -208,14 +232,12 @@ export class HomebrewMove implements Move {
   }
 
   describe(): string[] {
-    const { report, flags } = this;
+    const { report } = this;
     return [
       report.from === report.target
         ? `already at ${this.tag}`
-        : `v${report.from} -> ${this.tag} through Homebrew (${HOMEBREW_FORMULA})`,
-      flags.dryRun
-        ? 'read from the tap as last updated; a run refreshes it with brew update first'
-        : 'formula data refreshed with brew update',
+        : `${report.from} -> ${report.target} through Homebrew (${HOMEBREW_FORMULA})`,
+      'formula data refreshed with brew update',
       ...this.plugins.describe(this.tag),
     ];
   }
@@ -226,7 +248,7 @@ export class HomebrewMove implements Move {
       apply: [
         {
           name: 'brew-upgrade',
-          summary: `brew upgrade ${HOMEBREW_FORMULA}: v${this.report.from} -> ${this.tag}`,
+          summary: `${showOperation([this.upgradeCommand()])}: ${this.report.from} -> ${this.report.target}`,
         },
         this.plugins.planned(this.tag),
       ],
@@ -238,20 +260,20 @@ export class HomebrewMove implements Move {
   }
 
   async apply(): Promise<Date> {
-    const { steps, deps, tag } = this;
-    const { argv, cwd } = this.brewCommand('upgrade', HOMEBREW_FORMULA);
-    const result = await deps.exec(argv, cwd, NO_AUTO_UPDATE);
+    const { steps, deps, tag, report } = this;
+    const { argv, cwd } = this.upgradeCommand();
+    const result = await deps.exec(argv, cwd);
     if (result.code !== 0)
       steps.fail(
         'brew-upgrade',
         `brew upgrade ${HOMEBREW_FORMULA} exited ${result.code}`,
         tail(result)
       );
-    const info = await this.brewInfo('brew-upgrade');
-    if (info.outdated || info.linked_keg !== stableKeg(info))
+    const { linked_keg } = await this.brewInfo('brew-upgrade');
+    if (linked_keg !== report.target)
       steps.fail(
         'brew-upgrade',
-        `brew upgrade ${HOMEBREW_FORMULA} exited 0, but Homebrew links ${info.linked_keg ?? 'no keg'} of archon, not ${stableKeg(info)}`,
+        `brew upgrade ${HOMEBREW_FORMULA} exited 0, but Homebrew links ${linked_keg ?? 'no keg'} of archon, not ${report.target}`,
         tail(result)
       );
     steps.record('brew-upgrade', 'done', `Homebrew links archon ${tag}`);
@@ -263,12 +285,19 @@ export class HomebrewMove implements Move {
     return [];
   }
 
+  /**
+   * The upgrade again when it did not pass (brew can relink, then fail; once current it does
+   * nothing), then the plugins at the target.
+   */
   handSteps(): Command[] {
-    return this.plugins.handSteps(this.tag);
+    return [
+      ...(this.steps.passed('brew-upgrade') ? [] : [this.upgradeCommand()]),
+      ...this.plugins.handSteps(this.tag),
+    ];
   }
 
   subjectAfterChange(): string {
-    return `Homebrew upgraded archon to ${this.tag}, but the update did not finish.`;
+    return `Homebrew moved ${this.install.executable} off archon ${this.report.from}, but the update did not finish.`;
   }
 
   /** Homebrew keeps no earlier keg to return to once it cleaned up. */

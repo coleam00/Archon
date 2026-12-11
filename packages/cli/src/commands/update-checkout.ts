@@ -21,7 +21,6 @@ interface Target {
 }
 
 export class CheckoutMove implements Move {
-  readonly changeStep = 'fast-forward';
   readonly subject = 'The checkout';
   private target: Target | undefined;
 
