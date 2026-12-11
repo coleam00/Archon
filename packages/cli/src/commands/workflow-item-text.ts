@@ -3,7 +3,7 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import { startCauseText } from '@archon/workflows/schemas/resource-start';
+import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {

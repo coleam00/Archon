@@ -1,5 +1,6 @@
 import { runThroughput, throughputAcrossRuns } from '@archon/workflows/throughput';
-import { startOriginText, type RunStartOrigin } from '@archon/workflows/schemas/resource-start';
+import type { RunStartOrigin } from '@archon/workflows/schemas/resource-start';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import {
   printListedRunThroughput,
   printModelThroughput,

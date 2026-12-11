@@ -56,7 +56,7 @@ import {
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
-import { startOriginText } from '@archon/workflows/schemas/resource-start';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';

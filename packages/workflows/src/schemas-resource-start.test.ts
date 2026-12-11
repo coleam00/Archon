@@ -25,10 +25,9 @@ import {
   AdmissionMetadataError,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
-  startCauseText,
-  startOriginText,
   type RunStartOrigin,
 } from './schemas/resource-start';
+import { startCauseText, startOriginText } from './schemas/start-origin-text';
 import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
 

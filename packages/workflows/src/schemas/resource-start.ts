@@ -134,40 +134,6 @@ export const runStartOriginSchema = z.object({
 });
 export type RunStartOrigin = z.infer<typeof runStartOriginSchema>;
 
-/**
- * What caused a start, in words. A run is referenced by its first 8 characters, as every
- * CLI run reference is. Every kind has its own arm and there is no default, so a new kind
- * fails the type-check here until it is worded.
- */
-export function startCauseText(cause: StartCause): string {
-  switch (cause.kind) {
-    case 'run_ended':
-      return `after run ${cause.runId.slice(0, 8)} ended`;
-    case 'run_failed':
-      return `after run ${cause.runId.slice(0, 8)} failed`;
-    case 'asks_settled':
-      return `after the asks of run ${cause.runId.slice(0, 8)} settled`;
-    case 'run_fired':
-      return `fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
-    case 'receipt':
-      return `trigger ${cause.sourceInstanceId}`;
-  }
-}
-
-/**
- * Why a binding started a run, for a runs-list row with no message: the binding, then its
- * cause. A trigger named like its binding (pack-generated files) is not repeated. The CLI
- * prints it and the server serves it as `start_origin.text`, so the console shows the same
- * words.
- */
-export function startOriginText(origin: RunStartOrigin): string {
-  const { bindingId, cause } = origin;
-  const named = cause?.kind === 'receipt' && cause.sourceInstanceId === bindingId;
-  return cause === null || named
-    ? `binding ${bindingId}`
-    : `binding ${bindingId} · ${startCauseText(cause)}`;
-}
-
 export function startCause(receipt: {
   id: string;
   sourceInstanceId: string;
