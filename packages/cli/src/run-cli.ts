@@ -5,7 +5,6 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { acceptedFlagsServing } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { resolveCliExitCode } from './utils/workflow-exit-code';
 import { trackerExit } from './utils/tracker-exit';
@@ -234,17 +233,17 @@ async function runParsedCommand(
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
   // the matching slice instead of the full index.
   if (values.help) {
-    await printUsageFor(positionals);
+    await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 0;
   }
 
   // A flag the command does not read is refused before anything opens, as a parse error is,
   // so a mistaken flag cannot start work with its value dropped.
-  const refusal = rejectFlags(positionals, values, acceptedFlagsServing(operations.declarations));
+  const refusal = rejectFlags(positionals, values, operations.declarations);
   if (refusal) {
     await fail(json, refusal);
-    if (!json) await printUsageFor(positionals);
+    if (!json) await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 1;
   }

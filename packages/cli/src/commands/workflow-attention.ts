@@ -280,8 +280,6 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
   if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
-  if (opts.since !== undefined && opts.watch)
-    throw new Error('workflow attention --watch takes no --since; the stream starts now');
 }
 
 /**
@@ -332,8 +330,9 @@ function rejectConflictingAttentionOptions(
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
     throw new Error('workflow attention --notices --since takes no run id or --sort');
-  if (opts.watch && (runId !== undefined || shaped))
-    throw new Error('workflow attention --watch takes no run id, --sort or --count-by');
+  // The flags `--watch` does not read are refused before dispatch (`modeOf`).
+  if (opts.watch && runId !== undefined)
+    throw new Error('workflow attention --watch takes no run id');
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
     throw new Error(

@@ -97,9 +97,9 @@ async function readInput(input: CliAddress['input'], flags: OperationFlags): Pro
     given.length === 0
       ? undefined
       : Object.fromEntries(
-          given.map(([key, kind]) => [
+          given.map(([key, flag]) => [
             key,
-            kind === 'pairs' ? pairsOf(key, flags[key]) : flags[key],
+            flag?.kind === 'pairs' ? pairsOf(key, flags[key]) : flags[key],
           ])
         );
   const dataFile = string(flags['data-file']);
