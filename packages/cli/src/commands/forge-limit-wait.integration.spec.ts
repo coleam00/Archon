@@ -8,6 +8,10 @@
  * sent once more, no sooner than announced. An agent's shell does not wait past a minute. A
  * bash node's call that receives SIGTERM during the wait, as a node's timeout sends it,
  * answers with the refusal instead, and the run is told the wait ended.
+ *
+ * Only the script node's case runs on Windows. The agent cases stand in for Claude Code with a
+ * shell-script binary and a `/bin/sh` agent shell, and the signal case needs a SIGTERM the
+ * process can answer: Windows ends a process without one, as SIGKILL does on POSIX.
  */
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -128,6 +132,9 @@ ${node.replaceAll('ROOT', root)}`
   };
 }
 
+/** A case whose fixtures or behaviour exist only on POSIX hosts (see the file comment). */
+const posixTest = test.skipIf(process.platform === 'win32');
+
 const view = JSON.stringify({
   selector: { kind: 'number', ref: { repo: { host: 'forge.example', path: 'a/b' }, number: 42 } },
 });
@@ -171,46 +178,56 @@ test('on the file store, a rate-limited forge read is announced, waited out and 
   expectWaitedOut(run, 'read');
 }, 60_000);
 
-test("an agent's own archon forge call is waited out and sent again after the reset", async () => {
-  const run = await runLimited(
-    `  - id: review
+posixTest(
+  "an agent's own archon forge call is waited out and sent again after the reset",
+  async () => {
+    const run = await runLimited(
+      `  - id: review
     prompt: Read the pull request.
 `,
-    2_000,
-    `archon forge pr.view --data '${view}' > ROOT/answer.json`
-  );
-  expectWaitedOut(run, 'review');
-  expect(JSON.parse(await readFile(join(run.root, 'answer.json'), 'utf8'))).toMatchObject({
-    ok: true,
-    result: { op: 'pr.view' },
-  });
-}, 60_000);
+      2_000,
+      `archon forge pr.view --data '${view}' > ROOT/answer.json`
+    );
+    expectWaitedOut(run, 'review');
+    expect(JSON.parse(await readFile(join(run.root, 'answer.json'), 'utf8'))).toMatchObject({
+      ok: true,
+      result: { op: 'pr.view' },
+    });
+  },
+  60_000
+);
 
-test("an agent's shell gets a reset past a minute as the refusal at once", async () => {
-  const { root, retryAt, arrivals, events } = await runLimited(
-    `  - id: review
+posixTest(
+  "an agent's shell gets a reset past a minute as the refusal at once",
+  async () => {
+    const { root, retryAt, arrivals, events } = await runLimited(
+      `  - id: review
     prompt: Read the pull request.
 `,
-    90_000,
-    `archon forge pr.view --data '${view}' > ROOT/answer.json; echo $? > ROOT/exit`
-  );
-  expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
-  expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
-    ok: false,
-    error: { kind: 'rate_limited', retryAt },
-  });
-  expect(arrivals).toHaveLength(1);
-  // No wait was announced: the one event is the refusal as the call's answer.
-  expect(events).toHaveLength(1);
-  expect(events[0].data).toMatchObject({ result: { ok: false } });
-  expect(events[0].data.limitWait).toBeUndefined();
-}, 60_000);
+      90_000,
+      `archon forge pr.view --data '${view}' > ROOT/answer.json; echo $? > ROOT/exit`
+    );
+    expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
+    expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt },
+    });
+    expect(arrivals).toHaveLength(1);
+    // No wait was announced: the one event is the refusal as the call's answer.
+    expect(events).toHaveLength(1);
+    expect(events[0].data).toMatchObject({ result: { ok: false } });
+    expect(events[0].data.limitWait).toBeUndefined();
+  },
+  60_000
+);
 
-test('a termination signal during the wait answers the refusal and tells the run', async () => {
-  // The signal, not the reset a minute ahead, ends this wait. The process stands for a node's
-  // `archon forge` stopped by its timeout: once its stderr says it waits, it receives SIGTERM.
-  const { root, retryAt, arrivals, events } = await runLimited(
-    `  - id: read
+posixTest(
+  'a termination signal during the wait answers the refusal and tells the run',
+  async () => {
+    // The signal, not the reset a minute ahead, ends this wait. The process stands for a node's
+    // `archon forge` stopped by its timeout: once its stderr says it waits, it receives SIGTERM.
+    const { root, retryAt, arrivals, events } = await runLimited(
+      `  - id: read
     bash: |
       archon forge pr.view --data '${view}' > ROOT/answer.json 2> ROOT/answer.err &
       pid=$!
@@ -220,30 +237,32 @@ test('a termination signal during the wait answers the refusal and tells the run
       wait "$pid" || code=$?
       echo "$code" > ROOT/exit
 `,
-    60_000
-  );
-  expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
-  expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
-    ok: false,
-    error: { kind: 'rate_limited', retryAt },
-  });
-  expect(arrivals).toHaveLength(1);
-  expect(events.map(event => event.event_type)).toEqual([
-    'integration_operation',
-    'workflow_notice',
-    'integration_operation',
-    'workflow_notice',
-  ]);
-  expect(events[0].data).toMatchObject({ limitWait: { until: expect.any(String) } });
-  // The call's last event is the refusal itself, not a resend's answer.
-  expect(events[2].data).toMatchObject({
-    operation: 'pr.view',
-    result: { ok: false, error: { kind: 'rate_limited', retryAt } },
-  });
-  expect(events[2].data.limitWait).toBeUndefined();
-  expect(events[2].data.operationId).toBe(events[0].data.operationId);
-  expect(events[3].data).toMatchObject({
-    node: 'read',
-    text: 'The wait on a forge rate limit (pr.view) ended before the resend; archon forge did not send it again.',
-  });
-}, 60_000);
+      60_000
+    );
+    expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
+    expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt },
+    });
+    expect(arrivals).toHaveLength(1);
+    expect(events.map(event => event.event_type)).toEqual([
+      'integration_operation',
+      'workflow_notice',
+      'integration_operation',
+      'workflow_notice',
+    ]);
+    expect(events[0].data).toMatchObject({ limitWait: { until: expect.any(String) } });
+    // The call's last event is the refusal itself, not a resend's answer.
+    expect(events[2].data).toMatchObject({
+      operation: 'pr.view',
+      result: { ok: false, error: { kind: 'rate_limited', retryAt } },
+    });
+    expect(events[2].data.limitWait).toBeUndefined();
+    expect(events[2].data.operationId).toBe(events[0].data.operationId);
+    expect(events[3].data).toMatchObject({
+      node: 'read',
+      text: 'The wait on a forge rate limit (pr.view) ended before the resend; archon forge did not send it again.',
+    });
+  },
+  60_000
+);
