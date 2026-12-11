@@ -1119,7 +1119,7 @@ describe('durable wait continuation races — real SQLite', () => {
     if (
       !dueRun ||
       !isWorkflowWaitContext(dueRun.metadata.wait) ||
-      dueRun.metadata.wait.kind === 'attention'
+      !('resumeAt' in dueRun.metadata.wait)
     ) {
       throw new Error('Expected the signaled wait to be selected as a due continuation');
     }

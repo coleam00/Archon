@@ -1,4 +1,5 @@
 import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
+import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '../schemas/pause-cause';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
 import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
@@ -269,8 +270,10 @@ export class InMemoryStore {
       // then `approval` is set wholesale — so nothing from a prior gate survives and
       // the gate context wins over a same-named extra key. Only the order; a JS
       // spread cannot model both dialects' merge depth for `extraMetadata`.
+      // A gate replaces a finished wait's context, as the real stores do.
+      const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = {
-        ...r.metadata,
+        ...metadata,
         ...(extraMetadata ?? {}),
         approval: { ...approvalContext },
       };
@@ -279,12 +282,21 @@ export class InMemoryStore {
     return Promise.resolve();
   };
 
-  pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext) => {
+  pauseWorkflowRunForWait: IWorkflowStore['pauseWorkflowRunForWait'] = (id, waitContext, pause) => {
     const r = this.runs.get(id);
-    if (r) {
-      r.status = 'paused';
-      r.metadata = { ...r.metadata, wait: { ...waitContext } };
+    if (!r || r.status !== 'running') {
+      return Promise.reject(new WorkflowRunPauseConflictError(id));
     }
+    r.status = 'paused';
+    // Mirrors the real store: the wait replaces any earlier gate, and the node's own row
+    // commits with the pause.
+    const { approval: _approval, ...metadata } = r.metadata;
+    r.metadata = {
+      ...metadata,
+      wait: { ...waitContext },
+      [PAUSE_CAUSE_METADATA_KEY]: pauseCauseOfWait(waitContext),
+    };
+    if (pause.kind === 'started' && pause.nodeEvent) this.events.push(pause.nodeEvent);
     return Promise.resolve();
   };
 
@@ -298,9 +310,10 @@ export class InMemoryStore {
     const cursorMatches =
       wait?.kind === 'attention' && waitContext.kind === 'attention'
         ? wait.waitingSince === waitContext.waitingSince
-        : wait?.kind !== 'attention' &&
-          waitContext.kind !== 'attention' &&
-          wait?.resumeAt === waitContext.resumeAt;
+        : wait !== undefined &&
+          'resumeAt' in wait &&
+          'resumeAt' in waitContext &&
+          wait.resumeAt === waitContext.resumeAt;
     if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;

@@ -6193,13 +6193,6 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          kind: 'blocked_on_child';
-          runId: string;
-          childRunId: string;
-          nodeId: string;
-        }
-      | {
-          /** @enum {string} */
           kind: 'blocked_on_children';
           runId: string;
           nodeId: string;
@@ -7772,6 +7765,18 @@ export interface components {
           waitingSince: string;
           /** Format: date-time */
           resumeAt: string;
+        }
+      | {
+          /** @enum {string} */
+          owner: 'node';
+          nodeId: string;
+          /** @enum {string} */
+          kind: 'children';
+          pauseId: string;
+          /** Format: date-time */
+          waitingSince: string;
+          childRunIds: string[];
+          unspawnedItems?: number;
         }
       | {
           /** @enum {string} */

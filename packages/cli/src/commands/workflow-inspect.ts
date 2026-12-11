@@ -27,6 +27,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import {
+  childBlockLines,
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
@@ -234,12 +235,9 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
         `Run ${watchedRunId} needs attention: ${attention.message}`,
         ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
       ].join('\n');
-    case 'blocked_on_child':
-      // Unreachable through the waiter, which resolves the chain before returning.
-      return `Run ${watchedRunId} is blocked on sub-run ${attention.childRunId}.`;
     case 'blocked_on_children':
       // Unreachable through the waiter, which resolves every child before returning.
-      return `Run ${watchedRunId} is blocked on sub-runs ${attention.childRunIds.join(', ')}.`;
+      return [`Run ${watchedRunId}:`, ...childBlockLines(attention)].join('\n');
     case 'usage_limit':
       return (
         `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +

@@ -747,7 +747,6 @@ export async function listAttentionQueue(
 /** The sub-runs `run` is paused on; none for any other run. */
 function blockingRunIds(run: WorkflowRun): readonly string[] {
   const attention = runAttention(run);
-  if (attention?.kind === 'blocked_on_child') return [attention.childRunId];
   return attention?.kind === 'blocked_on_children' ? attention.childRunIds : [];
 }
 

@@ -86,10 +86,8 @@ export function assertAnswerable(run: WorkflowRun): OpenAttentionWait {
   const wait = pausedAttentionWait(run);
   if (wait === undefined) {
     const attention = runAttention(run);
-    if (attention?.kind === 'blocked_on_child')
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'approve');
     if (attention?.kind === 'blocked_on_children')
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'approve');
+      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     throw new Error(
       attention?.kind === 'awaiting_response'
         ? `Run ${run.id} is paused at a gate, not an attention wait. Answer it with approve, reject or respond.`

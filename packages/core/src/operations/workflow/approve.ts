@@ -81,18 +81,13 @@ export function assertApprovableContext(run: WorkflowRun): ApprovalContext {
       // is present; the check keeps that provable to the compiler.
       if (!approval) throw new Error('Workflow run is paused but missing approval context.');
       return approval;
-    case 'blocked_on_child':
-      // A parent blocked on a `workflow:` sub-run has no approvable gate of its
-      // own — the pause resolves automatically when the child run completes.
-      // Falling through to the generic branch would stamp a node_completed for the
-      // parent's workflow node with empty output (the child's real output is then
-      // discarded on resume) and orphan the still-paused child. Redirect the
-      // operator to the child run, where the actual gate lives.
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'approve');
     case 'blocked_on_children':
-      // A fan-out parent waits on each unfinished child, and each child is answered by
-      // its own run id — never through the parent.
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'approve');
+      // A parent blocked on sub-runs has no approvable gate of its own — the pause
+      // resolves automatically when its children finish. Falling through to the generic
+      // branch would stamp a node_completed for the parent's node with empty output (the
+      // children's real output is then discarded on resume) and orphan the still-paused
+      // children. Redirect the operator to each child's own item.
+      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     case 'attention':
       throw new Error(
         `Run ${run.id} is paused at an attention wait, not a gate. Answer it in its form.`

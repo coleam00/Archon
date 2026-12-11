@@ -601,7 +601,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const stored = readWorkflowWaitContext(
         (await store.getWorkflowRun(answered.runId))?.metadata.wait
       );
-      if (stored === undefined) throw new Error('Expected the answered wait');
+      if (stored?.kind !== 'attention') throw new Error('Expected the answered wait');
       expect(
         await store.clearWorkflowWaitContext(answered.runId, stored, {
           stepName: 'ask',

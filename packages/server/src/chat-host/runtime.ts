@@ -76,7 +76,7 @@ export function createChatHost(
     attentionDestinations,
     start(): void {
       unsubscribe ??= plugins.length
-        ? subscribeChatRunEvents(supervisors, platforms, triggers)
+        ? subscribeChatRunEvents(supervisors, triggers)
         : (): void => undefined;
       for (const supervisor of supervisors.values()) supervisor.start();
     },

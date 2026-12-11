@@ -3660,11 +3660,11 @@ when the child declares named `inputs:` or when its `command:` bodies need named
 ### Gates, failure, and cost
 
 - **A child pause pauses the whole tree.** When the child pauses for an answer, the child run
-  pauses **and** the parent pauses "blocked on child". Answer the **child** by its own ref:
-  `archon workflow attention <childRunId>` prints it with the choices the child's pause
-  accepts. Read the child's id from `archon workflow get <parentRunId> --json` at
-  `.metadata.approval.childRunId`. The stored pause message contains only a short child
-  label; a surface notice names the full child id. When the child completes, the parent **auto-resumes** in-process, re-runs the `workflow:` node,
+  pauses **and** the parent pauses on a `children` wait for it. The parent has no decision of
+  its own. Answer the **child** by its own ref: `archon workflow attention <childRunId>`
+  prints it with the choices the child's pause accepts. Read the child's id from
+  `archon workflow get <parentRunId> --json` at `.metadata.wait.childRunIds`; the parent's
+  pause notice names it too. When the child completes, the parent **auto-resumes** in-process, re-runs the `workflow:` node,
   finds the child finished, and threads its output onward.
 - **Failure & recovery.** A failed child fails the node and the parent run. Recovery is
   resume-through-parent: `archon workflow resume <parentRunId>` re-drives the failed child once.
@@ -4035,12 +4035,14 @@ A fan-out child may pause like any run: at a `wait:` node, or at a deprecated `a
 gate or interactive loop. It stays paused as its own run and its own queue item, and nothing cancels it for
 pausing. Its siblings keep running to their own terminal states.
 
-- **The parent waits.** Once no more children can start, the parent pauses on a `fan_out`
-  gate that lists every unfinished child (`item <index>: run <id>`) and how many items have
-  not started yet. `archon workflow wait` on the parent wakes with the first child, in item
-  order, that needs an answer.
-- **Answer each child by its own ref.** `archon workflow attention <childRunId>` prints it.
-  Approving or rejecting the parent is refused with a redirect naming its children. When the children it waits on finish, the parent
+- **The parent waits.** Once no more children can start, the parent pauses on a `children`
+  wait that lists every unfinished child and how many items have not started yet; its notice
+  names each as `item <index>: run <id>`. `archon workflow wait` on the parent wakes with the
+  first child, in item order, that needs an answer.
+- **Answer each child by its own ref.** Each child that needs someone is its own item in
+  `archon workflow attention`, and `archon workflow attention <childRunId>` prints its ref with
+  the choices its pause accepts. The parent has no decision of its own: answering it is refused
+  with a pointer to that list, whose size does not grow with the fan-out. When the children it waits on finish, the parent
   continues on its own, starts any items that were waiting, and joins exactly as above.
   A child that failed before the pause is reported as failed, not run again.
 - **A paused child keeps its `max_parallel` slot.** With `max_parallel: 1`, items after a

@@ -12,6 +12,7 @@ import {
   readWorkflowWaitContext,
   workflowWaitStepName,
   type WorkflowAttentionWaitContext,
+  type WorkflowNodeWaitContext,
   type WorkflowRun,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
@@ -74,6 +75,7 @@ export async function pauseWorkflowRunForWait(
       }
       if (pause.kind === 'started') {
         await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
+        if (pause.nodeEvent) await insertWorkflowEvent(query, pause.nodeEvent);
       } else {
         await insertWorkflowEvent(query, waitContinuedEvent(id, parsedWaitContext));
       }
@@ -89,7 +91,7 @@ export async function pauseWorkflowRunForWait(
 /** Atomically consume one exact wait cursor and persist its completed node snapshot. */
 export async function clearWorkflowWaitContext(
   id: string,
-  waitContext: WorkflowWaitContext,
+  waitContext: WorkflowNodeWaitContext,
   completion: WorkflowWaitCompletion
 ): Promise<{ cleared: false } | { cleared: true; nodeEvent: NodeStateEventInput }> {
   const dialect = getDialect();

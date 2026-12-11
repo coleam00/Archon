@@ -1736,7 +1736,7 @@ describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand
           },
         },
       },
-      error: 'See how to answer it: `archon workflow attention c-9`',
+      error: 'What it needs, and how to answer it: `archon workflow attention c-9`',
     },
     {
       refused: 'an already-resolved gate',
@@ -1860,10 +1860,7 @@ describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand
           undefined,
           true
         )
-      ).rejects.toThrow(
-        'Answer the child run instead, or abandon this run to discard the whole tree. ' +
-          'See how to answer it: `archon workflow attention c-9`'
-      );
+      ).rejects.toThrow('What it needs, and how to answer it: `archon workflow attention c-9`');
       expect(spawnSpy.mock.calls.length).toBe(0);
     } finally {
       spawnSpy.mockRestore();

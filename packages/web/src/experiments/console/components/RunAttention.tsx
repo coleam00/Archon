@@ -9,6 +9,7 @@ import type { Run } from '../primitives/run';
 import { useRunActions, type RunActions } from '../lib/use-run-actions';
 import { ActionFeedback } from './RunActionButtons';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
+import { SubRunsBlock } from './SubRunsBlock';
 import { useStuckRun } from '../lib/use-stuck-run';
 
 type RunWait = NonNullable<Run['wait']>;
@@ -75,7 +76,11 @@ function AttentionRows({
   );
 }
 
-function WaitResumeRow({ wait }: { wait: Exclude<RunWait, { kind: 'attention' }> }): ReactElement {
+function WaitResumeRow({
+  wait,
+}: {
+  wait: Exclude<RunWait, { kind: 'attention' | 'children' }>;
+}): ReactElement {
   return (
     <>
       <span className="font-mono text-text-tertiary">
@@ -109,6 +114,11 @@ function WaitPanel({
       ) : null}
       {run.attention?.kind === 'attention' ? (
         <AttentionRows run={run} attention={run.attention} actions={actions} />
+      ) : wait.kind === 'children' ? (
+        <>
+          <span className="font-mono text-text-tertiary">waits on</span>
+          <SubRunsBlock childRunIds={wait.childRunIds} projectId={run.projectId} />
+        </>
       ) : wait.kind !== 'attention' ? (
         <WaitResumeRow wait={wait} />
       ) : null}

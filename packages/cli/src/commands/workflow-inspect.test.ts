@@ -291,6 +291,7 @@ describe('workflowStatusCommand', () => {
   it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
     const run = {
       id: 'run-att',
+      parent_run_id: null,
       workflow_name: 'implement',
       working_path: '/repo',
       started_at: new Date(),

@@ -122,7 +122,7 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
         }
       } catch (e: unknown) {
         log.error({ err: e, action, item: text(input.item) }, 'attention_tool.failed');
-        return `attention error: ${workflowOperationErrorMessage(e, {})}`;
+        return `attention error: ${workflowOperationErrorMessage(e)}`;
       }
     },
   };

@@ -11,19 +11,14 @@ import { getWorkflowEventEmitter } from './event-emitter';
 import { logWorkflowError } from './logger';
 import {
   continueBlockedRun,
-  isFanOutParentReleased,
+  isChildBlockReleasedNow,
   maybeResumeParentRun,
   releaseContinuablePauseSlot,
 } from './parent-resume';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { ExecuteWorkflowOptions } from './executor';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
-import {
-  isApprovalContext,
-  isOperatorPaused,
-  isTerminalRunStatus,
-  pendingWorkflowWaitDeadline,
-} from './schemas';
+import { isOperatorPaused, isTerminalRunStatus, pendingWorkflowWaitDeadline } from './schemas';
 import { readCancelledByNode } from './schemas/run-terminal-reason';
 import { deadlineWaitCursor } from './store';
 import { TerminalStatusWriteError, requireTerminalStatusWrite } from './terminal-status-write';
@@ -76,9 +71,8 @@ export async function settleRunOutcome(
     finalStatus,
     resolveChildIsolation
   );
-  // A fan-out gate beside an operator pause is history; only a resume continues that run.
-  if (finalStatus.status === 'paused' && !isOperatorPaused(finalStatus)) {
-    const continued = await continueReleasedFanOutParent(
+  if (finalStatus.status === 'paused') {
+    const continued = await continueReleasedBlockedParent(
       deps,
       platform,
       conversationId,
@@ -163,12 +157,13 @@ async function resumeParentOfEndedChild(
 }
 
 /**
- * A fan-out parent builds its gate from a fresh read of its children, then commits its
- * pause. A child that finished in between saw this run still `running`, so its hook stood
- * down; check again now that the pause is committed. Whichever side reads second sees the
- * other, and the resume claim lets only one of them continue.
+ * A run blocked on sub-runs reads its children, then commits its pause. A child that
+ * finished in between saw this run still `running`, so its hook stood down; check again
+ * now that the pause is committed. Whichever side reads second sees the other, and the
+ * resume claim lets only one of them continue. A block beside an operator pause is
+ * history (`readChildBlock`); only a resume continues that run.
  */
-async function continueReleasedFanOutParent(
+async function continueReleasedBlockedParent(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
@@ -187,10 +182,7 @@ async function continueReleasedFanOutParent(
   };
   let released = false;
   try {
-    released =
-      isApprovalContext(paused.metadata.approval) &&
-      paused.metadata.approval.type === 'fan_out' &&
-      (await isFanOutParentReleased(deps, paused));
+    released = await isChildBlockReleasedNow(deps, paused);
   } catch (err) {
     getLog().error(
       { err: err as Error, workflowRunId: paused.id },

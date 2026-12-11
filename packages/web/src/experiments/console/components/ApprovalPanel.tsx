@@ -7,6 +7,7 @@ import {
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import type { Run } from '../primitives/run';
+import { SubRunsBlock } from './SubRunsBlock';
 
 interface ApprovalPanelProps {
   run: Run;
@@ -38,12 +39,10 @@ function decisionLabel(id: string, label: string | undefined): string {
  */
 export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement {
   const attention = run.attention;
-  if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
-    const childRunIds =
-      attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
+  if (attention?.kind === 'blocked_on_children') {
     return (
-      <p className="mt-2 rounded border border-warning/30 bg-warning/[0.06] p-3 text-console-12 text-warning">
-        Waiting on sub-runs: {childRunIds.join(', ')}. Review the child runs to continue.
+      <p className="mt-2 rounded border border-warning/30 bg-warning/[0.06] p-3 text-console-12">
+        <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
       </p>
     );
   }

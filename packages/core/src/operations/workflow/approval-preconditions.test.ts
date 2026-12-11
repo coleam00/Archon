@@ -49,82 +49,43 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
     approval: { nodeId: 'sub', message: 'blocked', type: 'child_workflow', ...over },
   });
 
-  test('the child redirect names the child run verbatim, for both verbs', () => {
-    expect(() => assertApprovable(withMeta(childGate({ childRunId: 'child-9' })))).toThrow(
-      "Run run-1 is paused waiting on sub-run child-9 ('workflow:' node 'sub'). " +
-        'Answer the child run instead.'
-    );
-    expect(() => assertRejectable(withMeta(childGate({ childRunId: 'child-9' })))).toThrow(
-      "Run run-1 is paused waiting on sub-run child-9 ('workflow:' node 'sub'). " +
-        'Answer the child run instead, or abandon this run to discard the whole tree.'
-    );
-  });
-
-  // The redirect names a command, and every surface spells it differently, so the
-  // error carries the decision as data and never bakes one spelling into `message`.
-  test('the child redirect is typed, command-free, and spells per surface', () => {
-    const slack = { formatWorkflowCommand: (c: string) => `/archon-workflow ${c}` };
-    const thrown = (verb: 'approve' | 'reject'): InstanceType<typeof ChildRunRedirectError> => {
-      try {
-        if (verb === 'approve') assertApprovable(withMeta(childGate({ childRunId: 'child-9' })));
-        else assertRejectable(withMeta(childGate({ childRunId: 'child-9' })));
-      } catch (error) {
-        if (error instanceof ChildRunRedirectError) return error;
-        throw error;
-      }
-      throw new Error(`assert${verb} did not refuse a blocked parent`);
-    };
-
-    for (const verb of ['approve', 'reject'] as const) {
-      const error = thrown(verb);
-      expect({
-        parentRunId: error.parentRunId,
-        childRunIds: error.childRunIds,
-        nodeId: error.nodeId,
-        action: error.action,
-      }).toEqual({
-        parentRunId: 'run-1',
-        childRunIds: ['child-9'],
-        nodeId: 'sub',
-        action: verb,
-      });
-      expect(error.message).toContain('child-9');
-      expect(error.message).not.toContain('/workflow ');
-      expect(error.message).not.toContain('archon workflow ');
-
-      const onSlack = error.messageFor(slack);
-      expect(onSlack).toContain('`/archon-workflow attention child-9`');
-      expect(onSlack.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-      expect(onSlack).not.toContain('archon workflow ');
-      // A surface with no spelling of its own still goes through the one mechanism.
-      expect(error.messageFor({})).toContain('`archon workflow attention child-9`');
-    }
-  });
-
-  test('a fan-out parent redirects approve, reject and answer to every child it waits on', () => {
-    const fanOut = withMeta({
-      approval: {
+  // A blocked parent has no decision of its own; every verb sends the operator to each
+  // sub-run's own attention item, and none names a legacy verb.
+  test('approve, reject and answer on a blocked parent point at the sub-run that needs someone', () => {
+    const childrenWait = withMeta({
+      wait: {
+        owner: 'node',
         nodeId: 'work',
-        message: 'waiting',
-        type: 'fan_out',
+        kind: 'children',
+        pauseId: 'p1',
+        waitingSince: '2026-08-28T10:00:00.000Z',
         childRunIds: ['kid-0', 'kid-2'],
-        unspawnedItems: 0,
       },
     });
-    for (const assertFn of [assertApprovable, assertRejectable, assertAnswerable]) {
-      let error: unknown;
-      try {
-        assertFn(fanOut);
-      } catch (thrown) {
-        error = thrown;
+    // A lone sub-run is named; several are counted and sent to the attention list, so the
+    // refusal does not grow with the fan-out and does not depend on walking its tree.
+    const cases = [
+      { run: childrenWait, childRunIds: ['kid-0', 'kid-2'], read: 'attention`' },
+      {
+        run: withMeta(childGate({ childRunId: 'kid-0' })),
+        childRunIds: ['kid-0'],
+        read: 'attention kid-0`',
+      },
+    ];
+    for (const { run, childRunIds, read } of cases)
+      for (const assertFn of [assertApprovable, assertRejectable, assertAnswerable]) {
+        let error: unknown;
+        try {
+          assertFn(run);
+        } catch (thrown) {
+          error = thrown;
+        }
+        if (!(error instanceof ChildRunRedirectError)) throw new Error('expected a redirect');
+        expect(error.parentRunId).toBe('run-1');
+        expect(error.childRunIds).toEqual(childRunIds);
+        expect(error.message).toContain(`\`archon workflow ${read}`);
+        expect(error.message).not.toMatch(/approve|reject|respond|run id/);
       }
-      if (!(error instanceof ChildRunRedirectError)) throw new Error('expected a redirect');
-      expect(error.childRunIds).toEqual(['kid-0', 'kid-2']);
-      expect(error.message).toContain("waiting on sub-runs kid-0, kid-2 ('fan_out' node 'work')");
-      const spelled = error.messageFor({});
-      expect(spelled).toContain('`archon workflow attention kid-0`');
-      expect(spelled).toContain('`archon workflow attention kid-2`');
-    }
   });
 
   test('a block pointer with no child id says so instead of naming <unknown>', () => {

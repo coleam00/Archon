@@ -112,6 +112,58 @@ test('a pause the server cannot read opens, and asks for repair instead of an ap
   expect(actions(root)).toEqual([]);
 });
 
+test.each([
+  [
+    'a children wait',
+    {
+      wait: {
+        owner: 'node',
+        nodeId: 'fan',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince: '2026-12-07T00:01:00.000Z',
+        childRunIds: ['child-one', 'child-two'],
+      },
+    },
+  ],
+  [
+    'the gate an older build wrote',
+    {
+      approval: {
+        nodeId: 'fan',
+        message: 'Waiting on sub-runs',
+        type: 'fan_out',
+        childRunIds: ['child-one', 'child-two'],
+      },
+    },
+  ],
+] as const)(
+  'a parent blocked on sub-runs by %s links each one on its page, and nothing else',
+  async (_name, metadata) => {
+    const root = await page(
+      {
+        status: 'paused',
+        metadata: metadata as unknown as RawRun['metadata'],
+        attention: {
+          kind: 'blocked_on_children',
+          runId: 'run-1',
+          nodeId: 'fan',
+          childRunIds: ['child-one', 'child-two'],
+        },
+      },
+      []
+    );
+    const links = [...root.querySelectorAll('[data-sub-run]')].map(link =>
+      link.getAttribute('href')
+    );
+    expect(links).toEqual(['/console/r/child-one', '/console/r/child-two']);
+    expect(root.textContent).toContain('continues by itself when its sub-runs finish');
+    // One panel: the approval panel, which would render the block too, stands down.
+    expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
+    expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
+  }
+);
+
 test('a list that could not be read again does not hide the question the run asks now', async () => {
   const root = await page(
     {

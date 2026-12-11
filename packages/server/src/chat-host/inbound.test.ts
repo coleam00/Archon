@@ -669,7 +669,7 @@ const chatActor: ChatActor = operator;
 void chatActor;
 
 test.each(['approve', 'reject'] as const)(
-  'blocked parent %s redirects to the child attention item',
+  'blocked parent %s is refused and sent to the sub-run attention item',
   async decision => {
     const parent = await run();
     await pauseWorkflowRun(parent.id, {
@@ -685,10 +685,10 @@ test.each(['approve', 'reject'] as const)(
       response: { nodeId: 'sub', pauseId: 'child-pause' },
       sender: { platformUserId: 'starter' },
     });
-    expect(response).toMatchObject({
-      status: 'refused',
-      message: expect.stringContaining('archon workflow attention child-full-id'),
-    });
+    expect(response.status).toBe('refused');
+    const { message } = response as { message: string };
+    expect(message).toContain('`archon workflow attention child-full-id`');
+    expect(message).not.toMatch(/approve|reject|respond/);
     expect(resume).not.toHaveBeenCalled();
     expect((await getWorkflowRun(parent.id))?.metadata.approval).not.toHaveProperty('resolved');
   }

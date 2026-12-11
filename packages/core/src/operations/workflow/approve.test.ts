@@ -540,7 +540,7 @@ describe('approveWorkflow', () => {
     expect(casEvents.every(e => e.event_type !== 'node_completed')).toBe(true);
   });
 
-  test('refuses a child_workflow-blocked parent — redirects to the child run, writes nothing', async () => {
+  test('refuses a child_workflow-blocked parent — redirects to the sub-run item, writes nothing', async () => {
     const run = makePausedRun({
       metadata: {
         approval: {
@@ -554,7 +554,7 @@ describe('approveWorkflow', () => {
     mockGetWorkflowRun.mockResolvedValueOnce(run);
 
     await expect(approveWorkflow('run-1', undefined, operator, { via: 'cli' })).rejects.toThrow(
-      /waiting on sub-run child-run-9.*answer the child run instead/i
+      /Waiting on sub-run child-run-9 at 'implement-qa'/
     );
     // Nothing resolved, nothing stamped — a fall-through here would write a bogus
     // node_completed for the workflow node and orphan the paused child.

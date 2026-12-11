@@ -146,8 +146,8 @@ ${fanOut}
 
     const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'fan-ask-parent')!;
     expect(parentRun.status).toBe('paused');
-    expect(parentRun.metadata.approval).toMatchObject({
-      type: 'fan_out',
+    expect(parentRun.metadata.wait).toMatchObject({
+      kind: 'children',
       nodeId: 'work',
       childRunIds: [b.id],
       unspawnedItems: 0,
@@ -225,8 +225,8 @@ ${fanOut}
     const parentRun = [...store.runs.values()].find(
       r => r.workflow_name === 'fan-ask-serial-parent'
     )!;
-    expect(parentRun.metadata.approval).toMatchObject({
-      type: 'fan_out',
+    expect(parentRun.metadata.wait).toMatchObject({
+      kind: 'children',
       childRunIds: [first.get('a')!.id],
       unspawnedItems: 2,
     });
@@ -248,11 +248,11 @@ ${fanOut}
     );
     const store = new InMemoryStore();
     const deps = makeDeps(store);
-    const pause = store.pauseWorkflowRun;
+    const pause = store.pauseWorkflowRunForWait;
     let fanOutPauses = 0;
-    store.pauseWorkflowRun = (id, approval, extra, event) => {
-      if (approval.type === 'fan_out') fanOutPauses += 1;
-      return pause(id, approval, extra, event);
+    store.pauseWorkflowRunForWait = (id, wait, waitPause) => {
+      if (wait.kind === 'children') fanOutPauses += 1;
+      return pause(id, wait, waitPause);
     };
 
     await executeWorkflow(
@@ -273,8 +273,9 @@ ${fanOut}
       'completed',
     ]);
     const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'fan-ask-two-parent')!;
-    const gate = parentRun.metadata.approval;
-    expect(gate).toMatchObject({ type: 'fan_out', childRunIds: [a.id, b.id] });
+    expect(parentRun.metadata.approval).toBeUndefined();
+    const wait = parentRun.metadata.wait;
+    expect(wait).toMatchObject({ kind: 'children', childRunIds: [a.id, b.id] });
     expect(fanOutPauses).toBe(1);
 
     await answerChild(deps, store, a.id, 'fan-ask-two');
@@ -282,7 +283,7 @@ ${fanOut}
     expect((await store.getWorkflowRun(a.id))?.status).toBe('completed');
     const held = await store.getWorkflowRun(parentRun.id);
     expect(held?.status).toBe('paused');
-    expect(held?.metadata.approval).toEqual(gate);
+    expect(held?.metadata.wait).toEqual(wait);
     expect(fanOutPauses).toBe(1);
 
     await answerChild(deps, store, b.id, 'fan-ask-two');
@@ -322,17 +323,18 @@ ${fanOut}
     const parentRun = [...store.runs.values()].find(
       r => r.workflow_name === 'fan-ask-live-parent'
     )!;
-    expect(parentRun.metadata.approval).toMatchObject({
-      type: 'fan_out',
+    expect(parentRun.metadata.wait).toMatchObject({
+      kind: 'children',
       childRunIds: [a.id, b.id],
     });
 
     // b was answered and its continuation is driving it when the parent is continued.
     await store.updateWorkflowRun(b.id, { status: 'running' });
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
+    const platform = makePlatform();
     const result = await executeWorkflow(
       deps,
-      makePlatform(),
+      platform,
       'conv-plat',
       cwd,
       await discover('fan-ask-live-parent'),
@@ -349,10 +351,18 @@ ${fanOut}
     expect((await store.getWorkflowRun(b.id))?.status).toBe('running');
     const held = await store.getWorkflowRun(parentRun.id);
     expect(held?.status).toBe('paused');
-    expect(held?.metadata.approval).toMatchObject({
-      type: 'fan_out',
+    expect(held?.metadata.wait).toMatchObject({
+      kind: 'children',
       childRunIds: [a.id, b.id],
     });
+    // The notice names the running child and how to continue it if its process stopped; it
+    // never ends it.
+    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => (call as unknown[])[1] as string)
+      .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
+    expect(notice).toContain(`item 1: run ${b.id}`);
+    expect(notice).toContain('`archon workflow resume <sub-run-id>`');
+    expect(notice).not.toMatch(/approve|reject|respond|run id/);
   });
 
   it('continuing a fan-out does not re-drive a child that already failed (#4044 D3)', async () => {
@@ -432,6 +442,63 @@ nodes:
     expect(xExecution()).toHaveLength(xEventsAfterFirstDrive);
   });
 
+  it('a fan-out parent paused on the gate an older build wrote still joins once its children finish', async () => {
+    await writeWorkflow('fan-ask-legacy', fanAskChild('fan-ask-legacy', 'c', '!='));
+    await writeWorkflow(
+      'fan-ask-legacy-parent',
+      fanAskParent(
+        'fan-ask-legacy-parent',
+        'fan-ask-legacy',
+        '["a","b","c"]',
+        '      max_parallel: 3'
+      )
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const platform = makePlatform();
+    await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      await discover('fan-ask-legacy-parent'),
+      'goal',
+      { conversationId: 'conv-db' }
+    );
+    const children = childByItem(store, 'fan-ask-legacy');
+    const [a, b] = [children.get('a')!, children.get('b')!];
+    const parentRun = [...store.runs.values()].find(
+      r => r.workflow_name === 'fan-ask-legacy-parent'
+    )!;
+    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => (call as unknown[])[1] as string)
+      .find(message => message.startsWith('⏸ **Waiting on sub-runs**'));
+    // It names every child once, and how to read one: no per-child command list.
+    expect(notice).toContain(`item 0: run ${a.id}, item 1: run ${b.id}`);
+    expect(notice).toContain('`archon workflow attention <sub-run-id>`');
+    expect(notice).not.toMatch(/approve|reject|respond|run id/);
+
+    // Rewrite the parent's pause into the gate an older build wrote.
+    const { wait: _wait, ...metadata } = parentRun.metadata;
+    parentRun.metadata = {
+      ...metadata,
+      pause_cause: 'child',
+      approval: {
+        type: 'fan_out',
+        nodeId: 'work',
+        message: 'waiting',
+        childRunIds: [a.id, b.id],
+        unspawnedItems: 0,
+        pauseId: 'legacy-pause',
+      },
+    };
+
+    await answerChild(deps, store, a.id, 'fan-ask-legacy');
+    expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('paused');
+    await answerChild(deps, store, b.id, 'fan-ask-legacy');
+    expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('completed');
+  });
+
   it('a fan-out parent continues itself when its last held child finishes before the pause commits (#4044 D5)', async () => {
     await writeWorkflow('fan-ask-race', fanAskChild('fan-ask-race', 'b'));
     await writeWorkflow(
@@ -442,19 +509,19 @@ nodes:
     const deps = makeDeps(store);
     // The held child finishes between the node's refresh and its pause: its own hook
     // would have seen the parent still running and stood down.
-    const pause = store.pauseWorkflowRun;
+    const pause = store.pauseWorkflowRunForWait;
     let raced = false;
-    store.pauseWorkflowRun = (id, approval, extra, suspension) => {
-      if (approval.type === 'fan_out' && !raced) {
+    store.pauseWorkflowRunForWait = (id, wait, waitPause) => {
+      if (wait.kind === 'children' && !raced) {
         raced = true;
-        for (const childId of approval.childRunIds ?? []) {
+        for (const childId of wait.childRunIds) {
           const child = store.runs.get(childId)!;
           child.status = 'completed';
           child.completed_at = new Date();
           child.metadata = { ...child.metadata, summary: 'did:b' };
         }
       }
-      return pause(id, approval, extra, suspension);
+      return pause(id, wait, waitPause);
     };
 
     const claims: (string | null)[] = [];
@@ -547,8 +614,8 @@ nodes:
     const child = await store.getWorkflowRun(legacy.id);
     expect(child?.status).toBe('paused');
     expect(child?.metadata.cancelled_reason).toBeUndefined();
-    expect((await store.getWorkflowRun(parentRun.id))?.metadata.approval).toMatchObject({
-      type: 'fan_out',
+    expect((await store.getWorkflowRun(parentRun.id))?.metadata.wait).toMatchObject({
+      kind: 'children',
       childRunIds: [legacy.id],
     });
   });

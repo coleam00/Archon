@@ -12,7 +12,7 @@ import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
-import { isApprovalContext, type WorkflowRunOrigin } from './schemas/workflow-run';
+import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, chmod } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -632,10 +632,11 @@ nodes:
         expect(child.status).toBe('paused');
         expect(child.metadata.source_release).toMatchObject({ nodeId: 'check', path: locked });
         expect(parent.status).toBe('paused');
-        expect(parent.metadata.approval).toMatchObject({
-          type: 'child_workflow',
+        expect(parent.metadata.approval).toBeUndefined();
+        expect(parent.metadata.wait).toMatchObject({
+          kind: 'children',
           nodeId: 'sub',
-          childRunId: child.id,
+          childRunIds: [child.id],
         });
         expect(parent.metadata.source_release).toBeUndefined();
         expect(store.events.filter(event => event.event_type === 'source_released')).toEqual([
@@ -1198,7 +1199,7 @@ nodes:
     });
   });
 
-  it('blocked-on-child notice spells the command that shows how to answer the child; the persisted gate stays neutral', async () => {
+  it("a parent blocked on a paused child waits on it, and its notice names the child's attention item, never a legacy verb", async () => {
     await writeWorkflow(
       'child-gated-spelling',
       `
@@ -1241,26 +1242,22 @@ nodes:
       r => r.workflow_name === 'parent-gated-spelling'
     );
     const child = [...store.runs.values()].find(r => r.workflow_name === 'child-gated-spelling');
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => (call as unknown[])[1] as string)
-      .join('\n');
-    expect(sent).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
-    expect(sent.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-    expect(parentRun?.metadata.approval).toMatchObject({
-      type: 'child_workflow',
+      .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
+    // Spelled for the run's own surface; the child's attention read names its ref.
+    expect(notice).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
+    expect(notice).not.toMatch(/approve|reject|respond/);
+    expect(parentRun?.metadata.approval).toBeUndefined();
+    expect(parentRun?.metadata.pause_cause).toBe('child');
+    expect(parentRun?.metadata.wait).toEqual({
+      owner: 'node',
       nodeId: 'sub',
-      childRunId: child!.id,
+      kind: 'children',
       pauseId: expect.any(String),
+      waitingSince: expect.any(String),
+      childRunIds: [child!.id],
     });
-    expect((parentRun?.metadata.approval as { message: string }).message).not.toContain(
-      '/workflow '
-    );
-    expect((parentRun?.metadata.approval as { message: string }).message).not.toContain(
-      '/archon-workflow '
-    );
-    expect((parentRun?.metadata.approval as { message: string }).message).not.toContain(
-      'archon workflow '
-    );
   });
 
   it('child gate → parent pauses blocked-on-child → approve child → parent auto-resumes → output threads', async () => {
@@ -1300,11 +1297,12 @@ nodes:
     );
 
     const store = new InMemoryStore();
-    const pause = store.pauseWorkflowRun;
+    const pause = store.pauseWorkflowRunForWait;
     const childBlockEvents: unknown[] = [];
-    store.pauseWorkflowRun = (id, approval, extra, event) => {
-      if (approval.type === 'child_workflow') childBlockEvents.push(event);
-      return pause(id, approval, extra, event);
+    store.pauseWorkflowRunForWait = (id, wait, waitPause) => {
+      if (wait.kind === 'children' && waitPause.kind === 'started')
+        childBlockEvents.push(waitPause.nodeEvent);
+      return pause(id, wait, waitPause);
     };
     const deps = makeDeps(store);
     const parent = await discover('parent-gated');
@@ -1319,11 +1317,10 @@ nodes:
     const child = [...store.runs.values()].find(r => r.workflow_name === 'child-gated');
     expect(parentRun?.status).toBe('paused');
     expect(child?.status).toBe('paused');
-    // Parent pause is a child_workflow gate pointing at the child; NO node_completed
+    // Parent pause is a children wait on the child, not a gate; NO node_completed
     // was written for the sub node (so it re-runs on resume).
-    const parentApproval = parentRun?.metadata.approval as Record<string, unknown>;
-    expect(parentApproval.type).toBe('child_workflow');
-    expect(parentApproval.childRunId).toBe(child?.id);
+    expect(parentRun?.metadata.approval).toBeUndefined();
+    expect(parentRun?.metadata.wait).toMatchObject({ kind: 'children', childRunIds: [child?.id] });
     expect(store.events.some(e => e.event_type === 'node_completed' && e.step_name === 'sub')).toBe(
       false
     );
@@ -1419,12 +1416,15 @@ nodes:
         .map(call => call[1] as string)
         .filter(message => message.includes('**Approval required**'));
       expect(prompts).toHaveLength(2);
+      // Each sub-run's gate is answered by its own ref, never by a gate verb.
       for (const child of children)
         expect(prompts.some(message => message.includes(`answer --ref ${child.id}:`))).toBe(true);
-      const approval = parent.metadata.approval;
-      if (!isApprovalContext(approval)) throw new Error('Missing parent block');
-      const active = children.find(child => child.id === approval.childRunId)!;
-      const other = children.find(child => child.id !== approval.childRunId)!;
+      for (const prompt of prompts)
+        expect(prompt).not.toMatch(/workflow (approve|reject|respond)\b/);
+      const block = readChildBlock(parent);
+      if (block?.kind !== 'block') throw new Error('Missing parent block');
+      const active = children.find(child => block.childRunIds.includes(child.id))!;
+      const other = children.find(child => !block.childRunIds.includes(child.id))!;
       const ordered = activeFirst ? [active, other] : [other, active];
       for (const [index, child] of ordered.entries()) {
         store.approveGate(child.id);
@@ -1956,6 +1956,138 @@ nodes:
     expect([...store.runs.values()].filter(r => r.workflow_name === 'child-gated')).toHaveLength(1);
     const childEventsAfter = store.events.filter(e => e.workflow_run_id === child!.id).length;
     expect(childEventsAfter).toBe(childEventsBefore); // child was NOT re-driven
+  });
+
+  describe('a parent paused before children waits existed', () => {
+    const gatedPair = async (): Promise<void> => {
+      await writeWorkflow(
+        'child-legacy',
+        `
+name: child-legacy
+description: child with an approval gate
+nodes:
+  - id: review-gate
+    approval:
+      message: "review the sub-run"
+`
+      );
+      await writeWorkflow(
+        'parent-legacy',
+        `
+name: parent-legacy
+description: parent composing a gated child
+nodes:
+  - id: sub
+    workflow: child-legacy
+`
+      );
+    };
+
+    it('still continues when its child finishes', async () => {
+      await gatedPair();
+      const store = new InMemoryStore();
+      const deps = makeDeps(store);
+      await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('parent-legacy'),
+        'goal',
+        {
+          conversationId: 'conv-db',
+        }
+      );
+      const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-legacy')!;
+      const child = [...store.runs.values()].find(r => r.workflow_name === 'child-legacy')!;
+      // Rewrite the parent's pause into the gate an older build wrote.
+      const { wait: _wait, ...metadata } = parentRun.metadata;
+      parentRun.metadata = {
+        ...metadata,
+        pause_cause: 'child',
+        approval: {
+          type: 'child_workflow',
+          nodeId: 'sub',
+          message: 'Sub-run is paused awaiting review.',
+          childRunId: child.id,
+          pauseId: 'legacy-pause',
+        },
+      };
+
+      store.approveGate(child.id);
+      const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child.id))!);
+      await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('child-legacy'),
+        child.user_message,
+        { conversationId: 'conv-db' },
+        { ...hydrated! }
+      );
+
+      expect((await store.getWorkflowRun(child.id))?.status).toBe('completed');
+      expect((await store.getWorkflowRun(parentRun.id))?.status).toBe('completed');
+    });
+  });
+
+  it('a parent re-entering on a child still marked running names resume and leaves the child alone', async () => {
+    await writeWorkflow(
+      'child-held',
+      `
+name: child-held
+description: child with an approval gate
+nodes:
+  - id: review-gate
+    approval:
+      message: "review the sub-run"
+`
+    );
+    await writeWorkflow(
+      'parent-held',
+      `
+name: parent-held
+description: parent composing a gated child
+nodes:
+  - id: sub
+    workflow: child-held
+`
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-held');
+    await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
+      conversationId: 'conv-db',
+    });
+    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-held')!;
+    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-held')!;
+    // The child's owner may be alive or gone; the parent cannot tell.
+    child.status = 'running';
+
+    const platform = makePlatform();
+    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
+    await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      parent,
+      parentRun.user_message,
+      { conversationId: 'conv-db' },
+      { ...hydrated! }
+    );
+
+    expect((await store.getWorkflowRun(parentRun.id))?.metadata.wait).toMatchObject({
+      kind: 'children',
+      childRunIds: [child.id],
+    });
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('running');
+    const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => (call as unknown[])[1] as string)
+      .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
+    expect(notice).toContain('is still running');
+    expect(notice).toContain(`resume ${child.id}`);
   });
 
   it.each([false, true])(

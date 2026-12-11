@@ -480,7 +480,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     const receipt = await executeDagWorkflow(options);
     expect(receipt).toMatchObject({
       kind: 'container_pause',
-      pause: { kind: 'gate', context: { type: fanOut ? 'fan_out' : 'child_workflow' } },
+      pause: { kind: 'wait', context: { kind: 'children', childRunIds: ['held-child'] } },
     });
     expect(backend.suspend).toHaveBeenCalledTimes(1);
     expect((await store.getDagResumeSnapshot(run.id)).completedNodeOutputs.has('child')).toBe(
