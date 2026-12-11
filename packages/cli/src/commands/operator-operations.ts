@@ -7,6 +7,7 @@
  * optional per operation; without it, text mode prints the result.
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -31,6 +32,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -196,6 +198,15 @@ function hostSteps(host: WorkflowHost): OperationHostSteps<OperatorOperations> {
   };
 }
 
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -206,6 +217,7 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    ...(await cliInstallDeps()),
     store: host.deps.store,
   };
   return runOperationCommand(

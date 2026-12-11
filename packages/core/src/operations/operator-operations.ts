@@ -8,6 +8,7 @@
  */
 import { attentionOperationEntries } from './attention-operations';
 import { eventWaitOperationEntries } from './event-wait-operations';
+import { homeBackupOperationEntries } from './home-backup';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 
@@ -28,6 +29,7 @@ function operatorTable<
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
   ...eventWaitOperationEntries,
+  ...homeBackupOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */

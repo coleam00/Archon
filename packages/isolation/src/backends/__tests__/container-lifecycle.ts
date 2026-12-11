@@ -676,7 +676,16 @@ export function registerResumeTests() {
       await backend.resumeEnv(row.id);
       expect((await store.getById(row.id))?.metadata?.image).toBe(image);
       await backend.finalize(row.id);
-      await backend.applyChanges(row.id);
+      // Fixed, because a host without uids (Windows) has no ownership to probe.
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: 1000,
+        gid: 1000,
+      });
+      try {
+        await backend.applyChanges(row.id);
+      } finally {
+        identity.mockRestore();
+      }
       // The run container, the summary, the ownership probe and the apply.
       const runs = docker.calls.filter(args => args[0] === 'run');
       expect(runs).toHaveLength(4);

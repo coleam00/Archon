@@ -17,6 +17,8 @@ import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
@@ -28,6 +30,7 @@ import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { drainFailureAdvice } from './hold';
+import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
@@ -58,26 +61,15 @@ async function exec(
   return { code, stdout, stderr };
 }
 
-export async function backupSqlite(path: string, dest: string): Promise<string> {
-  const { Database } = await import('bun:sqlite');
-  // VACUUM INTO writes a consistent copy from one read transaction, so writers may go on.
-  const source = new Database(path, { readonly: true });
-  try {
-    source.run('VACUUM INTO ?', [dest]);
-  } finally {
-    source.close();
-  }
-  const copy = new Database(dest, { readonly: true });
-  try {
-    return copy
-      .query('PRAGMA quick_check')
-      .values()
-      .map(row => String(row[0]))
-      .join('; ');
-  } finally {
-    copy.close();
-  }
-}
+/** The update's backup: the backup operation, as the operator, into `dir`. */
+export const backupHome: UpdateDeps['backupHome'] = async dir =>
+  invokeOperation(
+    operatorOperations.backup,
+    await cliInstallDeps(),
+    { to: dir },
+    { kind: 'operator' },
+    'cli'
+  );
 
 /**
  * Open the store read-only. A SQLite file not created yet is reported, not created; one at
@@ -187,7 +179,7 @@ export async function connectUpdateDeps(
     services: async () => readServices(),
     discoverSources,
     openForWrites,
-    backupSqlite,
+    backupHome,
     latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
     release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
     installedPlugins: () => scanReceipts(getPluginsPath()),
