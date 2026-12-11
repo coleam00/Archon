@@ -388,7 +388,7 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversationWithCodebase, '/workflow run', operator);
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('Usage: /workflow run <name>');
+        expect(result.message).toContain('Usage: /workflow run <name> [message]');
         expect(result.message).toContain('/workflow list');
       });
 

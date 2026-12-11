@@ -49,7 +49,7 @@ import { itemDependencySchema, readDependsOn, type ItemDependency } from './item
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { parseRunUsage } from './schemas/run-usage';
-import { itemWaitSubjectSchema } from './schemas/item-wait';
+import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
@@ -192,7 +192,7 @@ export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
 /** An open wait on the item, as the item read lists it. */
 export const itemOpenWaitSchema = z.object({
   event: z.string(),
-  about: z.string(),
+  about: itemWaitAboutSchema,
   subject: itemWaitSubjectSchema.nullable(),
   workflow: z.string(),
   runId: z.string(),

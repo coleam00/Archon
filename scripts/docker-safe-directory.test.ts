@@ -51,7 +51,6 @@ test.skipIf(process.platform === 'win32').each([false, true])(
       ARCHON_TEST_BUN: process.execPath,
       ARCHON_HOME: '',
       ARCHON_DATA: '',
-      GH_TOKEN: '',
       CLAUDE_BIN_PATH: process.execPath,
     };
     const git = (...args: string[]): string =>
@@ -170,7 +169,6 @@ test.skipIf(process.platform === 'win32').each(['include-reset', 'two-globals'])
       ARCHON_TEST_BUN: process.execPath,
       ARCHON_HOME: '',
       ARCHON_DATA: '',
-      GH_TOKEN: '',
       CLAUDE_BIN_PATH: process.execPath,
     };
     const git = (...args: string[]) => execFileSync('git', args, { env, encoding: 'utf8' });

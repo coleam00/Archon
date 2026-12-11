@@ -19,6 +19,7 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
+import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
@@ -478,7 +479,7 @@ async function reportObserved(
     );
     for (const { wait, reason } of unserved)
       console.log(
-        `  not observed: ${wait.event} about ${wait.about} on ${wait.itemKey} from ${wait.workflowName}: ${reason}`
+        `  not observed: ${wait.event} about ${waitAboutText(wait.about)} on ${wait.itemKey} from ${wait.workflowName}: ${reason}`
       );
     for (const { bindingId, reason } of unservedBindings)
       console.log(`  not observed: binding ${bindingId}: ${reason}`);

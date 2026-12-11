@@ -6,18 +6,10 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { connectUpdateDeps } from './update-deps';
 
-// The machine's forge settings stay out: the write host checks them as it starts.
-const KEYS = [
-  'ARCHON_HOME',
-  'DATABASE_URL',
-  'ARCHON_USER_ID',
-  ...GITHUB_APP_CREDENTIAL_KEYS,
-  ...GITHUB_PAT_KEYS,
-];
+const KEYS = ['ARCHON_HOME', 'DATABASE_URL', 'ARCHON_USER_ID'];
 const saved = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
 let root = '';
 
