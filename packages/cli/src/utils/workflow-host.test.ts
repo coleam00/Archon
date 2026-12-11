@@ -20,15 +20,19 @@ mock.module('./run-job-escape', () => ({
   },
 }));
 const logged: { level: string; fields: unknown }[] = [];
+const logger = {
+  trace: () => undefined,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: (fields: unknown) => logged.push({ level: 'warn', fields }),
+  error: (fields: unknown) => logged.push({ level: 'error', fields }),
+  fatal: (fields: unknown) => logged.push({ level: 'fatal', fields }),
+  child: () => logger,
+};
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...realPaths,
-  createLogger: () => ({
-    debug: () => undefined,
-    info: () => undefined,
-    warn: (fields: unknown) => logged.push({ level: 'warn', fields }),
-    error: (fields: unknown) => logged.push({ level: 'error', fields }),
-  }),
+  createLogger: () => logger,
 }));
 // The engine this process recorded loading: the fixture's, since this test runs from source.
 const realEngineFingerprint = await import('./engine-fingerprint');
@@ -39,17 +43,18 @@ mock.module('./engine-fingerprint', () => ({
   loadedEngine: () => recorded,
 }));
 const { loadEngine } = realEngineFingerprint;
-const { afterRunEnded } = await import('./workflow-host');
+const { createCliWorkflowHost } = await import('./workflow-host');
 const { cliProgramArguments } = await import('./cli-program-arguments');
 
 const track = trackTempRoots();
 const testOnPosixHost = test.skipIf(process.platform === 'win32');
-const saved = { home: process.env.ARCHON_HOME, path: process.env.PATH };
+const saved = {
+  ARCHON_HOME: process.env.ARCHON_HOME,
+  DATABASE_URL: process.env.DATABASE_URL,
+  PATH: process.env.PATH,
+};
 afterAll(() => {
-  for (const [key, value] of [
-    ['ARCHON_HOME', saved.home],
-    ['PATH', saved.path],
-  ] as const)
+  for (const [key, value] of Object.entries(saved))
     if (value === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = value;
 });
@@ -66,17 +71,16 @@ async function stub(path: string): Promise<string> {
   return path;
 }
 
-// The hand-off reads nothing from the host; the callback only needs one to exist.
-const host = {} as import('@archon/core/workflows/host-store').WorkflowHost;
-
 /**
- * End a run on `engine` through the CLI host's terminal-write callback, in a
- * `trigger execute --host host` process, so `host` is the host its end drains.
+ * End a run on `engine` through the store a `trigger execute --host host` process's CLI host
+ * returns: the terminal write is what hands off.
  */
 async function endRun(engine: LoadedEngine): Promise<void> {
   recorded = engine;
-  const ended = await afterRunEnded(() => host, 'host');
-  await ended('run', []);
+  const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
+  const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.completeWorkflowRun(run.id, { duration_ms: 1 });
 }
 
 /** Install a new release over a real-file binary, as the quick installer does. */
@@ -88,8 +92,10 @@ beforeEach(async () => {
   launched.length = 0;
   logged.length = 0;
   launchFails = false;
-  // An empty home: no trigger files, so the hand-off drains only the hosts it is given.
+  // A scratch home on the file store, with no trigger files: the run end drains only `host`.
   process.env.ARCHON_HOME = await scratch();
+  process.env.DATABASE_URL = '';
+  await writeFile(realPaths.getArchonConfigPath(), 'store: files\n');
 });
 
 describe('a run end on a replaced engine', () => {
@@ -103,7 +109,7 @@ describe('a run end on a replaced engine', () => {
       await symlink(loadedFile, link);
       // Another archon first on PATH must not be the one the hand-off runs.
       const elsewhere = await stub(join(await scratch(), 'archon'));
-      process.env.PATH = `${dirname(elsewhere)}:${saved.path ?? ''}`;
+      process.env.PATH = `${dirname(elsewhere)}:${saved.PATH ?? ''}`;
 
       const engine = loadEngine(loadedFile, true);
       // The upgrade installs 2.0, repoints the link and deletes the loaded file.
