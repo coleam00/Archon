@@ -18,6 +18,7 @@ import { ForgePage } from './routes/ForgePage';
 import { ChatPage } from './routes/ChatPage';
 import { SettingsPage } from './routes/SettingsPage';
 import { FactoryHome, HowItWorksPage } from './factory/how-it-works/HowItWorksPage';
+import { projectPath } from './primitives/run';
 import { invalidate } from './store/cache';
 import { K } from './store/keys';
 import { useKeymap, type Binding } from './lib/keymap';
@@ -149,7 +150,7 @@ export function ConsoleApp(): ReactElement {
         }}
         onAdded={project => {
           invalidate(K.projects);
-          navigate(`/console/p/${project.id}`);
+          navigate(projectPath(project.id));
         }}
       />
 
