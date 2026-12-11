@@ -188,7 +188,7 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
       parsedWorkflowFile(
         result.workflow,
         result.warnings,
-        { kind: 'embedded', key: name, relativePath: filename },
+        undefined,
         owner && { source: 'bundled', ...owner }
       )
     );
@@ -226,12 +226,10 @@ async function loadLiveBundle(
     }
     result.workflows.set(
       filename,
-      parsedWorkflowFile(
-        parsed.workflow,
-        parsed.warnings,
-        { kind: 'file', path: resolve(file.sourcePath), relativePath: filename },
-        { source: 'bundled', ...file.owner }
-      )
+      parsedWorkflowFile(parsed.workflow, parsed.warnings, resolve(file.sourcePath), {
+        source: 'bundled',
+        ...file.owner,
+      })
     );
   }
   return result;
