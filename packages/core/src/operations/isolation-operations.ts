@@ -44,6 +44,7 @@ export {
   type CleanupOperationResult,
   type MergedCleanupOutcome,
 } from '../services/cleanup/merged-sweep';
+export type { GoneCheckoutRelease } from '../services/cleanup/repository-gone';
 
 // ---------------------------------------------------------------------------
 // Helpers

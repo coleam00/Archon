@@ -34,7 +34,13 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import { getGitCheckoutIdentity, readWorktreeLock, toRepoPath, toBranchName } from '@archon/git';
+import {
+  getGitCheckoutIdentity,
+  getWorktreeBase,
+  readWorktreeLock,
+  toRepoPath,
+  toBranchName,
+} from '@archon/git';
 import {
   IsolationResolver,
   WorktreeProvider,
@@ -1505,8 +1511,9 @@ test('merged cleanup reports a gone checkout and leaves its worktrees and record
 
   const outcome = await cleanupMergedWorktrees(codebaseId, repo);
 
-  expect(outcome.kind).toBe('repository-gone');
-  if (outcome.kind !== 'repository-gone') return;
+  if (outcome.kind !== 'repository-gone' || outcome.released) {
+    throw new Error(`Expected an unreleased gone repository, got ${JSON.stringify(outcome)}`);
+  }
   expect(outcome.environments).toHaveLength(2);
   expect(outcome.environments).toContainEqual({
     branchName: env.branch_name,
@@ -1516,6 +1523,96 @@ test('merged cleanup reports a gone checkout and leaves its worktrees and record
   expect(existsSync(join(outside, 'file'))).toBe(true);
   expect(await status()).toBe('active');
   expect((await isolationDb.getById(outsideEnv.id))?.status).toBe('active');
+});
+
+describe('releasing the worktrees of a gone repository', () => {
+  const previousHome = process.env.ARCHON_HOME;
+  let worktreeBase: string;
+  beforeEach(async () => {
+    // The project's worktree base lives under ARCHON_HOME: a scratch home in the fixture.
+    process.env.ARCHON_HOME = join(root, 'home');
+    worktreeBase = getWorktreeBase(toRepoPath(repo), 'test/repo').base;
+    await mkdir(worktreeBase, { recursive: true });
+  });
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  });
+
+  async function registerWorktree(name: string, path: string): Promise<IsolationEnvironmentRow> {
+    await git(repo, 'worktree', 'add', '-q', '-b', name, path);
+    return isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: name,
+      working_path: path,
+      branch_name: toBranchName(name),
+    });
+  }
+
+  test('releases every record, deleting directories only inside the worktree base', async () => {
+    const inBase = await registerWorktree('in-base', join(worktreeBase, 'in-base'));
+    const outside = await registerWorktree('outside', join(root, 'outside'));
+    // A record inside the base that is a symlink to a directory outside it.
+    const target = join(root, 'target');
+    await mkdir(target);
+    await writeFile(join(target, 'file'), 'kept');
+    await symlink(target, join(worktreeBase, 'linked'));
+    const linked = await isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'linked',
+      working_path: join(worktreeBase, 'linked'),
+      branch_name: toBranchName('linked'),
+    });
+    await rm(repo, { recursive: true, force: true });
+
+    const outcome = await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true });
+
+    if (outcome.kind !== 'repository-gone' || !outcome.released) {
+      throw new Error(`Expected a released gone repository, got ${JSON.stringify(outcome)}`);
+    }
+    const directories = Object.fromEntries(
+      outcome.releases.map(release => [
+        release.branchName,
+        release.kind === 'released' ? release.directory : release.kind,
+      ])
+    );
+    expect(directories).toEqual({
+      // The fixture's own worktree sat inside the deleted repository.
+      [env.branch_name]: 'already-gone',
+      'in-base': 'removed',
+      outside: 'kept-outside-base',
+      linked: 'kept-outside-base',
+    });
+    for (const row of [env, inBase, outside, linked]) {
+      expect((await isolationDb.getById(row.id))?.status).toBe('destroyed');
+    }
+    expect(existsSync(inBase.working_path)).toBe(false);
+    expect(existsSync(join(outside.working_path, 'file'))).toBe(true);
+    expect(await readFile(join(target, 'file'), 'utf8')).toBe('kept');
+
+    expect(await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true })).toEqual({
+      kind: 'repository-gone',
+      released: true,
+      releases: [],
+    });
+  });
+
+  test('keeps a record a live run holds', async () => {
+    const inBase = await registerWorktree('in-base', join(worktreeBase, 'in-base'));
+    await seedRunAt(inBase.working_path, 'running');
+    await rm(repo, { recursive: true, force: true });
+
+    const outcome = await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true });
+
+    if (outcome.kind !== 'repository-gone' || !outcome.released) {
+      throw new Error(`Expected a released gone repository, got ${JSON.stringify(outcome)}`);
+    }
+    expect(outcome.releases.find(release => release.branchName === 'in-base')?.kind).toBe('held');
+    expect((await isolationDb.getById(inBase.id))?.status).toBe('active');
+    expect(existsSync(join(inBase.working_path, 'file'))).toBe(true);
+  });
 });
 
 test('merged cleanup retires locally and reports the retained published branch', async () => {

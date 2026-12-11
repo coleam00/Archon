@@ -35,6 +35,7 @@ import {
   listEnvironments,
   cleanupMergedWorktrees,
   type CleanupOperationResult,
+  type GoneCheckoutRelease,
   type MergedCleanupOutcome,
 } from '@archon/core/operations/isolation-operations';
 import { writeJsonLine } from '../utils/stdout';
@@ -283,9 +284,11 @@ type MergedCleanupReport = { codebaseId: string; repositoryUrl: string | null; p
   | { kind: 'failed'; error: string }
 );
 
+type MergedSweepOptions = Parameters<typeof cleanupMergedWorktrees>[2];
+
 async function cleanupMergedCodebase(
   codebase: Awaited<ReturnType<typeof listEnvironments>>['codebases'][number],
-  options: { includeClosed?: boolean }
+  options: MergedSweepOptions
 ): Promise<MergedCleanupReport> {
   const identity = {
     codebaseId: codebase.codebaseId,
@@ -308,6 +311,10 @@ function printMergedCleanupReport(report: MergedCleanupReport): void {
       printCleanupOperationResult(report.result);
       return;
     case 'repository-gone':
+      if (report.released) {
+        for (const release of report.releases) printGoneCheckoutRelease(release);
+        return;
+      }
       console.log(
         `  Repository gone: ${report.path} does not exist; its environments were not checked.`
       );
@@ -315,8 +322,8 @@ function printMergedCleanupReport(report: MergedCleanupReport): void {
         console.log(`    ${branchName}: ${workingPath}`);
       }
       console.log(
-        '  To release a record, delete its worktree directory once nothing in it is needed, ' +
-          'then run `archon isolation list`.'
+        "  To release these records and delete their directories inside Archon's worktree base, " +
+          'run: archon isolation cleanup --merged --release-gone'
       );
       return;
     case 'failed':
@@ -324,25 +331,74 @@ function printMergedCleanupReport(report: MergedCleanupReport): void {
   }
 }
 
-function mergedCleanupFailures(report: MergedCleanupReport): number {
-  if (report.kind === 'failed') return 1;
-  return report.kind === 'swept' ? report.result.errors.length : 0;
+function printGoneCheckoutRelease(release: GoneCheckoutRelease): void {
+  switch (release.kind) {
+    case 'released': {
+      const directory = {
+        removed: `${release.workingPath} removed`,
+        'already-gone': 'already gone',
+        'kept-outside-base': `kept ${release.workingPath}: outside Archon's worktree base`,
+      }[release.directory];
+      console.log(`  Released: ${release.branchName} (${directory})`);
+      return;
+    }
+    case 'held':
+    case 'refused':
+      console.log(`  Skipped: ${release.branchName} (${release.reason})`);
+      return;
+    case 'failed':
+      console.error(`  Failed: ${release.branchName} (${release.error})`);
+      return;
+    default: {
+      const unhandled: never = release;
+      throw new Error(`unhandled release ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+/** Each report's records as the summary counts them. */
+function mergedCleanupCounts(report: MergedCleanupReport): {
+  cleaned: number;
+  skipped: number;
+  failed: number;
+  notChecked: number;
+} {
+  switch (report.kind) {
+    case 'failed':
+      return { cleaned: 0, skipped: 0, failed: 1, notChecked: 0 };
+    case 'swept':
+      return {
+        cleaned: report.result.removed.length,
+        skipped: report.result.skipped.length,
+        failed: report.result.errors.length,
+        notChecked: 0,
+      };
+    case 'repository-gone': {
+      if (!report.released) {
+        return { cleaned: 0, skipped: 0, failed: 0, notChecked: report.environments.length };
+      }
+      const count = (...kinds: GoneCheckoutRelease['kind'][]) =>
+        report.releases.filter(release => kinds.includes(release.kind)).length;
+      return {
+        cleaned: count('released'),
+        skipped: count('held', 'refused'),
+        failed: count('failed'),
+        notChecked: 0,
+      };
+    }
+  }
 }
 
 function printMergedCleanupSummary(reports: readonly MergedCleanupReport[]): void {
-  const totals = { cleaned: 0, skipped: 0, failed: 0, repositoryGone: 0 };
+  const totals = { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 };
   for (const report of reports) {
-    totals.failed += mergedCleanupFailures(report);
-    if (report.kind === 'repository-gone') totals.repositoryGone += report.environments.length;
-    if (report.kind === 'swept') {
-      totals.cleaned += report.result.removed.length;
-      totals.skipped += report.result.skipped.length;
+    const counts = mergedCleanupCounts(report);
+    for (const key of ['cleaned', 'skipped', 'failed', 'notChecked'] as const) {
+      totals[key] += counts[key];
     }
   }
   const notChecked =
-    totals.repositoryGone > 0
-      ? `, ${String(totals.repositoryGone)} not checked (repository gone)`
-      : '';
+    totals.notChecked > 0 ? `, ${String(totals.notChecked)} not checked (repository gone)` : '';
   console.log(
     `\nMerged cleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notChecked}`
   );
@@ -351,7 +407,7 @@ function printMergedCleanupSummary(reports: readonly MergedCleanupReport[]): voi
 /** Sweep every codebase in turn, printing each report as it lands unless `quiet`. */
 async function sweepMergedCodebases(
   codebases: Awaited<ReturnType<typeof listEnvironments>>['codebases'],
-  options: { includeClosed?: boolean },
+  options: MergedSweepOptions,
   quiet: boolean
 ): Promise<MergedCleanupReport[]> {
   const reports: MergedCleanupReport[] = [];
@@ -369,7 +425,7 @@ async function sweepMergedCodebases(
  * Retains remote branches for operator inspection
  */
 export async function isolationCleanupMergedCommand(
-  options: { includeClosed?: boolean; json?: boolean } = {}
+  options: MergedSweepOptions & { json?: boolean } = {}
 ): Promise<0 | 1> {
   const { json = false, ...sweepOptions } = options;
   if (!json)
@@ -387,7 +443,7 @@ export async function isolationCleanupMergedCommand(
   const reports = await sweepMergedCodebases(codebases, sweepOptions, json);
   if (json) await writeJsonLine({ codebases: reports });
   else printMergedCleanupSummary(reports);
-  return reports.some(report => mergedCleanupFailures(report) > 0) ? 1 : 0;
+  return reports.some(report => mergedCleanupCounts(report).failed > 0) ? 1 : 0;
 }
 
 type CompletionEnvironment = IsolationEnvironmentRow & { codebase_default_cwd: string };

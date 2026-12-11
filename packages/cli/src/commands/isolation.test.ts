@@ -37,12 +37,16 @@ mock.module('../routes/route-loader', () => ({
   loadRoute: async <T>(loader: () => Promise<T>): Promise<T> => loader(),
 }));
 
-function cleanupRoute(merged = false, json = false): Promise<number> {
+function cleanupRoute(
+  merged = false,
+  json = false,
+  values: CliRouteContext['values'] = {}
+): Promise<number> {
   const context: CliRouteContext = {
     command: 'isolation',
     subcommand: 'cleanup',
     positionals: ['isolation', 'cleanup'],
-    values: { merged },
+    values: { merged, ...values },
     cwd: '/test/repo',
     effectiveCwd: '/test/repo',
     json,
@@ -1147,6 +1151,7 @@ describe('isolationCleanupMergedCommand', () => {
   }
   const goneOutcome: IsolationOperations.MergedCleanupOutcome = {
     kind: 'repository-gone',
+    released: false,
     environments: [{ branchName: 'probe/x', workingPath: '/worktrees/probe/x' }],
   };
 
@@ -1158,6 +1163,42 @@ describe('isolationCleanupMergedCommand', () => {
     expect(await cleanupRoute(true)).toBe(0);
     expect(consoleLogSpy.mock.calls.flat().join('\n')).toContain('/tmp/gone-repo');
     expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('--release-gone releases gone records and fails when a release failed', async () => {
+    const record = (branchName: string) => ({
+      branchName,
+      workingPath: `/worktrees/${branchName}`,
+    });
+    mockCleanupMergedWorktrees.mockResolvedValueOnce({
+      kind: 'repository-gone',
+      released: true,
+      releases: [
+        { ...record('removed'), kind: 'released', directory: 'removed' },
+        { ...record('outside'), kind: 'released', directory: 'kept-outside-base' },
+        { ...record('held'), kind: 'held', reason: 'run abc12345 is running; checkout kept' },
+        {
+          ...record('refused'),
+          kind: 'refused',
+          reason:
+            "platform 'gone' is not registered; workspace kept (plugin may have been removed)",
+        },
+        { ...record('failed'), kind: 'failed', error: 'EACCES' },
+      ],
+    });
+
+    expect(await cleanupRoute(true, false, { 'release-gone': true })).toBe(1);
+
+    expect(mockCleanupMergedWorktrees).toHaveBeenCalledWith('cb-1', '/test/repo', {
+      includeClosed: false,
+      releaseGone: true,
+    });
+    expect(consoleLogSpy.mock.calls.flat().join('\n')).toContain('2 cleaned, 2 skipped, 1 failed');
+  });
+
+  it('refuses --release-gone without --merged', async () => {
+    expect(await cleanupRoute(false, false, { 'release-gone': true })).toBe(1);
+    expect(mockCleanupMergedWorktrees).not.toHaveBeenCalled();
   });
 
   it('--json distinguishes a gone repository from a failed merge check', async () => {
@@ -1228,6 +1269,7 @@ describe('isolationCleanupMergedCommand', () => {
     expect(await cleanupRoute(true)).toBe(1);
     expect(mockCleanupMergedWorktrees).toHaveBeenLastCalledWith('later', '/test/repo', {
       includeClosed: false,
+      releaseGone: false,
     });
   });
 
