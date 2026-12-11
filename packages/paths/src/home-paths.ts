@@ -226,7 +226,7 @@ export function getArchonWorktreesPath(): string {
 /**
  * Get the ephemeral scratch area (~/.archon/temp/).
  * Contents are per-process throwaway — each consumer creates a uniquely named
- * subdirectory and removes it when done (currently: dry-run simulations).
+ * subdirectory and removes it when done.
  */
 export function getArchonTempPath(): string {
   return join(getArchonHome(), 'temp');
