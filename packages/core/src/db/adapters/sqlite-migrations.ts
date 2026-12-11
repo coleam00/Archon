@@ -742,7 +742,8 @@ function addItemWaitSubjectColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_number INTEGER');
 }
 
-// The form of a wait's `about` (a commit or a branch); see migrations/000_combined.sql.
+// The form of a wait's `about` (a commit or a branch), and why an older binary never meets
+// a branch wait; see migrations/000_combined.sql.
 function addItemWaitAboutKindColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_item_waits').has('about_kind'))
     db.run(

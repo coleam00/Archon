@@ -8,6 +8,8 @@
  */
 import {
   type ItemWait,
+  type ItemWaitAbout,
+  type ItemWaitSubject,
   type ItemWaitsWithdrawResult,
   type MetWaitInput,
   type StoredItemWait,
@@ -67,7 +69,21 @@ function closure(row: WaitRow): StoredItemWait['closed'] {
   return { as: 'withdrawn', at };
 }
 
-/** A subject this binary does not know (a later one wrote it) reads as none. */
+/**
+ * The `subject_kind` a wait is stored with: its subject's kind, or none; for a wait about a
+ * branch, which names no subject, `branch`. That value keeps a binary that predates
+ * `about_kind` off branch waits by construction: its match compares `about` as text, which a
+ * wake can equal, but every scope it builds requires `subject_kind` to be NULL or `pr` or
+ * `issue`, and its readers take a kind they do not know as no subject.
+ */
+function storedSubjectKind(
+  about: ItemWaitAbout,
+  subject: ItemWaitSubject | null | undefined
+): string | null {
+  return waitAboutColumns(about).aboutKind === 'branch' ? 'branch' : (subject?.kind ?? null);
+}
+
+/** A subject this binary does not know (a branch wait's, or a later binary's) reads as none. */
 function subjectOf(row: WaitRow): StoredItemWait['subject'] {
   const { subject_kind: kind, subject_number: number } = row;
   if ((kind !== 'pr' && kind !== 'issue') || number === null) return null;
@@ -140,7 +156,7 @@ export async function openItemWaitsForCompletedRun(
         wait.event,
         about.about,
         about.aboutKind,
-        wait.subject?.kind ?? null,
+        storedSubjectKind(wait.about, wait.subject),
         wait.subject?.number ?? null,
         now,
         new Date(opened.getTime() + wait.within_minutes * 60_000).toISOString(),
@@ -259,8 +275,9 @@ export async function openWaitingRuns(
  * What else a wake's wait must match besides `about`, as SQL clauses whose parameters number
  * from `$6`, and the words that name it. Its subject is the event's: a wait that names one is
  * met only by an event about it, and an event that names none (a check) meets only a wait that
- * names none. Only through the binding's mapped item may a subject-naming event meet a wait
- * that names none, as before subjects. The wait is on the mapped item, and on the item an
+ * names none (a branch wait among them, whatever `storedSubjectKind` keeps it as). Only
+ * through the binding's mapped item may a subject-naming event meet a wait that names none,
+ * as before subjects. The wait is on the mapped item, and on the item an
  * observation was for; when the two differ, nothing matches.
  */
 function waitScope(
@@ -271,8 +288,10 @@ function waitScope(
   const params: (string | number)[] = [];
   const param = (value: string | number): string => `$${String(params.push(value) + 5)}`;
   const clauses: string[] = [];
-  if (subject === undefined) clauses.push('w.subject_kind IS NULL');
-  else {
+  if (subject === undefined) {
+    const kind = storedSubjectKind(wake.about, subject);
+    clauses.push(kind === null ? 'w.subject_kind IS NULL' : `w.subject_kind = ${param(kind)}`);
+  } else {
     const same = `w.subject_kind = ${param(subject.kind)} AND w.subject_number = ${param(subject.number)}`;
     clauses.push(itemKey === undefined ? same : `(w.subject_kind IS NULL OR (${same}))`);
   }

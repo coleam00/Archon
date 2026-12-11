@@ -603,16 +603,36 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(abouts).toHaveLength(2);
       expect(abouts).toEqual(expect.arrayContaining([{ branch: 'dev' }, 'dev']));
       const project = await projectKey(harness);
-      // A shipped binary that predates `about_kind` matches `about` alone, so a text wake
-      // about `dev` there must not find the branch wait. This is its match, as it shipped.
-      const shipped = await harness.db.query(
-        `SELECT w.run_id FROM remote_agent_item_waits w
-         JOIN remote_agent_items i ON i.id = w.item_id
-         WHERE i.project_key = $1 AND w.workflow_name = $2 AND w.event = $3 AND w.about = $4
-           AND w.closed_as IS NULL AND i.key = $5`,
-        [project, 'host', 'checks', 'dev', 'pr-7']
-      );
-      expect(shipped.rows).toEqual([]);
+      // A binary that predates `about_kind` matches `about` as text, which a wake can equal
+      // whatever is stored there. Its match, as it shipped (1ea603af1 `resolveWake` and
+      // `waitScope`), with each scope it builds, never selects the branch wait.
+      const [stored] = (
+        await harness.db.query<{ about: string }>(
+          "SELECT about FROM remote_agent_item_waits WHERE about_kind = 'branch'"
+        )
+      ).rows;
+      expect(stored?.about).toBe('dev');
+      const shippedScopes: [string, (string | number)[]][] = [
+        // A wake that names no subject, observed for the wait's item.
+        [' AND w.subject_kind IS NULL AND i.key = $5', ['pr-7']],
+        // A wake on a pull request's event whose binding maps the item (`pr.base.branch`).
+        [
+          ' AND (w.subject_kind IS NULL OR (w.subject_kind = $5 AND w.subject_number = $6)) AND i.key = $7',
+          ['pr', 7, 'pr-7'],
+        ],
+        // The same with no mapped item.
+        [' AND w.subject_kind = $5 AND w.subject_number = $6', ['pr', 7]],
+      ];
+      for (const [scope, params] of shippedScopes) {
+        const shipped = await harness.db.query(
+          `SELECT w.run_id FROM remote_agent_item_waits w
+           JOIN remote_agent_items i ON i.id = w.item_id
+           WHERE i.project_key = $1 AND w.workflow_name = $2 AND w.event = $3 AND w.about = $4
+             AND w.closed_as IS NULL${scope}`,
+          [project, 'host', 'checks', stored?.about, ...params]
+        );
+        expect(shipped.rows).not.toContainEqual({ run_id: onBranch });
+      }
       // Each wake finds one wait, not both: the form is part of what is compared.
       const text = await accept(wakeReceipt('dev', { deliveryId: 'text-dev' }), project);
       expect(await readReceipt(harness, text)).toMatchObject({
