@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { readSourceCommit } from '@archon/paths/source-commit';
-import { cliProgramArguments, scheduledCliProgramArguments } from './cli-program-arguments';
+import { cliProgramArguments, stableExecutable } from './cli-program-arguments';
 
 /**
  * Names the revision of the Archon engine installed right now; `installationOf` names which
@@ -30,20 +30,19 @@ export function engineFingerprint(
   }
 }
 
-/**
- * The engine a process loaded, and the argv that runs whatever install replaces it, both
- * resolved while the loaded file exists. `changed` compares the install against the load.
- */
+/** The engine a process loaded, and how to run whatever install replaces it. */
 export interface LoadedEngine {
-  readonly fingerprint: string | undefined;
+  /** The argv that runs the installed engine, resolved while the loaded file exists. */
   readonly programArguments: readonly [string, ...string[]];
+  /** Whether the installed engine is no longer this one. */
   changed(): boolean;
 }
 
 /**
- * Name the engine at `execPath` as this process loads it. The argv is resolved now, not when
- * it is needed: a Homebrew upgrade deletes the versioned file this process runs, after which
- * its realpath fails and `stableExecutable` can only return the deleted path.
+ * Name the engine at `execPath` as this process loads it. A binary's argv is resolved now, not
+ * when it is needed: a Homebrew upgrade deletes the versioned file this process runs, after
+ * which its realpath fails and `stableExecutable` can only return the deleted path. A source
+ * install runs as it was started, by the runtime and `cli.ts` it runs now.
  */
 export function loadEngine(
   execPath: string = process.execPath,
@@ -51,8 +50,7 @@ export function loadEngine(
 ): LoadedEngine {
   const fingerprint = engineFingerprint(execPath, binary);
   return {
-    fingerprint,
-    programArguments: scheduledCliProgramArguments(execPath),
+    programArguments: binary ? [stableExecutable(execPath)] : cliProgramArguments(),
     changed: () => fingerprint !== undefined && engineFingerprint(execPath, binary) !== fingerprint,
   };
 }
@@ -68,6 +66,11 @@ export function recordLoadedEngine(): void {
   loaded ??= loadEngine();
 }
 
+/** The engine this process recorded loading; null before `recordLoadedEngine`. */
+export function loadedEngine(): LoadedEngine | null {
+  return loaded;
+}
+
 /**
  * Whether the installed engine is no longer the one this process loaded. False when the
  * loaded engine could not be named: the process cannot tell, so it acts as before. A
@@ -76,13 +79,4 @@ export function recordLoadedEngine(): void {
  */
 export function engineChangedSinceLoad(): boolean {
   return loaded?.changed() ?? false;
-}
-
-/**
- * The argv that runs the engine installed now, through the path the loaded engine resolved
- * to outlive an upgrade. Before an engine is recorded nothing has changed, so the running
- * argv is the installed one.
- */
-export function installedEngineProgramArguments(): readonly [string, ...string[]] {
-  return loaded?.programArguments ?? cliProgramArguments();
 }

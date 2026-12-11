@@ -13,7 +13,8 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { trackerExit } from './tracker-exit';
 import {
   engineChangedSinceLoad,
-  installedEngineProgramArguments,
+  type LoadedEngine,
+  loadedEngine,
   recordLoadedEngine,
 } from './engine-fingerprint';
 
@@ -125,8 +126,9 @@ async function afterRunEnded(
         ids.add(receipt.id);
         byHost.set(binding.hostId, ids);
       }
-    if (engineChangedSinceLoad()) {
-      await handOffToInstalledEngine(runId, [...byHost.keys()], executorHost);
+    const engine = loadedEngine();
+    if (engine?.changed()) {
+      await handOffToInstalledEngine(runId, [...byHost.keys()], executorHost, engine);
       return;
     }
     // One host's failure must not keep the others, or the install's drain, from running.
@@ -159,15 +161,16 @@ async function afterRunEnded(
  * process prepares nothing, since its code may not load definitions written for the new
  * engine. Its starts stay pending, and it starts the installed CLI's `trigger drain` for
  * each host they or this install name, in the background, so a CLI-only install with no
- * wake job still hands off. The drain runs through the install's stable executable,
- * resolved when the engine loaded: the file this process runs may be the one the upgrade
- * deleted. A drain that cannot be started leaves the starts pending for
- * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged.
+ * wake job still hands off. The drain runs through the argv `engine` resolved when it
+ * loaded: the file this process runs may be the one the upgrade deleted. A drain that
+ * cannot be started leaves the starts pending for the next drain of their host (a run
+ * end, a wake pass, `trigger drain`), and is logged.
  */
-async function handOffToInstalledEngine(
+export async function handOffToInstalledEngine(
   runId: string,
   causedHosts: readonly string[],
-  executorHost: string | undefined
+  executorHost: string | undefined,
+  engine: LoadedEngine
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
   const [{ installHosts }, { startTriggerExecutor }, { DETACHED_RUN_OWNER_ENV }, { mkdir }] =
@@ -191,7 +194,7 @@ async function handOffToInstalledEngine(
           env: { ...process.env, ARCHON_HOME: getArchonHome(), [DETACHED_RUN_OWNER_ENV]: '' },
           log: join(logDirectory, `run-end-drain-${runId}.log`),
         },
-        installedEngineProgramArguments()
+        engine.programArguments
       );
     } catch (error) {
       log.error(
