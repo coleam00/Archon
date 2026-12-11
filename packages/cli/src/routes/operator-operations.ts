@@ -1,38 +1,39 @@
 /**
- * How the CLI reaches each operation it serves: from the CLI address on its table entry, the
+ * How the CLI reaches each operation it serves: from the CLI address in its declaration, the
  * words that name its command, the flag that selects it when its command also has another
  * mode, and the flags that carry its input. The CLI's argument parser, its dispatch, its
- * project gate and its flag check read that address, so a new entry is routed by its own data.
+ * project gate and its flag check read only declarations, which are plain data, so routing
+ * loads no operation; an operation's implementation loads when it runs.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { CliAddress, OperationDeclaration } from '@archon/core/operations/operation';
 import {
-  operationNames,
-  type CliAddress,
-  type OperationTable,
-} from '@archon/core/operations/operation';
-import {
-  operatorOperations,
-  type OperatorOperations,
-} from '@archon/core/operations/operator-operations';
+  operatorDeclarations,
+  type OperatorDeclarations,
+} from '@archon/core/operations/operator-declarations';
 import { GLOBAL_FLAG_NAMES } from '../help-table/options';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
 type Flags = Record<string, unknown>;
 
+/** Operation declarations by name: what the CLI routes on. */
+export type Declarations = Readonly<Record<string, OperationDeclaration>>;
+
 /**
- * The operations a CLI serves: their table, and how one of them runs over the CLI's workflow
- * route, which builds the deps it reads. The CLI serves `operatorCliOperations`; a test hands
- * `runCli` another table to drive a fixture entry through the same parse and dispatch.
+ * The operations a CLI serves: their declarations, and how one of them runs over the CLI's
+ * workflow route, which loads its implementation and builds the deps it reads. The CLI
+ * serves `operatorCliOperations`; a test hands `runCli` a fixture table, whose entries are
+ * declarations too, to drive it through the same parse and dispatch.
  */
-export interface CliOperations<T extends OperationTable = OperationTable> {
-  table: T;
+export interface CliOperations<T extends Declarations = Declarations> {
+  declarations: T;
   run(route: WorkflowRoute, name: keyof T & string): Promise<number>;
 }
 
-/** The operator table, served over the CLI's workflow host. */
-export const operatorCliOperations: CliOperations<OperatorOperations> = {
-  table: operatorOperations,
+/** The operator operations, run over the CLI's workflow host. */
+export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
+  declarations: operatorDeclarations,
   run: (route, name) =>
     route.commands.operatorOperationCommand(route.host, name, route.values, route.json),
 };
@@ -55,14 +56,15 @@ function selects(
   );
 }
 
-/** The operation of `table` that `<command> <subcommand>` with these flags runs, if any. */
-export function operationOf<T extends OperationTable>(
-  table: T,
+/** The declared operation that `<command> <subcommand>` with these flags runs, if any. */
+export function operationOf<T extends Declarations>(
+  declarations: T,
   command: string | undefined,
   subcommand: string | undefined,
   flags: Flags
 ): (keyof T & string) | undefined {
-  return operationNames(table).find(name => selects(table[name].cli, command, subcommand, flags));
+  const names: (keyof T & string)[] = Object.keys(declarations);
+  return names.find(name => selects(declarations[name].cli, command, subcommand, flags));
 }
 
 /**
@@ -78,7 +80,7 @@ export function operationArgvRefusal(
   const given = Object.keys(flags).filter(flag => flags[flag] !== undefined);
   // An operation's scope is its input; a project flag would be silently ignored.
   if (given.includes(CHAT_PROJECT_ID_ARG))
-    return `--${CHAT_PROJECT_ID_ARG} does not apply to this command: an operation's scope is its input.\n${cli.usage}`;
+    return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
   const input = Object.keys(cli.input);
   const stray = given.find(
     flag => !input.includes(flag) && !OPERATION_FLAGS.includes(flag) && !GLOBAL_FLAG_NAMES.has(flag)
@@ -90,13 +92,13 @@ export function operationArgvRefusal(
 }
 
 /** Run operation `name` of `operations` from its command, once its argv is checked. */
-export async function runOperation<T extends OperationTable>(
+export async function runOperation<T extends Declarations>(
   route: WorkflowRoute,
   operations: CliOperations<T>,
   name: keyof T & string
 ): Promise<number> {
   const { positionals, values, json } = route;
-  const refusal = operationArgvRefusal(operations.table[name].cli, positionals, values);
+  const refusal = operationArgvRefusal(operations.declarations[name].cli, positionals, values);
   if (refusal !== undefined) return await fail(json, refusal);
   return await operations.run(route, name);
 }

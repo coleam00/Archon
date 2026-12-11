@@ -1,0 +1,76 @@
+/**
+ * What each operator operation is, as plain data: its name, its CLI address and its HTTP
+ * address. The operator table (`./operator-operations`) joins every declaration here to its
+ * implementation, and the type of that join checks the declaration against the
+ * implementation's input, so the two cannot drift.
+ *
+ * The CLI reads this module at startup, to parse, route and print help, before it knows
+ * whether any operation is selected; the implementations load only when one is. So this
+ * module imports nothing at runtime: `check:cli-import-boundary` allows it on the CLI's
+ * startup graph and proves it stays alone there.
+ */
+import type { OperationDeclaration } from './operation';
+
+/** Why `--chat-project-id` does not apply to an operation on a ref. */
+const REF_SCOPE =
+  'a ref: a ref names one item across the install, and project scope on refs comes in a later change.';
+
+export const operatorDeclarations = {
+  get: {
+    name: 'get',
+    cli: {
+      command: ['workflow', 'attention'],
+      input: { ref: 'string' },
+      selectedBy: 'ref',
+      usage:
+        'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'get',
+      path: '/api/attention/item',
+      summary: 'Read the open attention item a ref names',
+      names: { input: 'GetAttentionItemQuery', result: 'GetAttentionItemResponse' },
+      failure: 'Failed to get the attention item',
+    },
+  },
+  answer: {
+    name: 'answer',
+    cli: {
+      command: ['workflow', 'answer'],
+      input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
+      selectedBy: 'ref',
+      usage:
+        'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
+        '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/attention/answer',
+      summary: 'Answer an attention queue item by its ref',
+      names: { input: 'AnswerAttentionItemBody', result: 'AnswerAttentionItemResponse' },
+      failure: 'Failed to answer the attention item',
+    },
+  },
+  withdraw: {
+    name: 'withdraw',
+    cli: {
+      command: ['workflow', 'withdraw'],
+      input: { ref: 'string' },
+      usage:
+        'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/attention/withdraw',
+      summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
+      names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
+      failure: 'Failed to withdraw the attention item',
+    },
+  },
+} as const satisfies Readonly<Record<string, OperationDeclaration>>;
+
+export type OperatorDeclarations = typeof operatorDeclarations;
+export type OperatorOperationName = keyof OperatorDeclarations;

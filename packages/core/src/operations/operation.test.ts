@@ -9,46 +9,42 @@ import { echoRefusals } from './operation.test-fixture';
 import { operationOver } from './operation';
 
 const operation = operationOver<object>();
-const address = {
-  cli: { command: ['test', 'echo'], input: { value: 'string' }, usage: '' },
-  http: {
-    method: 'post',
-    path: '/api/test/echo',
-    summary: '',
-    names: { input: 'EchoBody', result: 'EchoResponse' },
-    failure: '',
-  },
-} as const;
+const declaration = (name: string) =>
+  ({
+    name,
+    cli: { command: ['test', 'echo'], input: { value: 'string' }, usage: '' },
+    http: {
+      method: 'post',
+      path: '/api/test/echo',
+      summary: '',
+      names: { input: 'EchoBody', result: 'EchoResponse' },
+      failure: '',
+    },
+  }) as const;
 const input = z.strictObject({ value: z.string() });
 
 test('an operation returns only the refusals it declares, and an object result without ok', () => {
-  const declaresNone = operation({
-    name: 'declares_none',
+  const declaresNone = operation(declaration('declares_none'), {
     input,
     result: z.object({ value: z.string() }),
     refusals: { set: echoRefusals, codes: [] },
-    ...address,
     // @ts-expect-error echo_refused is in the set, but this operation does not declare it.
     run: async () => echoRefusals.refuse({ code: 'echo_refused', message: 'no' }),
   });
-  const scalar = operation({
-    name: 'scalar',
+  const scalar = operation(declaration('scalar'), {
     input,
     // @ts-expect-error the CLI prints a result flat beside `ok`, so it must be an object.
     result: z.number(),
     refusals: { set: echoRefusals, codes: [] },
-    ...address,
     run: async () => {
       throw new Error('never run');
     },
   });
-  const withOk = operation({
-    name: 'with_ok',
+  const withOk = operation(declaration('with_ok'), {
     input,
     // @ts-expect-error a result's own `ok` would collide with the envelope's.
     result: z.object({ ok: z.boolean() }),
     refusals: { set: echoRefusals, codes: [] },
-    ...address,
     run: async () => {
       throw new Error('never run');
     },

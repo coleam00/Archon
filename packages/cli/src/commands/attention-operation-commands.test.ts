@@ -72,3 +72,16 @@ test('an input the schema refuses is input_invalid before the caller is resolved
   expect(JSON.parse(stdout)).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
   expect(status).toBe(2);
 });
+
+test('--chat-project-id on a ref is refused with the text it has always had', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
+  const { status, stdout } = await captureCli(
+    ['workflow', 'withdraw', '--ref', 'ask:a1', '--chat-project-id', 'p1', '--json', '--cwd', home],
+    { ARCHON_HOME: home }
+  );
+  expect(status).toBe(1);
+  expect((JSON.parse(stdout) as { error: string }).error).toBe(
+    '--chat-project-id does not apply to a ref: a ref names one item across the install, and project scope on refs comes in a later change.\n' +
+      'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]'
+  );
+});

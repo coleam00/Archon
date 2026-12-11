@@ -1,7 +1,8 @@
 import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-// Types only: CLI startup loads no core (`check:cli-import-boundary`).
-import type { CliFlagKind, OperationTable } from '@archon/core/operations/operation';
+import type { CliFlagKind, OperationDeclaration } from '@archon/core/operations/operation';
+// Plain data: the one core module CLI startup may load (`check:cli-import-boundary`).
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 
 type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
 type CliArgOption = CliArgOptions[string];
@@ -9,7 +10,7 @@ type CliArgOption = CliArgOptions[string];
 // The commands' options for the top-level CLI parse; the operations served add their own
 // input flags (`cliArgOptionsServing`). Kept in its own module so tests can import it
 // without executing cli.ts (whose import runs main).
-export const cliArgOptions: CliArgOptions = {
+const commandArgOptions: CliArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
   // No parser default: main() falls back to the process directory, and `pack bindings`
   // tells an omitted --cwd from one that names the current directory.
@@ -195,13 +196,16 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
 };
 
 /**
- * The options of a CLI that serves `table`: the commands' options and every input flag an
- * entry declares. One name is one flag for every command, so an entry's flag that a command
- * already declares differently is a defect, refused here rather than parsed one way for both.
+ * The options of a CLI that serves these operations: the commands' options and every input
+ * flag a declaration names. One name is one flag for every command, so a declared flag that a
+ * command already declares differently is a defect, refused here rather than parsed one way
+ * for both.
  */
-export function cliArgOptionsServing(table: OperationTable): CliArgOptions {
-  const options: CliArgOptions = { ...cliArgOptions };
-  for (const operation of Object.values(table)) {
+export function cliArgOptionsServing(
+  declarations: Readonly<Record<string, OperationDeclaration>>
+): CliArgOptions {
+  const options: CliArgOptions = { ...commandArgOptions };
+  for (const operation of Object.values(declarations)) {
     for (const [flag, kind] of Object.entries(operation.cli.input)) {
       if (kind === undefined) continue;
       const option = FLAG_OPTIONS[kind];
@@ -218,3 +222,6 @@ export function cliArgOptionsServing(table: OperationTable): CliArgOptions {
   }
   return options;
 }
+
+/** The options of the CLI as it ships: the commands' and the operator operations'. */
+export const cliArgOptions: CliArgOptions = cliArgOptionsServing(operatorDeclarations);

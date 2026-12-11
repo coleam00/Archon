@@ -16,27 +16,31 @@ export const echoRefusals = refusalSet({
   described: { conflict: 'The echo refused this value', invalid: 'The input does not fit' },
 });
 
-const echo = operationOver<object>()({
-  name: 'echo',
-  input: z.strictObject({ value: z.string().min(1) }),
-  result: z.object({ value: z.string() }),
-  refusals: { set: echoRefusals, codes: ['echo_refused'] },
-  cli: {
-    command: ['test', 'echo'],
-    input: { value: 'string' },
-    usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
+const echo = operationOver<object>()(
+  {
+    name: 'echo',
+    cli: {
+      command: ['test', 'echo'],
+      input: { value: 'string' },
+      usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
+    },
+    http: {
+      method: 'post',
+      path: '/api/test/echo',
+      summary: 'Echo a value',
+      names: { input: 'EchoBody', result: 'EchoResponse' },
+      failure: 'Failed to echo',
+    },
   },
-  http: {
-    method: 'post',
-    path: '/api/test/echo',
-    summary: 'Echo a value',
-    names: { input: 'EchoBody', result: 'EchoResponse' },
-    failure: 'Failed to echo',
-  },
-  run: async (_deps, { value }) =>
-    value === 'no'
-      ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
-      : { ok: true, result: { value } },
-});
+  {
+    input: z.strictObject({ value: z.string().min(1) }),
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: ['echo_refused'] },
+    run: async (_deps, { value }) =>
+      value === 'no'
+        ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
+        : { ok: true, result: { value } },
+  }
+);
 
 export const echoOperations = operationTable({ echo });

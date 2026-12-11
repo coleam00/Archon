@@ -113,6 +113,11 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   selectedBy?: keyof Input & string;
   usage: string;
+  /**
+   * What `--chat-project-id` does not apply to, and why, when an operation has more to say
+   * than the default: "this command: an operation's scope is its input."
+   */
+  noProjectScope?: string;
 }
 
 /** How the HTTP API reaches an operation. */
@@ -124,6 +129,17 @@ export interface OperationHttp {
   names: { input: string; result: string };
   /** The error a 500 answers with when `run` throws. */
   failure: string;
+}
+
+/**
+ * What an operation is, as plain data: its name and its CLI and HTTP addresses. A surface
+ * that routes before it knows whether an operation is selected reads only this; the
+ * operation's implementation joins it by type (`operationOver`).
+ */
+export interface OperationDeclaration {
+  name: string;
+  cli: CliAddress;
+  http: OperationHttp;
 }
 
 /**
@@ -164,13 +180,10 @@ export interface Operation<
  * parameters compare bivariantly and every entry fits; a surface reaches one entry's own
  * types through the helpers below.
  */
-export interface AnyOperation {
-  name: string;
+export interface AnyOperation extends OperationDeclaration {
   input: z.ZodType;
   result: z.ZodType;
   refusals: { set: RefusalSet<Refusal>; codes: readonly string[] };
-  cli: CliAddress;
-  http: OperationHttp;
   run(
     deps: never,
     input: never,
@@ -179,17 +192,35 @@ export interface AnyOperation {
   ): Promise<OperationOutcome<OperationResult, Refusal>>;
 }
 
-/** Operations whose `run` reads `Deps`. Curried, since `Deps` is given and the rest inferred. */
+/**
+ * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
+ * declaration's CLI address is checked against the implementation's input, and the entry
+ * keeps the declaration's own type, so a table can require the declaration it was given.
+ * Curried, since `Deps` is given and the rest inferred.
+ */
 export function operationOver<Deps>() {
   return <
-    Name extends string,
+    const D extends OperationDeclaration,
     Input,
     Result extends OperationResult,
     R extends Refusal,
     Code extends R['code'],
   >(
-    definition: Operation<Name, Deps, Input, Result, R, Code>
-  ): Operation<Name, Deps, Input, Result, R, Code> => definition;
+    // A generic `D` gets no excess-property check, so a flag that is not an input key is
+    // refused explicitly.
+    declaration: D & {
+      cli: CliAddress<NoInfer<Input>> & {
+        input: { readonly [K in Exclude<keyof D['cli']['input'], keyof NoInfer<Input>>]: never };
+      };
+    },
+    implementation: Omit<
+      Operation<D['name'], Deps, Input, Result, R, Code>,
+      keyof OperationDeclaration
+    >
+  ): Operation<D['name'], Deps, Input, Result, R, Code> & D => ({
+    ...declaration,
+    ...implementation,
+  });
 }
 
 type Run<Op extends AnyOperation> = Parameters<Op['run']>;

@@ -1,8 +1,9 @@
 /**
- * The attention operations: read, answer and withdraw the item a ref names. Each is an entry
- * on the operator table (`./operator-operations`), with its input and result schemas, the
- * attention refusals it can return, and its CLI and HTTP address; every surface reaches it
- * through that table.
+ * The attention operations: read, answer and withdraw the item a ref names. Each is the
+ * implementation of its declaration in `./operator-declarations` (name, CLI and HTTP
+ * address): its input and result schemas, the attention refusals it can return, and `run`.
+ * The operator table (`./operator-operations`) holds them, and every surface reaches them
+ * through it.
  *
  * Each operation wraps the one implementation in `./attention-items`; none restates it.
  */
@@ -32,6 +33,7 @@ import {
   refusalSet,
   type OperationOutcome,
 } from './operation';
+import { operatorDeclarations } from './operator-declarations';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 
 const refSchema = z.string().min(1);
@@ -179,25 +181,10 @@ export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
-const get = operation({
-  name: 'get',
+const get = operation(operatorDeclarations.get, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
-  cli: {
-    command: ['workflow', 'attention'],
-    input: { ref: 'string' },
-    selectedBy: 'ref',
-    usage:
-      'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
-  },
-  http: {
-    method: 'get',
-    path: '/api/attention/item',
-    summary: 'Read the open attention item a ref names',
-    names: { input: 'GetAttentionItemQuery', result: 'GetAttentionItemResponse' },
-    failure: 'Failed to get the attention item',
-  },
   run: async (deps, { ref }) => {
     const read = await readAttentionItem(deps, ref);
     switch (read.kind) {
@@ -409,26 +396,10 @@ async function answerOutcome(
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const answer = operation({
-  name: 'answer',
+const answer = operation(operatorDeclarations.answer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },
-  cli: {
-    command: ['workflow', 'answer'],
-    input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
-    selectedBy: 'ref',
-    usage:
-      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-      '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
-  },
-  http: {
-    method: 'post',
-    path: '/api/attention/answer',
-    summary: 'Answer an attention queue item by its ref',
-    names: { input: 'AnswerAttentionItemBody', result: 'AnswerAttentionItemResponse' },
-    failure: 'Failed to answer the attention item',
-  },
   run: async (deps, input, actor, via) => {
     try {
       return await answerOutcome(
@@ -456,8 +427,7 @@ export const withdrawAttentionItemResultSchema = z.object({
 });
 
 /** Withdraw an ask, or the open waits a completed run left: they close unanswered. */
-const withdraw = operation({
-  name: 'withdraw',
+const withdraw = operation(operatorDeclarations.withdraw, {
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
   refusals: {
@@ -471,19 +441,6 @@ const withdraw = operation({
       'run_deleted',
       'not_withdrawable',
     ],
-  },
-  cli: {
-    command: ['workflow', 'withdraw'],
-    input: { ref: 'string' },
-    usage:
-      'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
-  },
-  http: {
-    method: 'post',
-    path: '/api/attention/withdraw',
-    summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
-    names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
-    failure: 'Failed to withdraw the attention item',
   },
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);

@@ -37,7 +37,12 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
     const route = await prepareWorkflowRoute(ctx);
     if (typeof route === 'number') return route;
     const operations = operatorCliOperations;
-    const operation = operationOf(operations.table, route.command, route.subcommand, route.values);
+    const operation = operationOf(
+      operations.declarations,
+      route.command,
+      route.subcommand,
+      route.values
+    );
     return operation === undefined
       ? await run(route)
       : await runOperation(route, operations, operation);

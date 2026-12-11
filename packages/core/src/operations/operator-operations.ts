@@ -1,14 +1,30 @@
 /**
  * The operator operations: every operation an operator (a person or their agent) runs on
- * the install, on one table. The CLI dispatch, the HTTP API and the conformance suite serve
- * every entry from it, so a new operation joins by adding its entry here: it gets its
- * `archon` command and its `/api` route, with its OpenAPI, from the entry's own data.
+ * the install, on one table. Each entry is the implementation of its declaration in
+ * `./operator-declarations`, which holds its name and its CLI and HTTP address as plain data.
+ * The CLI dispatch, the HTTP API and the conformance suite serve every entry from these two,
+ * so a new operation joins by declaring it and adding its implementation here: it gets its
+ * `archon` command and its `/api` route, with its OpenAPI, from its own data.
  */
 import { attentionOperationEntries } from './attention-operations';
-import { operationTable, type TableDeps } from './operation';
+import type { AnyOperation, TableDeps } from './operation';
+import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 
-export const operatorOperations = operationTable({ ...attentionOperationEntries });
+export type { OperatorOperationName } from './operator-declarations';
+
+/**
+ * Every declared operation joined to its implementation, and nothing undeclared. An entry
+ * carries its declaration's own name and addresses, so the two cannot drift.
+ */
+function operatorTable<
+  const T extends {
+    readonly [K in OperatorOperationName]: AnyOperation & OperatorDeclarations[K];
+  },
+>(table: T & { readonly [K in Exclude<keyof T, OperatorOperationName>]: never }): T {
+  return table;
+}
+
+export const operatorOperations = operatorTable({ ...attentionOperationEntries });
 export type OperatorOperations = typeof operatorOperations;
-export type OperatorOperationName = keyof OperatorOperations & string;
 /** What the table's operations read, all together. */
 export type OperatorDeps = TableDeps<OperatorOperations>;
