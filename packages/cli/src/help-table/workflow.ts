@@ -195,9 +195,9 @@ export const workflowHelp: HelpGroup = {
             "and how the job's watch ended its last pass",
         },
         {
-          spec: '--interval <seconds>',
+          spec: 'schedule install --interval <seconds>',
           description:
-            'install only: seconds before an exited watch starts again (default: 5;\n' +
+            'Seconds before an exited watch starts again (default: 5;\n' +
             'Windows: whole minutes, default 60)',
         },
       ],

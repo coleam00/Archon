@@ -7,7 +7,7 @@ import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { envPath } from '@archon/paths/env-path';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
-import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
+import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
   inspectNativeSchedule,
@@ -126,7 +126,6 @@ const OPERATIONS = { install, remove, status } satisfies Record<
 >;
 
 async function runOperation(operation: Operation, values: Values): Promise<string> {
-  validateFlags(values, operation === 'install' ? ['interval'] : []);
   const interval = parseIntervalSeconds(values, ISOLATION_CLEANUP_INTERVAL_SECONDS);
   const { result, text } = await OPERATIONS[operation](isolationCleanupScheduleConfig(interval));
   if (values.json !== true) return text;

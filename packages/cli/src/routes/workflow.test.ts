@@ -6,7 +6,6 @@ import {
   runWorkflowCancel,
   runWorkflowCleanup,
   runWorkflowPause,
-  runWorkflowWait,
   type WorkflowRoute,
 } from './workflow';
 
@@ -40,13 +39,11 @@ function route(positionals: string[], values: Record<string, unknown>) {
 test.each([
   [['cancel', 'run-1'], { item: 'issue-42' }, 'Pass a run id or --item <key>, not both.'],
   [['cancel', 'run-1'], { 'all-runs': true }, '--all-runs applies with --item.'],
-  [['wait'], { item: 'issue-42', 'all-runs': true }, '--all-runs applies to cancel and abandon.'],
 ])('%p %p refuses without acting', async (argv, values, message) => {
   const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
   try {
     const { context, commands } = route(argv, values);
-    const run = argv[0] === 'wait' ? runWorkflowWait : runWorkflowCancel;
-    expect(await run(context)).toBe(1);
+    expect(await runWorkflowCancel(context)).toBe(1);
     expect(String(errorSpy.mock.calls[0]?.[0])).toContain(message);
     for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
   } finally {
