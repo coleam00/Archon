@@ -109,7 +109,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Remove a registered project',
     group: 'projects',
     phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRemoveProject(message)),
+    handler: ({ message, actor }) => projectReply(handleRemoveProject(message, actor)),
   },
   {
     name: 'setproject',

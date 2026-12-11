@@ -2353,6 +2353,15 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
         /** @description No registered project has this ID or name */
         404: {
           headers: {
@@ -2364,6 +2373,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -2420,6 +2438,15 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
         /** @description No registered project has this ID or name */
         404: {
           headers: {
@@ -2447,6 +2474,15 @@ export interface paths {
             'application/json':
               | components['schemas']['ProjectRefusalError']
               | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -8888,6 +8924,11 @@ export interface components {
       refusal: components['schemas']['ProjectRefusal'];
     };
     ProjectRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
       | {
           /** @enum {string} */
           code: 'unknown_project';

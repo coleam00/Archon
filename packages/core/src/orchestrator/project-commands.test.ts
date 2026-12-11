@@ -40,6 +40,8 @@ import { handleRegisterProject, handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import * as isolationEnvUsers from '../db/isolation-env-users';
+import * as userDb from '../db/users';
+import type { UserRole } from '../schemas/user';
 
 // Project deletion reads the project's live runs; these projects have none.
 spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
@@ -579,7 +581,40 @@ describe('handleMessage — legacy registration recovery', () => {
     mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
     const unexpected = new Error('internal: connection reset by peer');
     mockDeleteCodebase.mockRejectedValueOnce(unexpected);
-    await expect(handleRemoveProject('/remove-project my-app')).rejects.toBe(unexpected);
+    await expect(handleRemoveProject('/remove-project my-app', operator)).rejects.toBe(unexpected);
+  });
+
+  test('remove-project is refused to a member and to an unidentified sender, and an admin removes', async () => {
+    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    const asUser = (role: UserRole) =>
+      spyOn(userDb, 'getUserById').mockResolvedValue({
+        id: 'user-1',
+        role,
+        display_name: null,
+        email: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+    mockDeleteCodebase.mockClear();
+    const member = asUser('member');
+    try {
+      for (const actor of [{ kind: 'user', userId: 'user-1' }, { kind: 'unidentified' }] as const)
+        expect(await handleRemoveProject('/remove-project my-app', actor)).toContain(
+          'Only the operator or an admin'
+        );
+      expect(mockDeleteCodebase).not.toHaveBeenCalled();
+    } finally {
+      member.mockRestore();
+    }
+    const admin = asUser('admin');
+    try {
+      expect(
+        await handleRemoveProject('/remove-project my-app', { kind: 'user', userId: 'user-1' })
+      ).toContain('removed');
+      expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
+    } finally {
+      admin.mockRestore();
+    }
   });
 
   test('update and removal remain available for legacy registrations', async () => {

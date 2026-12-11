@@ -9,6 +9,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
+import { webAuthHeaderName } from '../auth/config';
 import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
@@ -30,28 +31,36 @@ export function httpSurface<T extends OperationTable>(
   status: Readonly<Record<string, number>>
 ): OperationSurface<keyof T & string> {
   const app = operationApp(table, deps);
+  /** `as`, a `web` platform identity, signs the request in through the trusted proxy header. */
+  const send = async (
+    name: keyof T & string,
+    input: Record<string, unknown>,
+    as?: string
+  ): Promise<SurfaceOutcome> => {
+    const operation = table[name];
+    const { method, path } = operation.http;
+    const identity: Record<string, string> = as === undefined ? {} : { [webAuthHeaderName()]: as };
+    const response =
+      method === 'get'
+        ? await app.request(
+            `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`,
+            { headers: identity }
+          )
+        : await app.request(path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...identity },
+            body: JSON.stringify(input),
+          });
+    const body = (await response.json()) as Record<string, unknown>;
+    if (response.status === 200) return { ok: true, result: body };
+    const { error, refusal } = body as { error: string } & Extract<SurfaceOutcome, { ok: false }>;
+    if (refusal === undefined || response.status !== status[refusal.code])
+      throw new Error(`${String(response.status)}: ${JSON.stringify(body)}`);
+    if (error !== refusal.message) throw new Error(`error is not the refusal's message: ${error}`);
+    return { ok: false, refusal };
+  };
   return {
-    call: async (name, input) => {
-      const operation = table[name];
-      const { method, path } = operation.http;
-      const response =
-        method === 'get'
-          ? await app.request(
-              `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`
-            )
-          : await app.request(path, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(input),
-            });
-      const body = (await response.json()) as Record<string, unknown>;
-      if (response.status === 200) return { ok: true, result: body };
-      const { error, refusal } = body as { error: string } & Extract<SurfaceOutcome, { ok: false }>;
-      if (refusal === undefined || response.status !== status[refusal.code])
-        throw new Error(`${String(response.status)}: ${JSON.stringify(body)}`);
-      if (error !== refusal.message)
-        throw new Error(`error is not the refusal's message: ${error}`);
-      return { ok: false, refusal };
-    },
+    call: (name, input) => send(name, input),
+    callAs: (webIdentity, name, input) => send(name, input, webIdentity),
   };
 }

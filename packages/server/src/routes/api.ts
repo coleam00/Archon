@@ -165,15 +165,13 @@ export function registerApiRoutes(
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   // One queue for the attention routes and the forge routes' delivered-run reads.
-  const queueSource = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
+  const hostStore = createWorkflowHostStore();
+  const queueSource = attentionQueueSource(createWorkflowStore(), hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems, operations);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
-    projects: { codebases: codebaseDb, deleteProject },
+    projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.

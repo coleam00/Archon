@@ -3579,6 +3579,7 @@ Both commands match the project by ID, then by exact name. `--data-file <path|->
 
 | `code` | Meaning |
 | --- | --- |
+| `not_permitted` | The caller may not change projects: only the operator or an admin may ([Who can change a project](/reference/security/#who-can-change-a-project)). The CLI always acts as the operator, so it sees this code only from the API |
 | `unknown_project` | No registered project has this ID or name |
 | `ambiguous_project` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |

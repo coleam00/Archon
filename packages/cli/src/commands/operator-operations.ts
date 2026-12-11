@@ -175,6 +175,7 @@ export async function operatorOperationCommand(
     operations: host.operations,
     projects: {
       codebases: host.records.codebases,
+      users: host.records.users,
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
     store: host.deps.store,

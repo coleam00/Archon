@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
+import type { UserRole } from '../schemas/user';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import type { ProjectRefusal } from './project-operations';
@@ -119,6 +120,49 @@ export function projectConformance(host: ConformanceHost): void {
       }
       const { getCodebase } = await import('../db/codebases');
       expect(await getCodebase(project.id)).not.toBeNull();
+    });
+
+    let users = 0;
+    /** A signed-in user with `role`, named by the `web` identity a surface signs it in by. */
+    async function signedIn(role: UserRole): Promise<string> {
+      users += 1;
+      const identity = `${role}-${String(users)}`;
+      const user = await host.users.findOrCreateUserByPlatformIdentity('web', identity);
+      if (user === null) throw new Error('the user was not created');
+      const { setUserRole } = await import('../db/users');
+      await setUserRole(user.id, role);
+      return identity;
+    }
+    test('a member is refused both operations and nothing changes; an admin is not', async () => {
+      const { callAs } = host;
+      // The CLI acts only as the operator, whom every other fixture here calls as.
+      if (callAs === undefined) return;
+      const project = await registered('repo');
+      const member = await signedIn('member');
+      expect(
+        await callAs(member, 'setBaseBranch', { project: project.id, baseBranch: 'release' })
+      ).toEqual(refused('not_permitted'));
+      expect(await callAs(member, 'removeProject', { project: project.id })).toEqual(
+        refused('not_permitted')
+      );
+      // Refused before the project is read: an unknown one is refused the same way.
+      expect(await callAs(member, 'removeProject', { project: 'nowhere' })).toEqual(
+        refused('not_permitted')
+      );
+      const { getCodebase } = await import('../db/codebases');
+      expect(await getCodebase(project.id)).toMatchObject({
+        default_branch: project.default_branch,
+      });
+
+      const admin = await signedIn('admin');
+      const named = { id: project.id, name: project.name };
+      expect(
+        await callAs(admin, 'setBaseBranch', { project: project.id, baseBranch: 'release' })
+      ).toEqual({ ok: true, result: { project: named, baseBranch: 'release' } });
+      expect(await callAs(admin, 'removeProject', { project: project.id })).toEqual({
+        ok: true,
+        result: { removed: named },
+      });
     });
 
     test('a project is removed and named, and is then unknown', async () => {

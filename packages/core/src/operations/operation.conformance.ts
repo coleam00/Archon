@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { IWorkflowHostStore } from '../workflows/host-store';
+import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
 import {
   depsOf,
@@ -28,15 +30,22 @@ import type { OperatorDeps, OperatorOperationName } from './operator-operations'
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
 
-/** A surface under test: it carries `input` to operation `name` through its own transport. */
+/**
+ * A surface under test: it carries `input` to operation `name` through its own transport,
+ * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
+ * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
+ * it always acts as the operator.
+ */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
+  callAs?(webIdentity: string, name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
 }
 
-/** The install a surface acts on: the deps of the operations, and the store behind them. */
+/** The install a surface acts on: the deps of the operations, and the stores behind them. */
 export interface ConformanceInstall {
   deps: OperatorDeps;
   store: IWorkflowStore;
+  users: IWorkflowHostStore['users'];
 }
 
 /**
@@ -48,6 +57,7 @@ export interface ConformanceHost extends ConformanceInstall {
   home: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
+  callAs: OperationSurface<OperatorOperationName>['callAs'];
 }
 
 /** Every operation family's fixtures. */
@@ -59,17 +69,18 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
   table: T,
-  deps: TableDeps<T>
+  deps: TableDeps<T>,
+  users: Pick<IWorkflowHostStore['users'], 'findUserByPlatformIdentity'>
 ): OperationSurface<keyof T & string> {
+  const invoke = (name: keyof T & string, input: Record<string, unknown>, actor: RunActor) =>
+    invokeOperation(table[name], depsOf(table, deps, name), input, actor, 'conformance');
   return {
-    call: (name, input) =>
-      invokeOperation(
-        table[name],
-        depsOf(table, deps, name),
-        input,
-        { kind: 'operator' },
-        'conformance'
-      ),
+    call: (name, input) => invoke(name, input, { kind: 'operator' }),
+    callAs: async (webIdentity, name, input) => {
+      const user = await users.findUserByPlatformIdentity('web', webIdentity);
+      if (user === null) throw new Error(`No user has the web identity ${webIdentity}.`);
+      return invoke(name, input, { kind: 'user', userId: user.id });
+    },
   };
 }
 
@@ -102,6 +113,12 @@ export function runOperatorConformance(
       get store() {
         return live().store;
       },
+      get users() {
+        return live().users;
+      },
+      get callAs() {
+        return live().callAs;
+      },
       call: (name, input) => live().call(name, input),
     };
 
@@ -123,17 +140,24 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
-        projects: { codebases: records.codebases, deleteProject },
+        projects: { codebases: records.codebases, users: records.users, deleteProject },
       };
-      const connected = await connect({ deps, store });
+      const connected = await connect({ deps, store, users: records.users });
+      // Through JSON, so every surface is compared as it would be read on the wire.
+      const wire = async (outcome: Promise<SurfaceOutcome>) =>
+        JSON.parse(JSON.stringify(await outcome)) as SurfaceOutcome;
+      const { callAs } = connected;
       open = {
         home,
         codebaseId,
         deps,
         store,
-        // Through JSON, so every surface is compared as it would be read on the wire.
-        call: async (name, input) =>
-          JSON.parse(JSON.stringify(await connected.call(name, input))) as SurfaceOutcome,
+        users: records.users,
+        call: (name, input) => wire(connected.call(name, input)),
+        callAs:
+          callAs === undefined
+            ? undefined
+            : (webIdentity, name, input) => wire(callAs.call(connected, webIdentity, name, input)),
       };
     });
 

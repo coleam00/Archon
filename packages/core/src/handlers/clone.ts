@@ -181,11 +181,8 @@ async function findRegisteredRemote(
   return owner;
 }
 
-/**
- * Refuse a base branch a repository project cannot use: an invalid name, or a branch its
- * selected remote lacks. A missing or unreachable remote only warns, so an offline checkout
- * can still pin a branch. Registration and `setProjectBaseBranch` both apply this one rule.
- */
+/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
+ * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
 export async function validateBaseBranch(path: string, branch: string): Promise<void> {
   await validateBaseBranchSyntax(branch);
   const { selected: remote } = await registrationRemotes(path);

@@ -23,6 +23,7 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { setProjectBaseBranch } from './project-base-branch';
+import { authorizeRunAction, UserLookupFailedError, type RunActor } from './run-authorization';
 import {
   projectRemovalRefusalOf,
   type deleteProject,
@@ -36,6 +37,8 @@ export interface ProjectOperationDeps {
       IWorkflowHostStore['codebases'],
       'listCodebaseClaims' | 'getCodebase' | 'updateCodebase'
     >;
+    /** Who asks: their role decides whether they may change projects. */
+    users: Pick<IWorkflowHostStore['users'], 'getUserById'>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
     deleteProject: typeof deleteProject;
   };
@@ -65,6 +68,8 @@ const REMOVAL_CODES = Object.keys(REMOVAL_KINDS) as [RemovalCode, ...RemovalCode
 const projectSchema = z.object({ id: z.string(), name: z.string() });
 
 export const projectRefusalSchema = z.union([
+  /** Only the operator or an admin may change or remove a project. */
+  z.object({ code: z.literal('not_permitted'), message: z.string() }),
   /** No registered project has this ID or name. */
   z.object({ code: z.literal('unknown_project'), message: z.string() }),
   /** Several projects share this name; `candidates` are they, to pick one by ID. */
@@ -87,6 +92,7 @@ export const projectRefusals = refusalSet({
   name: 'ProjectRefusal',
   schema: projectRefusalSchema,
   kinds: {
+    not_permitted: 'forbidden',
     unknown_project: 'unknown',
     ambiguous_project: 'invalid',
     base_branch_invalid: 'invalid',
@@ -95,6 +101,7 @@ export const projectRefusals = refusalSet({
     input_invalid: 'invalid',
   },
   described: {
+    forbidden: 'Only the operator or an admin may change or remove a project',
     unknown: 'No registered project has this ID or name',
     invalid:
       'The request does not fit: the project name is shared by several projects, or the base branch is refused',
@@ -108,15 +115,40 @@ export const projectRefusals = refusalSet({
 const operation = operationOver<ProjectOperationDeps>();
 const { refuse } = projectRefusals;
 
+/**
+ * Whether `actor` may change or remove a project. A project has no starter, so the run rule
+ * given none leaves the operator and an admin. Not knowing who asks is a failure to report,
+ * never a refusal. The chat command that removes a project asks this too.
+ */
+export async function mayChangeProjects(
+  users: ProjectOperationDeps['projects']['users'],
+  actor: RunActor
+): Promise<boolean> {
+  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  const role = actor.kind === 'user' ? (await users.getUserById(actor.userId))?.role : undefined;
+  return authorizeRunAction(actor, null, role);
+}
+
+export const PROJECT_CHANGE_FORBIDDEN =
+  'Only the operator or an admin can change or remove a project. An operator can grant admin with `archon user role <user-id> admin`.';
+
 type Found =
   | { ok: true; project: Codebase }
-  | RefusedOutcome<Extract<ProjectRefusal, { code: 'unknown_project' | 'ambiguous_project' }>>;
+  | RefusedOutcome<
+      Extract<ProjectRefusal, { code: 'not_permitted' | 'unknown_project' | 'ambiguous_project' }>
+    >;
 
-/** The registered project `selector` (ID or name) names, by the install-wide rule. */
+/**
+ * The registered project `selector` (ID or name) names, by the install-wide rule, once
+ * `actor` is known to be allowed to change it: nothing is read before that.
+ */
 async function findProject(
-  codebases: ProjectOperationDeps['projects']['codebases'],
-  selector: string
+  { codebases, users }: ProjectOperationDeps['projects'],
+  selector: string,
+  actor: RunActor
 ): Promise<Found> {
+  if (!(await mayChangeProjects(users, actor)))
+    return refuse({ code: 'not_permitted', message: PROJECT_CHANGE_FORBIDDEN });
   const reference = resolveProjectReference(await codebases.listCodebaseClaims(), selector);
   if (reference.kind === 'ambiguous')
     return refuse({
@@ -162,10 +194,16 @@ const setBaseBranch = operation(operatorDeclarations.setBaseBranch, {
   result: setBaseBranchResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['unknown_project', 'ambiguous_project', 'base_branch_invalid', 'base_branch_not_found'],
+    codes: [
+      'not_permitted',
+      'unknown_project',
+      'ambiguous_project',
+      'base_branch_invalid',
+      'base_branch_not_found',
+    ],
   },
-  run: async ({ projects }, input) => {
-    const found = await findProject(projects.codebases, input.project);
+  run: async ({ projects }, input, actor) => {
+    const found = await findProject(projects, input.project, actor);
     if (!found.ok) return found;
     const { project } = found;
     try {
@@ -210,10 +248,10 @@ const removeProject = operation(operatorDeclarations.removeProject, {
   result: removeProjectResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['unknown_project', 'ambiguous_project', ...REMOVAL_CODES],
+    codes: ['not_permitted', 'unknown_project', 'ambiguous_project', ...REMOVAL_CODES],
   },
-  run: async ({ projects }, input) => {
-    const found = await findProject(projects.codebases, input.project);
+  run: async ({ projects }, input, actor) => {
+    const found = await findProject(projects, input.project, actor);
     if (!found.ok) return found;
     const { project } = found;
     try {
