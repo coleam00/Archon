@@ -99,6 +99,27 @@ test('a body that is not JSON is refused before a scope is chosen, and writes no
   expect((await post('/api/holds/lift', {})).status).toBe(200);
 });
 
+test('a JSON body is read as JSON whatever its content type spells, and its scope holds', async () => {
+  expect((await post('/api/holds/set', {})).status).toBe(200);
+  const install = await holds();
+  const as = (contentType: string, path: string) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: JSON.stringify({ project: PROJECT }),
+    });
+
+  const set = await as('application/json; charset="utf-8;x"', '/api/holds/set');
+  expect(set.status).toBe(200);
+  expect(await set.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
+  const lifted = await as('Application/JSON', '/api/holds/lift');
+  expect(lifted.status).toBe(200);
+  expect(await lifted.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
+  // The install hold was neither written over nor lifted.
+  expect(await holds()).toEqual(install);
+  expect((await post('/api/holds/lift', {})).status).toBe(200);
+});
+
 test('a member reads the holds but may not set, allow or lift one', async () => {
   const member = await findOrCreateUserByPlatformIdentity('web', 'member-1', 'member-1');
   await setUserRole(member.id, 'member');
@@ -117,4 +138,19 @@ test('a member reads the holds but may not set, allow or lift one', async () => 
   }
   expect(await holds(asMember)).toEqual(before);
   expect((await post('/api/holds/lift', { project: PROJECT })).status).toBe(200);
+});
+
+test('an admin sets, allows and lifts a hold', async () => {
+  const admin = await findOrCreateUserByPlatformIdentity('web', 'admin-1', 'admin-1');
+  await setUserRole(admin.id, 'admin');
+  const asAdmin = { [DEFAULT_WEB_AUTH_HEADER]: 'admin-1' };
+
+  expect((await post('/api/holds/set', {}, asAdmin)).status).toBe(200);
+  expect(await holds()).toMatchObject({ holds: [{ id: 'install', setBy: admin.id }] });
+  expect((await post('/api/holds/allow', { project: PROJECT }, asAdmin)).status).toBe(200);
+  expect(await holds()).toMatchObject({
+    allows: [{ target: { scope: 'project' }, setBy: admin.id, excepts: { id: 'install' } }],
+  });
+  expect((await post('/api/holds/lift', {}, asAdmin)).status).toBe(200);
+  expect(await holds()).toEqual({ holds: [], allows: [] });
 });

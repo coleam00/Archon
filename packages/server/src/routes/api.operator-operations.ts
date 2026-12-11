@@ -8,12 +8,11 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import {
   depsOf,
-  inputInvalid,
   operationNames,
+  parseOperationInput,
   runOperation,
   type AnyOperation,
   type DepsOf,
-  type InputOf,
   type OperationTable,
   type Refusal,
   type RefusalKind,
@@ -23,7 +22,7 @@ import {
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
-import { apiError, getLog, getValidatedBody, getValidatedQuery, jsonError } from './api-route-kit';
+import { apiError, getLog, jsonError } from './api-route-kit';
 
 /**
  * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
@@ -36,11 +35,6 @@ const REFUSAL_KIND_STATUS = {
   conflict: 409,
   invalid: 400,
 } as const satisfies Record<RefusalKind, 400 | 403 | 404 | 409>;
-
-/** Whether a request's content type is JSON, as the body validator reads it. */
-function isJsonContentType(contentType: string | undefined): boolean {
-  return contentType !== undefined && /^application\/([a-z-.]+\+)?json(;|$)/i.test(contentType);
-}
 
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
@@ -102,7 +96,7 @@ function registerOperation<Op extends AnyOperation>(
         description: 'Done, or nothing changed because it already was',
       },
       ...refused,
-      ...(http.method === 'post' ? { 415: jsonError('The body is not JSON') } : {}),
+      ...(http.method === 'post' ? { 415: jsonError('The body is not a JSON document') } : {}),
       500: jsonError('Server error'),
       // Only an operation that checks the caller's permission needs to look them up.
       ...(kinds.has('forbidden') ? { 503: jsonError('The caller could not be looked up') } : {}),
@@ -110,39 +104,36 @@ function registerOperation<Op extends AnyOperation>(
   });
   const refuse = (c: Context, refusal: Refusal): Response =>
     c.json({ error: refusal.message, refusal }, refusalStatus(operation, refusal.code));
-  // An input the schema refuses is the operation's `input_invalid` refusal, as on every
-  // surface, not the API's generic validation error.
-  const hook = (result: { success: boolean; error?: unknown }, c: Context): Response | undefined =>
-    result.success || !(result.error instanceof z.ZodError)
-      ? undefined
-      : refuse(c, inputInvalid(result.error));
-  app.openapi(
-    definition,
-    (async (c: Context) => {
-      // The validator reads a body of another media type as `{}`, which an operation could
-      // take for a real input (a hold write reads it as the install), so it is refused here.
-      if (http.method === 'post' && !isJsonContentType(c.req.header('content-type')))
-        return apiError(c, 415, 'The body must be JSON, sent as application/json');
-      // The route validated it with the operation's own input schema, before this handler.
-      const valid = (
-        http.method === 'get'
-          ? getValidatedQuery(c, operation.input)
-          : getValidatedBody(c, operation.input)
-      ) as InputOf<Op>;
+  // The OpenAPI document reads the route; the handler, not a validator, reads the request.
+  // A validator would read a body it does not take for JSON as `{}`, which a hold write
+  // takes for the install; here a body is read once, and its parse decides.
+  app.openAPIRegistry.registerPath(definition);
+  app.on(http.method.toUpperCase(), http.path, async (c: Context) => {
+    let raw: unknown;
+    if (http.method === 'get') raw = c.req.query();
+    else {
       try {
-        const actor = await resolveRunActor(c);
-        const outcome = await runOperation(operation, deps, valid, actor, 'api');
-        if (outcome.ok) return c.json(outcome.result, 200);
-        return refuse(c, outcome.refusal);
-      } catch (error) {
-        // Not knowing who asks is the request's failure, never a refusal of the operation.
-        if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
-        getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
-        return apiError(c, 500, http.failure);
+        raw = JSON.parse(await c.req.text()) as unknown;
+      } catch {
+        return apiError(c, 415, 'The body must be a JSON document');
       }
-    }) as never,
-    hook as never
-  );
+    }
+    // An input the schema refuses is the operation's `input_invalid` refusal, as on every
+    // surface, not the API's generic validation error.
+    const parsed = parseOperationInput<Op['input']>(operation, raw);
+    if (!parsed.ok) return refuse(c, parsed.refusal);
+    try {
+      const actor = await resolveRunActor(c);
+      const outcome = await runOperation(operation, deps, parsed.input, actor, 'api');
+      if (outcome.ok) return c.json(outcome.result, 200);
+      return refuse(c, outcome.refusal);
+    } catch (error) {
+      // Not knowing who asks is the request's failure, never a refusal of the operation.
+      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
+      getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
+      return apiError(c, 500, http.failure);
+    }
+  });
 }
 
 /** A route for every operation of `table`, at the HTTP address its entry names. */

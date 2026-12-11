@@ -2253,7 +2253,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The body is not JSON */
+        /** @description The body is not a JSON document */
         415: {
           headers: {
             [name: string]: unknown;
@@ -2356,7 +2356,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The body is not JSON */
+        /** @description The body is not a JSON document */
         415: {
           headers: {
             [name: string]: unknown;
@@ -2459,7 +2459,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The body is not JSON */
+        /** @description The body is not a JSON document */
         415: {
           headers: {
             [name: string]: unknown;
@@ -2562,7 +2562,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The body is not JSON */
+        /** @description The body is not a JSON document */
         415: {
           headers: {
             [name: string]: unknown;
@@ -2665,7 +2665,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The body is not JSON */
+        /** @description The body is not a JSON document */
         415: {
           headers: {
             [name: string]: unknown;

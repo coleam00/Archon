@@ -339,6 +339,31 @@ test('a project hold outlives the install lift, which names it as what still kee
   });
 });
 
+test('a fire on a held item is not admitted by a drain, and starts once after the lift', async () => {
+  const { host, config } = await firedProject();
+  const dispatched: string[] = [];
+  const dispatch = async (requestId: string): Promise<null> => {
+    dispatched.push(requestId);
+    return null;
+  };
+  const onItem = { project: 'portable', item: 'WO-1' };
+  expect((await holdOp(host, 'set', onItem, dispatch)).status).toBe(0);
+  const [fired] = await jsonLines(() =>
+    triggerCommand(host, 'fire', [], { binding: config, item: 'WO-1' }, { dispatch })
+  );
+  const receiptId = (fired as { id: string }).id;
+
+  // The host's own drain goes through preparation and admission, and the item hold keeps it.
+  await jsonLines(() => triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch }));
+  expect(dispatched).toEqual([]);
+  expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
+
+  expect((await holdOp(host, 'lift', onItem, dispatch)).status).toBe(0);
+  const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
+  if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
+  expect(dispatched).toEqual([admitted.requestId]);
+});
+
 test('a lift whose start fails still lifts, exits 0 and names the retry for its host', async () => {
   const { host, config } = await firedProject();
   const noDispatch = async (): Promise<null> => null;

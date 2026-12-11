@@ -605,8 +605,9 @@ on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambigu
 projects share) and `input_invalid` (an item key over 200 characters included). A caller whose
 user record cannot be looked up gets 503.
 
-Every POST route of these operator operations, the attention ones included, answers 415 to a body
-not sent as JSON (`content-type: application/json`), before the operation runs.
+Every POST route of these operator operations, the attention ones included, reads its body as a
+JSON document, whatever the `content-type` header says, and answers 415 when it is not one, before
+the operation runs.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:
