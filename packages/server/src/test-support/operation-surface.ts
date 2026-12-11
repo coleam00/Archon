@@ -20,16 +20,16 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
 }
 
 /**
- * `table`'s operations through the HTTP API. `status` is the status the caller expects for
- * each refusal code, stated by the test rather than read from the server's own map, so a
- * status that moves fails here.
+ * `table`'s operations through `app`, the HTTP API that serves them: `operationApp` for a
+ * fixture table, the server's own registration for the operator table. `status` is the
+ * status the caller expects for each refusal code, stated by the test rather than read from
+ * the server's own map, so a status that moves fails here.
  */
 export function httpSurface<T extends OperationTable>(
   table: T,
-  deps: TableDeps<T>,
+  app: OpenAPIHono,
   status: Readonly<Record<string, number>>
 ): OperationSurface<keyof T & string> {
-  const app = operationApp(table, deps);
   return {
     call: async (name, input) => {
       const operation = table[name];

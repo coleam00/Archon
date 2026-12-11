@@ -10,7 +10,7 @@ import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { type CliFlag, GLOBAL_FLAGS } from './args';
-import { OPERATION_FLAGS } from './routes/operator-operations';
+import { operationFlags } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -215,7 +215,12 @@ export function acceptedFlagsServing(
   for (const { cli } of Object.values(declarations)) {
     const path = cli.command.join(' ');
     accepted[path] = [
-      ...new Set([...(accepted[path] ?? []), CHAT, ...Object.keys(cli.input), ...OPERATION_FLAGS]),
+      ...new Set([
+        ...(accepted[path] ?? []),
+        CHAT,
+        ...Object.keys(cli.input),
+        ...operationFlags(cli),
+      ]),
     ];
   }
   return accepted;

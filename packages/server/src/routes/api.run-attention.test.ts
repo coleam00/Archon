@@ -291,6 +291,20 @@ describe('the attention queue over HTTP', () => {
       mockGetWorkflowRun.mockImplementation(async () => null);
     }
   });
+
+  test('the run-scoped label route is gone: a well-formed write to it labels nothing', async () => {
+    mockGetWorkflowRun.mockImplementation(async id => (id === other.id ? other : null));
+    try {
+      const response = await makeApp().app.request(`/api/runs/${other.id}/attention/labels`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ occurrence: `pause-${other.id}`, set: { class: 'ci' } }),
+      });
+      expect(response.status).toBe(404);
+    } finally {
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
 });
 
 test('batch list and counts preserve degraded reports even when scope or labels exclude readable items', async () => {

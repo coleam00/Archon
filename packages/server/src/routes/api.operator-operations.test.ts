@@ -11,7 +11,10 @@ import { httpSurface, operationApp } from '../test-support/operation-surface';
 describe('an operation the server has no code for', () => {
   test('answers its result, its typed refusal and its input refusal', async () => {
     // The surface checks each refusal's status against its kind and its body's `error`.
-    const surface = httpSurface(echoOperations, {}, { echo_refused: 409, input_invalid: 400 });
+    const surface = httpSurface(echoOperations, operationApp(echoOperations, {}), {
+      echo_refused: 409,
+      input_invalid: 400,
+    });
     expect(await surface.call('echo', { value: 'x' })).toEqual({
       ok: true,
       result: { value: 'x' },

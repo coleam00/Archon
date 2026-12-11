@@ -118,6 +118,11 @@ export interface CliAddress<Input = FlaggedInput> {
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
   selectedBy?: keyof Input & string;
+  /**
+   * Set when the operation records the name `--as` declares for whoever acts (an answer, a
+   * withdrawal). Absent: the command refuses `--as`, since nothing would keep the name.
+   */
+  answerer?: true;
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say

@@ -38,8 +38,13 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
     route.commands.operatorOperationCommand(route.host, name, route.values, route.json),
 };
 
-/** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
-export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
+/**
+ * The flags an operation takes besides its input flags: its input as JSON, and `--as` when it
+ * records the answerer's declared name.
+ */
+export function operationFlags(cli: CliAddress): readonly CliFlag[] {
+  return cli.answerer ? ['data-file', 'as'] : ['data-file'];
+}
 
 function selects(
   cli: CliAddress,
@@ -84,7 +89,7 @@ export function operationArgvRefusal(
     return `--${CHAT_PROJECT_ID_ARG} does not apply to ${cli.noProjectScope ?? "this command: an operation's scope is its input."}\n${cli.usage}`;
   const accepted: readonly string[] = [
     ...Object.keys(cli.input),
-    ...OPERATION_FLAGS,
+    ...operationFlags(cli),
     ...GLOBAL_FLAGS,
   ];
   const stray = given.find(flag => !accepted.includes(flag));

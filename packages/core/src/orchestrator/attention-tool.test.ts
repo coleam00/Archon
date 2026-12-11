@@ -354,27 +354,52 @@ describe('attention tool', () => {
   test('a label write sets and removes labels on the wait the ref names, as the list reads back', async () => {
     const { tool, answerWorkflow } = harness([webAsk]);
     const ref = 'run-web:pause-web';
-    expect(
-      await tool.handler({ action: 'label', item: ref, set: '{"class":"ci","urgency":"high"}' })
-    ).toBe(`Labeled item '${ref}' (run run-web) at revision 2: class=ci, urgency=high.`);
-    expect(await tool.handler({ action: 'label', item: ref, unset: '["urgency"]' })).toBe(
-      `Labeled item '${ref}' (run run-web) at revision 3: class=ci.`
-    );
+    // One label whose value reads like two: the JSON outcome keeps it one.
+    const set = await tool.handler({
+      action: 'label',
+      item: ref,
+      set: '{"class":"ci, urgency=high","team":"web"}',
+    });
+    expect(set.split('\n')).toEqual([
+      `Labeled item '${ref}' (run run-web) at revision 2.`,
+      JSON.stringify({
+        ok: true,
+        ref,
+        action: 'label',
+        runId: 'run-web',
+        revision: 2,
+        labels: { class: 'ci, urgency=high', team: 'web' },
+      }),
+    ]);
+    const unset = await tool.handler({ action: 'label', item: ref, unset: '["team"]' });
+    expect(JSON.parse(unset.split('\n').at(-1) ?? '')).toMatchObject({
+      ok: true,
+      revision: 3,
+      labels: { class: 'ci, urgency=high' },
+    });
     const [item] = listed(await tool.handler({ action: 'list' }));
-    expect(item).toMatchObject({ ref, revision: 3, labels: { class: 'ci' } });
+    expect(item).toMatchObject({ ref, revision: 3, labels: { class: 'ci, urgency=high' } });
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
-  test('a label write that does not decode, or names a gate, is refused and writes nothing', async () => {
-    const { tool } = harness([webAsk, webGate]);
-    expect(await tool.handler({ action: 'label', item: 'run-web:pause-web', set: 'ci' })).toBe(
-      'attention: set must be a JSON object of labels, e.g. {"class":"ci"}.'
-    );
-    expect(
-      await tool.handler({ action: 'label', item: 'run-gate:pause-gate', set: '{"class":"ci"}' })
-    ).toContain("Item 'run-gate:pause-gate' is a gate; only attention waits carry labels.");
-    const items = listed(await tool.handler({ action: 'list' }));
-    expect(items.map(each => each.revision)).toEqual([1, 1]);
+  test('a label write with any field that does not decode is refused whole', async () => {
+    const { tool } = harness([webAsk]);
+    const ref = 'run-web:pause-web';
+    await tool.handler({ action: 'label', item: ref, set: '{"class":"ci"}' });
+    for (const write of [
+      { set: '', unset: '["class"]' },
+      { set: 'ci', unset: '["class"]' },
+      { set: '{"__proto__":"x","team":"web"}' },
+      { set: '{"team":"web"}', text: 'stray' },
+    ]) {
+      const out = await tool.handler({ action: 'label', item: ref, ...write });
+      expect(JSON.parse(out.split('\n').at(-1) ?? '')).toMatchObject({
+        ok: false,
+        refusal: { code: 'input_invalid' },
+      });
+    }
+    const [item] = listed(await tool.handler({ action: 'list' }));
+    expect(item).toMatchObject({ revision: 2, labels: { class: 'ci' } });
   });
 
   test('a gate item is answered with one declared decision', async () => {

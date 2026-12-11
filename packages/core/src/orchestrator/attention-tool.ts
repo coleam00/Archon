@@ -21,7 +21,11 @@ import type {
   AnswerAttentionItemResult,
   AttentionStart,
 } from '../operations/attention-operations';
-import { parseOperationInput, type RefusalOf } from '../operations/operation';
+import {
+  parseOperationInput,
+  type InputInvalidRefusal,
+  type RefusalOf,
+} from '../operations/operation';
 import { operatorOperations } from '../operations/operator-operations';
 import type { RunActor } from '../operations/run-authorization';
 import {
@@ -126,7 +130,7 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
   return {
     name: 'attention',
     description:
-      "The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options, recommendation and labels; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several. action=label sets or removes labels on a paused run's attention wait without answering it.",
+      "The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options, recommendation and labels; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several. action=label sets or removes labels on a paused run's attention wait without answering it; its reply ends with the outcome as JSON.",
     inputSchema: INPUT_SCHEMA,
     handler: async (input): Promise<string> => {
       const action = typeof input.action === 'string' ? input.action : '';
@@ -449,38 +453,41 @@ async function answerItem(
 }
 
 /**
- * The label operation's raw input from the tool's arguments. The tool's flat schema carries
- * `set` and `unset` as JSON strings, so this decodes them; the operation's input schema
- * judges the rest.
+ * The label operation's raw input from the tool's arguments: every argument but `action`,
+ * with `item` as `ref`, so the operation's strict input schema judges them all as it does on
+ * every other surface. The flat tool schema carries `set` and `unset` as JSON strings; one
+ * that is given and does not decode refuses the whole write.
  */
-function labelInput(input: Record<string, unknown>): Record<string, unknown> | string {
-  const decoded: Record<string, unknown> = { ref: input.item };
+function labelInput(
+  input: Record<string, unknown>
+): { ok: true; raw: Record<string, unknown> } | { ok: false; refusal: InputInvalidRefusal } {
+  const { action: _action, item, ...rest } = input;
+  const raw: Record<string, unknown> = { ...rest, ref: item };
   for (const [key, shape] of [
     ['set', 'a JSON object of labels, e.g. {"class":"ci"}'],
     ['unset', 'a JSON array of label keys, e.g. ["urgency"]'],
   ] as const) {
     const value = input[key];
-    if (typeof value !== 'string' || value === '') continue;
+    if (typeof value !== 'string') continue;
     try {
-      decoded[key] = JSON.parse(value);
+      raw[key] = JSON.parse(value);
     } catch {
-      return `attention: ${key} must be ${shape}.`;
+      return { ok: false, refusal: { code: 'input_invalid', message: `${key} must be ${shape}` } };
     }
   }
-  return decoded;
+  return { ok: true, raw };
 }
 
-/** Why the item `ref` names was not labeled, in words the agent can act on. */
+/** What the agent can do about a refused label write, beside the refusal itself. */
 function notLabeled(ref: string, refusal: LabelRefusal): string {
   switch (refusal.code) {
     case 'unknown_ref':
       return `attention: nothing matches item '${ref}'. Call action=list and copy an item's ref.`;
-    case 'item_closed':
-      return `attention: item '${ref}' is no longer open.`;
     case 'item_moved':
       return `attention: item '${ref}' is over; its run now asks something else, as item '${refusal.movedTo}'. Call action=list and label what it asks now.`;
     case 'takes_no_answer':
       return takesNoAnswer(ref, refusal.item);
+    case 'item_closed':
     case 'not_labelable':
     case 'not_permitted':
     case 'run_deleted':
@@ -489,20 +496,24 @@ function notLabeled(ref: string, refusal: LabelRefusal): string {
   }
 }
 
-/** Label the item the agent named, through the label operation, and say what it holds now. */
+/**
+ * Label the item the agent named, through the label operation. The reply's last line is the
+ * outcome as JSON, the envelope `archon workflow label --json` prints: the labels exactly as
+ * stored, or the refusal with its code, so nothing an agent acts on is read from prose.
+ */
 async function labelItem(
   ctx: AttentionToolContext,
   input: Record<string, unknown>
 ): Promise<string> {
-  const raw = labelInput(input);
-  if (typeof raw === 'string') return raw;
-  const ref = typeof raw.ref === 'string' ? raw.ref : '';
-  const parsed = parseOperationInput(operatorOperations.label, raw);
-  if (!parsed.ok) return notLabeled(ref, parsed.refusal);
-  const outcome = await operatorOperations.label.run(ctx, parsed.input, ctx.actor, SURFACE);
-  if (!outcome.ok) return notLabeled(ref, outcome.refusal);
+  const ref = typeof input.item === 'string' ? input.item : '';
+  const decoded = labelInput(input);
+  const parsed = decoded.ok ? parseOperationInput(operatorOperations.label, decoded.raw) : decoded;
+  const outcome = parsed.ok
+    ? await operatorOperations.label.run(ctx, parsed.input, ctx.actor, SURFACE)
+    : parsed;
+  if (!outcome.ok)
+    return `${notLabeled(ref, outcome.refusal)}\n${JSON.stringify({ ok: false, refusal: outcome.refusal })}`;
   const { result } = outcome;
   log.info({ runId: result.runId, revision: result.revision }, 'attention_tool.labeled');
-  const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
-  return `Labeled item '${ref}' (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;
+  return `Labeled item '${result.ref}' (run ${result.runId}) at revision ${String(result.revision)}.\n${JSON.stringify({ ok: true, ...result })}`;
 }

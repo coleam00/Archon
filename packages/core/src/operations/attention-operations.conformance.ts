@@ -446,6 +446,9 @@ export function attentionConformance(host: ConformanceHost): void {
         refused('input_invalid')
       );
       expect(await call('label', { ref, unset: ['a=b'] })).toEqual(refused('input_invalid'));
+      // An own `__proto__` key, as JSON carries it, refuses the whole write.
+      const proto = JSON.parse('{"class":"ci","__proto__":"bad"}') as Record<string, string>;
+      expect(await call('label', { ref, set: proto })).toEqual(refused('input_invalid'));
       expect(await call('label', { ref, set: { ci: 'x' }, occurrence: 'decide-1' })).toEqual(
         refused('input_invalid')
       );
@@ -496,6 +499,56 @@ export function attentionConformance(host: ConformanceHost): void {
         ok: true,
         result: { item: expect.objectContaining({ ref, revision: 1 }) },
       });
+    });
+
+    test("a blocked parent's ref takes no labels, and its sub-run's wait is unchanged", async () => {
+      const parentId = await runningRun('fan');
+      const child = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        parent_run_id: parentId,
+      });
+      await host.store.claimPendingWorkflowRun(child.id);
+      const childRef = await pauseAtAttentionWait(child.id, 'decide-1');
+      await host.store.pauseWorkflowRun(parentId, {
+        nodeId: 'each',
+        message: 'Waiting on sub-runs',
+        type: 'fan_out',
+        childRunIds: [child.id],
+        unspawnedItems: 0,
+        pauseId: 'each-1',
+      });
+      const parentRef = `${parentId}:each-1`;
+      expect(await call('label', { ref: parentRef, set: { class: 'ci' } })).toEqual(
+        refused('item_moved', { movedTo: childRef })
+      );
+      expect(await call('get', { ref: childRef })).toEqual({
+        ok: true,
+        result: { item: expect.objectContaining({ ref: childRef, revision: 1, labels: {} }) },
+      });
+    });
+
+    test('a label write whose run is deleted before its permission is read is run_deleted', async () => {
+      const runId = await runningRun('build');
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      const store = host.deps.queue.store;
+      const read = store.getWorkflowRun;
+      // Resolving the ref reads this run once; it goes before the permission check reads it.
+      let reads = 0;
+      store.getWorkflowRun = async id => {
+        if (id === runId) reads += 1;
+        if (id === runId && reads === 2) {
+          const { getDatabase } = await import('../db/connection');
+          await getDatabase().query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
+        }
+        return read.call(store, id);
+      };
+      try {
+        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(refused('run_deleted'));
+      } finally {
+        store.getWorkflowRun = read;
+      }
     });
 
     test('a label write whose run ends between the read and the write is closed', async () => {

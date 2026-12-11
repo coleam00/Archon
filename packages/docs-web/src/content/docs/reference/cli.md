@@ -2281,7 +2281,8 @@ on `code`, never on `message`:
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`; `--chat-project-id` is refused, since a ref names one item across the install and
+`--verbose`, plus `--as` for `answer` and `withdraw`, which record the name it declares;
+`--chat-project-id` is refused, since a ref names one item across the install and
 project scope on refs comes in a later change).
 It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/item`, `POST /api/attention/answer`,
@@ -2333,15 +2334,18 @@ run left, and a pause from before pause identities are refused. The write is pin
 the ref was handed out at, so a run that has moved to another pause refuses it. Each write
 bumps the item's `revision` and commits an `attention_labeled` event in the same transaction,
 carrying the occurrence, the keys set and unset, the surface as `via`, and the new revision.
-Who may write is the same as who may answer.
+Who may write is the same as who may answer. A label write records no answerer, so `--as` is
+refused.
 
 `--json` prints `{ ok: true, ref, action: "label", runId, revision, labels }`, with the labels
 after the write. A refusal exits `2` with `{ ok: false, refusal }`: `unknown_ref`,
 `not_permitted`, `run_deleted`, `item_moved` (with `movedTo`), `item_closed` (the wait was
 answered or its run moved on), `takes_no_answer`, `not_labelable`, or `input_invalid` (no key
-to set or unset, a key both set and unset, or a malformed key). A `--set` without `=`, or a key
-given twice, is a usage error (exit `1`). The HTTP equivalent is `POST /api/attention/label`
-with `{ ref, set?, unset? }`, and the chat `attention` tool takes `action=label`.
+to set or unset, a key both set and unset, or a malformed key such as `__proto__`); a refused
+write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
+`1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`. The chat
+`attention` tool takes `action=label` with `set` as a JSON object and `unset` as a JSON array;
+its reply ends with a line holding the same JSON this command prints.
 
 ### `workflow approve`
 
