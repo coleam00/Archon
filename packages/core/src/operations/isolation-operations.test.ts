@@ -66,7 +66,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Import AFTER mocks
-const { listEnvironments } = await import('./isolation-operations');
+const { listEnvironments, listWorktreeCodebases } = await import('./isolation-operations');
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -219,5 +219,37 @@ describe('listEnvironments', () => {
     expect(result.codebases[0].environments).toHaveLength(1);
     expect(result.totalEnvironments).toBe(1);
     expect(result.ghostsReconciled).toBe(0);
+  });
+});
+
+describe('listWorktreeCodebases', () => {
+  beforeEach(() => {
+    mockLstat.mockReset();
+    mockWithCheckoutRemoval.mockClear();
+  });
+
+  // The merged sweep's inventory: a gone repository's records must reach the sweep, which
+  // reports them, or releases them only on --release-gone. Nothing here may retire them.
+  test('lists a project whose checkout and worktree are both gone without retiring it', async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([
+      makeActiveEnv({ codebase_default_cwd: '/gone', working_path: '/gone/.worktrees/feat' }),
+    ]);
+    mockLstat.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+
+    expect(await listWorktreeCodebases()).toEqual([
+      { codebaseId: 'cb-1', repositoryUrl: 'https://github.com/owner/repo', defaultCwd: '/gone' },
+    ]);
+    expect(mockWithCheckoutRemoval).not.toHaveBeenCalled();
+  });
+
+  test('leaves out a project whose only active records are containers', async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([
+      makeActiveEnv({ id: 'env-c', codebase_id: 'cb-containers', provider: 'container' }),
+      makeActiveEnv({ id: 'env-w', codebase_id: 'cb-worktrees' }),
+    ]);
+
+    expect((await listWorktreeCodebases()).map(codebase => codebase.codebaseId)).toEqual([
+      'cb-worktrees',
+    ]);
   });
 });

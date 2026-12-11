@@ -117,7 +117,7 @@ export interface ContainerWriteBackBackend {
  */
 export interface ContainerRunContext {
   envId: string;
-  /** `approve` (default) pauses at the write-back gate; `auto` applies without pausing. */
+  /** `approve` (default) pauses at the write-back wait; `auto` applies without pausing. */
   writeBack: 'approve' | 'auto';
   backend: ContainerWriteBackBackend & {
     /** Omission requires an explicitly bound host resource owner. */
@@ -132,7 +132,7 @@ export interface ContainerRunContext {
   overlayMode?: OverlayMode;
 }
 
-/** Synthetic node id for the engine-level write-back gate (there is no DAG node). */
+/** Synthetic node id owning the engine-raised write-back wait (there is no DAG node). */
 export const WRITEBACK_GATE_NODE_ID = '__writeback__';
 
 export type RunExecutionMode =

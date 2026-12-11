@@ -81,9 +81,9 @@ export const ATTENTION_OPERATION_COMMANDS: {
           : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
       const after = result.cancelled
         ? ' The gate has no rework path, so the run is cancelled.'
-        : result.continues
-          ? ' The run continues on its own while an Archon server is running.'
-          : ` Continue it with archon workflow resume ${result.runId}.`;
+        : result.resumeCommand !== undefined
+          ? ` Continue it with ${result.resumeCommand}.`
+          : ' The run continues on its own while an Archon server is running.';
       return `Answered ${result.ref} (run ${result.runId}).${after}`;
     },
   },

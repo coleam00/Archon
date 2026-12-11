@@ -27,7 +27,7 @@ import {
   scheduledCliProgramArguments,
 } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
-import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
+import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
   inspectInstalledSchedule,
@@ -365,7 +365,6 @@ export async function workflowWakeScheduleCommand(args: string[], values: Values
   const json = values.json === true;
   try {
     const operation = parseOperation(args);
-    validateFlags(values, operation === 'install' ? ['interval'] : []);
     const config = workflowWakeScheduleConfig(
       parseIntervalSeconds(values, defaultWakeIntervalSeconds())
     );

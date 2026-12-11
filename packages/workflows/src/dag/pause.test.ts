@@ -831,8 +831,9 @@ describe('approval_pending', () => {
         {
           event: {
             workflow_run_id: 'run-1',
-            event_type: 'writeback_requested',
+            event_type: 'node_suspended',
             step_name: approval.nodeId,
+            data: {},
           },
         }
       );

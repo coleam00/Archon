@@ -8,6 +8,8 @@
  * case. Each guard returns the error message to print before exiting 1, or
  * undefined when the invocation is allowed.
  */
+import { acceptedFlagsFor, DID_YOU_MEAN } from './accepted-flags';
+import type { CliFlag } from './args';
 
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
 
@@ -55,80 +57,36 @@ export function rejectRunFlagsOnContinue(
 }
 
 /**
- * Refuses `--input-file` on any command but `workflow run`, so `trigger fire`, whose own
- * file form is `--inputs <file>`, cannot start work with the input silently dropped.
- * Continuations are left to {@link rejectRunFlagsOnContinue}, which says why.
+ * Refuses the first flag, in argv order, that the command path does not read
+ * (`ACCEPTED_FLAGS`), naming it and the related flags the path does read. A command the
+ * declaration does not know is left to the unknown-command refusal.
  */
-export function rejectInputFileOutsideRun(
-  command: string | undefined,
-  subcommand: string | undefined,
-  inputFile: unknown
+export function rejectUndeclaredFlag(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>
 ): string | undefined {
-  if (inputFile === undefined) return undefined;
-  if (command === 'workflow' && (subcommand === 'run' || isContinueSubcommand(subcommand))) {
-    return undefined;
-  }
-  return 'Error: --input-file can only be used with workflow run.';
+  const accepted = acceptedFlagsFor(positionals);
+  if (accepted === undefined) return undefined;
+  const stray = Object.keys(values).find(
+    flag => values[flag] !== undefined && !accepted.flags.has(flag)
+  );
+  if (stray === undefined) return undefined;
+  const meant = (DID_YOU_MEAN[stray as CliFlag] ?? []).filter(flag => accepted.flags.has(flag));
+  const hint =
+    meant.length === 0 ? '' : ` Did you mean ${meant.map(flag => `--${flag}`).join(' or ')}?`;
+  return `Error: --${stray} does not apply to archon ${accepted.path}.${hint}`;
 }
 
 /**
- * Accepts run configuration and trigger deployment configuration on their owning commands,
- * and the run configuration `pack bindings` writes into every binding it generates.
- * `--config-from-run` names another run's run config, which only `workflow run` takes.
+ * The refusal of a flag the command does not read. A continuation's run flags are refused
+ * first, with what the run keeps instead.
  */
-export function rejectConfigOutsideRun(
-  command: string | undefined,
-  subcommand: string | undefined,
-  config: unknown,
-  configFromRun?: unknown
+export function rejectFlags(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>
 ): string | undefined {
-  const workflowRun = command === 'workflow' && subcommand === 'run';
-  if (configFromRun !== undefined && !workflowRun) {
-    return 'Error: --config-from-run can only be used with workflow run.';
-  }
-  const triggerConfig =
-    command === 'trigger' && (subcommand === 'fire' || subcommand === 'schedule');
-  const packBindings = command === 'pack' && subcommand === 'bindings';
-  if (config !== undefined && !triggerConfig && !workflowRun && !packBindings) {
-    return 'Error: --config can only be used with workflow run, trigger fire, trigger schedule, or pack bindings.';
-  }
-  return undefined;
-}
-
-/**
- * Refuses `--workflow-source` on every command but the ones that read their workflows from
- * it, so a command cannot answer about the project while the operator named another source.
- * `workflow run` covers `--dry-run` and the `--supersedes` restart, which its route handles.
- */
-export function rejectWorkflowSourceOutsideReaders(
-  command: string | undefined,
-  subcommand: string | undefined,
-  workflowSource: unknown
-): string | undefined {
-  if (workflowSource === undefined) return undefined;
-  const reads =
-    (command === 'workflow' && subcommand === 'run') ||
-    (command === 'validate' && subcommand === 'workflows') ||
-    (command === 'pack' && (subcommand === 'bindings' || subcommand === 'graph')) ||
-    command === 'update';
-  if (reads) return undefined;
-  return 'Error: --workflow-source can only be used with workflow run, validate workflows, pack bindings, pack graph, or update.';
-}
-
-/** The flags another command would otherwise ignore, refused before any command runs. */
-export function rejectRunFlagsOutsideRun(
-  command: string | undefined,
-  subcommand: string | undefined,
-  values: {
-    config?: unknown;
-    'config-from-run'?: unknown;
-    'input-file'?: unknown;
-    'workflow-source'?: unknown;
-  }
-): string | undefined {
+  const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
-    rejectConfigOutsideRun(command, subcommand, values.config, values['config-from-run']) ??
-    rejectInputFileOutsideRun(command, subcommand, values['input-file']) ??
-    rejectWorkflowSourceOutsideReaders(command, subcommand, values['workflow-source'])
+    rejectRunFlagsOnContinue(continuation, values) ?? rejectUndeclaredFlag(positionals, values)
   );
 }

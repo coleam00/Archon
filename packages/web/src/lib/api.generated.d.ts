@@ -8996,6 +8996,7 @@ export interface components {
           runId: string;
           continues: boolean;
           cancelled: boolean;
+          resumeCommand?: string;
         };
     AnswerAttentionItemBody: {
       ref: string;

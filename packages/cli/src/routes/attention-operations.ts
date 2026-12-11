@@ -1,10 +1,10 @@
 /**
  * How the CLI reaches each attention operation: the words that name its command, the flag
  * that selects it when its command also has another mode, and the flags that carry its input.
- * The CLI's dispatch, its project gate, its flag check, its input and its help usage all read
- * this one table, so a new operation is routed by its entry. Typed over the whole operation
- * table: an operation with no entry, or a flag that is not one of its input's keys, fails the
- * type-check here. It imports no command code, so dispatch stays light.
+ * The CLI's dispatch, its project gate, its accepted flags (`accepted-flags.ts`), its mode
+ * check, its input and its help usage all read this one table, so a new operation is routed by
+ * its entry. Typed over the whole operation table: an operation with no entry, or a flag that is
+ * not one of its input's keys, fails the type-check here. It imports no command code, so dispatch stays light.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type {
@@ -12,7 +12,7 @@ import type {
   AttentionOperationName,
   AttentionOperations,
 } from '@archon/core/operations/attention-operations';
-import { GLOBAL_FLAG_NAMES } from '../help-table/options';
+import { type CliFlag, GLOBAL_FLAGS } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -65,7 +65,7 @@ export const ATTENTION_COMMAND_ROUTES = {
 } as const satisfies { [Name in AttentionOperationName]: AttentionCommandRoute<Name> };
 
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
-const OPERATION_FLAGS = ['data-file', 'as'];
+export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
 
 const NAMES = Object.keys(ATTENTION_COMMAND_ROUTES) as AttentionOperationName[];
 
@@ -81,8 +81,9 @@ export function attentionOperationOf(
 }
 
 /**
- * Run attention operation `name` from its command. A positional, or a flag the operation does
- * not read, is refused rather than dropped: `withdraw --ref x --choose a` must not withdraw.
+ * Run attention operation `name` from its command. A positional, or a flag only the command's
+ * other mode reads, is refused rather than dropped: `answer --ref x --occurrence y` must not
+ * answer. Flags no mode of the command reads were refused before dispatch.
  */
 export async function runAttentionOperation(
   route: WorkflowRoute,
@@ -90,7 +91,11 @@ export async function runAttentionOperation(
 ): Promise<number> {
   const { positionals, values, json, commands } = route;
   const { usage } = ATTENTION_COMMAND_ROUTES[name];
-  const input: readonly string[] = ATTENTION_COMMAND_ROUTES[name].input;
+  const accepted: readonly string[] = [
+    ...ATTENTION_COMMAND_ROUTES[name].input,
+    ...OPERATION_FLAGS,
+    ...GLOBAL_FLAGS,
+  ];
   const given = Object.keys(values).filter(flag => values[flag] !== undefined);
   // A ref is read across the install; reading it within one project is not built yet.
   if (given.includes(CHAT_PROJECT_ID_ARG))
@@ -98,9 +103,7 @@ export async function runAttentionOperation(
       json,
       `--${CHAT_PROJECT_ID_ARG} does not apply to a ref: a ref names one item across the install, and project scope on refs comes in a later change.\n${usage}`
     );
-  const stray = given.find(
-    flag => !input.includes(flag) && !OPERATION_FLAGS.includes(flag) && !GLOBAL_FLAG_NAMES.has(flag)
-  );
+  const stray = given.find(flag => !accepted.includes(flag));
   if (stray !== undefined)
     return await fail(json, `--${stray} does not apply to this command.\n${usage}`);
   if (positionals[2] !== undefined)
