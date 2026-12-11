@@ -28,6 +28,7 @@ import {
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
+import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -77,6 +78,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   projectConformance,
+  runOperationsConformance,
   capacityConformance,
   homeBackupConformance,
 ];
@@ -101,14 +103,17 @@ export function coreSurface<T extends OperationTable>(
 
 /**
  * Run every fixture suite against the surface `connect` builds over one scratch install.
- * `surface` names it in the test titles. `signsIn` says whether that surface has `callAs`;
- * the install refuses to open when the two disagree.
+ * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
+ * can carry, such as a caller named on an HTTP request; they run over the same install.
+ * `signsIn` says whether the surface has `callAs`; the install refuses to open when the two
+ * disagree.
  */
 export function runOperatorConformance(
   surface: string,
   connect: (
     install: ConformanceInstall
   ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
+  ownFixtures: readonly ((host: ConformanceHost) => void)[] = [],
   { signsIn = false }: { signsIn?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
@@ -189,6 +194,7 @@ export function runOperatorConformance(
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         projects: { codebases: records.codebases, users: records.users, deleteProject },
+        runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({
@@ -238,6 +244,6 @@ export function runOperatorConformance(
       if (open !== undefined) await removeTempTree(open.home);
     });
 
-    for (const fixtures of FIXTURES) fixtures(host);
+    for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);
   });
 }

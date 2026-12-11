@@ -98,11 +98,13 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     let payload = '';
     let signals: Signal[] = [];
     const captured = await captureWorkflowCommand(home, async host => {
-      const { workflowCancelCommand } = await import('../commands/workflow-control');
+      const { operatorOperationCommand } = await import('../commands/operator-operations');
       const stdout = spyOnJsonStdout();
       const kill = spyOn(process, 'kill');
       try {
-        expect(await workflowCancelCommand(host, runId, true)).toBe(0);
+        expect(
+          await operatorOperationCommand(host, 'run_cancel', { run: runId }, true, process.env)
+        ).toBe(0);
         payload = firstJsonPayload(stdout);
         signals = kill.mock.calls.map(([target, signal]) => ({
           pid: target,
@@ -114,8 +116,9 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
       }
     });
     expect(captured.status).toBe(0);
+    const printed = JSON.parse(payload) as { ok: boolean; runs?: { cleanupWarnings: string[] }[] };
     return {
-      result: JSON.parse(payload) as { ok: boolean; cleanupWarnings?: string[] },
+      result: { ok: printed.ok, cleanupWarnings: printed.runs?.[0]?.cleanupWarnings },
       signals,
     };
   };

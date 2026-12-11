@@ -37,6 +37,7 @@ import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { getArchonVersion } from './version';
 
@@ -69,6 +70,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
 };
 
@@ -243,6 +245,7 @@ export async function operatorOperationCommand(
       users: host.records.users,
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
+    runTargets: { store: host.deps.store, codebases: host.records.codebases },
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,

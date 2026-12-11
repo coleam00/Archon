@@ -13,11 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:te
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowEventEmitCommand } from './workflow';
-import {
-  workflowAbandonCommand,
-  workflowCancelCommand,
-  workflowResumeCommand,
-} from './workflow-control';
+import { workflowAbandonCommand, workflowResumeCommand } from './workflow-control';
 import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './workflow-query';
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
@@ -129,7 +125,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
           () => workflowWaitCommand(host, FULL_ID, json, '/repo'),
           () => workflowArtifactsCommand(host, [FULL_ID], { json, cwd: '/repo' }),
           () => workflowAbandonCommand(host, FULL_ID, json, '/repo'),
-          () => workflowCancelCommand(host, FULL_ID, json, '/repo'),
           ...[false, true].flatMap(detach => [
             () => workflowResumeCommand(host, FULL_ID, json, '/repo', detach),
           ]),

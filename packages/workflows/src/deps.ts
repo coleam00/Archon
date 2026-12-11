@@ -105,7 +105,7 @@ export interface IWorkflowPlatform {
   getStreamingMode(): 'stream' | 'batch';
   getPlatformType(): string;
   /**
-   * Optional: how an operator types a run operation (`cancel <id>`, `resume <id>`) on
+   * Optional: how an operator types a run operation (`resume <id>`, `abandon <id>`) on
    * this surface. Absent means the CLI's `archon workflow <command>`: chat has no
    * commands that operate runs, so a chat surface names the CLI.
    */
@@ -127,12 +127,20 @@ export type WorkflowCommandSurface = Pick<
 >;
 
 /**
- * Spell a run operation (`cancel <id>`, `resume <id>`) the way the surface rendering the
+ * Spell a run operation (`resume <id>`, `abandon <id>`) the way the surface rendering the
  * message accepts it. A surface without its own spelling gets the CLI's
  * `archon workflow <command>`; this is the one place that fallback lives.
  */
 export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: string): string {
   return surface.formatWorkflowCommand?.(command) ?? `archon workflow ${command}`;
+}
+
+/**
+ * Spell cancelling run `runId` for the surface rendering the message. Cancel takes its run by
+ * the exact id, as a flag, on every surface, so a short id or a positional never reaches it.
+ */
+export function spellCancelRunCommand(surface: WorkflowCommandSurface, runId: string): string {
+  return spellWorkflowCommand(surface, `cancel --run ${runId}`);
 }
 
 /**
