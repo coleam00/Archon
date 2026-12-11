@@ -60,10 +60,7 @@ export async function isolationListCommand(): Promise<void> {
   const { codebases, totalEnvironments, ghostsReconciled } = await listEnvironments();
 
   if (codebases.length === 0) {
-    console.log('No codebases registered.');
-    console.log(
-      'Register one with `archon project add [path]`, or run a workflow in it; worktrees that isolated runs create are listed here.'
-    );
+    console.log('No active worktree environments.');
     return;
   }
 
