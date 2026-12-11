@@ -281,7 +281,9 @@ archon version
 - When `brew upgrade` fails, the hold the update set stays set, and the report
   carries brew's output and the commands to run once you fixed it. If brew had
   already moved archon to the new version, those commands finish the update
-  (`brew upgrade` again, the plugins, the checks) before you lift the hold.
+  (`brew upgrade` again, the plugins, the checks) before you lift the hold. Run
+  again while the hold is set, `archon update` says it is already at the new
+  version but held, and prints the same commands instead of reporting success.
 - It does not go back to an older release: Homebrew removes the old version
   when it upgrades.
 

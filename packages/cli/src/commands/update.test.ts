@@ -1627,6 +1627,29 @@ describe('archon update on a Homebrew install', () => {
     );
   });
 
+  it('reports a rerun after brew relinked and failed as held, with the same recovery, and lifts nothing', async () => {
+    const { install, calls, ran, deps } = fakeBrew({ upgrade: 'links-then-fails' });
+    const first = await update(deps);
+    const held = install.hold;
+    expect(held?.setBy).toBe('updater');
+    // The operator runs the update again, from the binary brew now links.
+    const second = await update(deps);
+    expect(second.ok).toBe(false);
+    expect(second.hold.before).toEqual(held);
+    expect(second.message).toStartWith(
+      `Already at v0.20.0, but the install is held (set by updater at ${held?.setAt}).`
+    );
+    expect(second.recovery).toEqual(first.recovery);
+    expect(printedBlock(second.message, 'To finish it, run:')).toBe(
+      showOperation(second.recovery?.retry ?? [])
+    );
+    expect(second.message).toContain(showOperation([cli('hold', 'lift')]));
+    expect(install.hold).toBe(held);
+    expect(calls).not.toContain('liftIfSet');
+    expect(calls.filter(call => call === UPGRADE)).toHaveLength(1);
+    expect(ran).toEqual([]);
+  });
+
   it('keeps its hold when brew upgrade exits 0 but Homebrew still links the old keg', async () => {
     const { install, calls, ran, deps } = fakeBrew({ upgrade: 'leaves' });
     const report = await update(deps);
@@ -1700,7 +1723,10 @@ describe('archon update on a Homebrew install', () => {
 
     const current = fakeBrew({ published: '0.19.0' }, { hold: theirs });
     const already = await update(current.deps);
-    expect(already).toMatchObject({ ok: true, message: 'Already at v0.19.0; nothing to update.' });
+    expect(already.ok).toBe(false);
+    expect(already.message).toStartWith(
+      'Already at v0.19.0, but the install is held (set by ops at 2026-12-09T08:00:00.000Z).'
+    );
     expect(current.calls).not.toContain('openForWrites');
     expect(current.install.hold).toBe(theirs);
     expect(current.calls).not.toContain(UPGRADE);

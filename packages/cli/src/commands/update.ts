@@ -219,8 +219,7 @@ class Update {
 
   async run(): Promise<UpdateReport> {
     try {
-      if (await this.preflight())
-        return this.finish(`Already at ${this.report.targetRef}; nothing to update.`);
+      if (await this.preflight()) return await this.atTarget();
       if (this.flags.dryRun) {
         this.plan();
         return this.finish('Dry run: nothing was changed.');
@@ -276,6 +275,28 @@ class Update {
   }
 
   /**
+   * An install already at the target. Unheld, it is done. Held, an earlier update may have
+   * stopped after its code changed (brew relinked, then failed), and its recovery may not have
+   * run: the update cannot tell, so it reports the hold and prints that recovery, the move's
+   * own steps at the target, every check and the wake job's status, before the lift. It
+   * changes nothing and leaves the hold as it is.
+   */
+  private async atTarget(): Promise<UpdateReport> {
+    const { report, move, cwd } = this;
+    const held = report.hold.before;
+    if (!held) return this.finish(`Already at ${report.targetRef}; nothing to update.`);
+    this.wake = await this.deps.wakeJob();
+    this.sources = await this.readSources();
+    const retry = this.remaining();
+    report.recovery = { retry, back: null };
+    report.message = [
+      `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, lift the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'lift'], cwd)])}`,
+    ].join('');
+    return report;
+  }
+
+  /**
    * Whether the stop left the install on other code than it ran: the installed revision moved
    * since the move began. A move can fail after it changed the code (brew relinks, then exits
    * nonzero), so the steps that passed do not say it. A revision that cannot be read is taken
@@ -324,6 +345,7 @@ class Update {
     await move.resolve();
     if (report.from === report.target) {
       this.steps.record('preflight', 'done', move.describe().join('; '));
+      report.hold.before = await deps.currentHold();
       return true;
     }
     if (deps.store.kind === 'postgresql' && !flags.databaseBackedUp && !flags.dryRun)
