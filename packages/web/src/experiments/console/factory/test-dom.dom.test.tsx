@@ -1,28 +1,27 @@
-import { expect, test } from 'bun:test';
-import { installDom, releaseAuthSession } from './test-dom.test-helpers';
+import { describe, expect, test } from 'bun:test';
+import { installDom } from './test-dom.test-helpers';
 
-const { mount } = await installDom();
-// auth-client reads `document` when it loads, so it loads after the window exists.
-const { useSession } = await import('@/lib/auth-client');
-
-function SessionReader(): null {
+function SessionReader({ useSession }: { useSession: () => unknown }): null {
   useSession();
   return null;
 }
 
-test('a released session store leaves nothing that touches window after it is gone', async () => {
-  const mounted = await mount(<SessionReader />);
-  await mounted.unmount();
-  await releaseAuthSession();
+// installDom inside a describe scopes its teardown to that block, so the next test runs after
+// the real afterAll has closed the window and removed `globalThis.window`.
+describe('a fixture that mounted the real useSession', async () => {
+  const { mount } = await installDom();
+  // auth-client reads `document` when it loads, so it loads after the window exists.
+  const { useSession } = await import('@/lib/auth-client');
 
-  // Remove the window for longer than Nano Stores' 1 s unmount delay. A pending cleanup would
+  test('mounts and unmounts the session store', async () => {
+    const mounted = await mount(<SessionReader useSession={useSession} />);
+    await mounted.unmount();
+  });
+});
+
+test('installDom teardown leaves nothing that touches window after it is gone', async () => {
+  expect('window' in globalThis).toBe(false);
+  // Outlive Nano Stores' 1 s unmount delay. A cleanup still pending from the block above would
   // call window.removeEventListener now and fail this test with "window is not defined".
-  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  expect(windowDescriptor).toBeDefined();
-  Reflect.deleteProperty(globalThis, 'window');
-  try {
-    await new Promise(resolve => setTimeout(resolve, 1100));
-  } finally {
-    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
-  }
+  await new Promise(resolve => setTimeout(resolve, 1100));
 });
