@@ -19,68 +19,37 @@ describe('GitHub setup wizard', () => {
   const fixture = new GitHubSetupFixture();
   const blankAppCases = (['add', 'update', 'fresh'] as const).flatMap(mode =>
     [false, true].flatMap(force =>
-      (['home', 'project'] as const).flatMap(selectedScope =>
-        (['path', 'inline'] as const).flatMap(source =>
-          ['', '   '].flatMap(blank =>
-            (['selected', 'other'] as const).flatMap(placement => {
-              const keys = ['GITHUB_APP_SLUG', 'GITHUB_APP_INSTALLATION_ID'];
-              if (placement === 'other' && selectedScope === 'home') {
-                keys.push(
-                  'GITHUB_APP_ID',
-                  source === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY'
-                );
-              }
-              return keys.map(key => ({
-                mode,
-                force,
-                selectedScope,
-                source,
-                blank,
-                placement,
-                key,
-              }));
-            })
-          )
+      (['path', 'inline'] as const).flatMap(source =>
+        ['', '   '].flatMap(blank =>
+          ['GITHUB_APP_SLUG', 'GITHUB_APP_INSTALLATION_ID'].map(key => ({
+            mode,
+            force,
+            source,
+            blank,
+            key,
+          }))
         )
       )
     )
   );
 
   it.each(blankAppCases)(
-    'handles blank App overlay $key in $placement ($mode, $selectedScope, $source, force=$force, blank="$blank")',
+    'handles a blank App overlay $key in the home env ($mode, $source, force=$force, blank="$blank")',
     async scenario => {
       fixture.setupMode = scenario.mode;
-      fixture.scope = scenario.selectedScope;
       fixture.keySource = scenario.source;
       fixture.appSlug = '';
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      const otherPath = resolveScopedEnvPath(
-        fixture.scope === 'home' ? 'project' : 'home',
-        fixture.root
+      writeFileSync(
+        fixture.target,
+        serializeEnv({ [scenario.key]: scenario.blank, CUSTOM_KEY: 'keep' })
       );
-      const blankPath = scenario.placement === 'selected' ? fixture.target : otherPath;
-      const original = serializeEnv({ [scenario.key]: scenario.blank, CUSTOM_KEY: 'keep' });
-      writeFileSync(blankPath, original);
-      const result = await fixture.run(scenario.force);
-      const blocked = scenario.placement === 'other';
-      expect(result).toBe(blocked ? 1 : 0);
-      if (blocked) {
-        expect(readFileSync(otherPath, 'utf8')).toBe(original);
-        expect(existsSync(fixture.target)).toBe(false);
-      } else {
-        const homePath = resolveScopedEnvPath('home', fixture.root);
-        const home = existsSync(homePath) ? parseDotenv(readFileSync(homePath, 'utf8')) : {};
-        const projectPath = resolveScopedEnvPath('project', fixture.root);
-        const project = existsSync(projectPath)
-          ? parseDotenv(readFileSync(projectPath, 'utf8'))
-          : {};
-        expect(loadGitHubAppConfig({ ...home, ...project })).toMatchObject({
-          appId: '123',
-          privateKey: fixture.privateKey,
-          slug: 'archon',
-        });
-        if (!scenario.force) expect(fixture.read().CUSTOM_KEY).toBe('keep');
-      }
+      expect(await fixture.run(scenario.force)).toBe(0);
+      expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
+        appId: '123',
+        privateKey: fixture.privateKey,
+        slug: 'archon',
+      });
+      if (!scenario.force) expect(fixture.read().CUSTOM_KEY).toBe('keep');
     }
   );
 
@@ -112,88 +81,12 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it.each(['GITHUB_APP_SLUG', 'GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY_PATH'])(
-    'project App proposal safely overrides a home blank %s',
-    async key => {
-      writeFileSync(resolveScopedEnvPath('home', fixture.root), serializeEnv({ [key]: '   ' }));
-      expect(await fixture.run()).toBe(0);
-      const home = parseDotenv(readFileSync(resolveScopedEnvPath('home', fixture.root), 'utf8'));
-      expect(loadGitHubAppConfig({ ...home, ...fixture.read() })).toMatchObject({
-        appId: '123',
-        slug: 'fixture-app',
-        privateKey: fixture.privateKey,
-      });
-    }
-  );
-
-  const retainedOverlayCases = (['update', 'fresh'] as const).flatMap(mode =>
-    (['home', 'project'] as const).flatMap(selectedScope =>
-      (['path', 'inline'] as const).flatMap(source =>
-        ['GITHUB_APP_SLUG', 'GITHUB_APP_INSTALLATION_ID'].map(key => ({
-          mode,
-          selectedScope,
-          source,
-          key,
-        }))
-      )
-    )
-  );
-
-  it.each(retainedOverlayCases)(
-    'rejects retained App with other-scope blank $key ($mode, $selectedScope, $source)',
-    async scenario => {
-      fixture.setupMode = scenario.mode;
-      fixture.scope = scenario.selectedScope;
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      const otherPath = resolveScopedEnvPath(
-        fixture.scope === 'home' ? 'project' : 'home',
-        fixture.root
-      );
-      const original = serializeEnv({
-        GITHUB_APP_ID: '123',
-        [scenario.source === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY']:
-          scenario.source === 'path' ? fixture.keyPath : fixture.privateKey,
-        WEBHOOK_SECRET: fixture.webhookSecret,
-      });
-      writeFileSync(fixture.target, original);
-      writeFileSync(otherPath, serializeEnv({ [scenario.key]: '' }));
-      const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
-      try {
-        expect(await fixture.run()).toBe(1);
-        expect(readFileSync(fixture.target, 'utf8')).toBe(original);
-        expect(readdirSync(dirname(fixture.target))).toEqual(['.env']);
-      } finally {
-        platforms.mockRestore();
-      }
-    }
-  );
-
-  it.each(
-    (['path', 'inline'] as const).flatMap(source =>
-      ['', '   '].flatMap(blank =>
-        (blank ? ['credentials'] : ['credentials', 'webhook']).map(disabled => ({
-          source,
-          blank,
-          disabled,
-        }))
-      )
-    )
-  )(
-    'rejects project overlay disabling proposed home App ($source, $disabled, "$blank")',
-    async scenario => {
-      fixture.scope = 'home';
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      fixture.keySource = scenario.source;
+  it.each(['path', 'inline'] as const)(
+    'rejects a project WEBHOOK_SECRET blank disabling a proposed home App (%s)',
+    async source => {
+      fixture.keySource = source;
       const otherPath = resolveScopedEnvPath('project', fixture.root);
-      const original = serializeEnv(
-        scenario.disabled === 'webhook'
-          ? { WEBHOOK_SECRET: scenario.blank }
-          : {
-              GITHUB_APP_ID: scenario.blank,
-              GITHUB_APP_PRIVATE_KEY: scenario.blank,
-              GITHUB_APP_PRIVATE_KEY_PATH: scenario.blank,
-            }
-      );
+      const original = serializeEnv({ WEBHOOK_SECRET: '' });
       writeFileSync(otherPath, original);
       expect(await fixture.run()).toBe(1);
       expect(existsSync(fixture.target)).toBe(false);
@@ -201,56 +94,15 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it('rejects a retained home App disabled by empty project activation fields', async () => {
-    fixture.scope = 'home';
-    fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-    writeFileSync(
-      fixture.target,
-      serializeEnv({
-        GITHUB_APP_ID: '123',
-        GITHUB_APP_PRIVATE_KEY_PATH: fixture.keyPath,
-        WEBHOOK_SECRET: fixture.webhookSecret,
-      })
-    );
-    writeFileSync(
-      resolveScopedEnvPath('project', fixture.root),
-      serializeEnv({
-        GITHUB_APP_ID: '',
-        GITHUB_APP_PRIVATE_KEY: '',
-        GITHUB_APP_PRIVATE_KEY_PATH: '',
-      })
-    );
-    const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
-    try {
-      expect(await fixture.run()).toBe(1);
-      expect(readdirSync(dirname(fixture.target))).toEqual(['.env']);
-    } finally {
-      platforms.mockRestore();
-    }
-  });
-
-  const effectivePatCases = GITHUB_APP_CREDENTIAL_KEYS.flatMap(key => [
-    ...(['add', 'update', 'fresh'] as const).flatMap(mode =>
-      (['home', 'project'] as const).map(selectedScope => ({
-        key,
-        mode,
-        selectedScope,
-        layer: 'inherited' as const,
-      }))
-    ),
-    ...(['update', 'fresh'] as const).flatMap(mode => [
-      { key, mode, selectedScope: 'project' as const, layer: 'home-partial' as const },
-      { key, mode, selectedScope: 'home' as const, layer: 'home-complete' as const },
-    ]),
-  ]);
+  const effectivePatCases = GITHUB_APP_CREDENTIAL_KEYS.flatMap(key =>
+    (['add', 'update', 'fresh'] as const).map(mode => ({ key, mode }))
+  );
 
   it.each(effectivePatCases)(
-    'preserves effective PAT over $layer $key ($mode, $selectedScope)',
+    'preserves effective PAT over an inherited $key blanked in the home env ($mode)',
     async scenario => {
-      fixture.scope = scenario.selectedScope;
       fixture.setupMode = scenario.mode;
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      const credential = {
+      const inheritedEnv = {
         [scenario.key]:
           scenario.key === 'GITHUB_APP_PRIVATE_KEY'
             ? fixture.privateKey
@@ -258,50 +110,38 @@ describe('GitHub setup wizard', () => {
               ? fixture.keyPath
               : '123',
       };
-      const inheritedEnv = scenario.layer === 'inherited' ? credential : {};
-      const home =
-        scenario.layer === 'home-complete'
-          ? {
-              GITHUB_APP_ID: '123',
-              GITHUB_APP_PRIVATE_KEY: fixture.privateKey,
-              WEBHOOK_SECRET: fixture.webhookSecret,
-              ...credential,
-            }
-          : scenario.layer === 'home-partial'
-            ? credential
-            : {};
       const savedPat = {
         GITHUB_TOKEN: fixture.pat,
         WEBHOOK_SECRET: fixture.webhookSecret,
-        GITHUB_APP_ID: '',
-        GITHUB_APP_PRIVATE_KEY: '',
-        GITHUB_APP_PRIVATE_KEY_PATH: '',
         CUSTOM_KEY: 'keep',
       };
-      const homePath = resolveScopedEnvPath('home', fixture.root);
       const projectPath = resolveScopedEnvPath('project', fixture.root);
       writeFileSync(
-        homePath,
-        serializeEnv(scenario.layer === 'inherited' && fixture.scope === 'home' ? savedPat : home)
+        fixture.target,
+        serializeEnv({
+          ...savedPat,
+          GITHUB_APP_ID: '',
+          GITHUB_APP_PRIVATE_KEY: '',
+          GITHUB_APP_PRIVATE_KEY_PATH: '',
+        })
       );
       writeFileSync(projectPath, serializeEnv(savedPat));
       const original = readFileSync(fixture.target, 'utf8');
-      const otherPath = fixture.scope === 'home' ? projectPath : homePath;
-      const otherOriginal = readFileSync(otherPath, 'utf8');
+      const projectOriginal = readFileSync(projectPath, 'utf8');
       const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
       try {
         fixture.inheritedEnv = inheritedEnv;
         expect(await fixture.run()).toBe(0);
         const effective = {
           ...inheritedEnv,
-          ...parseDotenv(readFileSync(homePath, 'utf8')),
+          ...fixture.read(),
           ...parseDotenv(readFileSync(projectPath, 'utf8')),
         };
         expect(selectGitHubAuthMode(effective).kind).toBe('pat');
         expect(loadGitHubAppConfig(effective)).toBeNull();
         expect(effective.GITHUB_TOKEN).toBe(fixture.pat);
         expect(effective.CUSTOM_KEY).toBe('keep');
-        expect(readFileSync(otherPath, 'utf8')).toBe(otherOriginal);
+        expect(readFileSync(projectPath, 'utf8')).toBe(projectOriginal);
         const backups = Array.from(
           new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target))
         );

@@ -939,14 +939,15 @@ Archon loads its own environment files, separate from the target repository's ap
 
 **Load order at boot** (every entry point — CLI and server):
 
-1. Strip every key named in `<cwd>/.env`, `.env.local`, `.env.development`, `.env.production`, including shell or direnv values with those names (prevents target-repo env from leaking into Archon).
-2. **Source-checkout server only:** load `<archon-checkout>/.env` without `override`, so values still in the process environment win. This path is resolved from the server source location, independently of CWD. When CWD is the Archon checkout, this deliberately reloads its root `.env` after stripping. The CLI and compiled server skip this step.
-3. Load `~/.archon/.env` with `override: true` (archon config wins over shell-inherited vars and source-checkout values).
-4. Load `<cwd>/.archon/.env` with `override: true` (repo scope wins over user scope).
+1. **Source checkout only:** refuse to start when any file whose name starts with `.env` (`.env`, `.env.local`, `.envrc`, ...) at the root of the Archon checkout the code runs from names `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or a GitHub App key (`GITHUB_APP_*`), whatever the CWD, naming each file and key. These keys come only from the install env: move them to `ARCHON_HOME/.env` (`~/.archon/.env` by default) or export them, and an export is used as is. Nothing is deleted from the process. A Docker Compose `.env` at the checkout root that holds App keys therefore stops the source CLI and server from the same checkout. Compiled binaries have no checkout and skip this step; Docker images carry only `.env.example`.
+2. Strip every key named in `<cwd>/.env`, `.env.local`, `.env.development`, `.env.production`, including shell or direnv values with those names (prevents target-repo env from leaking into Archon).
+3. **Source-checkout server only:** load `<archon-checkout>/.env` without `override`, so values still in the process environment win. This path is resolved from the server source location, independently of CWD. When CWD is the Archon checkout, this deliberately reloads its root `.env` after stripping. The CLI and compiled server skip this step. Step 1 has already refused this file if it names an install-only key.
+4. Load `~/.archon/.env` with `override: true` (archon config wins over shell-inherited vars and source-checkout values).
+5. Load `<cwd>/.archon/.env` with `override: true` (repo scope wins over user scope, except for the keys it cannot set; see below).
 
 The CLI makes exceptions to this order: selected chat scope is read from the explicit `--chat-project-id` argument before Archon env loading; env files and the old `ARCHON_WORKFLOW_CODEBASE_ID` variable cannot supply or override it. Repository env cannot set `GH_CONFIG_DIR`; the CLI preserves the user-scope value, including its absence. Inside a workflow, and in the start-time forge check of a pack that declares `forge:`, an inherited `GH_CONFIG_DIR`, `GH_TOKEN`, `GITHUB_TOKEN` or `COPILOT_GITHUB_TOKEN`, including an empty value, wins over both files. The standalone server follows the general load order above, including repository overrides of `GH_CONFIG_DIR`. See [forge configuration](/reference/forge/#plugin-configuration) and [GitHub credentials](/reference/forge/#github-credentials-and-check-observations).
 
-A repository's `<cwd>/.archon/.env` cannot set `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH` or `PATH`. If it does, Archon refuses to start and names the file and the key. Those keys decide which Archon home and which executables Archon uses, so a repository could otherwise choose which plugins run. Set them in your shell, your scheduler or `~/.archon/.env` instead.
+A repository's `<cwd>/.archon/.env` cannot set `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or the GitHub App keys (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_INSTALLATION_ID`), even to an empty value. If it does, Archon refuses to start and names the file and the key. The first six decide which Archon home and which executables Archon uses, so a repository could otherwise choose which plugins run. The App keys are the install's GitHub identity, which CLI runs and server runs share. Set them in your shell, your scheduler or `~/.archon/.env` instead.
 
 **Seeing what the guard strips.** Commands print nothing about the target repo's `.env` keys they strip. Run `archon doctor` in the repository to see them:
 
@@ -966,7 +967,7 @@ The `[archon] loaded N keys from …` lines are suppressed by default (they woul
 **Which file should I use?**
 
 - **`~/.archon/.env`** — user-wide defaults (your personal `SLACK_WEBHOOK`, `DATABASE_URL`, etc.). Applies to every project.
-- **`<cwd>/.archon/.env`** — per-project overrides. Different webhook per repo, different DB per environment, etc. It cannot set `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH` or `PATH`.
+- **`<cwd>/.archon/.env`** — per-project overrides. Different webhook per repo, different DB per environment, etc. It cannot set `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or any `GITHUB_APP_*` key.
 - **Target repo `<cwd>/.env`** — **your app's** env file. Archon strips its keys at boot and does not load its values.
 - **`<archon-checkout>/.env`** — configuration for a server running from Archon source, as described in the [developer guide](https://github.com/coleam00/Archon/blob/dev/CONTRIBUTING.md#getting-started). This is Archon's own checkout, not a separate target repository. Its root `.env` loads even when the server starts with another CWD; when the checkout itself is CWD, its root `.env` is the exception to the target-repo rule above.
 

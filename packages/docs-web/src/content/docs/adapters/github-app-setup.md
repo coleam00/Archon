@@ -92,7 +92,7 @@ Install the App on every org or personal account that holds repos your team oper
 
 ## Step 6: Configure Archon
 
-Add the following to `~/.archon/.env` for the install or `<cwd>/.archon/.env` for the project:
+Add the following to `~/.archon/.env` (or the process environment):
 
 ```dotenv
 GITHUB_APP_ID=123456                 # numeric App ID, visible on the App settings page
@@ -105,6 +105,8 @@ WEBHOOK_SECRET=<same value as on the GitHub side>   # only for the server's webh
 # GITHUB_APP_INSTALLATION_ID=98765   # use a fixed installation for adapter API operations.
 #                                    # Repository tokens still verify the repository installation.
 ```
+
+App settings belong to the install: the CLI, the server and every run the server executes read them from the same place. A repository's `.archon/.env` that sets any `GITHUB_APP_*` key, even to an empty value, stops Archon at start with a message naming the file and the key. The CLI and server run from source refuse to start when any file at their Archon checkout root whose name starts with `.env` names a `GITHUB_APP_*` key, and `archon setup` refuses a project file that sets them before writing. To serve two GitHub accounts, install one App on both, or run one Archon install per account.
 
 CLI workflow run, `--detach`, resume, wake, and signal use `GITHUB_APP_ID` plus either private-key setting. They do not require `WEBHOOK_SECRET`; that setting is required for the server's webhook adapter. Each detached child initializes its own provider from the inherited configuration.
 

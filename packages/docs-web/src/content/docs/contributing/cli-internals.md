@@ -45,6 +45,8 @@ packages/cli/
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │ strip-cwd-env-boot  (first import, side-effect)                 │
+│   refuseCheckoutInstallKeys(): from source, exit 1 if a .env*   │
+│   at the Archon checkout root names an install-only key.        │
 │   stripCwdEnv(): deletes Bun-auto-loaded <cwd>/.env* keys from  │
 │   process.env + CLAUDE_CODE_* session markers. Silent;          │
 │   loadArchonEnv logs env.cwd_keys_stripped at debug.            │
