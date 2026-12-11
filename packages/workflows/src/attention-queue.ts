@@ -123,8 +123,7 @@ const startCheckoutSchema = z.string().nullable();
 
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
- * `answer`; `awaiting_response` is a gate, answered with one of its `decisions`; both by
- * their ref, as `pauseAnswerChoices` spells it;
+ * `answer`; `awaiting_response` is a gate, answered by ref with one of its `decisions`;
  * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
  * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
  * computed backoff for a rate limit) and needs no answer; `stalled`, which takes no answer,
@@ -190,7 +189,6 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     run: answerableRunSchema,
     message: z.string(),
-    /** The decisions the gate accepts. */
     decisions: z.array(approvalDecisionConfigSchema),
   }),
   z.object({

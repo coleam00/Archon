@@ -3,7 +3,7 @@ import type { IWorkflowPlatform } from './deps';
 import { spellWorkflowCommand } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
-import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
+import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
@@ -96,15 +96,36 @@ function pausedCheckoutState(
       attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
     stateLine = `paused waiting on sub-runs (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Check sub-runs ${childRunIds.map(id => `\`${id}\``).join(', ')}: \`${formatRunCommand(platform, 'status')}\`\n`;
-  } else if (attention?.kind === 'awaiting_response') {
-    stateLine = `paused waiting for user input (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines = bullets(pauseAnswerLines(platform, attention));
   } else {
-    // Resolved and awaiting resume, or nothing describes the pause: no answer to offer.
-    stateLine = `paused (${duration} since phase began, run \`${shortId}\`)`;
-    actionLines = `• Inspect it: \`${formatRunCommand(platform, 'get', activeWorkflow.id)}\`\n`;
+    ({ stateLine, actionLines } = gateCheckoutState(
+      platform,
+      activeWorkflow.id,
+      attention,
+      `${duration} since phase began, run \`${shortId}\``
+    ));
   }
   return { stateLine, actionLines };
+}
+
+/**
+ * A run paused at a gate: how to answer it. A gate resolved and awaiting resume, or a pause
+ * nothing describes, takes no answer, so it offers the read that shows more.
+ */
+function gateCheckoutState(
+  platform: IWorkflowPlatform,
+  runId: string,
+  attention: RunAttention | null,
+  when: string
+): { stateLine: string; actionLines: string } {
+  return attention?.kind === 'awaiting_response'
+    ? {
+        stateLine: `paused waiting for user input (${when})`,
+        actionLines: bullets(pauseAnswerLines(platform, attention)),
+      }
+    : {
+        stateLine: `paused (${when})`,
+        actionLines: `• Inspect it: \`${formatRunCommand(platform, 'get', runId)}\`\n`,
+      };
 }
 
 const bullets = (lines: readonly string[]): string => lines.map(line => `• ${line}\n`).join('');

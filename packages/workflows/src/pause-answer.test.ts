@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
 import { runAttentionLines } from './attention-text';
 import { checkoutInUseMessage } from './checkout-in-use-message';
