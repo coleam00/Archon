@@ -13,6 +13,7 @@ import {
   leftByRun,
   readAttentionQueueItemByRef,
   type AskQueueItem,
+  type AttentionItemRefRead,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type AttentionQueueSource,
@@ -329,21 +330,23 @@ async function answerHeldItem(
 }
 
 /** What reading the item a ref names found. */
-export type AttentionItemReadResult =
+export type AttentionItemReadResult = (
   | { kind: 'found'; item: AttentionQueueItem }
   /** Nothing has this ref. */
   | { kind: 'unknown' }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
   /** The pause the ref named is over; its run now holds `item`. */
-  | { kind: 'moved'; item: AttentionQueueItem };
+  | { kind: 'moved'; item: AttentionQueueItem }
+) &
+  Pick<AttentionItemRefRead, 'run'>;
 
 /**
  * Read the item `ref` names, as the list shows it: anyone who can reach the install reads
  * every item. A closed ask, no longer listed, is read by id and says how it closed.
  */
 export async function readAttentionItem(
-  deps: AttentionItemDeps,
+  deps: Pick<AttentionItemDeps, 'queue'>,
   ref: string
 ): Promise<AttentionItemReadResult> {
   const read = await readAttentionQueueItemByRef(deps.queue, ref);

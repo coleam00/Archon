@@ -42,8 +42,6 @@ const commandArgOptions = {
   watch: { type: 'boolean' },
   // `workflow wake --sources <file>`: the sources file for this process; the wake job passes it.
   sources: { type: 'string' },
-  event: { type: 'string' },
-  'resume-at': { type: 'string' },
   interval: { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },

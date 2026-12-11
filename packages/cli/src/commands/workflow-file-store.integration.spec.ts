@@ -754,9 +754,7 @@ nodes:
     expect(waiting?.metadata.capacity_wait).toMatchObject({ since: expect.any(String) });
     expect(waiting && answeredPauseContinuation(waiting)).toBeDefined();
     await store.completeWorkflowRun(blocker, { duration_ms: 1 });
-    const woken = await command(() =>
-      workflowContinuationCommand(host, 'wake', [], { json: true })
-    );
+    const woken = await command(() => workflowContinuationCommand(host, [], { json: true }));
     expect(woken, woken.output + woken.error).toMatchObject({ code: 0 });
     expect(JSON.parse(woken.output)).toMatchObject({
       outcomes: [{ runId: id, kind: 'accepted', status: 'completed' }],

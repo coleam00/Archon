@@ -162,6 +162,11 @@ const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
     "The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
 });
 
+const eventWaitRefFieldSchema = z.string().nullable().openapi({
+  description:
+    'The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
+});
+
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
     "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
@@ -175,6 +180,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    event_wait_ref: eventWaitRefFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -432,6 +438,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    event_wait_ref: eventWaitRefFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run

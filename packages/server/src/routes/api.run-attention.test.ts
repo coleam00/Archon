@@ -255,12 +255,12 @@ describe('the attention queue over HTTP', () => {
 
   test('lists and reads each fan-out question by its child identity', async () => {
     const children = [0, 1].map(index => ({
-      ...attentionRun(`child-${index}`, {}),
+      ...attentionRun(`00000000-0000-4000-8000-00000000000${index}`, {}),
       parent_run_id: 'questions-parent',
       metadata: {
         parent_node_id: 'answers',
         child_index: index,
-        wait: waitFor(`child-${index}`, {}),
+        wait: waitFor(`00000000-0000-4000-8000-00000000000${index}`, {}),
       },
     }));
     mockListAttentionQueueRows.mockImplementation(async () =>
@@ -1017,6 +1017,8 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
 describe("answers to a paused run's attention wait by ref over HTTP", () => {
   const pausedAt = (fields: Partial<WorkflowAttentionWaitContext>): WorkflowRun => ({
     ...MOCK_RUNNING_RUN,
+    // A ref names its run by UUID, as every store mints one.
+    id: '0a63be1c-4c53-44d3-9126-e6db59d126fd',
     status: 'paused',
     metadata: {
       wait: {

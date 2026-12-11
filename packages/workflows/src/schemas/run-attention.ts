@@ -11,7 +11,7 @@ import {
 } from './approval-context';
 import { readChildBlock } from './child-block';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
-import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
+import { waitOccurrence, gateOccurrence } from './pause-occurrence';
 import { isContainerRun, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
 import {
@@ -354,7 +354,7 @@ export function openAttention(
     runId,
     nodeId: workflowWaitStepName(wait),
     message: wait.message,
-    occurrence: attentionOccurrence(wait),
+    occurrence: waitOccurrence(wait),
     form: attentionForm(wait),
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),

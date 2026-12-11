@@ -1,4 +1,5 @@
 import { formatDuration } from '@archon/paths/duration';
+import { eventWaitLine } from './event-wait-text';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import {
   describeProviderSlotWait,
@@ -350,6 +351,8 @@ async function presentDurableWait(
     `\nWorkflow paused — waiting for '${wait.stepName}' until ${wait.cursor.resumeAt}; ` +
       'this process resumes the run at its deadline.'
   );
+  const signal = eventWaitLine(pausedRun);
+  if (signal !== undefined) console.log(signal);
   return { run: pausedRun, wait: { ...wait, cursor: waitCursor }, destination };
 }
 

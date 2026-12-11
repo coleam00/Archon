@@ -3,7 +3,11 @@
  * from before pause identities existed is named `legacy:<step>`.
  */
 import type { ApprovalContext } from './approval-context';
-import { type WorkflowAttentionWaitContext, workflowWaitStepName } from './run-wait';
+import {
+  type WorkflowAttentionWaitContext,
+  type WorkflowEventWaitContext,
+  workflowWaitStepName,
+} from './run-wait';
 
 const LEGACY_OCCURRENCE_PREFIX = 'legacy:';
 
@@ -18,10 +22,12 @@ export function legacyOccurrenceStep(occurrence: string): string | undefined {
 }
 
 /**
- * The occurrence id of an attention wait, by the same rule as `gateOccurrence`: its
+ * The occurrence id of an attention or event wait, by the same rule as `gateOccurrence`: its
  * `pauseId`, or `legacy:<step>` for a wait paused before pause identities existed.
  */
-export function attentionOccurrence(wait: WorkflowAttentionWaitContext): string {
+export function waitOccurrence(
+  wait: WorkflowAttentionWaitContext | WorkflowEventWaitContext
+): string {
   return wait.pauseId ?? `${LEGACY_OCCURRENCE_PREFIX}${workflowWaitStepName(wait)}`;
 }
 

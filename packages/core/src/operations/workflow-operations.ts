@@ -9,7 +9,6 @@
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { SignalWorkflowWaitRequest } from '../schemas/workflow-run';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
 import type { GateAnswerOrigin } from './workflow/answer-admission';
@@ -38,7 +37,6 @@ import {
   getWorkflowStatus,
   resetWorkflowNodeSessions,
   resumeWorkflow,
-  signalWorkflowWait,
   type WorkflowStatusData,
 } from './workflow/run-actions';
 
@@ -91,11 +89,6 @@ export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  signalWorkflowWait: (
-    runId: string,
-    request: SignalWorkflowWaitRequest,
-    actor: RunActor
-  ) => Promise<{ signaled: boolean }>;
   /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
   getWorkflowStatus: (options?: {
     codebaseId?: string;
@@ -160,7 +153,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
     getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
-    signalWorkflowWait: (runId, request, actor) => signalWorkflowWait(ctx, runId, request, actor),
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),

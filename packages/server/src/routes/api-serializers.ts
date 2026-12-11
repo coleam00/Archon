@@ -4,6 +4,7 @@ import { toIsoTimestamp } from '@archon/core/db/timestamps';
 import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
+import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
@@ -112,6 +113,7 @@ export function toApiWorkflowRun(row: WorkflowRun): ApiWorkflowRun {
     supplied_inputs: readSuppliedRunInputs(row.metadata),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    event_wait_ref: eventWaitRef(row) ?? null,
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),
     completed_at: toISOString(row.completed_at),
@@ -132,6 +134,7 @@ export function toApiDashboardWorkflowRun(
     supplied_inputs: readSuppliedRunInputs(row.metadata),
     attention: toApiRunAttention(row),
     operator_pause: operatorPause(row),
+    event_wait_ref: eventWaitRef(row) ?? null,
     started_at: toISOString(row.started_at),
     active_phase_started_at: toISOString(row.active_phase_started_at),
     completed_at: toISOString(row.completed_at),

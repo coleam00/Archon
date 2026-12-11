@@ -552,7 +552,8 @@ describe('origin-free continuations stay headless', () => {
       '  - id: cooldown',
       '    depends_on: [gate]',
       '    wait:',
-      '      duration_ms: 500',
+      '      event: ready',
+      '      deadline_ms: 500',
       '  - id: after',
       '    depends_on: [cooldown]',
       '    bash: echo after',
@@ -562,6 +563,8 @@ describe('origin-free continuations stay headless', () => {
 
     const resumed = await resumeForeground(fixture, seeded.id);
     expect(resumed.output).toContain('this process resumes the run at its deadline');
+    // An event wait's pause output names the ref the operator signals it with.
+    expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
     expect(readRun(fixture, 'wait-origin-free').status).toBe('completed');
     expectNoConversation(fixture);

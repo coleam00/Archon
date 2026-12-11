@@ -42,9 +42,10 @@ describe('supersedingRefusal', () => {
 });
 
 describe("workflowRunCommand — a lost claim on the loop's own wait", () => {
-  // A `workflow signal` admits and completes the run between this loop's poll seeing the
-  // signal and its own claim: the claim's compare-and-swap loses to `completed`. That is
-  // the same moved row the poll stops on, so the owner must stop cleanly too (#6051).
+  // A waker (`workflow wake`, a server) admits and completes the run between this loop's
+  // poll seeing the signal and its own claim: the claim's compare-and-swap loses to
+  // `completed`. That is the same moved row the poll stops on, so the owner must stop
+  // cleanly too (#6051).
   it.each([
     [
       'stops cleanly when the run was completed',

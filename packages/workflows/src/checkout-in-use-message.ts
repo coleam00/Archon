@@ -2,6 +2,7 @@ import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
 import { spellWorkflowCommand } from './deps';
 import { pauseAnswerLines } from './pause-answer';
+import { eventWaitRef, signalWaitCommand } from './run-queue-items';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
@@ -86,10 +87,12 @@ function pausedCheckoutState(
           ? 'on a provider usage or rate limit, trying again at'
           : 'until';
     stateLine = `paused waiting ${waitingFor} ${wait.resumeAt} (${duration} since phase began, run \`${shortId}\`)`;
+    const ref = eventWaitRef(activeWorkflow);
     actionLines =
-      (wait.kind === 'event'
-        ? `• Signal event \`${wait.event}\` for run \`${activeWorkflow.id}\`\n`
-        : '') + `• Wait until ${wait.resumeAt}: \`${formatRunCommand(platform, 'status')}\`\n`;
+      (wait.kind !== 'event' || ref === undefined
+        ? ''
+        : `• Signal event \`${wait.event}\`: \`${signalWaitCommand(platform, ref)}\`\n`) +
+      `• Wait until ${wait.resumeAt}: \`${formatRunCommand(platform, 'status')}\`\n`;
   } else if (attention?.kind === 'blocked_on_children') {
     // The parent takes no answer of its own; it continues when its sub-runs finish.
     const { childRunIds } = attention;

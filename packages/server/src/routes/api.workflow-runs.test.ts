@@ -99,6 +99,27 @@ describe('workflow run API cost metadata', () => {
   );
 });
 
+describe('workflow run API event wait ref', () => {
+  test('both serializers show the ref of the event wait a paused run sits at, and null otherwise', () => {
+    const wait = {
+      owner: 'node',
+      nodeId: 'checks',
+      kind: 'event',
+      event: 'checks.complete',
+      pauseId: 'pause-1',
+      waitingSince: '2026-10-15T09:00:00.000Z',
+      resumeAt: '2026-10-15T10:00:00.000Z',
+    };
+    const paused = { ...MOCK_RUNNING_RUN, status: 'paused' as const, metadata: { wait } };
+    const serialized = (run: typeof paused | typeof MOCK_RUNNING_RUN) => [
+      toApiWorkflowRun(run),
+      toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+    ];
+    for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
+    for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
+  });
+});
+
 describe('workflow run API wait metadata', () => {
   // Each case drives the two history reads itself, so every case starts from the empty
   // history rather than from whatever the previous one left queued.

@@ -1,0 +1,116 @@
+/**
+ * Signal an event wait by its ref: the implementation of the `wait-signal` declaration in
+ * `./operator-declarations`. The ref is the one a run shows wherever it shows its wait
+ * (`eventWaitRef`): its run and the wait's occurrence. Signalling records the event and its
+ * data on the wait. Continuing the run is the host's work after the write: the CLI does it
+ * at once, and otherwise the owner, a server or `workflow wake` does.
+ */
+import { eventWaitRef } from '@archon/workflows/attention-queue';
+import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
+import {
+  attentionRefusals,
+  itemClosed,
+  itemMoved,
+  notPermitted,
+  unknownRef,
+} from './attention-operations';
+import { readAttentionItem, type AttentionItemDeps } from './attention-items';
+import { operationOver } from './operation';
+import { operatorDeclarations } from './operator-declarations';
+import { RunActionForbiddenError, UserLookupFailedError } from './run-authorization';
+import type { WorkflowOperations } from './workflow-operations';
+
+export interface SignalDeps {
+  queue: AttentionItemDeps['queue'] & { store: Pick<IWorkflowStore, 'signalWorkflowWait'> };
+  operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
+}
+
+export const signalEventWaitInputSchema = z.strictObject({
+  ref: z.string().min(1),
+  /** What the wait's node reads as the event's payload. */
+  data: z.unknown().optional(),
+});
+
+export const signalEventWaitResultSchema = z.object({
+  ref: z.string(),
+  action: z.literal('signal'),
+  runId: z.string(),
+  event: z.string(),
+});
+
+const { refuse } = attentionRefusals;
+
+function waitOver(ref: string, why: string) {
+  return refuse({ code: 'item_closed', message: `Event wait '${ref}' is over: ${why}.` });
+}
+
+/** Signal the event wait a ref names, with optional data as its payload. */
+const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], {
+  input: signalEventWaitInputSchema,
+  result: signalEventWaitResultSchema,
+  refusals: {
+    set: attentionRefusals,
+    codes: [
+      'unknown_ref',
+      'not_permitted',
+      'run_deleted',
+      'item_closed',
+      'item_moved',
+      'not_event_wait',
+    ],
+  },
+  run: async (deps, { ref, data }, actor) => {
+    // The read `get` makes, on the one resolver every ref-addressed operation reads through.
+    // A healthy event wait is not a queue item, so it is read from the run the resolver
+    // returns with the ref.
+    const read = await readAttentionItem(deps, ref);
+    const { run } = read;
+    const wait = run === undefined ? undefined : pausedEventWait(run);
+    const current = run === undefined ? undefined : eventWaitRef(run);
+    if (run !== undefined && wait !== undefined && current === ref) {
+      if (wait.signaledAt !== undefined) return waitOver(ref, 'it was already signaled');
+      if (Date.parse(wait.resumeAt) <= Date.now()) return waitOver(ref, 'it expired');
+      // Not knowing who asks is a failure to report, never a refusal.
+      if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+      try {
+        await deps.operations.assertRunActionAllowed(run, actor, 'signal');
+      } catch (error) {
+        if (error instanceof RunActionForbiddenError) return notPermitted(ref, error.message);
+        throw error;
+      }
+      const { signaled } = await deps.queue.store.signalWorkflowWait(run.id, wait, data);
+      if (!signaled) {
+        // The store pins the exact wait, so the run changed since the read: say how.
+        if ((await deps.queue.store.getWorkflowRun(run.id)) === null)
+          return refuse({
+            code: 'run_deleted',
+            message: `The run of event wait '${ref}' was deleted, so the wait takes no signal.`,
+          });
+        return waitOver(ref, 'it was signaled, expired or ended meanwhile');
+      }
+      return {
+        ok: true,
+        result: { ref, action: 'signal' as const, runId: run.id, event: wait.event },
+      };
+    }
+    switch (read.kind) {
+      case 'found':
+        return refuse({
+          code: 'not_event_wait',
+          message: `Item '${ref}' (${read.item.kind}) is not an event wait, so it takes no signal.`,
+        });
+      // A run deleted before the read leaves no row, so its ref reads as one never issued.
+      case 'unknown':
+        return unknownRef(ref);
+      case 'moved':
+        return itemMoved(ref, current ?? read.item.ref);
+      case 'none':
+        return current === undefined ? itemClosed(ref, read.closedAs) : itemMoved(ref, current);
+    }
+  },
+});
+
+/** The event-wait operations; each is an entry on the operator table. */
+export const eventWaitOperationEntries = { 'wait-signal': signal } as const;

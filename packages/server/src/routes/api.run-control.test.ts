@@ -15,7 +15,6 @@ import {
   mockResolveApprovalGate,
   mockResolveAndCancelApprovalGate,
   mockFindChildRuns,
-  mockSignalWorkflowWait,
   mockResolveRunWorkflow,
   realResolveRunWorkflow,
   mockReclaimContainerEnv,
@@ -31,6 +30,7 @@ import {
   TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
 import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { join } from 'node:path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -841,224 +841,48 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
   });
 });
 
-describe('POST /api/workflows/runs/:runId/signal', () => {
-  beforeEach(() => {
-    mockGetWorkflowRun.mockReset();
-    mockGetConversationById.mockReset();
-    mockHandleMessage.mockReset();
-    mockSignalWorkflowWait.mockReset();
-    mockSignalWorkflowWait.mockResolvedValue({ signaled: true });
-    mockHydrateResumableRun.mockClear();
-    mockExecuteWorkflow.mockClear();
-  });
+describe('signalling an event wait', () => {
+  const body = { ref: '0a63be1c-4c53-44d3-9126-e6db59d126fd:checks-1', data: { ok: true } };
+  const signal = (path: string) =>
+    makeApp().app.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
 
-  test('atomically signals the matching event wait and leaves continuation to the scheduler', async () => {
-    const wait = {
-      owner: 'node',
-      nodeId: 'checks',
-      kind: 'event',
-      pauseId: 'first',
+  test('the server serves the operation at its table address', async () => {
+    const result = {
+      ref: body.ref,
+      action: 'signal' as const,
+      runId: '0a63be1c-4c53-44d3-9126-e6db59d126fd',
       event: 'checks.complete',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      resumeAt: '2026-08-25T10:00:00.000Z',
     };
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-1',
-      status: 'paused',
-      working_path: TEST_WORKTREE,
-      metadata: { wait },
+    const run = spyOn(operatorOperations['wait-signal'], 'run').mockResolvedValue({
+      ok: true,
+      result,
     });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-1/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        occurrence: 'first',
-        payload: { conclusion: 'success' },
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith('run-wait-1', wait, {
-      conclusion: 'success',
-    });
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-    await expect(response.json()).resolves.toMatchObject({
-      success: true,
-      message: "Signaled 'checks.complete'. The workflow will resume shortly.",
-    });
-  });
-
-  test('acknowledges a web-parented signal without inline routing after commit', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-web',
-      status: 'paused',
-      parent_conversation_id: 'parent-conv-uuid',
-      working_path: TEST_WORKTREE,
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          pauseId: 'web-occurrence',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-web/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-wait-web',
-      expect.objectContaining({ pauseId: 'web-occurrence' }),
-      undefined
-    );
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockGetConversationById).not.toHaveBeenCalled();
-  });
-
-  test('forwards the exact loop-owned wait occurrence to the signal CAS', async () => {
-    const wait = {
-      owner: 'loop_group',
-      nodeId: 'release',
-      bodyWaitId: 'checks',
-      iteration: 2,
-      sessionId: null,
-      sessionProvider: null,
-      kind: 'event',
-      pauseId: 'loop-occurrence',
-      event: 'checks.complete',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      resumeAt: '2026-08-25T10:00:00.000Z',
-    };
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-loop-wait',
-      status: 'paused',
-      metadata: { wait },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-loop-wait/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        occurrence: 'loop-occurrence',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith('run-loop-wait', wait, undefined);
-  });
-
-  test('rejects a signal that does not match the run wait', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-2',
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'deploy.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-
-  test('rejects a delayed signal for an earlier occurrence of the same event', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-2',
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'loop_group',
-          nodeId: 'release',
-          bodyWaitId: 'checks',
-          iteration: 2,
-          sessionId: null,
-          sessionProvider: null,
-          kind: 'event',
-          pauseId: 'second',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:01:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-        occurrence: 'first',
-        payload: { conclusion: 'stale' },
-      }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    undefined,
-    { event: 'checks.complete' },
-    { event: 'checks.complete', occurrence: '' },
-    { event: 'checks.complete', occurrence: 'first', resumeAt: 'today' },
-  ])(
-    'rejects a missing body or invalid signal selectors before reading the run: %j',
-    async body => {
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-        method: 'POST',
-        ...(body
-          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-          : {}),
-      });
-      expect(response.status).toBe(400);
-      expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-      expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
+    try {
+      const response = await signal('/api/waits/signal');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(result);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      run.mockRestore();
     }
-  );
+  });
+
+  test('the run-scoped signal route is gone', async () => {
+    const run = spyOn(operatorOperations['wait-signal'], 'run');
+    try {
+      const response = await signal(
+        '/api/workflows/runs/0a63be1c-4c53-44d3-9126-e6db59d126fd/signal'
+      );
+      expect(response.status).toBe(404);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1330,9 +1154,13 @@ describe('starter or admin authorization on every HTTP run action', () => {
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
 
-  // `pause` has no HTTP route; its authorization is tested at the operation.
+  // `pause` has no HTTP route; its authorization is tested at the operation. `signal` is an
+  // operator operation addressed by ref, refused in the operator conformance suite.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
-  const httpRunActions = [...RUN_ACTIONS.filter(action => action !== 'pause'), 'end-turn'];
+  const httpRunActions = [
+    ...RUN_ACTIONS.filter(action => action !== 'pause' && action !== 'signal'),
+    'end-turn',
+  ];
   for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
     for (const action of httpRunActions) {
       test(`${action} returns 403 and performs no mutation for ${identity}`, async () => {
@@ -1349,24 +1177,17 @@ describe('starter or admin authorization on every HTTP run action', () => {
         };
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
-        mockSignalWorkflowWait.mockClear();
         mockResolveApprovalGate.mockClear();
         mockResolveAndCancelApprovalGate.mockClear();
         mockRequestDetachedRunStop.mockClear();
         mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
         const body =
-          action === 'signal'
-            ? {
-                event: 'ready',
-                resumeAt: new Date().toISOString(),
-                payload: { secret: 'contents' },
-              }
-            : action === 'respond'
-              ? { decision: 'custom', text: 'contents' }
-              : action === 'end-turn'
-                ? { stalls: [STALLED_CALL] }
-                : {};
+          action === 'respond'
+            ? { decision: 'custom', text: 'contents' }
+            : action === 'end-turn'
+              ? { stalls: [STALLED_CALL] }
+              : {};
         const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
           method: 'POST',
           headers: {
@@ -1378,7 +1199,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         expect(response.status).toBe(403);
         expect(await response.text()).toContain('Only the user who started this run or an admin');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-        expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
         expect(mockResolveApprovalGate).not.toHaveBeenCalled();
         expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();

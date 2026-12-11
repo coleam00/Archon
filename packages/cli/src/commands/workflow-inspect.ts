@@ -26,6 +26,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { eventWaitLine } from './event-wait-text';
 import {
   childBlockLines,
   runAttentionLines,
@@ -102,6 +103,8 @@ export async function printStatusRun(
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  const eventWait = eventWaitLine(run);
+  if (eventWait !== undefined) console.log(`  Wait:   ${eventWait}`);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
@@ -630,9 +633,11 @@ function printWaitLines(run: WorkflowRun): void {
     }
     case 'quota':
       return;
-    case 'event':
-      console.log(`  Wait:   event '${waitMeta.event ?? '?'}' until ${waitMeta.resumeAt}`);
+    case 'event': {
+      const line = eventWaitLine(run);
+      if (line !== undefined) console.log(`  Wait:   ${line}`);
       return;
+    }
     case 'time':
       console.log(`  Wait:   until ${waitMeta.resumeAt}`);
   }

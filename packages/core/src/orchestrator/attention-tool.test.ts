@@ -83,9 +83,17 @@ const ask = (pauseId: string, waitingSince: string): WorkflowRun['metadata'] => 
   },
 });
 
-const webAsk = pausedRun('run-web', WEB, ask('pause-web', '2026-06-02T10:00:00.000Z'));
-const apiAsk = pausedRun('run-api', API, ask('pause-api', '2026-06-01T10:00:00.000Z'));
-const webGate = pausedRun('run-gate', WEB, {
+const webAsk = pausedRun(
+  '00000000-0000-4000-8000-000000000014',
+  WEB,
+  ask('pause-web', '2026-06-02T10:00:00.000Z')
+);
+const apiAsk = pausedRun(
+  '00000000-0000-4000-8000-000000000010',
+  API,
+  ask('pause-api', '2026-06-01T10:00:00.000Z')
+);
+const webGate = pausedRun('00000000-0000-4000-8000-000000000011', WEB, {
   approval: { nodeId: 'review', pauseId: 'pause-gate', message: 'Ship it?' },
 });
 
@@ -170,7 +178,7 @@ function listed(out: string): AttentionQueueItem[] {
 describe('attention tool', () => {
   test('a stalled run takes no answer, and the refusal says what is open and what to do', async () => {
     const stalled: WorkflowRun = {
-      ...pausedRun('run-stalled', WEB, {
+      ...pausedRun('00000000-0000-4000-8000-000000000013', WEB, {
         tool_call_attention: [
           {
             streamId: 'stream',
@@ -198,7 +206,7 @@ describe('attention tool', () => {
     });
     expect(out).toContain('takes no answer');
     expect(out).toContain('find / -name zod');
-    expect(out).toContain('archon workflow end-turn run-stalled');
+    expect(out).toContain('archon workflow end-turn 00000000-0000-4000-8000-000000000013');
     expect(answerWorkflow).not.toHaveBeenCalled();
 
     const denied = harness([{ ...stalled, user_id: 'user-2' }], null, {
@@ -219,10 +227,14 @@ describe('attention tool', () => {
     const { tool } = harness([webAsk, apiAsk, webGate]);
     const items = listed(await tool.handler({ action: 'list' }));
 
-    expect(items.map(item => heldRunOf(item)?.id)).toEqual(['run-api', 'run-web', 'run-gate']);
+    expect(items.map(item => heldRunOf(item)?.id)).toEqual([
+      '00000000-0000-4000-8000-000000000010',
+      '00000000-0000-4000-8000-000000000014',
+      '00000000-0000-4000-8000-000000000011',
+    ]);
     expect(items[0]).toMatchObject({
       kind: 'attention',
-      run: { id: 'run-api', occurrence: 'pause-api' },
+      run: { id: '00000000-0000-4000-8000-000000000010', occurrence: 'pause-api' },
       message: 'Merge this pull request?',
       form: 'select',
       options: [{ id: 'merge' }, { id: 'return' }],
@@ -235,9 +247,9 @@ describe('attention tool', () => {
     });
     // Each item carries the reference an answer names it by.
     expect(items.map(item => item.ref)).toEqual([
-      'run-api:pause-api',
-      'run-web:pause-web',
-      'run-gate:pause-gate',
+      '00000000-0000-4000-8000-000000000010:pause-api',
+      '00000000-0000-4000-8000-000000000014:pause-web',
+      '00000000-0000-4000-8000-000000000011:pause-gate',
     ]);
   });
 
@@ -245,21 +257,21 @@ describe('attention tool', () => {
     const { tool } = harness([webAsk, apiAsk], WEB.id);
 
     expect(listed(await tool.handler({ action: 'list' })).map(i => heldRunOf(i)?.id)).toEqual([
-      'run-web',
+      '00000000-0000-4000-8000-000000000014',
     ]);
     expect(
       listed(await tool.handler({ action: 'list', project: 'all' })).map(i => heldRunOf(i)?.id)
-    ).toEqual(['run-api', 'run-web']);
+    ).toEqual(['00000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000014']);
     expect(
       listed(await tool.handler({ action: 'list', project: API.name })).map(i => heldRunOf(i)?.id)
-    ).toEqual(['run-api']);
+    ).toEqual(['00000000-0000-4000-8000-000000000010']);
   });
 
   test('a padded project selector reaches the resolver as typed and selects nothing', async () => {
     const { tool } = harness([webAsk, apiAsk], WEB.id);
     const out = await tool.handler({ action: 'list', project: ` ${API.id} ` });
     expect(out).toContain(`No project matches ' ${API.id} '`);
-    expect(out).not.toContain('run-api');
+    expect(out).not.toContain('00000000-0000-4000-8000-000000000010');
   });
 
   test('a list shows a user only the items they may answer, and counts the rest', async () => {
@@ -268,8 +280,10 @@ describe('attention tool', () => {
     const { tool } = harness([mine, theirs], null, { kind: 'user', userId: 'user-1' });
     const out = await tool.handler({ action: 'list' });
 
-    expect(listed(out).map(item => heldRunOf(item)?.id)).toEqual(['run-web']);
-    expect(out).not.toContain('run-api');
+    expect(listed(out).map(item => heldRunOf(item)?.id)).toEqual([
+      '00000000-0000-4000-8000-000000000014',
+    ]);
+    expect(out).not.toContain('00000000-0000-4000-8000-000000000010');
     expect(out).toContain(
       '1 more item(s) in every project are not listed: their run is one only the user who started it'
     );
@@ -280,10 +294,12 @@ describe('attention tool', () => {
     const { tool, answerWorkflow } = harness([theirs], null, { kind: 'user', userId: 'user-1' });
     const out = await tool.handler({
       action: 'answer',
-      item: 'run-api:pause-api',
+      item: '00000000-0000-4000-8000-000000000010:pause-api',
       choose: '["merge"]',
     });
-    expect(out).toContain("You may not act on item 'run-api:pause-api'");
+    expect(out).toContain(
+      "You may not act on item '00000000-0000-4000-8000-000000000010:pause-api'"
+    );
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -291,25 +307,25 @@ describe('attention tool', () => {
     const { tool, answerWorkflow } = harness([webAsk, apiAsk]);
     await tool.handler({
       action: 'answer',
-      item: 'run-web:pause-web',
+      item: '00000000-0000-4000-8000-000000000014:pause-web',
       recommended: true,
     });
     const out = await tool.handler({
       action: 'answer',
-      item: 'run-api:pause-api',
+      item: '00000000-0000-4000-8000-000000000010:pause-api',
       choose: '["return"]',
       text: 'needs a test',
     });
 
     expect(answerWorkflow.mock.calls).toEqual([
       [
-        'run-web',
+        '00000000-0000-4000-8000-000000000014',
         { recommended: true },
         operator,
         { via: 'attention_tool', expectedGate: { nodeId: 'ask', pauseId: 'pause-web' } },
       ],
       [
-        'run-api',
+        '00000000-0000-4000-8000-000000000010',
         { choose: ['return'], text: 'needs a test' },
         operator,
         { via: 'attention_tool', expectedGate: { nodeId: 'ask', pauseId: 'pause-api' } },
@@ -323,11 +339,11 @@ describe('attention tool', () => {
     const { tool, answerWorkflow } = harness([webAsk]);
     const out = await tool.handler({
       action: 'answer',
-      item: 'run-web:pause-earlier',
+      item: '00000000-0000-4000-8000-000000000014:pause-earlier',
       choose: '["merge"]',
     });
 
-    expect(out).toContain("'run-web:pause-web'");
+    expect(out).toContain("'00000000-0000-4000-8000-000000000014:pause-web'");
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -347,20 +363,20 @@ describe('attention tool', () => {
     const { tool, respondToWorkflow, answerWorkflow } = harness([webGate]);
     const refused = await tool.handler({
       action: 'answer',
-      item: 'run-gate:pause-gate',
+      item: '00000000-0000-4000-8000-000000000011:pause-gate',
       recommended: true,
     });
     expect(refused).toContain('no recommendation');
 
     await tool.handler({
       action: 'answer',
-      item: 'run-gate:pause-gate',
+      item: '00000000-0000-4000-8000-000000000011:pause-gate',
       choose: '["approve"]',
       text: 'ship it',
     });
     expect(respondToWorkflow.mock.calls).toEqual([
       [
-        'run-gate',
+        '00000000-0000-4000-8000-000000000011',
         'approve',
         'ship it',
         operator,
@@ -389,7 +405,9 @@ describe('attention tool', () => {
     ]);
     const out = await tool.handler({ action: 'list' });
 
-    expect(listed(out).map(item => item.ref)).toEqual(['run-web:pause-web']);
+    expect(listed(out).map(item => item.ref)).toEqual([
+      '00000000-0000-4000-8000-000000000014:pause-web',
+    ]);
     expect(out).toContain('1 more item(s) in every project are not listed: no run holds them');
     expect(out).not.toContain('Ship the fix?');
     expect(
@@ -481,7 +499,9 @@ describe('attention tool', () => {
       item => item.kind === 'no_waker'
     );
     expect(shown).toMatchObject({
-      continuations: [{ runId: 'run-gate', workflow: 'deliver', project: null }],
+      continuations: [
+        { runId: '00000000-0000-4000-8000-000000000011', workflow: 'deliver', project: null },
+      ],
       wakeWith,
     });
     const answered = await tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' });
@@ -505,7 +525,7 @@ describe('attention tool', () => {
   test("an ask a completed run left is listed and answered by the run's starter, and withheld from others", async () => {
     const left = {
       ...webAsk,
-      id: 'run-left',
+      id: '00000000-0000-4000-8000-000000000012',
       status: 'completed' as const,
       metadata: {},
       user_id: 'user-1',
@@ -513,7 +533,7 @@ describe('attention tool', () => {
     const stored: StoredItemAsk = {
       id: 'a1',
       itemId: 'item-1',
-      runId: 'run-left',
+      runId: '00000000-0000-4000-8000-000000000012',
       workflowName: 'plan',
       position: 0,
       ask: {
@@ -560,11 +580,16 @@ describe('attention tool', () => {
   });
 
   test('an answer that settles its set says which stage it started is not prepared yet', async () => {
-    const left = { ...webAsk, id: 'run-left', status: 'completed' as const, metadata: {} };
+    const left = {
+      ...webAsk,
+      id: '00000000-0000-4000-8000-000000000012',
+      status: 'completed' as const,
+      metadata: {},
+    };
     const stored: StoredItemAsk = {
       id: 'a1',
       itemId: 'item-1',
-      runId: 'run-left',
+      runId: '00000000-0000-4000-8000-000000000012',
       workflowName: 'plan',
       position: 0,
       ask: {
@@ -598,7 +623,7 @@ describe('attention tool', () => {
     const receipt = {
       id: 'receipt-1',
       sourceInstanceId: 'build-after-answers',
-      deliveryId: 'run-left',
+      deliveryId: '00000000-0000-4000-8000-000000000012',
       contentDigest: 'digest',
       receivedAt: '2026-06-03T11:00:00.000Z',
       occurredAt: null,

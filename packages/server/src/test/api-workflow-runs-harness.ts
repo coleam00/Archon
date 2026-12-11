@@ -406,11 +406,9 @@ export const mockResolveAndCancelApprovalGate = mock<
 >(async () => ({ resolved: true }));
 export const mockFindChildRuns = mock(async (_parentRunId: string): Promise<unknown[]> => []);
 export const mockFindAdoptingRuns = mock(async (_runId: string): Promise<WorkflowRun[]> => []);
-export const mockSignalWorkflowWait = mock(
-  async (_id: string, _wait: unknown, _payload?: unknown) => ({
-    signaled: true,
-  })
-);
+const mockSignalWorkflowWait = mock(async (_id: string, _wait: unknown, _payload?: unknown) => ({
+  signaled: true,
+}));
 export const mockAnswerAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['answerAttentionWait']
 >(async () => ({ answered: true }));

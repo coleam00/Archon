@@ -20,6 +20,8 @@ const CONTINUE_SUBCOMMANDS: readonly string[] = [
   'reject',
   'respond',
   'answer',
+  // A signal continues the run it recorded on in this process (`continueSignaledWait`).
+  'signal',
 ];
 
 /**

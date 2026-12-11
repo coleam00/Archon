@@ -6,7 +6,6 @@ import {
   type RunActor,
 } from '../run-authorization';
 import { describe, test, expect, mock } from 'bun:test';
-import { workflowWaitContextSchema } from '@archon/workflows/schemas/workflow-run';
 import {
   operator,
   mockReclaimContainerEnv,
@@ -46,7 +45,6 @@ describe('run action authorization precedes effects and state validation', () =>
               await write();
               return { requested, alreadyRequested: false };
             },
-            signalWorkflowWait: write,
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: stop,
@@ -65,12 +63,8 @@ describe('run action authorization precedes effects and state validation', () =>
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
-          signal: () =>
-            operations.signalWorkflowWait(
-              run.id,
-              { event: 'event', resumeAt: 'now', payload: 'secret payload' },
-              actor
-            ),
+          // Signal is an operator operation; it asks this rule before it writes.
+          signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -156,15 +150,6 @@ describe('starter, admin and operator can act through core', () => {
               decisionsAuthored: true,
               decisions: [{ id: 'approve' }, { id: 'reject' }, { id: 'custom' }],
             },
-            wait: {
-              owner: 'node',
-              waitingSince: '2026-10-05T00:00:00.000Z',
-              kind: 'event',
-              nodeId: 'wait',
-              event: 'ready',
-              futureField: true,
-              resumeAt: '2026-10-06T00:00:00.000Z',
-            },
           },
         });
         const write = mock(async (..._args: unknown[]) => ({
@@ -184,11 +169,6 @@ describe('starter, admin and operator can act through core', () => {
               await write();
               return { requested, alreadyRequested: false };
             },
-            signalWorkflowWait: async (id, cursor, payload) => {
-              expect(workflowWaitContextSchema.parse(cursor)).toEqual(cursor);
-              expect(cursor).not.toHaveProperty('futureField');
-              return write(id, cursor, payload);
-            },
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: mockRequestDetachedRunStop,
@@ -206,15 +186,10 @@ describe('starter, admin and operator can act through core', () => {
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
           resume: () => operations.resumeWorkflow(run.id, actor),
-          signal: () =>
-            operations.signalWorkflowWait(
-              run.id,
-              { event: 'ready', resumeAt: '2026-10-06T00:00:00.000Z' },
-              actor
-            ),
+          signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
-        if (action === 'resume') expect(write).not.toHaveBeenCalled();
+        if (action === 'resume' || action === 'signal') expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);
       });
     }
