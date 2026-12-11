@@ -72,7 +72,7 @@ describe('applyOverlayChanges', () => {
       stdout: records(['A', 'a.txt'], ['M', 'b.txt'], ['D', 'c.txt']),
       stderr: '',
     });
-    const summary = await applyOverlayChanges(docker, TARGET);
+    const summary = await applyOverlayChanges(docker, TARGET, undefined);
     expect(summary.filesApplied).toBe(2);
     expect(summary.filesDeleted).toBe(1);
     const joined = docker.calls[0]?.join(' ') ?? '';
@@ -92,7 +92,9 @@ describe('applyOverlayChanges', () => {
       const docker = fakeDocker(() => {
         throw failure;
       });
-      const error = await applyOverlayChanges(docker, TARGET).catch((error: unknown) => error);
+      const error = await applyOverlayChanges(docker, TARGET, undefined).catch(
+        (error: unknown) => error
+      );
       expect(error).toBeInstanceOf(Error);
       if (!(error instanceof Error)) throw new Error('expected partial apply failure');
       expect(error.message).toContain(`${count} path(s) confirmed completed`);
@@ -109,7 +111,7 @@ describe('applyOverlayChanges', () => {
       stdout: records(['A', 'a.txt']),
       stderr: 'skipped opaque dir foo/',
     });
-    const summary = await applyOverlayChanges(docker, TARGET);
+    const summary = await applyOverlayChanges(docker, TARGET, undefined);
     expect(summary.warnings).toEqual(['skipped opaque dir foo/']);
   });
 });
@@ -123,11 +125,19 @@ function hardeningFlags(argv: string[]): string[] {
 // Each helper drops every capability, then adds back only what its mode needs to
 // get past the host user's file modes on a rootful daemon (#7602).
 test.each([
-  ['summary', summarizeOverlayChanges, ['--cap-add', 'DAC_READ_SEARCH']],
-  ['apply', applyOverlayChanges, ['--cap-add', 'DAC_OVERRIDE', '--cap-add', 'CHOWN']],
+  [
+    'summary',
+    (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
+    ['--cap-add', 'DAC_READ_SEARCH'],
+  ],
+  [
+    'apply',
+    (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined),
+    ['--cap-add', 'DAC_OVERRIDE', '--cap-add', 'CHOWN'],
+  ],
 ] as const)('the %s helper keeps only its own capabilities', async (_mode, operation, caps) => {
   const docker = fakeDocker({ stdout: '', stderr: '' });
-  await operation(docker, TARGET);
+  await operation(docker);
   expect(hardeningFlags(docker.calls[0] ?? [])).toEqual([
     '--cap-drop',
     'ALL',
@@ -139,13 +149,16 @@ test.each([
   ]);
 });
 
-test.each([summarizeOverlayChanges, applyOverlayChanges])(
-  '%s propagates unexpected runner failures unchanged',
-  async operation => {
+test.each([
+  ['summary', (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET)],
+  ['apply', (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined)],
+] as const)(
+  'the %s helper propagates unexpected runner failures unchanged',
+  async (_mode, operation) => {
     const failure = new ReferenceError('broken runner');
     const docker = fakeDocker(() => {
       throw failure;
     });
-    await expect(operation(docker, TARGET)).rejects.toBe(failure);
+    await expect(operation(docker)).rejects.toBe(failure);
   }
 );

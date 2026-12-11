@@ -131,7 +131,7 @@ daemon the helper's root is otherwise held to them:
 - the **summary** adds `DAC_READ_SEARCH`, so it can read a private (0700) project
   folder; without it a changed file looks absent and is listed as added;
 - the **apply** adds `DAC_OVERRIDE`, to create, replace and delete in a folder owned
-  by the host user, and `CHOWN`, to give what it writes to that folder's owner.
+  by the host user, and `CHOWN`, to hand what it writes to the user who ran Archon.
 
 The helpers still see only the overlay volume (read-only) and the one project root
 mount (read-only for the summary). The apply:
@@ -151,14 +151,14 @@ mount (read-only for the summary). The apply:
   **contents only** (no `cp -a`), dropping xattrs (incl. `security.*` capability
   xattrs) — so the file arrives inert, not privilege-escalating. The bits are
   stripped while the helper still owns the file, so it needs no `FOWNER`;
-- gives every file, directory and symlink it creates the **owner of the live project
-  root**, as the helper sees it, with `chown -h` (never following a link). That is
-  the host user on a rootful daemon, and uid 0 (no change) on a rootless daemon,
-  where a host uid would name a subordinate user. On Docker Desktop it is the owner
-  the share presents. The overlay cannot choose the owner. If Archon runs as a
-  different user than the folder's owner, applied files follow the folder. Before
-  writing anything the apply sets the root to the owner it already has, so a mount
-  that refuses `chown` fails with nothing changed;
+- hands every file, directory and symlink it creates to **the user who ran Archon**
+  (its host uid and gid, passed in by the engine) with `chown -h`, never following a
+  link, before reporting the path as applied. It does so only when the helper's
+  root is host root (its `/proc/self/uid_map` maps 0 to 0, as on a rootful daemon).
+  On a rootless or userns-remapped daemon container root is already a mapped host
+  user (the operator, on rootless) and a host uid would name a subordinate user, so
+  ownership is left to the mapping. The overlay cannot choose the owner. A refused
+  `chown` stops the apply at that path, as any failed write does;
 - **refuses** symlinks whose target escapes the project root (absolute-outside-root
   or a `..`-escaping relative target) — a secret-exfiltration / foothold vector —
   and lists them as skipped in the change summary so the approver sees the refusal.

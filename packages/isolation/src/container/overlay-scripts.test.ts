@@ -24,7 +24,6 @@ import {
   readlinkSync,
   readdirSync,
   chmodSync,
-  statSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -63,15 +62,16 @@ function runScript(
   upper: string,
   other: string,
   ws: string,
-  env?: NodeJS.ProcessEnv
+  ownership?: { env: NodeJS.ProcessEnv; args: string[] }
 ): { records: { tag: string; fields: string[] }[]; stdout: string; stderr: string; code: number } {
   let stdout = '';
   let stderr = '';
   let code = 0;
   try {
-    stdout = execFileSync(bashPath, ['-c', script, 'archon-overlay', upper, other, ws], {
+    const args = ['-c', script, 'archon-overlay', upper, other, ws, ...(ownership?.args ?? [])];
+    stdout = execFileSync(bashPath, args, {
       encoding: 'utf8',
-      env,
+      env: ownership?.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
@@ -326,31 +326,44 @@ describe('apply script — C2 special files + setuid', () => {
 });
 
 describe('apply script — ownership', () => {
+  // Distinct from both the temp root's owner and the test user, so a walk that
+  // hands files to either instead of the Archon user it is given fails.
+  const ARCHON_USER = '12345:12346';
+  const HOST_ROOT_MAP = '         0          0 4294967295\n';
+  const ROOTLESS_MAP = '         0       1000          1\n         1     100000      65536\n';
+
   /**
-   * A `chown` stand-in on PATH: a script that logs each call's arguments and exits
-   * with `probeExit` for the probe (the one call without `-h`), 0 otherwise.
+   * A `chown` stand-in on PATH (a script, never a copied system binary) that logs
+   * each call's arguments and exits `chownExit`, plus a uid map file with `map`.
    */
-  function stubChown(root: string, probeExit: number): { env: NodeJS.ProcessEnv; log: string } {
+  function ownership(
+    root: string,
+    map: string,
+    chownExit = 0
+  ): { env: NodeJS.ProcessEnv; args: string[]; log: string } {
     const bin = join(root, 'bin');
     const log = join(root, 'chown.log');
+    const uidMap = join(root, 'uid_map');
     mkdirSync(bin);
     writeFileSync(
       join(bin, 'chown'),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n[ "$1" = -h ] || exit ${probeExit}\n`
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit ${chownExit}\n`
     );
     chmodSync(join(bin, 'chown'), 0o755);
-    return { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }, log };
+    writeFileSync(uidMap, map);
+    return {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` },
+      args: [ARCHON_USER, uidMap],
+      log,
+    };
   }
 
-  function ownerOf(path: string): string {
-    const { uid, gid } = statSync(path);
-    return `${uid}:${gid}`;
+  function chownCalls(log: string): string[] {
+    return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
   }
 
-  // On a rootful daemon the helper is root, so what it writes is root-owned unless
-  // handed to the project folder's owner (#7602).
-  test.skipIf(isWin)('everything apply creates is given the live root owner', () => {
-    const { root, upper, dest, ws } = makeDirs();
+  /** One of each write apply performs, plus a delete. */
+  function seedChanges(upper: string, dest: string): void {
     writeFileSync(join(upper, 'added'), 'new');
     writeFileSync(join(upper, 'modified'), 'new');
     writeFileSync(join(dest, 'modified'), 'old');
@@ -359,43 +372,59 @@ describe('apply script — ownership', () => {
     symlinkSync('added', join(upper, 'link'));
     writeFileSync(join(upper, '.wh.deleted'), '');
     writeFileSync(join(dest, 'deleted'), 'old');
-    const { env, log } = stubChown(root, 0);
+  }
 
-    const { code } = runScript(buildWalkScript('apply'), upper, dest, ws, env);
+  // On a rootful daemon the helper is host root, so what it writes is root-owned
+  // unless handed to the user who ran Archon (#7602).
+  test.skipIf(isWin)(
+    'where container root is host root, everything apply creates goes to the Archon user',
+    () => {
+      const { root, upper, dest, ws } = makeDirs();
+      seedChanges(upper, dest);
+      const own = ownership(root, HOST_ROOT_MAP);
+
+      const { code } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
+      expect(code).toBe(0);
+      expect(chownCalls(own.log).sort()).toEqual(
+        ['added', 'dir', 'dir/inner', 'link', 'modified'].map(p => `-h ${ARCHON_USER} ${dest}/${p}`)
+      );
+      expect(existsSync(join(dest, 'deleted'))).toBe(false);
+    }
+  );
+
+  // Rootless: container root is already the operator on the host, and a host uid
+  // inside the namespace would name a subordinate user.
+  test.skipIf(isWin)('under a remapped daemon apply lands everything and chowns nothing', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    seedChanges(upper, dest);
+    const own = ownership(root, ROOTLESS_MAP);
+
+    const { code, records } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
     expect(code).toBe(0);
-    const owner = ownerOf(dest);
-    const calls = readFileSync(log, 'utf8').trim().split('\n');
-    // The probe comes first, before any write.
-    expect(calls[0]).toBe(`${owner} ${dest}`);
-    expect(calls.slice(1).sort()).toEqual(
-      ['added', 'dir', 'dir/inner', 'link', 'modified'].map(p => `-h ${owner} ${dest}/${p}`)
-    );
-    expect(existsSync(join(dest, 'deleted'))).toBe(false);
+    expect(records.map(r => r.tag).sort()).toEqual(['A', 'A', 'A', 'D', 'L', 'M']);
+    expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
+    expect(chownCalls(own.log)).toEqual([]);
   });
 
-  test.skipIf(isWin)('a mount that refuses chown fails before anything is written', () => {
+  test.skipIf(isWin)('a refused chown stops apply and is not reported as completed', () => {
     const { root, upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
-    writeFileSync(join(upper, '.wh.deleted'), '');
-    writeFileSync(join(dest, 'deleted'), 'old');
-    const { env } = stubChown(root, 1);
+    const own = ownership(root, HOST_ROOT_MAP, 1);
 
-    const { code, records, stderr } = runScript(buildWalkScript('apply'), upper, dest, ws, env);
+    const { code, records, stderr } = runScript(buildWalkScript('apply'), upper, dest, ws, own);
     expect(code).toBe(3);
-    expect(stderr).toContain('ERR chown-probe');
+    expect(stderr).toContain('ERR chown added');
     expect(records).toEqual([]);
-    expect(existsSync(join(dest, 'added'))).toBe(false);
-    expect(existsSync(join(dest, 'deleted'))).toBe(true);
   });
 
-  test('the summary never chowns', () => {
+  test.skipIf(isWin)('the summary never chowns', () => {
     const { root, upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
-    const { env, log } = stubChown(root, 1);
-    const { code, records } = runScript(buildWalkScript('summary'), upper, dest, ws, env);
+    const own = ownership(root, HOST_ROOT_MAP);
+    const { code, records } = runScript(buildWalkScript('summary'), upper, dest, ws, own);
     expect(code).toBe(0);
     expect(records).toEqual([{ tag: 'A', fields: ['added'] }]);
-    expect(existsSync(log)).toBe(false);
+    expect(chownCalls(own.log)).toEqual([]);
   });
 });
 
@@ -516,7 +545,7 @@ describe('the summary lists exactly what apply does', () => {
 
     const docker = dockerAsBash();
     const summary = await summarizeOverlayChanges(docker, target);
-    const applied = await applyOverlayChanges(docker, target);
+    const applied = await applyOverlayChanges(docker, target, undefined);
 
     const [summaryStdout, applyStdout] = docker.stdouts;
     expect(applyStdout).toBe(summaryStdout);
@@ -570,9 +599,13 @@ describe('the summary lists exactly what apply does', () => {
     const failure = new IsolationFailure('unclassified', 'apply failed', cause);
     const target = { volume: 'fixture', hostRoot: '/fixture', image: 'fixture' };
     await expect(
-      applyOverlayChanges(async () => {
-        throw failure;
-      }, target)
+      applyOverlayChanges(
+        async () => {
+          throw failure;
+        },
+        target,
+        undefined
+      )
     ).rejects.toThrow('2 path(s) confirmed completed');
   });
 });

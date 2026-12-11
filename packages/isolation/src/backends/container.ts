@@ -579,11 +579,11 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const summary = await applyOverlayChanges(this.docker, {
-      volume,
-      hostRoot: workspacePath,
-      image,
-    });
+    const summary = await applyOverlayChanges(
+      this.docker,
+      { volume, hostRoot: workspacePath, image },
+      currentHostIdentity()
+    );
     log.info(
       { envId, filesApplied: summary.filesApplied, filesDeleted: summary.filesDeleted },
       'isolation.container_changes_applied'

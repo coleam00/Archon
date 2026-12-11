@@ -737,9 +737,19 @@ export function registerFinalizeTests() {
       seedContainerRow(store);
       const docker = fakeDocker(() => ({ stdout: 'A\ta.txt\0D\tb.txt\0', stderr: '' }));
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
-      const summary = await backend.applyChanges('env-c');
-      expect(summary.filesApplied).toBe(1);
-      expect(summary.filesDeleted).toBe(1);
+      const identity = spyOn(containerModule, 'currentHostIdentity').mockReturnValue({
+        uid: 1000,
+        gid: 1001,
+      });
+      try {
+        const summary = await backend.applyChanges('env-c');
+        expect(summary.filesApplied).toBe(1);
+        expect(summary.filesDeleted).toBe(1);
+        // The walk hands what it writes to the user who ran Archon (#7602).
+        expect(docker.calls[0]?.slice(-2)).toEqual(['1000:1001', '/proc/self/uid_map']);
+      } finally {
+        identity.mockRestore();
+      }
     });
 
     test('discardChanges is a no-op that never touches docker', async () => {

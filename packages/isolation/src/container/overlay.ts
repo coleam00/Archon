@@ -19,7 +19,7 @@
  *    setuid binary must never land on the host);
  *  - reproduced files get their setuid/setgid/sticky bits stripped and are copied
  *    by CONTENTS ONLY (no `cp -a`, so xattrs — incl. `security.*` caps — are
- *    dropped); everything apply creates is then given the live root's owner;
+ *    dropped); everything apply creates is then handed to the Archon user;
  *  - symlinks whose target escapes the project root are REFUSED (a secret-exfil /
  *    foothold vector) and listed as skipped in the summary so the approver sees them.
  * The summary and the apply are ONE walk run in two modes (`buildWalkScript`), so
@@ -28,7 +28,8 @@
  * and drop every capability except the few their mode needs (`helperHardening`),
  * as defense-in-depth around the script logic.
  *
- * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root)
+ * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root;
+ * apply also reads `$4`=Archon user `uid:gid` and `$5`=the uid map deciding its use)
  * and use only portable POSIX tools (no `stat -c` / `realpath -m`) so they run
  * identically in the debian runner image AND under `bash` in the unit tests.
  *
@@ -44,6 +45,7 @@ import type {
   WriteBackApplySummary,
 } from '@archon/workflows/container-context';
 import { createLogger } from '@archon/paths';
+import type { HostIdentity } from '../backends/container';
 import type { DockerRunner } from './docker-exec';
 import { extractDockerError } from './docker-exec';
 import { IsolationFailure } from '../errors';
@@ -63,7 +65,7 @@ const UPPER_DATA_SUBPATH = 'data';
  *  - summary: DAC_READ_SEARCH, to read a private (0700) live root. Without it a
  *    changed file looks absent and is reported as added.
  *  - apply: DAC_OVERRIDE, to create, replace and delete in a folder the host user
- *    owns; CHOWN, to give what it writes to that folder's owner. Not FOWNER: the
+ *    owns; CHOWN, to hand what it writes to the Archon user. Not FOWNER: the
  *    walk strips setuid bits while the helper still owns the new file, then chowns.
  * Listed in packages/isolation/docker/SECURITY.md, which must change with this.
  */
@@ -208,10 +210,14 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
  * `/dest`. Fails LOUD (non-zero exit) on any per-file error so a partial apply
  * throws with the records that landed rather than silently half-applying — and the
  * caller preserves the volume so nothing is lost.
+ *
+ * `owner` is the Archon user that what apply creates is handed to on a daemon
+ * whose container root is host root; `undefined` where the host has no uids.
  */
 export async function applyOverlayChanges(
   docker: DockerRunner,
-  target: OverlayHelperTarget
+  target: OverlayHelperTarget,
+  owner: HostIdentity | undefined
 ): Promise<WriteBackApplySummary> {
   const mode = 'apply';
   let stdout: string;
@@ -234,6 +240,8 @@ export async function applyOverlayChanges(
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/dest',
       target.hostRoot,
+      owner ? `${String(owner.uid)}:${String(owner.gid)}` : '',
+      '/proc/self/uid_map',
     ]));
   } catch (err) {
     if (!(err instanceof IsolationFailure)) throw err;
@@ -280,9 +288,9 @@ function pushCapped<T>(list: T[], entry: T): void {
 
 // ---------------------------------------------------------------------------
 // The walk script. Parameterized ($1=upperdir, $2=live root, mounted read-only for
-// the summary and read-write for apply, $3=project root) and portable (no
-// `stat -c` / `realpath -m`) so it runs in the runner image AND under bash in the
-// unit tests. NUL-delimited, TAB-separated records. `set -f` disables
+// the summary and read-write for apply, $3=project root; $4/$5 see the ownership
+// step) and portable (no `stat -c` / `realpath -m`) so it runs in the runner image
+// AND under bash in the unit tests. NUL-delimited, TAB-separated records. `set -f` disables
 // globbing so adversarial filenames can't expand.
 //
 // Path splitting uses `${…}` parameter expansion, escaped as `\${…}` so TypeScript
@@ -382,8 +390,8 @@ export type OverlayWalkMode = 'summary' | 'apply';
 
 /**
  * The one overlay walk. Both modes classify every entry identically and print the
- * same records; `apply` additionally performs each write, and gives what it
- * created the live root's owner, before printing its record, so a partial stdout
+ * same records; `apply` additionally performs each write, and hands what it
+ * created to the Archon user, before printing its record, so a partial stdout
  * lists only paths confirmed completed. Records:
  * `A`/`M` file added/modified (`A` also lists a created directory, ending in `/`),
  * `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped (`path`,
@@ -395,20 +403,21 @@ MODE='${mode}'
 applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
-# Apply gives everything it creates the live root's owner, read as this helper sees
-# it rather than passed in as Archon's uid: on a rootful daemon that is the host
-# user; on a rootless daemon the host user is uid 0 here, so a host uid would land
-# files on a subordinate uid; on Docker Desktop it is whatever the share presents.
-# The live root is host-controlled, so the overlay cannot pick the owner. Setting
-# the root to the owner it already has proves the mount accepts chown before any
-# write, so a refusing mount fails with nothing changed instead of partway.
-if applying; then
-  OWNER="$(ls -ldn "$ROOT" | awk 'NR==1{print $3":"$4}')"
-  case "$OWNER" in [0-9]*:[0-9]*) ;; *) printf 'ERR owner %s\\n' "$OWNER" >&2; exit 3 ;; esac
-  chown "$OWNER" "$ROOT" || { printf 'ERR chown-probe\\n' >&2; exit 3; }
+# Apply hands what it creates to the Archon user ($4, "uid:gid", empty where the
+# host has no uids), but only when this container's root IS host root: the first
+# line of the uid map ($5, /proc/self/uid_map) maps 0 to 0. Under a rootless or
+# userns-remapped daemon container root is already a mapped host user (the
+# operator, on rootless), and a host uid here would name a subordinate user, so
+# what apply writes keeps the mapping's owner.
+OWNER=""
+if applying && [ -n "\${4-}" ]; then
+  [ -r "\${5-}" ] || { printf 'ERR uid-map %s\\n' "\${5-}" >&2; exit 3; }
+  if awk 'NR==1{exit !($1==0 && $2==0)}' "$5"; then OWNER="$4"; fi
 fi
 # -h: a symlink's own owner changes; the link is never followed.
-own() { chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }; }
+own() {
+  [ -z "$OWNER" ] || chown -h "$OWNER" "$ROOT/$1" || { printf 'ERR chown %s\\n' "$1" >&2; exit 3; }
+}
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
   # overlay.ts for why (#2558). \${rel%/*} is NOT dirname: with no slash it
