@@ -167,7 +167,8 @@ async function endA(
   { store, runs, onDeps }: Setup,
   issue: string,
   metadata: Record<string, unknown> = {},
-  asks: readonly ItemAsk[] = []
+  asks: readonly ItemAsk[] = [],
+  retries?: string
 ): Promise<string> {
   const run = await store.createWorkflowRun({
     ...runs,
@@ -197,7 +198,11 @@ async function endA(
   });
   const [receipt] = starts.receipts;
   if (!receipt) throw new Error('no start matched');
-  return (await store.acceptStartReceipt(receipt)).receiptId;
+  return (
+    await store.acceptStartReceipt(
+      retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } }
+    )
+  ).receiptId;
 }
 
 async function startedInputs({ store }: Setup, receiptId: string) {
@@ -410,6 +415,29 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   });
   expect(setupped.started).not.toEqual([requestId]);
   expect(setupped.started).toHaveLength(1);
+});
+
+test('a queued retry whose trigger file changed is refused, not rebuilt from the new file', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }), 1);
+  const release = await holdPool(setupped);
+  // A retry of an earlier refused receipt, queued behind the held pool.
+  const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
+  await setupped.pass();
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status).toBe(
+    'queued'
+  );
+  // The file changes while it waits: an ordinary start would follow it, a retry must not.
+  await trigger(afterA({ issue: { item: 'key' } }), 3);
+  await release();
+  await setupped.pass();
+
+  expect(await stageRuns()).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.stringContaining('changed since the start was retried'),
+  });
 });
 
 test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {

@@ -17,7 +17,7 @@ import {
 
 /** A waiting start's receipt, and its binding as recorded. */
 export interface WaitingStart {
-  receipt: Pick<StartReceiptInspection, 'sourceActor' | 'sourceInstanceId' | 'itemKey'>;
+  receipt: Pick<StartReceiptInspection, 'sourceActor' | 'sourceInstanceId' | 'itemKey' | 'retries'>;
   bindingRevision: string | null;
   intent: ResourceStartBindingIntent;
 }
@@ -79,15 +79,23 @@ export function registeredStartFile(
  * (`startRevision`, over `binding` and `on`) against the start's recorded one; a revision
  * recorded before it covered `on`, or none, differs, so such a start is rebuilt once. A file
  * of another source never affects the answer. A start with no file is kept as it is, and
- * other sources' starts keep the binding their receipt froze.
+ * other sources' starts keep the binding their receipt froze. A retry (`retries`) is never
+ * rebuilt: it starts only the binding as it was refused, from the file its retry checked, so
+ * a file changed since refuses it.
  */
 export function startFile(start: WaitingStart, files: StartFiles): StartFile {
   const found = registeredStartFile(start, files);
   if ('none' in found) return { keep: undefined };
   if (!('file' in found)) return found;
-  return startRevision(found.file) === start.bindingRevision
-    ? { keep: found.file }
-    : { changed: found.file };
+  if (startRevision(found.file) === start.bindingRevision) return { keep: found.file };
+  if (start.receipt.retries !== null)
+    return {
+      refused: {
+        reason: 'launch_preparation_failed',
+        detail: `${found.file.file} changed since the start was retried; a retry starts only the binding that was refused`,
+      },
+    };
+  return { changed: found.file };
 }
 
 /** A waiting start as its changed file builds it now, through the matcher's own pieces. */

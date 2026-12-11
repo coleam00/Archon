@@ -367,7 +367,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).not.toContain('archon trigger retry --receipt r-1');
   // A start that recorded one is offered the retry, whatever its source.
   expect(lines('no_default_provider', undefined, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1'
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
   );
   const rounds = {
     name: 'rounds',
@@ -382,7 +382,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   // Retry is named exactly when it accepts the receipt, at a limit too.
   expect(limited).not.toContain('archon trigger retry --receipt r-1');
   expect(lines('start_limit', rounds, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1'
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
   );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
@@ -409,7 +409,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(linked).toContain("closing run run-7's stop does not clear this");
   // A start a run caused is retried from its receipt once its cause is fixed.
   expect(linked).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1'
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
   );
 });
 

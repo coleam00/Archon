@@ -55,20 +55,16 @@ describe('the starts a settling close reports', () => {
     expect(text).toContain('--item issue-7');
   });
 
-  test('a binding that failed its preparation names the retry of that binding', async () => {
-    const failed = start({
-      bindings: [
-        {
-          bindingId: 'build',
-          hostId: 'h',
-          workflow: 'build',
-          status: 'failed',
-          error: 'no provider',
-        },
-      ],
-    });
-    const text = await startsText({ item: ITEM, starts: [failed] }, store, served);
+  test('a binding refused in preparation names the retry of that binding', async () => {
+    const binding = { bindingId: 'build', hostId: 'h', workflow: 'build', error: 'no provider' };
+    const refused = start({ bindings: [{ ...binding, status: 'rejected' }] });
+    const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');
+    // A failed preparation is its host's to prepare again; retry would refuse it.
+    const failed = start({ bindings: [{ ...binding, status: 'failed' }] });
+    const again = await startsText({ item: ITEM, starts: [failed] }, store, served);
+    expect(again).not.toContain('archon trigger retry');
+    expect(again).toContain("host's next drain prepares it again");
   });
 });
 

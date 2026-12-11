@@ -1,0 +1,219 @@
+// @archon-test-isolated
+/**
+ * `archon trigger retry` on starts a fire or a run's failure made, refused before launch:
+ * refused again with the current reason while it holds, started from the recorded start once
+ * it is fixed, and never past the binding's limit. Real SQLite; every command and every start
+ * it hands off run in this process.
+ */
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { route } from '../test-support/cli-route';
+import { queuedStarts } from '../test-support/in-process-executor';
+import {
+  makeFixture,
+  noProviderFixture,
+  type RunRow,
+  RUNS_SQL,
+  runOn,
+  STAGE_A,
+  STAGE_B,
+} from '../test-support/run-ended-fixture';
+
+const track = trackTempRoots();
+
+describe('a fire refused before launch, retried', () => {
+  test('is refused again while no provider is set, then starts with its recorded inputs', async () => {
+    const { fixture, cli, attempt, attention } = await noProviderFixture(track, 'fire-retry');
+    const config = fixture.fireConfig(
+      'judge-by-hand',
+      'stage-ai',
+      'stage-ai',
+      undefined,
+      undefined,
+      true
+    );
+    // One start per item: the retry must stay under it.
+    const file = JSON.parse(readFileSync(config, 'utf8')) as { binding: Record<string, unknown> };
+    file.binding.limit = { name: 'judge-rounds', starts: 1 };
+    writeFileSync(config, JSON.stringify(file));
+    const fire = () =>
+      attempt(route.trigger, [
+        ...['trigger', 'fire', '--binding', config, '--item', 'issue-9'],
+        ...['--input', 'plan=p9', '--input', 'issue=i9'],
+      ]);
+    await fire();
+    const receipts = () =>
+      fixture.rows<{ id: string; retries: string | null; status: string; refusal: string | null }>(
+        `SELECT r.id, r.retries_receipt_id AS retries, b.preparation_status AS status, b.refusal
+           FROM remote_agent_start_receipts r
+           JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
+      );
+    const [fired] = receipts();
+    expect(fired).toMatchObject({ retries: null, status: 'rejected' });
+    expect(fired?.refusal).toContain('no_default_provider');
+    // Attention offers the retry: the fire recorded the start it would have made.
+    const listed = (await attention()).find(item => item.kind === 'refused_start');
+    expect(listed).toMatchObject({ start: { retryable: true } });
+    expect(await cli(route.attention, ['workflow', 'attention'])).toContain(
+      `archon trigger retry --receipt ${fired?.id ?? ''}`
+    );
+
+    // Still no provider: refused again with the current reason, on a receipt of its own.
+    const again = await attempt(route.retry, ['trigger', 'retry', '--receipt', fired?.id ?? '']);
+    expect(again.exitCode, again.stderr).toBe(2);
+    expect(again.stderr).toContain('The retry was refused again');
+    // The recorded refusal and its fix, not only the stage that failed.
+    expect(again.stderr).toContain('no default AI provider is set');
+    expect(again.stderr).toContain('archon ai default <provider>');
+    const second = receipts()[1];
+    expect(second).toMatchObject({ retries: fired?.id, status: 'rejected' });
+    expect(second?.refusal).toContain('no_default_provider');
+    expect(receipts()[0]).toEqual(fired);
+
+    // Fixed: the retry starts the stage with the inputs the fire recorded.
+    await cli(route.ai, ['ai', 'default', 'claude']);
+    const fixed = await attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', second?.id ?? '', '--json'],
+    ]);
+    expect(fixed.exitCode, fixed.stderr).toBe(0);
+    expect(JSON.parse(fixed.stdout)).toMatchObject({
+      ok: true,
+      retries: second?.id,
+      snapshot: true,
+      start: { bindings: [{ workflow: 'stage-ai', status: 'complete' }] },
+    });
+    // Executed as its detached executor would be, with the provider's credential.
+    const [queued] = queuedStarts();
+    expect(queuedStarts()).toHaveLength(1);
+    const executed = await attempt(route.trigger, [
+      ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
+    ]);
+    expect(executed.exitCode, executed.stderr).toBe(0);
+    const [run] = fixture.rows<RunRow>(RUNS_SQL);
+    expect(run).toMatchObject({ workflow_name: 'stage-ai', status: 'completed' });
+    expect(readSubrunMetadata(JSON.parse(run?.metadata ?? '{}')).inputs).toEqual({
+      plan: 'p9',
+      issue: 'i9',
+    });
+    expect(receipts()[2]).toMatchObject({ retries: second?.id, status: 'complete' });
+
+    // A second fire on the item is refused at the limit, and so is its retry: the recorded
+    // start keeps the limit, so a retry never starts what the binding may not.
+    await fire();
+    const atLimit = receipts()[3];
+    expect(atLimit?.refusal).toContain('start_limit');
+    const limited = await attempt(route.retry, [
+      'trigger',
+      'retry',
+      '--receipt',
+      atLimit?.id ?? '',
+    ]);
+    expect(limited.exitCode, limited.stderr).toBe(2);
+    expect(limited.stderr).toContain('it reached its start limit');
+    expect(receipts()[4]).toMatchObject({ retries: atLimit?.id, status: 'rejected' });
+    expect(fixture.rows<RunRow>(RUNS_SQL)).toHaveLength(1);
+  });
+
+  test('for a missing file setting is refused again naming it, then starts once the file exists', async () => {
+    const fixture = await makeFixture(track, 'fire-retry-file');
+    const pack = join(fixture.projectRoot, '.archon', 'workflows', 'chain');
+    mkdirSync(join(pack, 'chain-build'), { recursive: true });
+    writeFileSync(
+      join(pack, 'chain-build', 'chain-build.yaml'),
+      STAGE_B.replace('name: stage-b', 'name: chain-build').replace(
+        'echo "building $INPUTS_PLAN"',
+        'cat "$INPUTS_POLICY"'
+      )
+    );
+    mkdirSync(join(pack, '.pack'), { recursive: true });
+    writeFileSync(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  policy:\n    file: true\n');
+    mkdirSync(join(fixture.projectRoot, '.archon', 'packs'), { recursive: true });
+    writeFileSync(
+      join(fixture.projectRoot, '.archon', 'packs', 'chain.yaml'),
+      'settings:\n  policy: docs/policy.md\n'
+    );
+    const config = fixture.fireConfig('build-by-hand', 'chain-build', 'chain-build');
+    await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--binding', config, '--item', 'issue-4'],
+      ...['--input', 'plan=p4', '--input', 'issue=i4'],
+    ]);
+    const receipts = () =>
+      fixture.rows<{ id: string; retries: string | null; status: string; refusal: string | null }>(
+        `SELECT r.id, r.retries_receipt_id AS retries, b.preparation_status AS status, b.refusal
+           FROM remote_agent_start_receipts r
+           JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id ORDER BY r.rowid`
+      );
+    const [fired] = receipts();
+    expect(fired?.refusal).toContain('file_setting_missing');
+
+    const again = await fixture.attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', fired?.id ?? ''],
+    ]);
+    expect(again.exitCode, again.stderr).toBe(2);
+    expect(again.stderr).toContain("'policy'");
+    const second = receipts()[1];
+    expect(second).toMatchObject({ retries: fired?.id, status: 'rejected' });
+    expect(second?.refusal).toContain('file_setting_missing');
+
+    mkdirSync(join(fixture.projectRoot, 'docs'));
+    writeFileSync(join(fixture.projectRoot, 'docs', 'policy.md'), 'ask before every merge\n');
+    const fixed = await fixture.attempt(route.retry, [
+      ...['trigger', 'retry', '--receipt', second?.id ?? ''],
+    ]);
+    expect(fixed.exitCode, fixed.stderr).toBe(0);
+    await fixture.settle();
+    const [run] = fixture.rows<RunRow>(RUNS_SQL);
+    expect(run).toMatchObject({ workflow_name: 'chain-build', status: 'completed' });
+    expect(readSubrunMetadata(JSON.parse(run?.metadata ?? '{}')).inputs).toMatchObject({
+      plan: 'p4',
+      issue: 'i4',
+    });
+  });
+});
+
+describe("a start a run's failure caused, refused before launch, retried", () => {
+  test('starts once its cause is fixed, with the inputs its binding mapped', async () => {
+    const { fixture, cli, attempt } = await noProviderFixture(track, 'failed-retry');
+    writeFileSync(
+      join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'),
+      STAGE_A.replace('name: stage-a', 'name: breaks').replace(
+        /printf '\{"outcome".*\n/,
+        'exit 1\n'
+      )
+    );
+    fixture.bind(
+      'judge-after-failure',
+      {
+        runFailed: {
+          workflowName: 'breaks',
+          inputs: { plan: { input: 'plan' }, issue: { input: 'issue' } },
+        },
+      },
+      { workflowName: 'stage-ai' }
+    );
+    await attempt(route.run, runOn('breaks', 'issue-5', 'p5', 'i5'));
+    const [refused] = fixture.rows<{ id: string; refusal: string | null }>(
+      `SELECT r.id, b.refusal FROM remote_agent_start_receipts r
+         JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id`
+    );
+    expect(refused?.refusal).toContain('no_default_provider');
+
+    await cli(route.ai, ['ai', 'default', 'claude']);
+    const fixed = await attempt(route.retry, ['trigger', 'retry', '--receipt', refused?.id ?? '']);
+    expect(fixed.exitCode, fixed.stderr).toBe(0);
+    const [queued] = queuedStarts();
+    const executed = await attempt(route.trigger, [
+      ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
+    ]);
+    expect(executed.exitCode, executed.stderr).toBe(0);
+    const judged = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-ai');
+    expect(judged?.status).toBe('completed');
+    expect(readSubrunMetadata(JSON.parse(judged?.metadata ?? '{}')).inputs).toEqual({
+      plan: 'p5',
+      issue: 'i5',
+    });
+  });
+});

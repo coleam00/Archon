@@ -28,6 +28,9 @@ export function triggerConformance(host: ConformanceHost): void {
       };
     };
 
+    const LIMIT = { name: 'build-rounds', starts: 2 };
+    const PR = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 };
+
     /**
      * A webhook delivery that started binding `build` with inputs mapped from its event, refused
      * in preparation because no default provider is set.
@@ -53,6 +56,9 @@ export function triggerConformance(host: ConformanceHost): void {
               isolation: { kind: 'in-place' },
             },
             eventInputs: { pr: 7 },
+            // What the snapshot must keep, or a retry would start more than the binding may.
+            limit: LIMIT,
+            checkoutPr: PR,
           },
         ],
       });
@@ -126,6 +132,7 @@ export function triggerConformance(host: ConformanceHost): void {
       // The recorded inputs, not typed ones: the binding's own and those mapped from the event.
       expect(retry?.bindings[0]?.intent?.launch.inputs).toEqual({ goal: 'ship' });
       expect(retry?.bindings[0]?.intent?.eventInputs).toEqual({ pr: 7 });
+      expect(retry?.bindings[0]?.intent).toMatchObject({ limit: LIMIT, checkoutPr: PR });
       // The refused receipt keeps its refusal.
       expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');
 
@@ -133,6 +140,17 @@ export function triggerConformance(host: ConformanceHost): void {
         ok: true,
         result: expect.objectContaining({ receiptId, replay: true, retries: refusedId }),
       });
+    });
+
+    test('two retries of one start at once write one receipt, and the other is its replay', async () => {
+      const refusedId = await refusedDelivery();
+      const both = await Promise.all([
+        host.deps.refusedStarts.retry(refusedId, undefined),
+        host.deps.refusedStarts.retry(refusedId, undefined),
+      ]);
+      const written = both.map(result => (result.kind === 'retried' ? result : undefined));
+      expect(new Set(written.map(result => result?.receiptId)).size).toBe(1);
+      expect(written.map(result => result?.replay).sort()).toEqual([false, true]);
     });
 
     test('names what it cannot retry', async () => {

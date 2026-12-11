@@ -7,12 +7,21 @@
  * for the starts an answer's settlement writes: the CLI prepares it before the operation reads
  * it back, and a server's drain prepares it on its host.
  */
-import { retryCommand } from '@archon/workflows/attention-text';
+import {
+  bindingRefusalText,
+  refusalFixLines,
+  retryCommand,
+} from '@archon/workflows/attention-text';
+import {
+  bindingRefusalSchema,
+  type BindingRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { UserRole } from '../schemas/user';
 import type { WorkflowHost } from '../workflows/host-store';
+import { isPreparationStageFailure } from '../workflows/preparation-refusal';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
 import { attentionStartSchema, startBindingsOf, type AttentionStart } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -77,7 +86,10 @@ export const refusedStartRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     receiptId: z.string(),
     replay: z.boolean(),
+    /** The refusal in words, with its fix when the engine knows one. */
     reason: z.string(),
+    /** The refusal as the binding recorded it, when it recorded one. */
+    refusal: bindingRefusalSchema.optional(),
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
@@ -133,28 +145,48 @@ export const retryRefusedStartResultSchema = z.object({
   start: attentionStartSchema,
 });
 
-/** The retry's start, as its receipt reads once the surface started it. */
-async function startOf(
+/** Why a retry's start was refused again: its recorded refusal, in words and as data. */
+interface RefusedAgain {
+  reason: string;
+  refusal?: BindingRefusal;
+}
+
+/**
+ * The retry's start, as its receipt reads once the surface started it, and why it was refused
+ * again when it was: at the hand-off (unmatched) or in preparation or admission (rejected).
+ */
+async function readBack(
   deps: RefusedStartDeps,
   receiptId: string,
   written: SourceReceiptAcceptance
-): Promise<AttentionStart> {
+): Promise<{ start: AttentionStart; refusedAgain?: RefusedAgain }> {
   const inspected = await deps.refusedStarts.getStartReceipt(receiptId);
   if (inspected === null)
-    return { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' };
-  return {
+    return {
+      start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },
+    };
+  const start = {
     receiptId,
     outcome: inspected.outcome,
     ...(inspected.reason === null ? {} : { reason: inspected.reason }),
     bindings: startBindingsOf(inspected),
   };
-}
-
-/** Why the retry's start was refused, when it was: unmatched at the hand-off, or rejected. */
-function refusedAgain(start: AttentionStart): string | undefined {
-  const rejected = start.bindings.find(binding => binding.status === 'rejected');
-  if (rejected !== undefined) return rejected.error ?? start.reason ?? 'no reason was recorded';
-  return start.outcome === 'matched' ? undefined : (start.reason ?? 'no reason was recorded');
+  const rejected = inspected.bindings.find(binding => binding.status === 'rejected');
+  if (rejected === undefined && inspected.outcome === 'matched') return { start };
+  const { refusal, error = null } = rejected ?? {};
+  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
+  // refusal in preparation stores only the stage, which the typed refusal says better.
+  const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
+  const reason =
+    refusal === undefined
+      ? (detail ?? inspected.reason ?? 'no reason was recorded')
+      : [
+          detail === undefined
+            ? bindingRefusalText(refusal)
+            : `${bindingRefusalText(refusal)} (${detail})`,
+          ...refusalFixLines(refusal),
+        ].join('; ');
+  return { start, refusedAgain: { reason, ...(refusal === undefined ? {} : { refusal }) } };
 }
 
 /**
@@ -202,15 +234,14 @@ const retryRefusedStartOperation = operation(operatorDeclarations.retryRefusedSt
       case 'binding_required':
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
       case 'retried': {
-        const start = await startOf(deps, result.receiptId, result.acceptance);
-        const reason = refusedAgain(start);
-        if (reason !== undefined)
+        const { start, refusedAgain } = await readBack(deps, result.receiptId, result.acceptance);
+        if (refusedAgain !== undefined)
           return refuse({
             code: 'refused_again',
-            message: `The retry was refused again: ${reason}. Fix it, then ${retryCommand(result.receiptId)}${result.snapshot ? `. ${snapshotNote(result.bindingRevision)}` : ''}`,
+            message: `The retry was refused again: ${refusedAgain.reason}. Fix it, then ${retryCommand(result.receiptId)}${result.snapshot ? `. ${snapshotNote(result.bindingRevision)}` : ''}`,
             receiptId: result.receiptId,
             replay: result.replay,
-            reason,
+            ...refusedAgain,
             bindingRevision: result.bindingRevision,
             snapshot: result.snapshot,
           });
