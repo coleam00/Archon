@@ -69,21 +69,18 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 
 /**
- * Build ValidationConfig: command settings from the repo's .archon/config.yaml and, with
- * `withRunEnv`, the `env:` a run gets from the merged config, read without creating a missing
- * global config. A malformed config falls back to defaults with a warning rather than
- * aborting validation.
+ * Build ValidationConfig from the repo's .archon/config.yaml; with `withRunEnv`, also the run's
+ * `env:` from the merged config, read-only. A malformed config falls back to defaults.
  */
 async function buildValidationConfig(cwd: string, withRunEnv = false): Promise<ValidationConfig> {
   try {
     const repoConfig = await loadRepoConfig(cwd);
-    const env = withRunEnv
-      ? workflowValidationConfig(await loadConfig(cwd, { readOnly: true })).env
-      : undefined;
     return {
       loadDefaultCommands: repoConfig?.defaults?.loadDefaultCommands,
       commandFolder: repoConfig?.commands?.folder,
-      env,
+      env: withRunEnv
+        ? workflowValidationConfig(await loadConfig(cwd, { readOnly: true })).env
+        : undefined,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
@@ -719,8 +716,7 @@ function formatScriptResult(result: ScriptValidationResult): string {
 }
 
 /**
- * Validate all commands or a specific command.
- * Also validates scripts from .archon/scripts/ alongside commands.
+ * Validate one named command, or all commands and the scripts in .archon/scripts/.
  * Returns exit code: 0 = all valid, 1 = errors found.
  */
 export async function validateCommandsCommand(
@@ -728,8 +724,7 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<number> {
-  // Only the all-commands path (no name, or an empty one) validates scripts, so only it needs
-  // the run's env. This and the branch below test `name` the same way.
+  // Only the all-commands path checks scripts and needs the run's env; it tests `name` as below.
   const config = await buildValidationConfig(cwd, !name);
 
   if (name) {
@@ -739,13 +734,11 @@ export async function validateCommandsCommand(
     return result.valid ? 0 : 1;
   }
 
-  // Validate all commands
   const allCommands = await discoverAvailableCommands(cwd, config);
   const commandResults = await Promise.all(
     allCommands.map(cmd => validateCommand(cmd, cwd, config))
   );
 
-  // Validate all scripts
   const allScripts = await discoverAvailableScripts(cwd);
   const host = { cwd, envVars: config.env };
   const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
