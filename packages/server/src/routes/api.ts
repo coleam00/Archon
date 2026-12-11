@@ -169,7 +169,7 @@ export function registerApiRoutes(
     createWorkflowHostStore().isolation
   );
   const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems, operations);
+  registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, attentionItems);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.

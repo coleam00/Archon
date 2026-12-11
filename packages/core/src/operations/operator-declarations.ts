@@ -70,6 +70,23 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  label: {
+    name: 'label',
+    cli: {
+      command: ['workflow', 'label'],
+      input: { ref: 'string', set: 'pairs', unset: 'strings' },
+      usage:
+        'Usage: archon workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/attention/label',
+      summary: 'Set or remove labels on the attention wait a ref names',
+      names: { input: 'LabelAttentionItemBody', result: 'LabelAttentionItemResponse' },
+      failure: 'Failed to label the attention item',
+    },
+  },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
 
 export type OperatorDeclarations = typeof operatorDeclarations;

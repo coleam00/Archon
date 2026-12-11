@@ -1,8 +1,8 @@
 /**
  * How the attention operations (`workflow attention --ref`, `workflow answer --ref`,
- * `workflow withdraw --ref`) read as CLI text: each result, a refusal of an item that takes
- * no answer, and what a settling close started. The command itself is the operator table's
- * (`./operator-operations`).
+ * `workflow withdraw --ref`, `workflow label --ref`) read as CLI text: each result, a refusal
+ * of an item that takes no answer, and what a settling close started. The command itself is
+ * the operator table's (`./operator-operations`).
  */
 import type {
   AttentionRefusal,
@@ -64,6 +64,13 @@ export const ATTENTION_OPERATION_TEXT: {
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
         : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`,
+    refusal: refusalText,
+  },
+  label: {
+    text: async result => {
+      const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
+      return `Labeled ${result.ref} (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;
+    },
     refusal: refusalText,
   },
 };

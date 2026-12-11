@@ -21,8 +21,8 @@ const echo = operationOver<object>()(
     name: 'echo',
     cli: {
       command: ['test', 'echo'],
-      input: { value: 'string' },
-      usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
+      input: { value: 'string', tag: 'pairs' },
+      usage: 'Usage: archon test echo --value <value> [--tag <k=v>]... | --data-file <path|->',
     },
     http: {
       method: 'post',
@@ -33,13 +33,16 @@ const echo = operationOver<object>()(
     },
   },
   {
-    input: z.strictObject({ value: z.string().min(1) }),
-    result: z.object({ value: z.string() }),
+    input: z.strictObject({
+      value: z.string().min(1),
+      tag: z.record(z.string(), z.string()).optional(),
+    }),
+    result: z.object({ value: z.string(), tag: z.record(z.string(), z.string()).optional() }),
     refusals: { set: echoRefusals, codes: ['echo_refused'] },
-    run: async (_deps, { value }) =>
+    run: async (_deps, { value, tag }) =>
       value === 'no'
         ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
-        : { ok: true, result: { value } },
+        : { ok: true, result: { value, ...(tag === undefined ? {} : { tag }) } },
   }
 );
 

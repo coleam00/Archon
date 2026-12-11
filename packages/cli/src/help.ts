@@ -109,18 +109,10 @@ function selectEntries(command: string | undefined, subcommand: string | undefin
   );
 }
 
-/**
- * Render help for CLI positionals. A multi-word subcommand such as
- * `attention label` spans its words; otherwise the second positional is it.
- */
+/** Render help for CLI positionals: the first is the command, the second its subcommand. */
 export function renderHelpFor(positionals: readonly string[]): string {
-  const [command, ...rest] = positionals;
-  const words = `${rest.join(' ')} `;
-  const spanned = helpEntries.find(
-    e =>
-      e.command === command && e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
-  );
-  return renderHelp(command, spanned?.subcommand ?? rest[0]);
+  const [command, subcommand] = positionals;
+  return renderHelp(command, subcommand);
 }
 
 /**

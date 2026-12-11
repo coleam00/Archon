@@ -18,7 +18,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw), which read a ref across the install',
+      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw, label), which read a ref across the install',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -196,13 +196,12 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--occurrence <id>',
     description:
-      "For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still\npaused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer\nand attention label)",
+      "For 'workflow approve/reject/respond/answer': refuse the write unless the run is still paused at\nthis occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer)",
     owners: [
       { command: 'workflow', subcommand: 'approve' },
       { command: 'workflow', subcommand: 'reject' },
       { command: 'workflow', subcommand: 'respond' },
       { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'attention label' },
     ],
   },
   {

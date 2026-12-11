@@ -59,10 +59,8 @@ const commandArgOptions = {
   recommended: { type: 'boolean' },
   // `workflow approve|reject|respond|answer --as <name>`: the name the answerer declares.
   as: { type: 'string' },
-  // Repeatable attention-queue filters and label writes: `--label k=v`, `--set k=v`, `--unset k`.
+  // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
-  set: { type: 'string', multiple: true },
-  unset: { type: 'string', multiple: true },
   sort: { type: 'string' },
   'count-by': { type: 'string' },
   // `workflow attention --watch --protocol`: the full sync protocol, for programs.
@@ -216,6 +214,7 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
+  pairs: { type: 'string', multiple: true },
 };
 
 /**

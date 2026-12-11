@@ -2024,93 +2024,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/runs/{runId}/attention/labels': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Set or remove labels on the attention wait a run is paused at */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['LabelAttentionBody'];
-        };
-      };
-      responses: {
-        /** @description Labeled */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['LabelAttentionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The write names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/attention/item': {
     parameters: {
       query?: never;
@@ -2157,7 +2070,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2244,7 +2157,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2338,7 +2251,101 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/label': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or remove labels on the attention wait a ref names */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['LabelAttentionItemBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LabelAttentionItemResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -8861,21 +8868,6 @@ export interface components {
             };
           }[];
         };
-    LabelAttentionResponse: {
-      runId: string;
-      occurrence: string;
-      revision: number;
-      labels: {
-        [key: string]: string;
-      };
-    };
-    LabelAttentionBody: {
-      occurrence: string;
-      set?: {
-        [key: string]: string;
-      };
-      unset?: string[];
-    };
     GetAttentionItemResponse: {
       item: components['schemas']['AttentionQueueItem'];
     };
@@ -8934,6 +8926,11 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'not_withdrawable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_labelable';
           message: string;
         }
       | {
@@ -9027,6 +9024,23 @@ export interface components {
     };
     WithdrawAttentionItemBody: {
       ref: string;
+    };
+    LabelAttentionItemResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'label';
+      runId: string;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+    };
+    LabelAttentionItemBody: {
+      ref: string;
+      set?: {
+        [key: string]: string;
+      };
+      unset?: string[];
     };
     ItemRead: {
       item: {

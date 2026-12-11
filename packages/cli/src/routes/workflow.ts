@@ -461,7 +461,6 @@ export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
 
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
-  if (positionals[2] === 'label') return await runWorkflowAttentionLabel(route);
   if (positionals[3] !== undefined) {
     return await fail(
       json,
@@ -481,27 +480,6 @@ export async function runWorkflowAttention(route: WorkflowRoute): Promise<number
     notices: values.notices as boolean | undefined,
     after: values.after as string | undefined,
   });
-}
-
-async function runWorkflowAttentionLabel(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const labelRunId = positionals[3];
-  const labelOccurrence = values.occurrence as string | undefined;
-  if (!labelRunId || labelOccurrence === undefined || positionals[4] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow attention label <run-id> --occurrence <id> [--set k=v]... [--unset k]... [--json]'
-    );
-  }
-  return await route.commands.workflowAttentionLabelCommand(
-    route.host,
-    labelRunId,
-    labelOccurrence,
-    (values.set as string[] | undefined) ?? [],
-    (values.unset as string[] | undefined) ?? [],
-    json,
-    effectiveCwd
-  );
 }
 
 export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> {
@@ -798,6 +776,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, withdraw, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, withdraw, label, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

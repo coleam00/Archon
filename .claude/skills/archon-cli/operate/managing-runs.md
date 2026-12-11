@@ -67,7 +67,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | The queue item one run stands for | `archon workflow attention <run-id> --json` |
 | Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed, and the notices runs emitted) |
 | Every change in the queue, for a program that syncs it | `archon workflow attention --watch --protocol --json [--all] [--label k=v] [--after <cursor>]` |
-| Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
+| Classify an item without answering it | `archon workflow label --ref <ref> --set k=v [--unset k] --json` |
 | Resolve a gate with any declared decision | `archon workflow respond <run-id> <decision> [text]` |
 | Answer an attention wait in its form | `archon workflow answer <run-id> --occurrence <id> [--choose <id>... \| --recommended] [--text <t>] [--as <name>]` |
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
@@ -162,8 +162,8 @@ completed run, so nothing is paused on it: answer it with `answer --ref <ref>`, 
 close it unanswered with `withdraw --ref <ref>`. A refusal exits `2` with
 `{ ok: false, refusal: { code, ... } }`; branch on `code` (`takes_no_answer` carries the
 item and what moves it, `not_permitted` means only the run's starter or an admin may act). Labels are the user's routing data:
-`--label ci=other` selects one class, and `attention label` writes a classification
-without answering. Archon never routes by them.
+`--label ci=other` selects one class, and `workflow label --ref <ref>` writes a
+classification without answering. Archon never routes by them.
 
 Only `attention` (a question) and `awaiting_response` (a gate) take an answer, and
 their lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item

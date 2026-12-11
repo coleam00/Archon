@@ -28,7 +28,6 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import {
-  parseAttentionLabelPairs,
   parseAttentionQueueRequest,
   selectAttentionQueue,
   type AttentionQueueScope,
@@ -49,12 +48,7 @@ import {
   attentionStreamText,
   noticeText,
 } from './workflow-attention-text';
-import {
-  getLog,
-  inheritedWorkflowCodebase,
-  printJsonWriteError,
-  resolveRunIdArg,
-} from './workflow-shared';
+import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -510,44 +504,4 @@ async function attentionCommandFailure(
     error: err.message,
   });
   return 1;
-}
-
-/**
- * Merge a label write into the attention wait a run is paused at: `set` pairs replace
- * the same keys, `unset` keys are removed, nothing else changes. Refused when the run is
- * no longer at `occurrence`.
- */
-export async function workflowAttentionLabelCommand(
-  host: WorkflowHost,
-  runId: string,
-  occurrence: string,
-  set: readonly string[],
-  unset: readonly string[],
-  json: boolean | undefined,
-  cwd: string
-): Promise<number> {
-  try {
-    const resolvedId = await resolveAttentionRunId(host, runId, cwd);
-    const result = await host.operations.labelAttentionWait(
-      resolvedId,
-      { occurrence, set: parseAttentionLabelPairs(set), unset },
-      { kind: 'operator' },
-      'cli'
-    );
-    if (json) {
-      await writeJsonLine({ ok: true, action: 'attention_label', ...result });
-    } else {
-      const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
-      console.log(
-        `Labeled run ${result.runId} at revision ${String(result.revision)}: ${
-          labels.length > 0 ? labels.join(', ') : 'no labels'
-        }`
-      );
-    }
-    return 0;
-  } catch (error) {
-    if (!json) throw error;
-    await printJsonWriteError(runId, 'attention_label', error);
-    return 1;
-  }
 }

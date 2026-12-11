@@ -11,7 +11,7 @@ import { askQueueItem } from '@archon/workflows/queue-items-without-run';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { labeledAttentionWait, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   authorizeRunAction,
@@ -111,7 +111,7 @@ function harness(
   });
   const queue: AttentionToolContext['queue'] = {
     store: {
-      listAttentionQueueRows: async () => runs,
+      listAttentionQueueRows: async () => [...byId.values()],
       getWorkflowRun: async id => byId.get(id) ?? null,
       getWorkflowRunForAttention: async id => byId.get(id) ?? null,
       getCodebase: async id => [WEB, API].find(codebase => codebase.id === id) ?? null,
@@ -126,6 +126,14 @@ function harness(
       },
       withdrawItemWaits: async () => {
         throw new Error('not used');
+      },
+      // The store's own commit rule, over the in-memory runs.
+      labelAttentionWait: async (id, write) => {
+        const run = byId.get(id);
+        const wait = run === undefined ? undefined : labeledAttentionWait(run, write);
+        if (run === undefined || wait === undefined) return { labeled: false };
+        byId.set(id, { ...run, metadata: { ...run.metadata, wait } });
+        return { labeled: true, wait };
       },
     },
     branchOf: async () => null,
@@ -341,6 +349,32 @@ describe('attention tool', () => {
 
     expect(out).toContain("nothing matches item 'no-such-run:pause-web'");
     expect(answerWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a label write sets and removes labels on the wait the ref names, as the list reads back', async () => {
+    const { tool, answerWorkflow } = harness([webAsk]);
+    const ref = 'run-web:pause-web';
+    expect(
+      await tool.handler({ action: 'label', item: ref, set: '{"class":"ci","urgency":"high"}' })
+    ).toBe(`Labeled item '${ref}' (run run-web) at revision 2: class=ci, urgency=high.`);
+    expect(await tool.handler({ action: 'label', item: ref, unset: '["urgency"]' })).toBe(
+      `Labeled item '${ref}' (run run-web) at revision 3: class=ci.`
+    );
+    const [item] = listed(await tool.handler({ action: 'list' }));
+    expect(item).toMatchObject({ ref, revision: 3, labels: { class: 'ci' } });
+    expect(answerWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a label write that does not decode, or names a gate, is refused and writes nothing', async () => {
+    const { tool } = harness([webAsk, webGate]);
+    expect(await tool.handler({ action: 'label', item: 'run-web:pause-web', set: 'ci' })).toBe(
+      'attention: set must be a JSON object of labels, e.g. {"class":"ci"}.'
+    );
+    expect(
+      await tool.handler({ action: 'label', item: 'run-gate:pause-gate', set: '{"class":"ci"}' })
+    ).toContain("Item 'run-gate:pause-gate' is a gate; only attention waits carry labels.");
+    const items = listed(await tool.handler({ action: 'list' }));
+    expect(items.map(each => each.revision)).toEqual([1, 1]);
   });
 
   test('a gate item is answered with one declared decision', async () => {

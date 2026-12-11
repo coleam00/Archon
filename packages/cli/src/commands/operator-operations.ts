@@ -11,6 +11,7 @@ import {
   parseOperationInput,
   runOperation,
   type AnyOperation,
+  type CliAddress,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -65,14 +66,40 @@ const string = (value: unknown): string | undefined =>
 class UsageError extends Error {}
 
 /**
+ * A `pairs` flag's values as the map it fills: each `key=value` split at its first `=`. A
+ * value without `=`, or a key given twice, is a usage error; whether a key or value is valid
+ * is the operation's input schema's to say.
+ */
+function pairsOf(flag: string, values: unknown): Record<string, string> {
+  // A Map, so a `__proto__` key stays a key for the input schema to refuse.
+  const pairs = new Map<string, string>();
+  for (const value of Array.isArray(values) ? values : [values]) {
+    const pair = String(value);
+    const at = pair.indexOf('=');
+    if (at === -1) throw new UsageError(`--${flag} takes key=value, not '${pair}'.`);
+    const key = pair.slice(0, at);
+    if (pairs.has(key)) throw new UsageError(`--${flag} names '${key}' twice.`);
+    pairs.set(key, pair.slice(at + 1));
+  }
+  return Object.fromEntries(pairs);
+}
+
+/**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
  * validates it, not this.
  */
-async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
-  const given = input.filter(key => flags[key] !== undefined);
+async function readInput(input: CliAddress['input'], flags: OperationFlags): Promise<unknown> {
+  const given = Object.entries(input).filter(([key]) => flags[key] !== undefined);
   const fromFlags =
-    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+    given.length === 0
+      ? undefined
+      : Object.fromEntries(
+          given.map(([key, kind]) => [
+            key,
+            kind === 'pairs' ? pairsOf(key, flags[key]) : flags[key],
+          ])
+        );
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -107,7 +134,7 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(Object.keys(operation.cli.input), flags);
+    raw = await readInput(operation.cli.input, flags);
     if (raw === undefined) throw new UsageError(operation.cli.usage);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;

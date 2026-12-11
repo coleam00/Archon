@@ -5,7 +5,6 @@ import {
   mockListWorkflowEvents,
   mockGetConversationById,
   mockFindLatestEnvironment,
-  mockLabelAttentionWait,
   mockGetItemRuns,
   mockListItemsInWindow,
   mockListEventsForRuns,
@@ -289,67 +288,6 @@ describe('the attention queue over HTTP', () => {
       }
     } finally {
       mockListAttentionQueueRows.mockReset();
-      mockGetWorkflowRun.mockImplementation(async () => null);
-    }
-  });
-
-  test('refuses a stale label write with 409', async () => {
-    mockGetWorkflowRun.mockImplementation(async id => (id === other.id ? other : null));
-    try {
-      const { app } = makeApp();
-
-      const label = (body: unknown): Promise<Response> =>
-        Promise.resolve(
-          app.request(`/api/runs/${other.id}/attention/labels`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          })
-        );
-      const stale = await label({ occurrence: 'pause-old', set: { class: 'ci-other' } });
-      expect(stale.status).toBe(409);
-      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
-
-      mockLabelAttentionWait.mockImplementationOnce(async () => ({
-        labeled: true,
-        wait: { ...waitFor(other.id, { ci: 'other', class: 'ci-other' }), revision: 2 },
-      }));
-      const written = await label({ occurrence: `pause-${other.id}`, set: { class: 'ci-other' } });
-      expect(written.status).toBe(200);
-      expect(await written.json()).toEqual({
-        runId: other.id,
-        occurrence: `pause-${other.id}`,
-        revision: 2,
-        labels: { ci: 'other', class: 'ci-other' },
-      });
-      expect(mockLabelAttentionWait).toHaveBeenCalledWith(other.id, {
-        pauseId: `pause-${other.id}`,
-        set: { class: 'ci-other' },
-        unset: [],
-        via: 'api',
-      });
-    } finally {
-      mockGetWorkflowRun.mockImplementation(async () => null);
-      mockLabelAttentionWait.mockReset();
-    }
-  });
-
-  test('a member who did not start the run is refused a label write, and nothing is written', async () => {
-    const started = { ...other, user_id: 'starter-a' };
-    mockGetWorkflowRun.mockImplementation(async id => (id === started.id ? started : null));
-    setSessionUserId('member-b');
-    try {
-      const { app } = makeApp();
-      const response = await app.request(`/api/runs/${started.id}/attention/labels`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ occurrence: `pause-${started.id}`, set: { class: 'ci-other' } }),
-      });
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain('Only the user who started this run or an admin');
-      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
-    } finally {
-      setSessionUserId(undefined);
       mockGetWorkflowRun.mockImplementation(async () => null);
     }
   });
@@ -1137,7 +1075,7 @@ describe('malformed JSON body', () => {
       })
     );
 
-  test.each(['/api/runs/run-1/attention/labels', '/api/conversations'])(
+  test.each(['/api/conversations'])(
     'POST %s answers 400 saying the JSON did not parse, and logs no body',
     async path => {
       const response = await send(path);

@@ -111,11 +111,6 @@ export async function workflowAttentionCommand(
 ): ReturnType<AttentionModule['workflowAttentionCommand']> {
   return (await import('./workflow-attention')).workflowAttentionCommand(...args);
 }
-export async function workflowAttentionLabelCommand(
-  ...args: Parameters<AttentionModule['workflowAttentionLabelCommand']>
-): ReturnType<AttentionModule['workflowAttentionLabelCommand']> {
-  return (await import('./workflow-attention')).workflowAttentionLabelCommand(...args);
-}
 export async function workflowNoticeCommand(
   ...args: Parameters<NoticeModule['workflowNoticeCommand']>
 ): ReturnType<NoticeModule['workflowNoticeCommand']> {

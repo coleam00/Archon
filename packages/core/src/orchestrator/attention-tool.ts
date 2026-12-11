@@ -32,8 +32,9 @@ import {
 const log = createLogger('orchestrator.attention_tool');
 
 type AnswerRefusal = RefusalOf<typeof operatorOperations.answer>;
+type LabelRefusal = RefusalOf<typeof operatorOperations.label>;
 
-/** The surface an answer from this tool is recorded under. */
+/** The surface an answer or a label write from this tool is recorded under. */
 const SURFACE = 'attention_tool';
 
 export interface AttentionToolContext {
@@ -50,7 +51,7 @@ export interface AttentionToolContext {
   codebaseId: string | null;
 }
 
-const ACTIONS = ['list', 'answer'] as const;
+const ACTIONS = ['list', 'answer', 'label'] as const;
 
 const INPUT_SCHEMA = defineNativeToolInputSchema({
   properties: {
@@ -58,7 +59,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
       kind: 'enum',
       values: [...ACTIONS],
       description:
-        'list: the open attention items. answer: answer one item, named by the ref list reports for it.',
+        'list: the open attention items. answer: answer one item, named by the ref list reports for it. label: set or remove labels on one attention wait, named the same way, without answering it.',
     },
     project: {
       kind: 'string',
@@ -68,7 +69,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
     item: {
       kind: 'string',
       description:
-        "For action=answer: the item's ref, copied exactly as list reports it. The answer is refused when the item has since changed.",
+        "For action=answer or label: the item's ref, copied exactly as list reports it. The answer or label write is refused when the item has since changed.",
     },
     choose: {
       kind: 'string',
@@ -85,17 +86,26 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
       description:
         "For action=answer: free text recorded with the answer, in the user's own words. Required for a message item and for the option `other`.",
     },
+    set: {
+      kind: 'string',
+      description:
+        'For action=label: a JSON object of labels to set, each replacing the value its key had, e.g. {"class":"ci"}.',
+    },
+    unset: {
+      kind: 'string',
+      description: 'For action=label: a JSON array of label keys to remove, e.g. ["urgency"].',
+    },
   },
   required: ['action'],
 });
 
 /**
  * The `attention` native tool: the chat agent's view of the attention queue. It lists
- * what needs someone across projects and answers one item, through the queue reader and
- * the answer operations every other surface uses.
+ * what needs someone across projects, answers one item and labels one attention wait,
+ * through the queue reader and the operator operations every other surface uses.
  *
  * An item is addressed by its `ref`, which this tool hands out and takes back without
- * reading: the answer operation (`operatorOperations.answer`) reads it. A list hands every item to
+ * reading: the answer and label operations (`operatorOperations.answer`, `.label`) read it. A list hands every item to
  * the agent as the queue describes it, so a field the queue adds reaches the agent without
  * a change here.
  *
@@ -116,7 +126,7 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
   return {
     name: 'attention',
     description:
-      'The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options and recommendation; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several.',
+      "The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options, recommendation and labels; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several. action=label sets or removes labels on a paused run's attention wait without answering it.",
     inputSchema: INPUT_SCHEMA,
     handler: async (input): Promise<string> => {
       const action = typeof input.action === 'string' ? input.action : '';
@@ -127,8 +137,10 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
             return await listItems(ctx, typeof input.project === 'string' ? input.project : '');
           case 'answer':
             return await answerItem(ctx, input);
+          case 'label':
+            return await labelItem(ctx, input);
           default:
-            return `attention: unknown action '${action}'. Use list or answer.`;
+            return `attention: unknown action '${action}'. Use list, answer or label.`;
         }
       } catch (e: unknown) {
         log.error({ err: e, action, item: text(input.item) }, 'attention_tool.failed');
@@ -434,4 +446,63 @@ async function answerItem(
       : `It does not continue from here: run \`${result.resumeCommand}\` from the CLI in its project.`;
   // The result repeats what was asked, so the user sees at once what the answer went to.
   return `Answered ${subject} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${continues}`;
+}
+
+/**
+ * The label operation's raw input from the tool's arguments. The tool's flat schema carries
+ * `set` and `unset` as JSON strings, so this decodes them; the operation's input schema
+ * judges the rest.
+ */
+function labelInput(input: Record<string, unknown>): Record<string, unknown> | string {
+  const decoded: Record<string, unknown> = { ref: input.item };
+  for (const [key, shape] of [
+    ['set', 'a JSON object of labels, e.g. {"class":"ci"}'],
+    ['unset', 'a JSON array of label keys, e.g. ["urgency"]'],
+  ] as const) {
+    const value = input[key];
+    if (typeof value !== 'string' || value === '') continue;
+    try {
+      decoded[key] = JSON.parse(value);
+    } catch {
+      return `attention: ${key} must be ${shape}.`;
+    }
+  }
+  return decoded;
+}
+
+/** Why the item `ref` names was not labeled, in words the agent can act on. */
+function notLabeled(ref: string, refusal: LabelRefusal): string {
+  switch (refusal.code) {
+    case 'unknown_ref':
+      return `attention: nothing matches item '${ref}'. Call action=list and copy an item's ref.`;
+    case 'item_closed':
+      return `attention: item '${ref}' is no longer open.`;
+    case 'item_moved':
+      return `attention: item '${ref}' is over; its run now asks something else, as item '${refusal.movedTo}'. Call action=list and label what it asks now.`;
+    case 'takes_no_answer':
+      return takesNoAnswer(ref, refusal.item);
+    case 'not_labelable':
+    case 'not_permitted':
+    case 'run_deleted':
+    case 'input_invalid':
+      return `attention: ${refusal.message}`;
+  }
+}
+
+/** Label the item the agent named, through the label operation, and say what it holds now. */
+async function labelItem(
+  ctx: AttentionToolContext,
+  input: Record<string, unknown>
+): Promise<string> {
+  const raw = labelInput(input);
+  if (typeof raw === 'string') return raw;
+  const ref = typeof raw.ref === 'string' ? raw.ref : '';
+  const parsed = parseOperationInput(operatorOperations.label, raw);
+  if (!parsed.ok) return notLabeled(ref, parsed.refusal);
+  const outcome = await operatorOperations.label.run(ctx, parsed.input, ctx.actor, SURFACE);
+  if (!outcome.ok) return notLabeled(ref, outcome.refusal);
+  const { result } = outcome;
+  log.info({ runId: result.runId, revision: result.revision }, 'attention_tool.labeled');
+  const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
+  return `Labeled item '${ref}' (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;
 }

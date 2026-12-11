@@ -411,9 +411,6 @@ export const mockSignalWorkflowWait = mock(
 export const mockAnswerAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['answerAttentionWait']
 >(async () => ({ answered: true }));
-export const mockLabelAttentionWait = mock<
-  typeof import('@archon/core/db/workflows')['labelAttentionWait']
->(async () => ({ labeled: false }));
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
@@ -435,7 +432,7 @@ mock.module('@archon/core/db/workflows', () => ({
   resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
-  labelAttentionWait: mockLabelAttentionWait,
+  labelAttentionWait: mock(async () => ({ labeled: false })),
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
