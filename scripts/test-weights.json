@@ -474,7 +474,6 @@
     "src/routes/auth-poll-status.test.ts": 0.1,
     "src/routes/schemas/config.schemas.test.ts": 0.4,
     "src/routes/webhooks.test.ts": 1.3,
-    "src/routes/workflow-yaml.test.ts": 0.6,
     "src/scripts/generate-api-types.test.ts": 2.3,
     "src/services/attention-router.integration.test.ts": 1.5,
     "src/services/resource-start-hosting.integration.test.ts": 90.5,

@@ -30,7 +30,6 @@ import {
 } from '@archon/workflows/attention-needs';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import {
-  workflowDefinitionSchema as engineWorkflowDefinitionSchema,
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
 } from '@archon/workflows/schemas/workflow';
@@ -59,11 +58,6 @@ import {
   runOwnerObservationSchema,
 } from '@archon/core/schemas/workflow-run';
 
-/** Workflow definition schema — derived from engine schema via direct subpath import. */
-export const workflowDefinitionSchema = engineWorkflowDefinitionSchema.meta({
-  id: 'WorkflowDefinition',
-});
-
 /** A workflow load error entry returned in GET /api/workflows `errors` field. */
 export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
   id: 'WorkflowLoadError',
@@ -74,30 +68,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  * Precedence for same-named entries: `bundled` < `global` < `project`.
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
-
-/** GET /api/workflows/:name response. */
-export const getWorkflowResponseSchema = z
-  .object({
-    workflow: workflowDefinitionSchema,
-    /**
-     * The file's YAML mapping before normalization — the shape an editor must
-     * send back to PUT. Absent when the top level is not a mapping.
-     */
-    authored: z.record(z.string(), z.unknown()).optional(),
-    filename: z.string(),
-    source: workflowSourceSchema,
-  })
-  .openapi('GetWorkflowResponse');
-
-/** PUT /api/workflows/:name request body. */
-export const saveWorkflowBodySchema = z
-  .object({ definition: z.record(z.string(), z.unknown()) })
-  .openapi('SaveWorkflowBody');
-
-/** DELETE /api/workflows/:name response. */
-export const deleteWorkflowResponseSchema = z
-  .object({ deleted: z.boolean(), name: z.string() })
-  .openapi('DeleteWorkflowResponse');
 
 // =========================================================================
 // Workflow run schemas

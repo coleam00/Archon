@@ -27,7 +27,6 @@
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",
-    "yaml": "^2.8.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -47,12 +46,6 @@
     ],
     [
       "src/routes/api.workflows.test.ts"
-    ],
-    [
-      "src/routes/api.workflows.by-name.test.ts"
-    ],
-    [
-      "src/routes/api.workflows-save.test.ts"
     ],
     [
       "src/routes/api.conversations.test.ts"
@@ -200,9 +193,6 @@
     ],
     [
       "src/routes/schemas/config.schemas.test.ts"
-    ],
-    [
-      "src/routes/workflow-yaml.test.ts"
     ],
     [
       "src/adapters/web/console-attention.integration.test.ts"
