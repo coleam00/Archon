@@ -28,10 +28,10 @@ import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
 import {
   asksCheckoutMetadata,
-  refusedStartRetryable,
   type AsksCheckout,
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
+import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { keepHandedOff } from './handed-off-worktree';
 import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';

@@ -14,11 +14,11 @@ import {
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
-  refusedStartRetryable,
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import {
   answerAttentionItem,

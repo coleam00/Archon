@@ -25,11 +25,11 @@ import { describeHolds } from '@archon/workflows/schemas/hold';
 import {
   mappedItemKey,
   RUN_SOURCE_ACTOR,
-  refusedStartRetryable,
   requestingRun,
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   assertItemOptions,
   fireBindingFile,

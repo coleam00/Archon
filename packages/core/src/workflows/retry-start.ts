@@ -20,7 +20,6 @@ import type { WorkflowHost } from './host-store';
 import {
   asksCheckoutMetadata,
   formOfSource,
-  refusedStartRetryable,
   sourceReceiptAcceptanceSchema,
   type EndedCheckout,
   type ResourceStartBindingIntent,
@@ -28,6 +27,7 @@ import {
   type SourceReceiptInput,
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import { rebuildReads } from './resource-start-host';

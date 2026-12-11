@@ -8,7 +8,7 @@ import { isPreparationStageFailure } from '@archon/core/workflows/preparation-re
 import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
 import { retryLine } from '@archon/workflows/attention-text';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
-import { refusedStartRetryable } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
 
