@@ -565,13 +565,27 @@ async function recordedJob(
 }
 
 /**
- * Whether a keyed definition of `target`'s job started this process: its launch key names that
- * job's label (`ScheduledJob.key`). A hand-started copy of the job's command has no key. Reads no
- * definition file, so it does not depend on where this process's environment, which the
- * scheduler sets, would look for the job's files.
+ * What `target`'s definition at `definition` records, read from that file: a job that carries
+ * the path of its own definition finds it there, whatever the environment the scheduler starts
+ * it with says about where the scheduler's files are. Undefined when the file is missing, is
+ * not one Archon wrote, or is not where this host's scheduler keeps `target`'s definition.
  */
-export function launchedFor(target: NativeScheduleTarget): boolean {
-  return scheduleLaunchKey()?.startsWith(`${scheduleLabel(target.id)}:`) === true;
+export async function installedJobAt(
+  target: NativeScheduleTarget,
+  definition: string,
+  options: NativeScheduleOptions = {}
+): Promise<InstalledJob | undefined> {
+  const platform = options.platform ?? process.platform;
+  const directory = (platform === 'win32' ? win32 : posix).dirname(definition);
+  // Each backend reads only its own directory option; Task Scheduler's files are in the home.
+  const backend = requireBackend(target, {
+    ...options,
+    launchAgentsDirectory: directory,
+    systemdUserDirectory: directory,
+  });
+  const label = scheduleLabel(target.id);
+  if (backend.filePaths(label)[0] !== definition) return undefined;
+  return recordedJob(backend, label);
 }
 
 /** The launch key the installed definition of `target` carries; undefined when it has none. */
