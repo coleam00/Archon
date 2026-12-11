@@ -12,10 +12,9 @@ export type ApprovalOnReject = z.infer<typeof approvalOnRejectSchema>;
 
 /**
  * An author-declared decision on the `approval.decisions:` surface (#2707
- * step 1). `id` is an author-chosen identifier — reachable from every drive
- * surface via `workflow respond <run-id> <decision> [text]` (#2707 step 2);
- * `approve`/`reject` remain the default-vocabulary sugar every surface's
- * dedicated approve/reject path still speaks when those ids are declared. `label` is
+ * step 1). `id` is an author-chosen identifier — chosen on every surface with
+ * `workflow answer --ref <ref> --choose <id>`; `approve`/`reject` keep their dedicated
+ * gate resolution when those ids are declared. `label` is
  * purely cosmetic display text; the wire value the gate outputs as
  * `$<id>.output.decision` is always the `id`, never the label.
  *

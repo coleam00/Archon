@@ -223,7 +223,7 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('get', { ref })).toEqual(refused('item_closed'));
     });
 
-    test('an answer no host continues names the command that does', async () => {
+    test('an attention wait records an answer by ref; one no host continues names the command that does', async () => {
       // A container run: no continuation host can restart its container.
       const runId = await runningRun('build');
       await host.store.updateWorkflowRun(runId, {
@@ -258,6 +258,10 @@ export function attentionConformance(host: ConformanceHost): void {
           resumeCommand: `archon workflow resume ${runId}`,
         },
       });
+      // The wait records the answer in its form, for the next node to read.
+      expect((await host.store.getWorkflowRun(runId))?.metadata.wait).toMatchObject({
+        answer: { decision: 'apply' },
+      });
     });
 
     test('a pause that is over points to what its run asks now', async () => {
@@ -275,12 +279,22 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
+    // On the CLI the input is a `--data-file`: a ref in the JSON is the only way to name what is
+    // answered, so a JSON answer without one is refused before anything is read or written.
+    test('an answer that names no ref is refused and records nothing', async () => {
+      const ref = await openAsk();
+      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
+      expect(await call('answer', { ref, choose: ['keep'] })).toMatchObject({
+        ok: true,
+        result: { answered: 'ask', unchanged: false },
+      });
+    });
+
     test('an input the operation schema refuses is input_invalid and records nothing', async () => {
       const ref = await openAsk();
       expect(await call('answer', { ref, choose: ['keep'], recommended: true })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
       expect(await call('withdraw', { ref: '' })).toEqual(refused('input_invalid'));
       // A misspelt key is refused, not dropped: the answer would lose its text.
       expect(await call('answer', { ref, choose: ['keep'], txt: 'why' })).toEqual(
@@ -326,6 +340,26 @@ export function attentionConformance(host: ConformanceHost): void {
           );
         }
       );
+    });
+
+    test('a gate reject whose cleanup fails is cancelled and reports what was left', async () => {
+      const runId = await runningRun('ship');
+      const ref = await pauseAtGate(runId, 'first');
+      const operations = host.deps.operations;
+      const respond = operations.respondToWorkflow;
+      // The cancellation's cleanup is the host's; this one reports a leftover it could not remove.
+      operations.respondToWorkflow = async (...args) => ({
+        ...(await respond(...args)),
+        cleanupWarnings: ['container archon-1 was not removed'],
+      });
+      try {
+        expect(await call('answer', { ref, choose: ['reject'] })).toMatchObject({
+          ok: true,
+          result: { cancelled: true, cleanupWarnings: ['container archon-1 was not removed'] },
+        });
+      } finally {
+        operations.respondToWorkflow = respond;
+      }
     });
 
     test('a gate whose run ends while it is answered is closed', async () => {

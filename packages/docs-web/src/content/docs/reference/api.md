@@ -301,10 +301,6 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 | POST | `/api/workflows/runs/{runId}/cancel` | Cancel a pending or running workflow: a pending run that no process on this machine is starting is cancelled before it starts (it cannot see a starter on another machine that shares the database; see the [cancel reference](/reference/cli/#workflow-cancel)); a running run this server executes stops at its next status check; a run another process owns has that owner stopped first. Returns **409** with the reason, and leaves the run unchanged, when a process is still preparing the pending run (one waiting for its turn is cancelled), when no owner answers for a running run (abandon it once its process is gone), or when the owner cannot be stopped; **400** for a run that is neither pending nor running |
 | POST | `/api/workflows/runs/{runId}/resume` | Resume a failed or paused workflow, or a running one whose owner is gone (400 when an owner still answers). The route answers once the run continues or the resume is refused; a run started from a web chat also says in that chat that it was resumed and how it ended. It returns **409** with the reason, leaving the run unchanged, when the run conflicts with other work. Retry later when its resource is full (a paused run that is ready to continue keeps its place and a continuation host continues it; a failed run stays failed until it is resumed again), another run holds its item or checkout, the run limit is full, a hold keeps the failed run (`held`, with the `holds` that keep it: retry once no hold keeps it), or another process is already continuing it. A **409** for its worktree depends on which case it is: a worktree that was removed, or whose directory is gone, never clears, so restart the run from its record with the command the message names; a removal still in progress can clear if that removal fails, so a retry works only while the checkout still exists. It returns **400** with the reason when the run cannot continue as asked, for example when retention retired its files, and when this server cannot resume it (for example a container run, or a source it cannot verify); that message names the CLI command to use instead. Any other failure, including a config or workflow discovery error, returns **500** `Failed to resume workflow run` and is logged on the server. A run started from a conversation on another platform, such as Slack, returns **400** and is resumed there or from the CLI |
 | POST | `/api/workflows/runs/{runId}/abandon` | Abandon a run (running, paused, or failed); stops a live detached owner first, attempts to cancel discovered `workflow:` descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count), and attempts to remove the worktrees those runs created, keeping their branches. Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then abandon the cancelled run again to retry removal. Returns **409** with the reason, and leaves the run unchanged, when an owner answers but cannot be stopped or the run cannot be abandoned. A silent descendant also retains its checkout and the selected root's checkout, even if the root's owner stopped; each descendant needs its own owner check. If the selected sub-run has no answering endpoint, cancellation succeeds but its subtree's owned checkouts remain: silence does not prove the enclosing execution stopped. Inspect the owning execution and stop or abandon it only if you intend to stop its whole scope; repeated child-only abandonment may still retain the checkouts. |
-| POST | `/api/workflows/runs/{runId}/approve` | Approve a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — approve the child) |
-| POST | `/api/workflows/runs/{runId}/reject` | Reject a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — reject the child) |
-| POST | `/api/workflows/runs/{runId}/respond` | Resolve a paused gate with one of its declared decisions |
-| POST | `/api/workflows/runs/{runId}/answer` | Answer a paused attention wait in its declared form, naming the exact occurrence; `recommended: true` chooses the option it recommends, and `as` records a self-declared answerer |
 | POST | `/api/workflows/runs/{runId}/signal` | Signal an external event wait; use `occurrence` for an exact match |
 | POST | `/api/workflows/runs/{runId}/end-turn` | Record a request to end the turns of stalled tool calls or background work; send `{"stalls":[{"streamId":"STREAM_ID","toolCallId":"TOOL_CALL_ID","raisedAt":"RAISED_AT"}]}`, copying the three values from the stall rows you saw. The run stays running and a live owner ends a turn only if that exact stall is still active. Returns **400** when the run has nothing stalled to end, and **409** when those stalls changed since that view, the run stopped, or its attention is unreadable |
 
@@ -491,34 +487,25 @@ A refused resume leaves the run unchanged and says why:
 
 `refusal.kind` names the reason, and `holderRunId` the run that holds the item, checkout or resource when a run does. `refusal` is absent from an error that is not a refusal, for example when this server cannot resume the run.
 
-#### Approve / Reject a Paused Run
+#### Answer a paused run
+
+A run's gate or attention wait is answered by its ref through
+[`POST /api/attention/answer`](#attention-queue), the same operation every surface calls. The
+ref is `run.attention.ref` in the run detail response, and each attention queue item's `ref`:
 
 ```bash
-# Approve (optionally with a comment)
-curl -X POST http://localhost:3090/api/workflows/runs/{runId}/approve \
+curl -X POST http://localhost:3090/api/attention/answer \
   -H "Content-Type: application/json" \
-  -d '{"comment": "Looks good, proceed", "expectedGate": {"nodeId": "review", "pauseId": "pause-id"}}'
-
-# Reject (optionally with a reason)
-curl -X POST http://localhost:3090/api/workflows/runs/{runId}/reject \
-  -H "Content-Type: application/json" \
-  -d '{"reason": "Please add error handling first", "expectedGate": {"nodeId": "review", "pauseId": "pause-id"}}'
+  -d '{"ref": "<run-id>:<occurrence>", "choose": ["approve"], "text": "Looks good, proceed"}'
 ```
 
-Both routes accept optional `expectedGate: { nodeId, pauseId }`. For an approval
-gate with a `pauseId`, copy `nodeId` and `pauseId` from `run.metadata.approval`
-in the run detail response. For a legacy gate without `pauseId`, send its node ID
-as a string instead, for example `expectedGate: "review"`. This legacy identity
-can answer only a gate without a pause ID; it cannot answer a later gate with one. For an attention wait, use `run.attention.nodeId` as `nodeId` and
-`run.attention.occurrence` as `pauseId`. When
-the run is no longer paused at that gate occurrence, the request returns **409**
-and leaves the current pause unchanged. The identity is checked atomically with
-the answer write. Omitting `expectedGate` answers the current gate as before;
-`comment` and `reason` remain optional, and a request without a body is supported.
+The ref names the pause, so an answer for a pause the run has moved past is refused with
+`item_moved` and the ref of what the run asks now. The answer is recorded and the route
+returns. The server's continuation scheduler then continues the run on the platform that
+started it, whichever surface answered; a container run is the exception, and the result's
+`resumeCommand` names the `archon workflow resume <run-id>` command it needs.
 
-These routes record the decision and return. The server's continuation scheduler then continues the run on the platform that started it, whichever surface answered; a container run, or a gate that was already paused when you upgraded to this version, is the exception and needs `archon workflow resume <run-id>`. The response message says which applies.
-
-**Sub-runs (#2121 Phase 2):** when a `workflow:` sub-run pauses, its parent run pauses on a `children` wait (`run.metadata.wait.childRunIds` in the parent's run detail response) and its attention is `blocked_on_children`. The parent has no decision of its own: each sub-run is its own attention item, answered by its ref. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way: it stays paused as its own run, and the parent waits on every unfinished child. Calling approve, reject or respond on the *parent's* id returns **400** with a pointer to the attention read of a lone sub-run, or, for several, to the attention list, where each sub-run is its own item; `childRunId` is set when the parent waits on one sub-run. `abandon` on a parent attempts to cancel discovered sub-run descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. The response's `cascadeFailures` counts failed child cancellations, failed lookups, and unresolved subtrees beyond the bound. `blockedParentRunId` is set when the abandoned run was itself a child stranding a paused parent.
+**Sub-runs (#2121 Phase 2):** when a `workflow:` sub-run pauses, its parent run pauses on a `children` wait (`run.metadata.wait.childRunIds` in the parent's run detail response) and its attention is `blocked_on_children`. The parent has no decision of its own and no ref to answer: each sub-run is its own attention item, answered by its own ref. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way: it stays paused as its own run, and the parent waits on every unfinished child. `abandon` on a parent attempts to cancel discovered sub-run descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. The response's `cascadeFailures` counts failed child cancellations, failed lookups, and unresolved subtrees beyond the bound. `blockedParentRunId` is set when the abandoned run was itself a child stranding a paused parent.
 
 ---
 
@@ -530,7 +517,7 @@ These routes record the decision and return. The server's continuation scheduler
 | GET | `/api/runs/attention/stream` | Stream the attention queue as server-sent events; `level=quiet\|notices\|protocol` selects how much, and `Last-Event-ID` resumes ([stream over HTTP](/getting-started/operate/#stream-over-http)) |
 | POST | `/api/runs/{runId}/attention/labels` | Set or remove labels on the exact attention wait occurrence a run is paused at |
 | GET | `/api/attention/item` | Read the open item the queue `ref` query parameter names, exactly as the list shows it, for any caller. 200 with `{ item }`; a refusal otherwise, as below |
-| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The only way to answer an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues`, `cancelled` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
+| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The one HTTP answer: it decides a run's gate or attention wait, and answers an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues`, `cancelled` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
 | POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`, as for an answer; a refusal otherwise, as below |
 | GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`. Read-only; set and lift holds with `archon hold` |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
@@ -569,7 +556,7 @@ one that only observes its item, one on no item or one that failed at launch (`f
 `failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
 for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
 false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
-answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
+answer through `/api/attention/answer` by the item's `ref`. An answer whose ref names a pause that is over, and a label write that names a stale occurrence, return `409`.
 
 ---
 

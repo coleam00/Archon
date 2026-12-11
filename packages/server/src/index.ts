@@ -235,7 +235,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
-  // Under `--no-wake` this server continues no due run; its gate answers say so.
+  // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
   const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
@@ -249,7 +249,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
-    wakes,
   });
 
   const hostname = process.env.HOST || '0.0.0.0';

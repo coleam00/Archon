@@ -631,6 +631,10 @@
               "type": "string",
               "minLength": 1
             },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
             "answerLines": {
               "type": "array",
               "items": {
@@ -730,6 +734,10 @@
               "type": "string",
               "minLength": 1
             },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
             "answerLines": {
               "type": "array",
               "items": {
@@ -759,6 +767,7 @@
             "runId",
             "workflowName",
             "nodeId",
+            "ref",
             "gateType",
             "message",
             "decisions"
@@ -784,6 +793,10 @@
               "minLength": 1
             },
             "pauseId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ref": {
               "type": "string",
               "minLength": 1
             },
@@ -856,6 +869,7 @@
             "runId",
             "workflowName",
             "nodeId",
+            "ref",
             "message",
             "form",
             "options"
@@ -984,218 +998,48 @@
         {
           "type": "object",
           "properties": {
-            "runId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sender": {
-              "type": "object",
-              "properties": {
-                "platformUserId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "displayName": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "platformUserId"
-              ]
-            },
-            "action": {
-              "type": "string",
-              "const": "approve"
-            },
-            "response": {
-              "type": "object",
-              "properties": {
-                "nodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "pauseId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "text": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "required": [
-            "runId",
-            "sender",
-            "action"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "runId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sender": {
-              "type": "object",
-              "properties": {
-                "platformUserId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "displayName": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "platformUserId"
-              ]
-            },
-            "action": {
-              "type": "string",
-              "const": "reject"
-            },
-            "response": {
-              "type": "object",
-              "properties": {
-                "nodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "pauseId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "text": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "required": [
-            "runId",
-            "sender",
-            "action"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "runId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sender": {
-              "type": "object",
-              "properties": {
-                "platformUserId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "displayName": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "platformUserId"
-              ]
-            },
-            "action": {
-              "type": "string",
-              "const": "respond"
-            },
-            "response": {
-              "type": "object",
-              "properties": {
-                "nodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "pauseId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "text": {
-                  "type": "string"
-                },
-                "decision": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "decision"
-              ]
-            }
-          },
-          "required": [
-            "runId",
-            "sender",
-            "action",
-            "response"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "runId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sender": {
-              "type": "object",
-              "properties": {
-                "platformUserId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "displayName": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "platformUserId"
-              ]
-            },
             "action": {
               "type": "string",
               "const": "answer"
             },
-            "response": {
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sender": {
               "type": "object",
               "properties": {
-                "nodeId": {
+                "platformUserId": {
                   "type": "string",
                   "minLength": 1
                 },
-                "pauseId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "choose": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "text": {
+                "displayName": {
                   "type": "string"
                 }
               },
               "required": [
-                "nodeId",
-                "pauseId",
-                "choose"
+                "platformUserId"
               ]
+            },
+            "choose": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "recommended": {
+              "type": "boolean",
+              "const": true
+            },
+            "text": {
+              "type": "string"
             }
           },
           "required": [
-            "runId",
-            "sender",
             "action",
-            "response"
+            "ref",
+            "sender"
           ]
         },
         {
@@ -1345,111 +1189,19 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "approved"
-            },
-            "type": {
-              "type": "string",
-              "enum": [
-                "interactive_loop",
-                "approval_gate",
-                "attention"
-              ]
+              "const": "answered"
             },
             "resumed": {
               "type": "boolean"
-            },
-            "waitingForCapacity": {
-              "type": "boolean",
-              "const": true
-            },
-            "refusal": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "message": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "kind",
-                "message"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "type",
-            "resumed"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "rejected"
             },
             "cancelled": {
               "type": "boolean"
-            },
-            "maxAttemptsReached": {
-              "type": "boolean"
-            },
-            "writeBack": {
-              "type": "boolean"
-            },
-            "newMode": {
-              "type": "boolean"
-            },
-            "resumed": {
-              "type": "boolean"
-            },
-            "waitingForCapacity": {
-              "type": "boolean",
-              "const": true
-            },
-            "refusal": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "message": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "kind",
-                "message"
-              ]
             },
             "cleanupWarnings": {
               "type": "array",
               "items": {
                 "type": "string"
               }
-            }
-          },
-          "required": [
-            "kind",
-            "cancelled",
-            "maxAttemptsReached",
-            "writeBack",
-            "newMode",
-            "resumed"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "answered"
-            },
-            "resumed": {
-              "type": "boolean"
             },
             "waitingForCapacity": {
               "type": "boolean",

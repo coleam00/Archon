@@ -31,7 +31,7 @@ function needsApproval(run: Run): boolean {
  * stream (above the composer) so it persists while messages scroll.
  *
  * Runs paused on a human gate render their approval inline (reusing
- * ApprovalContext + ApprovalPanel — same approve/reject + comment-injection as
+ * ApprovalContext + ApprovalPanel — the same gate answer and comment as
  * everywhere else) so you can act without leaving the chat. They're always
  * shown — a paused run needs you. Plain running runs follow a 1-vs-N collapse:
  *

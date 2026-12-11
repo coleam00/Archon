@@ -38,7 +38,6 @@ import {
   declaredAnswererNameSchema,
   itemKeySchema,
   approvalContextSchema,
-  expectedApprovalGateSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -317,49 +316,6 @@ export const cancelWorkflowRunResponseSchema = z
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');
-
-/** POST /api/workflows/runs/:runId/approve request body. */
-export const approveWorkflowRunBodySchema = z
-  .object({ comment: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('ApproveWorkflowRunBody');
-
-/** POST /api/workflows/runs/:runId/reject request body. */
-export const rejectWorkflowRunBodySchema = z
-  .object({ reason: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('RejectWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/respond request body (#2707 step 2). `decision` must be
- * one of the paused gate's declared decisions; `approve`/`reject` are sugar for the same
- * outcome the dedicated routes above produce.
- */
-export const respondWorkflowRunBodySchema = z
-  .object({
-    decision: z.string().min(1),
-    text: z.string().optional(),
-    expectedGate: expectedApprovalGateSchema.optional(),
-  })
-  .openapi('RespondWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/answer request body: an answer to a paused attention
- * wait. `occurrence` is the one run-attention reports; an answer for any other occurrence
- * is refused. `choose` holds declared option ids (none for a message form);
- * `recommended: true` chooses the option the wait recommends instead. `as` is the name
- * the answerer declares for itself: recorded with the answer as a claim, never checked.
- */
-export const answerWorkflowRunBodySchema = z
-  .object({
-    occurrence: z.string(),
-    choose: z.array(z.string().min(1)).optional(),
-    recommended: z.literal(true).optional(),
-    text: z.string().optional(),
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .refine(body => body.recommended !== true || (body.choose ?? []).length === 0, {
-    message: 'Use choose or recommended, not both',
-  })
-  .openapi('AnswerWorkflowRunBody');
 
 /** DELETE /api/workflows/:name/node-sessions path params. */
 export const resetWorkflowNodeSessionsParamsSchema = z

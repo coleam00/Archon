@@ -145,19 +145,8 @@ test('bidirectional requests preserve messages, every action result, send, foote
       reason: 'not_allowed',
     });
     const responses: ChatRunActionResponse[] = [
-      { status: 'done', result: { kind: 'approved', type: 'approval_gate', resumed: true } },
-      {
-        status: 'done',
-        result: {
-          kind: 'rejected',
-          cancelled: false,
-          maxAttemptsReached: false,
-          writeBack: true,
-          newMode: false,
-          resumed: false,
-        },
-      },
       { status: 'done', result: { kind: 'answered', resumed: true } },
+      { status: 'done', result: { kind: 'answered', resumed: false, cancelled: true } },
       { status: 'done', result: { kind: 'resumed', resumed: false } },
       { status: 'done', result: { kind: 'cooperative', cancelled: false } },
       {
@@ -191,10 +180,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
     const actions: ChatRunAction[] = [
       {
         action: 'answer',
-        runId: 'run',
+        ref: 'run:pause',
         sender: message.sender,
-        response: { nodeId: 'hold', pauseId: 'pause', choose: ['a', 'b'], text: 'why' },
+        choose: ['a', 'b'],
+        text: 'why',
       },
+      { action: 'answer', ref: 'run:pause', sender: message.sender, recommended: true },
       { action: 'resume', runId: 'run', sender: message.sender },
     ];
     for (const action of actions) {
@@ -210,6 +201,7 @@ test('bidirectional requests preserve messages, every action result, send, foote
           workflowName: 'nightly',
           nodeId: 'review',
           pauseId: 'pause',
+          ref: 'run:pause',
           gateType: 'interactive_loop',
           message: 'Review',
           decisions: [{ id: 'approve' }, { id: 'reject' }],
@@ -222,6 +214,7 @@ test('bidirectional requests preserve messages, every action result, send, foote
           runId: 'run',
           workflowName: 'nightly',
           nodeId: 'hold',
+          ref: 'run:legacy:hold',
           message: 'Pick',
           form: 'multi_select',
           options: [{ id: 'a', label: 'A' }, { id: 'b' }],
@@ -272,6 +265,7 @@ test('bidirectional requests preserve messages, every action result, send, foote
       runId: 'run',
       nodeId: 'gate',
       pauseId: 'pause',
+      ref: 'run:pause',
       message: 'Choose',
       authoredOutcome: 'succeeded',
       decisions: [{ id: 'ship', label: 'Ship it' }],
@@ -449,7 +443,7 @@ test('optional capabilities are absent and cannot be invoked when undeclared', a
   ).rejects.toThrow('attentionNotices capability must match its handler');
 });
 
-test('schemas constrain actor, identity, protocol, events and structured gate responses', () => {
+test('schemas constrain actor, identity, protocol, events and answers by ref', () => {
   expect(chatActorSchema.safeParse({ kind: 'operator' }).success).toBe(false);
   expect(chatActorSchema.parse({ kind: 'user', userId: 'id' })).toEqual({
     kind: 'user',
@@ -476,29 +470,20 @@ test('schemas constrain actor, identity, protocol, events and structured gate re
     },
   ] satisfies ChatRunEvent[])
     expect(chatRunEventSchema.parse(event)).toEqual(event);
-  const target = { runId: 'run', sender: { platformUserId: 'user' } };
-  expect(chatRunActionSchema.safeParse({ ...target, action: 'respond' }).success).toBe(false);
-  // A typed answer always names the occurrence it answers, so a stale one is refused.
+  // A pause is decided only by `answer`, by the ref a notice or gate event carries.
+  // Each legacy payload is complete, so only the removal of its variant refuses it.
+  const sender = { platformUserId: 'user' };
+  const gate = { nodeId: 'node', pauseId: 'pause' };
+  for (const legacy of [
+    { action: 'approve', runId: 'run', sender, response: { ...gate, text: 'ok' } },
+    { action: 'reject', runId: 'run', sender, response: { ...gate, text: 'no' } },
+    { action: 'respond', runId: 'run', sender, response: { ...gate, decision: 'ship' } },
+    { action: 'answer', runId: 'run', sender, response: { ...gate, choose: ['a'] } },
+  ])
+    expect(chatRunActionSchema.safeParse(legacy).success).toBe(false);
   expect(
-    chatRunActionSchema.safeParse({
-      ...target,
-      action: 'answer',
-      response: { nodeId: 'node', choose: ['a'] },
-    }).success
-  ).toBe(false);
-  const action = chatRunActionSchema.parse({
-    ...target,
-    action: 'respond',
-    response: { decision: 'ship', nodeId: 'node', pauseId: 'pause', text: 'feedback' },
-  });
-  expect(action.action).toBe('respond');
-  if (action.action === 'respond')
-    expect(action.response).toEqual({
-      decision: 'ship',
-      nodeId: 'node',
-      pauseId: 'pause',
-      text: 'feedback',
-    });
+    chatRunActionSchema.parse({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] })
+  ).toEqual({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] });
 });
 
 test('closure rejects pending calls with typed failure on closed', async () => {

@@ -29,8 +29,8 @@ test('published handler extraction accepts LF and CRLF checkouts', () => {
 });
 
 const answers = JSON.stringify([
-  { runId: 'first', occurrence: 'first-pause', option: 'retry' },
-  { runId: 'second', occurrence: 'second-pause', option: 'stop' },
+  { ref: 'first', option: 'retry' },
+  { ref: 'second', option: 'stop' },
 ]);
 
 function runHandler(input: string, firstStatus = 0, firstOk = true) {
@@ -39,8 +39,8 @@ function runHandler(input: string, firstStatus = 0, firstOk = true) {
       'bash',
       '-c',
       `archon() {
-        printf 'attempt:%s\\n' "$3" >&2
-        if [ "$3" = first ]; then
+        printf 'attempt:%s\\n' "$4" >&2
+        if [ "$4" = first ]; then
           printf '{"ok":%s,"reason":"first-result"}\\n' "$FIRST_OK"
           return "$FIRST_STATUS"
         fi

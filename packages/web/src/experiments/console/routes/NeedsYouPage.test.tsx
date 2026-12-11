@@ -62,6 +62,7 @@ const web: RunsAttention = {
       nodeId: 'ask',
       message: 'Merge it?',
       occurrence: 'p1',
+      ref: 'question:p1',
       form: 'select',
       options: [{ id: 'merge', does: 'Merges it.' }],
     }),
@@ -71,6 +72,7 @@ const web: RunsAttention = {
       respondTo: { runId: 'gate', nodeId: 'gate' },
       message: 'Ship it?',
       occurrence: 'p2',
+      ref: 'gate:p2',
       decisions: [{ id: 'approve' }, { id: 'reject' }],
     }),
     paused('limit', 'issue-4', {

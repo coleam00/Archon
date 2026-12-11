@@ -23,13 +23,9 @@ test('generated schema and runtime agree on actor and action constraints', () =>
     ChatStartFailure: [{ retryable: true }, { retryable: 'yes' }, {}],
     ChatRunAction: [
       { runId: 'r', sender: { platformUserId: 'u' }, action: 'cancel' },
-      { runId: 'r', sender: { platformUserId: 'u' }, action: 'respond' },
-      {
-        runId: 'r',
-        sender: { platformUserId: 'u' },
-        action: 'respond',
-        response: { decision: 'ship', pauseId: 'p', nodeId: 'n' },
-      },
+      { runId: 'r', sender: { platformUserId: 'u' }, action: 'approve' },
+      { ref: 'r:p', sender: { platformUserId: 'u' }, action: 'answer', choose: ['ship'] },
+      { runId: 'r', sender: { platformUserId: 'u' }, action: 'answer', choose: ['ship'] },
     ],
     ChatInbound: [
       { conversationId: 'c', sender: { platformUserId: 'u' }, text: 'hello' },
