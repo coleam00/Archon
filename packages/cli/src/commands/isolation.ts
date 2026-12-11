@@ -440,7 +440,7 @@ export async function isolationCleanupMergedCommand(
   const codebases = await listWorktreeCodebases();
 
   if (codebases.length === 0 && !json) {
-    console.log('No codebases with active environments found.');
+    console.log('No codebases with active worktrees found.');
     return 0;
   }
 

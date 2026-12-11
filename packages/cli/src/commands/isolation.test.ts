@@ -1178,7 +1178,10 @@ describe('isolationCleanupMergedCommand', () => {
       codebaseId === 'gone' ? goneOutcome : swept({ removed: ['done'] })
     );
     expect(await cleanupRoute('--merged')).toBe(0);
+    // The default pass never runs the listing that retires records with a missing directory.
+    expect(mockListEnvironments).not.toHaveBeenCalled();
     expect(printed()).toContain('/tmp/gone-repo');
+    expect(printed()).toContain('archon isolation cleanup --merged --release-gone');
     for (const { branchName } of goneOutcome.released ? [] : goneOutcome.environments) {
       expect(printed()).toContain(branchName);
     }

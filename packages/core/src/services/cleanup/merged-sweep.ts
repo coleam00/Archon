@@ -99,7 +99,8 @@ interface MergedSweep {
  * unmounted disk. `releaseGone` does nothing to a checkout that exists, so no record of an
  * existing repository is released this way. A checkout that exists but cannot be read
  * still fails the sweep.
- * A repository with no merge remote (see resolveMergeRemote) keeps every environment.
+ * A repository with no merge remote (see resolveMergeRemote) keeps every worktree that
+ * reaches merge judgment.
  */
 export async function cleanupMergedWorktrees(
   codebaseId: string,
