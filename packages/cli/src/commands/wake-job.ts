@@ -13,7 +13,7 @@ import { statSync } from 'node:fs';
 import {
   installedScheduleKey,
   nativeScheduleDefinition,
-  scheduleLaunchKey,
+  SCHEDULE_KEY_ENV,
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import {
@@ -59,6 +59,22 @@ function fileIdentity(path: string): string | undefined {
   return found && `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`;
 }
 
+// Read once: the route's exit record, a start failure and the watch each ask for it.
+let launch: { key: string | undefined } | undefined;
+
+/**
+ * The launch key this process was started with, taken out of its environment on the first
+ * read so nothing it starts, such as a workflow run, inherits it. Set again (even to '')
+ * before a later read, it is read again.
+ */
+function launchKey(): string | undefined {
+  if (launch === undefined || SCHEDULE_KEY_ENV in process.env) {
+    launch = { key: process.env[SCHEDULE_KEY_ENV] || undefined };
+    delete process.env[SCHEDULE_KEY_ENV];
+  }
+  return launch.key;
+}
+
 /**
  * The wake job's definition file, when this watch was started by the definition installed as
  * it starts: its launch key is that definition's. Only launchd stops a running watcher when
@@ -73,7 +89,7 @@ export async function followedWakeJob(
   scheduler: NativeScheduleOptions = {}
 ): Promise<FollowedWakeJob | undefined> {
   if (!watch) return undefined;
-  const launched = scheduleLaunchKey();
+  const launched = launchKey();
   const target = workflowWakeScheduleTarget();
   const path = nativeScheduleDefinition(target, scheduler);
   const identity = path === undefined ? undefined : fileIdentity(path);
