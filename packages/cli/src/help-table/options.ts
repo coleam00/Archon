@@ -1,11 +1,15 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import { ACCEPTED_FLAGS } from '../accepted-flags';
+import { COMMAND_FLAGS } from '../accepted-flags';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import type { FlagHelp, FlagOwner } from './types';
 
-/** The commands that accept `flag`, as help owners, from the flag declaration. */
+/**
+ * The commands that read `flag` themselves, as help owners, from the flag declaration. An
+ * operator operation accepts the chat project scope only to refuse it, so its help does not
+ * offer it.
+ */
 function ownersAccepting(flag: string): FlagOwner[] {
-  return Object.entries(ACCEPTED_FLAGS)
+  return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
       const [command = '', ...subcommand] = path.split(' ');
@@ -18,7 +22,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw), which read a ref across the install',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {

@@ -1,8 +1,13 @@
 // @archon-test-isolated
 /** The operator operations over HTTP, read back from the status and body as a client would. */
-import { runOperatorConformance } from '@archon/core/operations/operation.conformance';
+import { expect, test } from 'bun:test';
+import {
+  runOperatorConformance,
+  type ConformanceHost,
+} from '@archon/core/operations/operation.conformance';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { httpSurface } from '../test-support/operation-surface';
+import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
+import { httpSurface, operationApp } from '../test-support/operation-surface';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -30,4 +35,42 @@ const REFUSAL_STATUS = {
   some_refused: 409,
 };
 
-runOperatorConformance('HTTP', ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS));
+/**
+ * The caller of an HTTP request is who its identity names, resolved by the route, never the
+ * operator: a cancel by someone who neither started the run nor is an admin is refused by the
+ * engine's own check, and the one who started it may cancel it.
+ */
+function callerOnTheRequest(host: ConformanceHost): void {
+  test('a cancel names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const { findOrCreateUserByPlatformIdentity } = await import('@archon/core/db/users');
+    const starter = await findOrCreateUserByPlatformIdentity('web', 'starter', 'starter');
+    const run = await host.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: host.codebaseId,
+      origin: { userId: starter.id },
+    });
+    const app = operationApp(operatorOperations, host.deps);
+    const cancelAs = (caller: string) =>
+      app.request('/api/workflows/runs/cancel', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
+        body: JSON.stringify({ run: run.id }),
+      });
+
+    const refused = await cancelAs('someone-else');
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect((await host.store.getWorkflowRun(run.id))?.status).toBe('pending');
+
+    const cancelled = await cancelAs('starter');
+    expect(cancelled.status).toBe(200);
+    expect((await host.store.getWorkflowRun(run.id))?.status).toBe('cancelled');
+  });
+}
+
+runOperatorConformance(
+  'HTTP',
+  ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS),
+  [callerOnTheRequest]
+);

@@ -123,7 +123,12 @@ export async function readTargetItem(
   if (found === null)
     return {
       ok: false,
-      refusal: { code: 'unknown_item', message: `No item '${key}' in project ${project.name}.` },
+      refusal: {
+        code: 'unknown_item',
+        message:
+          `No item '${key}' in project ${project.name}. Check the item key and the project; ` +
+          "`archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on.",
+      },
     };
   if (found.degraded.length > 0) {
     const runIds = found.degraded.map(report => report.runId);
@@ -191,7 +196,12 @@ export async function resolveRunTarget(
     return run === null
       ? {
           ok: false,
-          refusal: { code: 'unknown_run', message: `No run has id '${target.run}'.` },
+          refusal: {
+            code: 'unknown_run',
+            message:
+              `No run has id '${target.run}'. Give the run's full id, not a prefix: ` +
+              '`archon workflow runs` lists runs with their ids, as does the run page in the console.',
+          },
         }
       : { ok: true, runs: [run] };
   }

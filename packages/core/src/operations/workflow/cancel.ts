@@ -139,7 +139,8 @@ export async function cancelWorkflow(
       throw new CancelRefusedError(
         'not_stopped',
         'The owner process stopped, but the isolation container could not be confirmed stopped. ' +
-          `Run state was not changed. ${(error as Error).message}`
+          `Run state was not changed. ${(error as Error).message} ` +
+          'Inspect the managed containers, then cancel again, or abandon the run once its container is gone.'
       );
     }
   }

@@ -717,8 +717,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
-                             (attention --ref, answer --ref, withdraw), which read a ref across the install
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
+                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.

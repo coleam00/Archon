@@ -141,7 +141,8 @@ export function ownerNotStoppedMessage(
     case undefined:
       return (
         `Could not ask run ${runId}'s owner endpoint whether an owner is live ` +
-        `(${error.detail}). The run was not changed.`
+        `(${error.detail}). The run was not changed. Try again; if the endpoint keeps failing, ` +
+        "confirm the run's process is gone before you abandon the run."
       );
   }
 }
@@ -404,7 +405,8 @@ export async function stopLiveOwner(
       kind: 'not_stopped',
       message:
         `Could not stop the live owner of run ${run.id} (pid ${String(target.pid)}): ` +
-        `${(error as Error).message}. The run was not changed.`,
+        `${(error as Error).message}. The run was not changed. Stop process ` +
+        `${String(target.pid)} yourself, then try again.`,
     };
   }
 }

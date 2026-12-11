@@ -201,27 +201,34 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
     test("a user who neither started the run nor is an admin is refused by the engine's own check", async () => {
       const { getDatabase } = await import('../db/connection');
-      for (const id of ['starter-a', 'member-b'])
-        await getDatabase().query(
-          "INSERT INTO remote_agent_users (id, role) VALUES ($1, 'member') ON CONFLICT DO NOTHING",
-          [id]
-        );
-      const runId = await pendingRun('build');
       await getDatabase().query(
-        'UPDATE remote_agent_workflow_runs SET user_id = $1 WHERE id = $2',
-        ['starter-a', runId]
+        "INSERT INTO remote_agent_users (id, role) VALUES ('starter-a', 'member')"
       );
+      const { id: runId } = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        origin: { userId: 'starter-a' },
+      });
       // The surfaces' callers are the operator, so the caller goes in at the entry every surface
       // shares, and the real `cancelWorkflow` decides.
-      const outcome = await invokeOperation(
-        operatorOperations.run_cancel,
-        host.deps,
-        { run: runId },
-        { kind: 'user', userId: 'member-b' },
-        'conformance'
-      );
-      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
+      const cancelAs = (userId: string) =>
+        invokeOperation(
+          operatorOperations.run_cancel,
+          host.deps,
+          { run: runId },
+          { kind: 'user', userId },
+          'conformance'
+        );
+      expect(await cancelAs('member-b')).toMatchObject({
+        ok: false,
+        refusal: {
+          code: 'not_permitted',
+          message: expect.stringContaining('Only the user who started this run'),
+        },
+      });
       expect(await statusOf(runId)).toBe('pending');
+      expect(await cancelAs('starter-a')).toMatchObject({ ok: true });
     });
 
     test('a caller the run refuses is refused not_permitted, and the run is unchanged', async () => {

@@ -64,7 +64,7 @@ const GATE_ANSWER = [CHAT, 'detach', 'occurrence', 'as'] as const satisfies Flag
  * positionals is the one that applies, and it lists every flag it reads: nothing is inherited
  * from a shorter path.
  */
-const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
+export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ai: ['scope', 'effort'],
   auth: [],
   chat: [],
