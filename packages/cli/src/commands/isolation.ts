@@ -62,7 +62,7 @@ export async function isolationListCommand(): Promise<void> {
   if (codebases.length === 0) {
     console.log('No codebases registered.');
     console.log(
-      'Register a project with `archon project add [path]`; a workflow run in it then creates its worktree.'
+      'Register one with `archon project add [path]`, or run a workflow in it; worktrees that isolated runs create are listed here.'
     );
     return;
   }

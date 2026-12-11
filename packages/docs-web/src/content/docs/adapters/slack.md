@@ -187,7 +187,6 @@ Once scoped, the assistant launches and manages runs through its native tools (C
 
 ```
 @your-bot /setproject my-app
-@your-bot What does the login flow do?
 ```
 
 ### Continue Work in Thread

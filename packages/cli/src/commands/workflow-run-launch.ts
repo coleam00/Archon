@@ -450,8 +450,8 @@ async function bindResumableRun(
   if (!options.resume) return null;
   if (!codebase) {
     throw new Error(
-      'Cannot resume: Not in a git repository.\n' +
-        'Either run from a git repo or register it with `archon project add [path]` first.'
+      'Cannot resume: this directory belongs to no registered project.\n' +
+        'Run the resume from the checkout of the project the run belongs to.'
     );
   }
   // Located during selection, because the graph this run executes had to be chosen from it.
