@@ -15,7 +15,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
-import type { WakeLastPass } from '@archon/core/workflows/wake-last-pass';
+import {
+  wakeLastPassPath,
+  writeWakeLastPass,
+  type WakeLastPass,
+} from '@archon/core/workflows/wake-last-pass';
+import type { InstalledJob } from '../triggers/native-schedule';
+import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -109,13 +115,29 @@ const inspect = mock(
 const NO_EXECUTABLE = { intervalSeconds: 5, executable: null, executableMissing: false } as const;
 /** The wake job's definition file a watch follows; none unless a test installs one. */
 let wakeJobDefinition: string | undefined;
+/** What the installed wake job's definition records; nothing unless a test says. */
+let installedJob: InstalledJob | undefined;
+/** The launch key the installed definition carries. */
+const JOB_KEY = 'com.archon.trigger.workflow-wake-test:key';
+const { SCHEDULE_KEY_ENV } = realNativeSchedule;
 mock.module('../triggers/native-schedule', () => ({
   ...realNativeSchedule,
   installNativeSchedule: install,
   removeNativeSchedule: remove,
   inspectNativeSchedule: inspect,
+  inspectInstalledSchedule: async (target: { id: string }) => {
+    const status = await inspect(target);
+    return status && { status, job: installedJob };
+  },
   nativeScheduleDefinition: () => wakeJobDefinition,
+  installedScheduleKey: async () => (wakeJobDefinition === undefined ? undefined : JOB_KEY),
 }));
+
+/** Installs `definition` as the wake job and starts the next watch as that definition does. */
+function startedByJob(definition: string): void {
+  wakeJobDefinition = definition;
+  process.env[SCHEDULE_KEY_ENV] = JOB_KEY;
+}
 
 // A watch runs run-file retention beside its passes; off unless a test turns it on.
 const retentionPass = mock<
@@ -141,7 +163,11 @@ import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
-import { WAKE_SCHEDULE_INSTALL_COMMAND, workflowWakeScheduleCommand } from './wake-schedule';
+import {
+  WAKE_SCHEDULE_INSTALL_COMMAND,
+  workflowWakeScheduleCommand,
+  workflowWakeScheduleTarget,
+} from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
 beforeEach(() => {
@@ -161,6 +187,9 @@ beforeEach(() => {
   inspect.mockReset();
   inspect.mockResolvedValue(undefined);
   wakeJobDefinition = undefined;
+  installedJob = undefined;
+  // No launch key: a watch is started by hand unless a test says otherwise.
+  process.env[SCHEDULE_KEY_ENV] = '';
   drain.mockReset();
   // The real drain by default, so a pass's own drain of the install's hosts reaches the
   // store; the observation tests stub it where they hand starts on.
@@ -401,6 +430,7 @@ test('schedule installs on Windows with a one-minute default and status reports 
       intervalSeconds: 60,
       executable: null,
       executableMissing: false,
+      passesHere: null,
     });
     // --interval belongs to install only.
     expect(
@@ -462,7 +492,7 @@ test.each([
   const directory = await mkdtemp(join(tmpdir(), 'archon-wake-job-'));
   try {
     const definition = join(directory, 'job.plist');
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     await writeFile(definition, 'job');
     // Installed a while ago, as a job the watch follows always is.
     await utimes(definition, new Date(0), new Date(0));
@@ -478,9 +508,12 @@ test.each([
       return [];
     });
     await withoutSleeps(async () => {
-      expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
-        0
-      );
+      expect(
+        await workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+        })
+      ).toBe(0);
     });
     expect(scan, what).toHaveBeenCalledTimes(1);
     expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
@@ -573,7 +606,7 @@ test('a watch following the wake job records its last pass, and status reports a
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     scan.mockRejectedValueOnce(new Error('database unavailable'));
     scan.mockImplementationOnce(async () => {
       process.emit('SIGTERM');
@@ -582,7 +615,10 @@ test('a watch following the wake job records its last pass, and status reports a
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
-          await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
+          await workflowContinuationCommand(host, 'wake', [], {
+            json: true,
+            watch: true,
+          })
         ).toBe(0);
       })
     );
@@ -605,7 +641,10 @@ test('a watch following the wake job records its last pass, and status reports a
     });
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
-        await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        await workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+        });
       })
     );
     inspect.mockResolvedValue({
@@ -693,8 +732,8 @@ test('the last-pass recorder writes one record at a time, each with the parts it
     const definition = join(home, 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
-    const job = await withHome(home, undefined, async () => followedWakeJob(true));
+    startedByJob(definition);
+    const job = await withHome(home, undefined, async () => followedWakeJob(true, undefined));
     expect(job).toBeDefined();
     const started: WakeLastPass[] = [];
     const firstStarted = Promise.withResolvers<void>();
@@ -739,7 +778,7 @@ test('a watch runs run-file retention at its start and again after each interval
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     const report = (failed: { runId: string; path: string; error: string }[]) => ({
       days: 14,
       applied: true,
@@ -791,7 +830,10 @@ test('a watch runs run-file retention at its start and again after each interval
     let watching: Promise<number> | undefined;
     try {
       await withHome(home, undefined, async () => {
-        watching = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        watching = workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+        });
         // A loop that never waits ends the watch (its second pass stops it) before any hold.
         const release = await Promise.race([held.promise, watching.then(() => undefined)]);
         expect(release).toBeDefined();
@@ -843,7 +885,7 @@ test('a watch the job started that fails before its first pass records the failu
     await mkdir(join(home, 'schedules'));
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     await withHome(home, undefined, async () => {
       expect(
         await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }, () =>
@@ -896,6 +938,88 @@ test.each([
   }
 );
 
+test("status says whether the installed job's own watch passed a wake on this archon", async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-status-'));
+  try {
+    await withHome(home, undefined, async () => {
+      inspect.mockResolvedValue({
+        path: 'installed',
+        registered: true,
+        log: 'log',
+        lastRunAt: null,
+        intervalSeconds: 5,
+        executable: null,
+        executableMissing: false,
+      });
+      installedJob = { archonHome: home, programArguments: cliProgramArguments(), key: JOB_KEY };
+      const at = '2026-12-11T10:00:00.000Z';
+      const installation = installationOf(cliProgramArguments());
+      await writeWakeLastPass(wakeLastPassPath(workflowWakeScheduleTarget()), {
+        at,
+        pid: 7,
+        ok: true,
+        parts: { wake: { at, ok: true, errors: [] } },
+        key: JOB_KEY,
+        ...(installation ? { installation } : {}),
+        revision: 'engine',
+      });
+      expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
+      expect(output.at(-1)).toMatchObject({ passesHere: { pid: 7, at, ok: true } });
+      // Another revision: the update that installed it has not seen the job pass on it yet.
+      fingerprint = 'updated';
+      expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
+      expect(output.at(-1)).toMatchObject({ passesHere: null });
+    });
+  } finally {
+    await removeTempTree(home);
+  }
+});
+
+test('only a watch the installed definition started writes the job record, naming its writer', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-keyed-'));
+  try {
+    const definition = join(home, 'job.plist');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    // Each watch ends after its first pass.
+    const watch = async (key: string) => {
+      process.env[SCHEDULE_KEY_ENV] = key;
+      scan.mockImplementationOnce(async () => {
+        process.emit('SIGTERM');
+        return [];
+      });
+      return withHome(home, undefined, () =>
+        withoutSleeps(() =>
+          workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
+        )
+      );
+    };
+    const records = async () => (await readdir(join(home, 'schedules'))).sort();
+
+    // Started by hand, or by an earlier definition, with the job installed: it records apart,
+    // as every waker the job did not start.
+    expect(await watch('')).toBe(0);
+    expect(await watch(`${JOB_KEY}-earlier`)).toBe(0);
+    expect(await records()).toEqual(['waker-watch.last-pass.json']);
+
+    expect(await watch(JOB_KEY)).toBe(0);
+    const record = (await records()).find(name => name.startsWith('workflow-wake-'));
+    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'))).toMatchObject(
+      {
+        pid: process.pid,
+        key: JOB_KEY,
+        revision: 'engine',
+        parts: { wake: { ok: true } },
+      }
+    );
+    // Nothing the watch starts inherits the key.
+    expect(process.env[SCHEDULE_KEY_ENV]).toBeUndefined();
+  } finally {
+    await removeTempTree(home);
+  }
+});
+
 test('a watch following the wake job stops when its sources file changes, and exits 0 after a failed pass', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));
   try {
@@ -906,7 +1030,7 @@ test('a watch following the wake job stops when its sources file changes, and ex
     await writeFile(sources, '{"version":1,"sources":[]}');
     await utimes(definition, new Date(0), new Date(0));
     await utimes(sources, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     // A failed pass earlier in the watch's life does not make the planned stop a failure.
     scan.mockRejectedValueOnce(new Error('database unavailable'));
     scan.mockImplementationOnce(async () => {
@@ -1616,13 +1740,14 @@ test('after the install env file rotates, the next run the wake job resumes gets
     await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
     await utimes(definition, new Date(0), new Date(0));
     await utimes(env, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     // What the job hands every watcher it starts: the environment it was installed with,
     // which still carries a stale token.
     const inherited = {
       ...saved,
       ARCHON_HOME: home,
       CLAUDE_CODE_OAUTH_TOKEN: 'stale-inherited-value',
+      [SCHEDULE_KEY_ENV]: JOB_KEY,
     };
     // A resumed run executes in the watcher's process, and its provider reads this env.
     const received: (string | undefined)[] = [];
@@ -1658,7 +1783,10 @@ test('after the install env file rotates, the next run the wake job resumes gets
       withoutSleeps(async () => {
         replaceEnv(inherited);
         await loadCliEnv(home);
-        return workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        return workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+        });
       });
 
     expect(await watcher()).toBe(0);
@@ -1696,8 +1824,8 @@ test('a repo-scope env file created after the watch started is a change', async 
   try {
     const definition = join(root, 'job.xml');
     await writeFile(definition, 'job');
-    wakeJobDefinition = definition;
-    const followed = await withHome(root, undefined, async () => followedWakeJob(true));
+    startedByJob(definition);
+    const followed = await withHome(root, undefined, async () => followedWakeJob(true, undefined));
     if (followed === undefined) throw new Error('the job was not followed');
     // The watch's cwd had no `.archon/.env` when it started.
     const repoEnv = join(root, '.archon', '.env');
@@ -1721,7 +1849,7 @@ test('a resumed run executing when the env file changes runs to its end before t
     await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
     await utimes(definition, new Date(0), new Date(0));
     await utimes(env, new Date(0), new Date(0));
-    wakeJobDefinition = definition;
+    startedByJob(definition);
     let finish!: (value: { success: true; workflowRunId: string }) => void;
     const settled = new Promise<{ success: true; workflowRunId: string }>(resolve => {
       finish = resolve;

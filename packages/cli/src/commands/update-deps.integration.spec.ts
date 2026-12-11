@@ -76,7 +76,7 @@ test('the update reads the install through the engine and lifts only the hold se
   await closeDatabase();
   await bindPack(join(root, 'pack'), join(root, 'project'));
 
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   // Engine state is read in-process: no command runs for it.
   const spawned = spyOn(Bun, 'spawn');
   try {
@@ -110,7 +110,7 @@ test('the update reads the install through the engine and lifts only the hold se
 });
 
 test('a home with no database yet is read as empty and left without one', async () => {
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   expect(deps.store).toMatchObject({ kind: 'sqlite', exists: false });
   expect(await deps.runs()).toEqual({ live: [], paused: 0 });
   expect(await deps.currentHold()).toBeNull();
@@ -121,6 +121,30 @@ test('a home with no database yet is read as empty and left without one', async 
 test('a trigger file that does not read refuses discovery instead of being skipped', async () => {
   await bindPack(join(root, 'pack'), join(root, 'project'));
   await writeFile(join(root, 'home', 'triggers', 'broken.json'), 'not json');
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   await expect(deps.discoverSources()).rejects.toThrow('broken.json');
+});
+
+test("a release install reads Archon's own releases", async () => {
+  const deps = await connectUpdateDeps(['archon'], {});
+  const answer = async (input: string | URL | Request) =>
+    String(input).endsWith('/releases/latest')
+      ? new Response(null, {
+          status: 302,
+          headers: { location: '/coleam00/Archon/releases/tag/v0.20.0' },
+        })
+      : new Response('bytes');
+  const fetched = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(answer, { preconnect: fetch.preconnect })
+  );
+  try {
+    expect(await deps.latestRelease()).toBe('v0.20.0');
+    await deps.release('v0.20.0').file('checksums.txt');
+    expect(fetched.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://github.com/coleam00/Archon/releases/latest',
+      'https://github.com/coleam00/Archon/releases/download/v0.20.0/checksums.txt',
+    ]);
+  } finally {
+    fetched.mockRestore();
+  }
 });

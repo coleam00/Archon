@@ -3,9 +3,9 @@ import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { readSourceCommit } from '@archon/paths/source-commit';
 
 /**
- * Names the Archon engine installed right now. A resident process keeps the
- * engine it loaded at start, so comparing this with its start value tells it
- * the install moved on. A compiled binary is named by its file identity: an
+ * Names the revision of the Archon engine installed right now; `installationOf` names which
+ * install it is. A resident process keeps the engine it loaded at start, so comparing this
+ * with its start value tells it the install moved on. A compiled binary is named by its file identity: an
  * upgrade replaces or rewrites the file, while `BUNDLED_GIT_COMMIT` is a
  * compile-time constant that never changes in a running process. A source
  * install is named by the commit of the checkout this file sits in.

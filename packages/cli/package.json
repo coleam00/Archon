@@ -203,7 +203,8 @@
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
       "src/utils/tracker-exit.test.ts",
-      "src/utils/install-hosts.test.ts"
+      "src/utils/install-hosts.test.ts",
+      "src/utils/github-release.test.ts"
     ],
     [
       "src/utils/detached-resume-receipt.test.ts"
@@ -274,7 +275,9 @@
       "src/commands/token-hygiene.test.ts"
     ],
     [
-      "src/commands/update.test.ts"
+      "src/commands/update.test.ts",
+      "src/commands/update-swap.test.ts",
+      "src/commands/update-move.test.ts"
     ]
   ]
 }

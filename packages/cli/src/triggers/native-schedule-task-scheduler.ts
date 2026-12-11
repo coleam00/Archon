@@ -1,8 +1,8 @@
 /**
  * Windows: a Task Scheduler task under `\Archon\`. A task has no environment of its own, so
- * it runs a `.cmd` wrapper that sets `ARCHON_HOME` and `PATH` before the command. The task
- * starts the wrapper through archon's schedule launcher, which keeps every window the tick
- * opens off the operator's screen (`windows-hidden-desktop.ts`).
+ * it runs a `.cmd` wrapper that sets `ARCHON_HOME`, `PATH` and a keyed job's launch key before
+ * the command. The task starts the wrapper through archon's schedule launcher, which keeps
+ * every window the tick opens off the operator's screen (`windows-hidden-desktop.ts`).
  */
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ import {
   type RunCommand,
   type ScheduleBackend,
   type ScheduledJob,
+  SCHEDULE_KEY_ENV,
 } from './native-schedule';
 
 const SCHTASKS = 'schtasks.exe';
@@ -68,6 +69,7 @@ export function renderTaskWrapper(job: ScheduledJob): string {
     'chcp 65001 >nul',
     `set "ARCHON_HOME=${cmdValue(job.archonHome)}"`,
     `set "PATH=${cmdValue(job.path)}"`,
+    ...(job.key === undefined ? [] : [`set "${SCHEDULE_KEY_ENV}=${cmdValue(job.key)}"`]),
     `(cd /d ${cmdArgument(job.workingDirectory)} && ${command}) ${output}`,
     '',
   ].join('\r\n');
@@ -81,16 +83,24 @@ function cmdArgumentValue(quoted: string): string {
 /** The inverse of `renderTaskWrapper` for what check needs; undefined for any other file. */
 export function readTaskWrapper(wrapper: string): InstalledJob | undefined {
   const lines = wrapper.split('\r\n');
-  const home = lines
-    .map(line => /^set "ARCHON_HOME=(.*)"$/.exec(line)?.[1])
-    .find(value => value !== undefined);
+  const value = (name: string) =>
+    lines
+      .map(line => (line.startsWith(`set "${name}=`) && line.endsWith('"') ? line : undefined))
+      .find(line => line !== undefined)
+      ?.slice(`set "${name}=`.length, -1)
+      .replaceAll('%%', '%');
+  const home = value('ARCHON_HOME');
+  const path = value('PATH');
+  const key = value(SCHEDULE_KEY_ENV);
   const command = lines
     .map(line => /^\(cd \/d "[^"]*" && (.*)\) (?:>> "[^"]*" 2>&1|>nul 2>&1)$/.exec(line)?.[1])
     .find(value => value !== undefined);
   if (home === undefined || command === undefined) return undefined;
   return {
-    archonHome: home.replaceAll('%%', '%'),
+    archonHome: home,
     programArguments: [...command.matchAll(/"([^"]*)"/g)].map(match => cmdArgumentValue(match[1])),
+    ...(path === undefined ? {} : { path }),
+    ...(key === undefined ? {} : { key }),
   };
 }
 

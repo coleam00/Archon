@@ -10,7 +10,10 @@
  * execution host `archon hold` uses, only when the update is allowed to write.
  */
 import { realpathSync } from 'node:fs';
+import { getPluginsPath } from '@archon/paths';
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
+import { FIRST_PARTY_PLUGIN_REPO } from '@archon/plugin-manifest';
+import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
@@ -18,6 +21,9 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { requireCliUserId } from '../utils/cli-user';
+import { installationOf } from '../utils/cli-program-arguments';
+import { engineFingerprint } from '../utils/engine-fingerprint';
+import { githubRelease, latestReleaseTag } from '../utils/github-release';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
@@ -109,8 +115,12 @@ async function discoverSources(): Promise<WorkflowSource[]> {
   );
 }
 
+/**
+ * `archon` is the argv of the CLI being updated: the checkout's `cli.ts` under this Bun, or
+ * the executable path of a release binary, which after the swap runs the new one.
+ */
 export async function connectUpdateDeps(
-  checkout: string,
+  archon: string[],
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<UpdateDeps> {
   const store = await openReadOnly();
@@ -118,13 +128,12 @@ export async function connectUpdateDeps(
   // through the read-only one until `openForWrites` replaces it.
   const reader = { deps: { store: createWorkflowStore() } };
   let database = store.kind === 'sqlite' && !store.exists ? 'absent' : 'open';
-  const cli = `${checkout}/packages/cli/src/cli.ts`;
 
   const openForWrites = async (): Promise<InstallWrites> => {
     await closeDatabase();
     database = 'open';
     // As `archon hold` builds it: records the loaded engine, so a drain after the
-    // fast-forward leaves a failed preparation for a process on the new code.
+    // code changed leaves a failed preparation for a process on the new code.
     const host = await createCliWorkflowHost({ forgeTrustedEnv });
     return {
       setHold: async () => {
@@ -156,7 +165,7 @@ export async function connectUpdateDeps(
 
   return {
     exec,
-    archon: (...args) => [process.execPath, cli, ...args],
+    archon: (...args) => [...archon, ...args],
     store,
     currentHold: async () => {
       if (database === 'absent') return null;
@@ -166,10 +175,15 @@ export async function connectUpdateDeps(
     },
     runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
+    installation: () => installationOf(archon),
+    revision: engineFingerprint,
     services: async () => readServices(),
     discoverSources,
     openForWrites,
     backupSqlite,
+    latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
+    release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
+    installedPlugins: () => scanReceipts(getPluginsPath()),
     archonOnPath: () => {
       const found = Bun.which('archon');
       return found ? realpathSync(found) : null;

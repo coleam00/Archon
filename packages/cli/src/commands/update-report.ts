@@ -1,8 +1,8 @@
 /**
- * What `archon update` prints: the report of an update, the refusal for any install kind but
- * source, and their text form. `--json` prints the same objects; nothing stores them.
+ * What `archon update` prints: the report of an update of a source or quick-installer install,
+ * the refusal for a Homebrew or Docker install, and their text form. `--json` prints the same
+ * objects; nothing stores them.
  */
-import type { InstallKind } from '@archon/paths/install-kind';
 
 export type StepStatus = 'done' | 'failed' | 'skipped' | 'planned';
 
@@ -12,6 +12,30 @@ export interface Step {
   summary: string;
   /** The tail of a command's output, kept as evidence; never parsed. */
   output?: string;
+}
+
+/**
+ * A command the report tells an operator to run: the argv the update runs it with, and the
+ * directory it runs in. The directory is required: the CLI reads its project's settings,
+ * `DATABASE_URL` included, from where it runs, so a command pasted elsewhere could act on
+ * another install. `cmdlet` marks a PowerShell cmdlet step (the rollback's `Move-Item`),
+ * which runs without the call operator and fails without an exit code.
+ */
+export interface Command {
+  argv: string[];
+  cwd: string;
+  kind?: 'cmdlet';
+}
+
+/**
+ * What is left to do once the code changed and the update stopped: `retry` finishes the
+ * update, `back` returns to the code before it, or null when the install kind keeps no way
+ * back. Each is one ordered operation that stops at its first failure, and the message shows
+ * exactly these.
+ */
+export interface Recovery {
+  retry: Command[];
+  back: Command[] | null;
 }
 
 export interface InstallHold {
@@ -27,15 +51,14 @@ export interface InstallHold {
  */
 export type Restart = { kind: 'serve'; pid: number; port: number } | { kind: 'hand-started' };
 
-export interface UpdateReport {
+interface ReportBase {
   ok: boolean;
   dryRun: boolean;
-  installKind: 'source';
-  checkout: string;
+  /** What the install ran before: the checkout's commit, or the binary's version. */
   from: string;
-  /** The commit the checkout is moved to, null when the target did not resolve. */
+  /** The commit or version the install is moved to, null when the target did not resolve. */
   target: string | null;
-  /** `--ref`, or the upstream of the checkout's branch. */
+  /** `--ref`, the upstream of the checkout's branch, or the release tag. */
   targetRef: string | null;
   hold: {
     /** The install hold set before this update; it is never lifted here. */
@@ -45,15 +68,35 @@ export interface UpdateReport {
     liftedByThisUpdate: boolean;
   };
   steps: Step[];
+  /** Set when the update stopped after the code changed; null otherwise. */
+  recovery: Recovery | null;
   /** What the operator restarts by hand: the engine has no supported restart for these. */
   restart: Restart[];
   message: string;
 }
 
-/** Any install kind but source: nothing was read or changed. */
+export interface SourceReport extends ReportBase {
+  installKind: 'source';
+  checkout: string;
+}
+
+export interface ReleaseReport extends ReportBase {
+  installKind: 'quick-installer';
+  /** The executable the update replaces. */
+  executable: string;
+  /** Where the old binary is kept, once the swap replaced it; null before. */
+  previous: string | null;
+}
+
+export type UpdateReport = SourceReport | ReleaseReport;
+
+/** The install kinds `archon update` refuses. */
+export type RefusedKind = 'homebrew' | 'docker';
+
+/** A Homebrew or Docker install: nothing was read or changed. */
 export interface UpdateRefusal {
   ok: false;
-  installKind: Exclude<InstallKind, 'source'>;
+  installKind: RefusedKind;
   /** The commands that update this kind of install, in order. */
   instead: string[];
   message: string;
@@ -63,17 +106,10 @@ export type UpdateResult = UpdateReport | UpdateRefusal;
 
 const RUNNING_WORK =
   'https://archon.diy/getting-started/updating/#update-without-breaking-running-work';
-const RELEASE_FOLLOW_UP = [
-  'archon provider add <the providers you use>',
-  'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
-];
 
 /** What to run on an install `archon update` does not update. */
-export function refusal(
-  installKind: Exclude<InstallKind, 'source'>,
-  platform: NodeJS.Platform = process.platform
-): UpdateRefusal {
-  const notSource = 'archon update updates a source checkout only.';
+export function refusal(installKind: RefusedKind): UpdateRefusal {
+  const notUpdated = 'archon update updates source and quick-installer installs only.';
   switch (installKind) {
     case 'docker':
       return {
@@ -83,26 +119,19 @@ export function refusal(
           'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
           'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
         ],
-        message: `This Archon runs in Docker; ${notSource} Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.`,
+        message: `This Archon runs in Docker; ${notUpdated} Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.`,
       };
     case 'homebrew':
       return {
         ok: false,
         installKind,
-        instead: ['brew update', 'brew upgrade archon', ...RELEASE_FOLLOW_UP],
-        message: `Homebrew installed this Archon; ${notSource} Upgrade it with Homebrew, then reinstall the providers you use. To keep running work safe, first follow ${RUNNING_WORK}`,
-      };
-    case 'quick-installer':
-      return {
-        ok: false,
-        installKind,
         instead: [
-          platform === 'win32'
-            ? 'irm https://archon.diy/install.ps1 | iex'
-            : 'curl -fsSL https://archon.diy/install | bash',
-          ...RELEASE_FOLLOW_UP,
+          'brew update',
+          'brew upgrade archon',
+          'archon provider add <the providers you use>',
+          'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
         ],
-        message: `The quick installer installed this Archon; ${notSource} Run the installer again, then reinstall the providers you use. To keep running work safe, first follow ${RUNNING_WORK}`,
+        message: `Homebrew installed this Archon; ${notUpdated} Upgrade it with Homebrew, then reinstall the providers you use. To keep running work safe, first follow ${RUNNING_WORK}`,
       };
   }
 }
@@ -114,7 +143,7 @@ function restartLine(restart: Restart): string {
 }
 
 export function renderResult(result: UpdateResult): string {
-  if (result.installKind !== 'source')
+  if ('instead' in result)
     return [result.message, 'Run instead:', ...result.instead.map(line => `  ${line}`)].join('\n');
   const mark: Record<StepStatus, string> = {
     done: 'ok',
@@ -122,7 +151,8 @@ export function renderResult(result: UpdateResult): string {
     skipped: 'skipped',
     planned: 'plan',
   };
-  const lines = [`Archon update of ${result.checkout}${result.dryRun ? ' (dry run)' : ''}`];
+  const subject = result.installKind === 'source' ? result.checkout : result.executable;
+  const lines = [`Archon update of ${subject}${result.dryRun ? ' (dry run)' : ''}`];
   for (const entry of result.steps) {
     lines.push(`  ${mark[entry.status].padEnd(8)}${entry.name}: ${entry.summary}`);
     if (entry.status === 'failed' && entry.output)

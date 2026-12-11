@@ -39,12 +39,19 @@ export async function runWorkflowContinuation(
   }
 }
 
-/** Records why a watch under the installed wake job exits with a failure (`recordFatalWakeExit`). */
+/** Records why the watch the installed wake job started exits with a failure (`recordFatalWakeExit`). */
 async function watchExitRecord() {
-  const [{ followedWakeJob, recordFatalWakeExit }, { WAKE_ENGINE_CHANGED_EXIT }] =
-    await Promise.all([
-      import('../commands/wake-job'),
-      import('../commands/workflow-continuations'),
-    ]);
-  return recordFatalWakeExit(followedWakeJob(true), WAKE_ENGINE_CHANGED_EXIT);
+  const [
+    { followedWakeJob, recordFatalWakeExit },
+    { WAKE_ENGINE_CHANGED_EXIT },
+    { engineFingerprint },
+  ] = await Promise.all([
+    import('../commands/wake-job'),
+    import('../commands/workflow-continuations'),
+    import('../utils/engine-fingerprint'),
+  ]);
+  return recordFatalWakeExit(
+    await followedWakeJob(true, engineFingerprint()),
+    WAKE_ENGINE_CHANGED_EXIT
+  );
 }

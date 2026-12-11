@@ -41,7 +41,9 @@ import {
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
+import { bunTarget } from '@archon/paths/release-asset';
 import type { PluginRef, ResolvedBinarySource } from './plugin-source';
+import { downloadVerifiedAsset, githubRelease } from '../utils/github-release';
 import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
@@ -52,22 +54,6 @@ import {
   stagingName,
   type PluginEnvironment,
 } from './plugin-common';
-
-async function download(url: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
-  const response = await fetch(url);
-  if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-/** Reads the `sha256sum` output that release.yml publishes as checksums.txt. */
-function expectedDigest(checksums: string, asset: string): string | undefined {
-  for (const line of checksums.split('\n')) {
-    const match = /^([0-9a-f]{64}) [ *](.+?)\r?$/.exec(line);
-    if (match?.[2] === asset) return match[1];
-  }
-  return undefined;
-}
 
 async function inspectInstallableProvider(
   stagedBinary: string,
@@ -137,39 +123,30 @@ export async function downloadBinary(
   env: PluginEnvironment
 ): Promise<BinaryPluginArtifact[]> {
   const { tag, manifest } = source;
-  const githubUrl = env.githubUrl ?? 'https://github.com';
   const platform = env.platform ?? process.platform;
-  const bunTarget = `bun-${platform === 'win32' ? 'windows' : platform}-${env.arch ?? process.arch}`;
-  const releaseUrl = `${githubUrl}/${ref.owner}/${ref.repo}/releases/download/${encodeURIComponent(tag)}`;
-  const executableAsset = pluginReleaseAsset(manifest.executable, bunTarget);
-  const executable = await download(`${releaseUrl}/${executableAsset}`);
-  if (!executable) {
-    throw new Error(
-      `Release ${tag} of ${ref.owner}/${ref.repo} has no ${executableAsset} for this platform`
-    );
-  }
-  const checksumsFile = await download(`${releaseUrl}/checksums.txt`);
-  if (!checksumsFile)
-    throw new Error(`Release ${tag} of ${ref.owner}/${ref.repo} has no checksums.txt`);
-  const checksums = new TextDecoder().decode(checksumsFile);
-  const artifact = (path: string, asset: string, bytes: Uint8Array): BinaryPluginArtifact => {
-    const expected = expectedDigest(checksums, asset);
-    if (!expected) throw new Error(`checksums.txt of release ${tag} has no entry for ${asset}`);
-    return {
+  const release = githubRelease(`${ref.owner}/${ref.repo}`, tag, env.githubUrl);
+  const [executableFile, ...companions] = pluginInstalledFiles(manifest, platform);
+  const files: [path: string, asset: string][] = [
+    [
+      executableFile,
+      pluginReleaseAsset(manifest.executable, bunTarget(platform, env.arch ?? process.arch)),
+    ],
+    ...companions.map((file): [string, string] => [
+      file,
+      pluginCompanionAsset(manifest.executable, file),
+    ]),
+  ];
+  const artifacts: BinaryPluginArtifact[] = [];
+  for (const [path, asset] of files) {
+    // Verified against checksums.txt already; the digest is what the receipt records.
+    const bytes = await downloadVerifiedAsset(release, asset);
+    artifacts.push({
       path,
       bytes,
-      sha256: expected,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
       label: asset,
       digestSource: `checksums.txt of release ${tag}`,
-    };
-  };
-  const [executableFile, ...companions] = pluginInstalledFiles(manifest, platform);
-  const artifacts = [artifact(executableFile, executableAsset, executable)];
-  for (const file of companions) {
-    const asset = pluginCompanionAsset(manifest.executable, file);
-    const bytes = await download(`${releaseUrl}/${asset}`);
-    if (!bytes) throw new Error(`Release ${tag} of ${ref.owner}/${ref.repo} has no ${asset}`);
-    artifacts.push(artifact(file, asset, bytes));
+    });
   }
   return artifacts;
 }

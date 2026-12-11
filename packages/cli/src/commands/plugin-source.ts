@@ -8,6 +8,7 @@ import {
   type WorkflowPackManifest,
 } from '@archon/plugin-manifest';
 import type { PluginEnvironment } from './plugin-common';
+import { latestReleaseTag, RELEASE_TAG } from '../utils/github-release';
 
 export interface PluginRef {
   owner: string;
@@ -47,8 +48,6 @@ function resolved(
   return { kind: manifest.kind, tag, commit, manifest };
 }
 
-const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-
 // Every part becomes a directory under the receipts tree or a URL path segment,
 // so `.`/`..` and separators are refused here rather than escaping either.
 export function parsePluginRef(input: string): PluginRef {
@@ -56,7 +55,7 @@ export function parsePluginRef(input: string): PluginRef {
   const tag = at === -1 ? undefined : input.slice(at + 1);
   const [owner = '', repo = '', ...path] = (at === -1 ? input : input.slice(0, at)).split('/');
   const id = [owner, repo, ...path].join('/');
-  if (!isPluginId(id) || (tag !== undefined && !TAG.test(tag))) {
+  if (!isPluginId(id) || (tag !== undefined && !RELEASE_TAG.test(tag))) {
     throw new Error(
       `Invalid plugin "${input}". Expected owner/repo[/path][@tag], for example coleam00/Archon/plugins/forge-github`
     );
@@ -64,21 +63,15 @@ export function parsePluginRef(input: string): PluginRef {
   return { owner, repo, path, id, tag };
 }
 
-async function latestReleaseTag(ref: PluginRef, githubUrl: string): Promise<string> {
-  const url = `${githubUrl}/${ref.owner}/${ref.repo}/releases/latest`;
-  const response = await fetch(url, { redirect: 'manual' });
-  const location = response.headers.get('location');
-  const match =
-    response.status >= 300 && response.status < 400 && location
-      ? /\/releases\/tag\/([^/]+)$/.exec(new URL(location, url).pathname)
-      : null;
-  const tag = match ? decodeURIComponent(match[1]) : undefined;
-  if (!tag || !TAG.test(tag)) {
-    throw new Error(
-      `Could not find the latest release of ${ref.owner}/${ref.repo} (${url} returned ${response.status}). Name a release tag: ${ref.id}@<tag>`
-    );
+/** The latest release of the plugin's repository, with the way to name one when there is none. */
+async function latestTag(ref: PluginRef, githubUrl: string): Promise<string> {
+  try {
+    return await latestReleaseTag(`${ref.owner}/${ref.repo}`, githubUrl);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}. Name a release tag: ${ref.id}@<tag>`, {
+      cause: error,
+    });
   }
-  return tag;
 }
 
 async function lsRemote(
@@ -171,10 +164,9 @@ export async function resolveSource(
     return resolved(tag, commit, await fetchManifest(ref, commit, rawUrl));
   };
   if (ref.tag) return atTag(ref.tag);
-  if (kind !== undefined && kind !== 'workflow-pack')
-    return atTag(await latestReleaseTag(ref, githubUrl));
+  if (kind !== undefined && kind !== 'workflow-pack') return atTag(await latestTag(ref, githubUrl));
   const commit = await resolveHeadCommit(ref, githubUrl);
   const manifest = await fetchManifest(ref, commit, rawUrl);
-  if (manifest.kind !== 'workflow-pack') return atTag(await latestReleaseTag(ref, githubUrl));
+  if (manifest.kind !== 'workflow-pack') return atTag(await latestTag(ref, githubUrl));
   return resolved(undefined, commit, manifest);
 }

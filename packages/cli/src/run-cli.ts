@@ -55,7 +55,7 @@ function printUpdateNotice(): void {
       process.stderr.write(
         `Update available: v${result.currentVersion} → v${result.latestVersion}\n` +
           'Homebrew: brew upgrade archon\n' +
-          'Quick installer: re-run https://archon.diy/install (PowerShell: https://archon.diy/install.ps1)\n' +
+          'Quick installer: archon update\n' +
           `Release notes: ${result.releaseUrl}\n` +
           'Updating Archon: https://archon.diy/getting-started/updating/\n'
       );

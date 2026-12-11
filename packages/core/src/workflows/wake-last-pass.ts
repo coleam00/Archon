@@ -1,7 +1,9 @@
 /**
  * What the wake watcher an install's job runs recorded about its latest pass: the one sign
- * of a watcher that runs but fails. The watcher writes it (`archon workflow wake --watch`
- * under the installed job); `trigger check`, `wake schedule status` and the server read it.
+ * of a watcher that runs but fails. Only the watcher the installed job's definition started
+ * writes it (`archon workflow wake --watch`, with that definition's launch key in its
+ * environment); `trigger check`, `wake schedule status`, `archon update` and the server read
+ * it.
  *
  * Each loop of the watch records its own part; `ok` is false when any part failed.
  * `lastFailure` is this watcher's latest failed pass, kept after later passes succeed: a
@@ -86,6 +88,16 @@ export const wakeLastPassSchema = z.object({
     .optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */
   sources: z.string().optional(),
+  /**
+   * Who wrote the record, so `archon update` and `wake schedule status` can tell the installed
+   * job's own watch on the updated code from any other: `key`, the launch key of the job
+   * definition that started the watch; `installation`, the install it ran (the CLI's
+   * `installationOf`); `revision`, the code it loaded (`engineFingerprint`). Absent from a
+   * record an older binary wrote, or when the watch could not name one.
+   */
+  key: z.string().optional(),
+  installation: z.string().optional(),
+  revision: z.string().optional(),
 });
 export type WakeLastPass = z.infer<typeof wakeLastPassSchema>;
 

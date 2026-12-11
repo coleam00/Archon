@@ -735,7 +735,7 @@ async function wake(
     throw new Error('Usage: archon workflow wake [--watch] [--sources <file>] [--json]');
   await announceObserving(observation, values.watch === true, json);
   const loaded = await loadedEngine(values.watch === true, json);
-  const job = followedWakeJob(values.watch === true);
+  const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, json);
   process.on('SIGINT', stop);
