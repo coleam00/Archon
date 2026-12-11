@@ -2467,6 +2467,156 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/capacity': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List each resource's limit, where it comes from, its holders and its queue */
+    get: {
+      parameters: {
+        query?: {
+          resource?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListCapacityResponse'];
+          };
+        };
+        /** @description The input does not fit: a resource name and a positive whole number */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description The install config does not read, or cannot take the change; nothing was written */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/capacity/set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set how many runs a resource admits at once, and admit the starts that now fit */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['SetCapacityBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetCapacityResponse'];
+          };
+        };
+        /** @description The input does not fit: a resource name and a positive whole number */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change capacity */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description The install config does not read, or cannot take the change; nothing was written */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/home/backups': {
     parameters: {
       query?: never;
@@ -8763,6 +8913,72 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    ListCapacityResponse: {
+      resources: {
+        resource: string;
+        limit: number;
+        /** @enum {string} */
+        source: 'install_config' | 'start';
+        holders: {
+          runId: string;
+          workflowName: string | null;
+        }[];
+        queued: {
+          requestId: string;
+          hostId: string;
+          workflowName: string | null;
+        }[];
+      }[];
+    };
+    CapacityRefusalError: {
+      error: string;
+      refusal: components['schemas']['CapacityRefusal'];
+    };
+    CapacityRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetCapacityResponse: {
+      resource: string;
+      limit: number;
+      previous: number | null;
+      drainedHosts: string[];
+      failures: {
+        hostId?: string;
+        error: string;
+      }[];
+      slot: {
+        resource: string;
+        limit: number;
+        /** @enum {string} */
+        source: 'install_config' | 'start';
+        holders: {
+          runId: string;
+          workflowName: string | null;
+        }[];
+        queued: {
+          requestId: string;
+          hostId: string;
+          workflowName: string | null;
+        }[];
+      } | null;
+    };
+    SetCapacityBody: {
+      resource: string;
+      limit: number;
+    };
     BackupHomeResponse: {
       path: string;
       takenAt: string;
@@ -12551,8 +12767,6 @@ export interface components {
         resource: string;
         stages: string[];
         declared: number | null;
-        limit: number | null;
-        held: number;
       }[];
       settings: {
         name: string;

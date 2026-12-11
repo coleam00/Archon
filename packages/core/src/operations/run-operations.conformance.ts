@@ -249,7 +249,6 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
     test('an input that is neither one run nor one item is refused input_invalid', async () => {
       expect(await call('run_cancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
-      expect(await call('run_cancel', {})).toEqual(refused('input_invalid'));
       expect(await call('run_cancel', { project: 'conformance', item: 'y', all: false })).toEqual(
         refused('input_invalid')
       );

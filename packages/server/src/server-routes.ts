@@ -13,6 +13,7 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -30,7 +31,11 @@ export interface ServerRouteDeps {
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
-  requestResourceStartDrain: () => void;
+  /**
+   * Drain this server's resource-start host and report how it went: a webhook receipt
+   * requests one without waiting, `capacity set` waits for its outcome.
+   */
+  drainQueuedStarts: () => Promise<QueuedStartDrain>;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
 }
@@ -52,7 +57,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    { observing: deps.webhookSources?.observing }
+    { observing: deps.webhookSources?.observing, drainQueuedStarts: deps.drainQueuedStarts }
   );
 
   // GitHub webhook endpoint
@@ -61,7 +66,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('github_webhook_registered');
   }
   if (deps.webhookSources) {
-    registerWebhookSourceRoutes(app, deps.webhookSources, deps.requestResourceStartDrain);
+    registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainQueuedStarts());
     getLog().info('webhook_sources_registered');
   }
 

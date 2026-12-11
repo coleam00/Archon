@@ -848,7 +848,8 @@ test.serial(
           host,
           'run_cancel',
           { project: codebase.id, item: 'item-cancel' },
-          true
+          true,
+          process.env
         );
       })
     );

@@ -552,7 +552,9 @@ describe('archon workflow wait against a detached run', () => {
     expect(await waiter.attached()).toEqual({ observedStatus: 'running' });
 
     await control(fixture, async host => {
-      expect(await operatorOperationCommand(host, 'run_cancel', { run: runId }, false)).toBe(0);
+      expect(
+        await operatorOperationCommand(host, 'run_cancel', { run: runId }, false, process.env)
+      ).toBe(0);
     });
     const settled = await waiter.settled();
     activeRunIds.delete(runId);

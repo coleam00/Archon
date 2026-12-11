@@ -7,7 +7,7 @@ import {
 } from '@archon/core/operations/operation.conformance';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
-import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { httpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -38,6 +38,7 @@ const REFUSAL_STATUS = {
   copy_failed: 409,
   destination_inside_home: 400,
   destination_missing: 404,
+  config_refused: 409,
 };
 
 /**
@@ -60,7 +61,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
     return run.id;
   }
   async function cancelAs(caller: string, body: object): Promise<Response> {
-    return operationApp(operatorOperations, host.deps).request('/api/workflows/runs/cancel', {
+    return operatorApp(host.deps).request('/api/workflows/runs/cancel', {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
       body: JSON.stringify(body),
@@ -114,8 +115,9 @@ function callerOnTheRequest(host: ConformanceHost): void {
   });
 }
 
+// Through the server's own registrar, so an entry it leaves out fails here.
 runOperatorConformance(
   'HTTP',
-  ({ deps }) => httpSurface(operatorOperations, deps, REFUSAL_STATUS),
+  ({ deps }) => httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS),
   [callerOnTheRequest]
 );

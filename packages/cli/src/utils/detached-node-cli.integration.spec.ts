@@ -102,7 +102,9 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
       const stdout = spyOnJsonStdout();
       const kill = spyOn(process, 'kill');
       try {
-        expect(await operatorOperationCommand(host, 'run_cancel', { run: runId }, true)).toBe(0);
+        expect(
+          await operatorOperationCommand(host, 'run_cancel', { run: runId }, true, process.env)
+        ).toBe(0);
         payload = firstJsonPayload(stdout);
         signals = kill.mock.calls.map(([target, signal]) => ({
           pid: target,
