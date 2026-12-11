@@ -2253,6 +2253,15 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
+        /** @description The body is not JSON */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -2345,6 +2354,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not JSON */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -2441,6 +2459,15 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
+        /** @description The body is not JSON */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -2535,6 +2562,15 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
+        /** @description The body is not JSON */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -2627,6 +2663,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The body is not JSON */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */

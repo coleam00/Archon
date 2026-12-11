@@ -22,6 +22,7 @@ import {
   type HoldTarget,
 } from '@archon/workflows/schemas/hold';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import {
@@ -96,7 +97,6 @@ const operation = operationOver<HoldDeps>();
 const { refuse } = holdRefusals;
 
 const projectField = z.string().min(1);
-const itemField = z.string().min(1);
 const ITEM_NEEDS_PROJECT = {
   message: '--item names an item in one project: name --project too',
   path: ['item'],
@@ -229,7 +229,7 @@ const opened = {
 export const setHoldInputSchema = z
   .strictObject({
     project: projectField.optional(),
-    item: itemField.optional(),
+    item: itemKeySchema.optional(),
     reason: z.string().optional(),
   })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
@@ -270,7 +270,7 @@ export const allowHoldInputSchema = z.strictObject({
         'nothing is broader than the install, so an allow names --project, or --project and --item',
     })
     .min(1),
-  item: itemField.optional(),
+  item: itemKeySchema.optional(),
   reason: z.string().optional(),
 });
 export const allowHoldResultSchema = z.object({
@@ -314,7 +314,7 @@ const allow = operation(operatorDeclarations['hold-allow'], {
 });
 
 export const liftHoldInputSchema = z
-  .strictObject({ project: projectField.optional(), item: itemField.optional() })
+  .strictObject({ project: projectField.optional(), item: itemKeySchema.optional() })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**

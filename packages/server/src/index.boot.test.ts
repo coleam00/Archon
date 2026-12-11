@@ -364,6 +364,7 @@ mock.module('./services/resource-start-hosting', () => ({
     servedTriggerHosts.push(hostId);
     return { requestDrain: async (): Promise<void> => undefined };
   },
+  resourceStartTick: () => (): void => undefined,
 }));
 mock.module('./services/attention-router', () => ({
   AttentionRouter: class {

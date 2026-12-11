@@ -38,7 +38,10 @@ import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflo
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { registerWebhookSourceRoutes } from '../routes/webhooks';
-import { createServerResourceStartHost } from './resource-start-hosting';
+import { createServerResourceStartHost, resourceStartTick } from './resource-start-hosting';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { operationApp } from '../test-support/operation-surface';
 import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
 import {
   startWorkflowContinuationScheduler,
@@ -600,6 +603,36 @@ describe('server resource-start host', () => {
       timer.mockRestore();
     }
   });
+  test('a start a hold kept begins on the server tick after an HTTP lift', async () => {
+    const { deliver, engine, host } = await fixture(false);
+    const workflowHost = createSqlWorkflowHost();
+    const { store } = workflowHost.deps;
+    const { records } = workflowHost;
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+    expect((await deliver('held', 'queue')).status).toBe(200);
+    await host.requestDrain();
+    expect((await bindingOf('held')).status).toBe('pending');
+
+    const app = operationApp(operatorOperations, {
+      queue: attentionQueueSource(store, records.isolation),
+      operations: workflowHost.operations,
+      store,
+      codebases: records.codebases,
+      users: records.users,
+    });
+    const lifted = await app.request('/api/holds/lift', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(await lifted.json()).toMatchObject({ lifted: 'hold', waitingHosts: [HOST_ID] });
+    // The lift starts nothing itself; the server's tick does.
+    expect(engine.submitted).toHaveLength(0);
+    startWorkflowContinuationScheduler({ onTick: resourceStartTick(host) });
+    await until(() => (engine.claimed.length === 1 ? true : undefined));
+    expect((await bindingOf('held')).disposition).toMatchObject({ status: 'admitted' });
+  });
+
   test('queued read-only declaration remains authoritative after workflow edits beside a foreign holder', async () => {
     const { deliver, engine, host } = await fixture(
       false,

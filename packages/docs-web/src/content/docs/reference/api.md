@@ -602,7 +602,11 @@ that host's drain. A refusal answers `{ error, refusal: { code, message } }`: 40
 `unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
 broader hold: lift the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
 on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambiguous` (a name two
-projects share) and `input_invalid`. A caller whose user record cannot be looked up gets 503.
+projects share) and `input_invalid` (an item key over 200 characters included). A caller whose
+user record cannot be looked up gets 503.
+
+Every POST route of these operator operations, the attention ones included, answers 415 to a body
+not sent as JSON (`content-type: application/json`), before the operation runs.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:

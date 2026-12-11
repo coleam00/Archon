@@ -26,6 +26,21 @@ export interface ServerResourceStartHost {
   requestDrain(): Promise<void>;
 }
 
+/**
+ * The server's resource-start work on each continuation tick: drain its own trigger host,
+ * then let the sources it observes look for met waits. A start a write over HTTP opened (a
+ * hold lift or allow, an answer's settlement) begins on this tick.
+ */
+export function resourceStartTick(
+  host: ServerResourceStartHost,
+  observeWaits?: () => void
+): () => void {
+  return () => {
+    void host.requestDrain();
+    observeWaits?.();
+  };
+}
+
 export function createServerResourceStartHost(
   hostId: string,
   host: WorkflowHost

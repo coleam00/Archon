@@ -37,6 +37,11 @@ const REFUSAL_KIND_STATUS = {
   invalid: 400,
 } as const satisfies Record<RefusalKind, 400 | 403 | 404 | 409>;
 
+/** Whether a request's content type is JSON, as the body validator reads it. */
+function isJsonContentType(contentType: string | undefined): boolean {
+  return contentType !== undefined && /^application\/([a-z-.]+\+)?json(;|$)/i.test(contentType);
+}
+
 /** The status a refusal of `operation` with `code` answers with. */
 function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
   return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
@@ -97,6 +102,7 @@ function registerOperation<Op extends AnyOperation>(
         description: 'Done, or nothing changed because it already was',
       },
       ...refused,
+      ...(http.method === 'post' ? { 415: jsonError('The body is not JSON') } : {}),
       500: jsonError('Server error'),
       // Only an operation that checks the caller's permission needs to look them up.
       ...(kinds.has('forbidden') ? { 503: jsonError('The caller could not be looked up') } : {}),
@@ -113,6 +119,10 @@ function registerOperation<Op extends AnyOperation>(
   app.openapi(
     definition,
     (async (c: Context) => {
+      // The validator reads a body of another media type as `{}`, which an operation could
+      // take for a real input (a hold write reads it as the install), so it is refused here.
+      if (http.method === 'post' && !isJsonContentType(c.req.header('content-type')))
+        return apiError(c, 415, 'The body must be JSON, sent as application/json');
       // The route validated it with the operation's own input schema, before this handler.
       const valid = (
         http.method === 'get'

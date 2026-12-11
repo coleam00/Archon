@@ -33,7 +33,7 @@ describe('an operation the server has no code for', () => {
     });
     const route = document.paths?.['/api/test/echo']?.post;
     expect(route?.summary).toBe('Echo a value');
-    expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '500']);
+    expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '415', '500']);
     expect(route?.responses['409']).toEqual({
       description: 'The echo refused this value',
       content: {

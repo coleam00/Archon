@@ -11,6 +11,7 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
+import { captureCli } from '../test-support/command';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import { listLiveRuns, readHeldStarts } from './workflow-held-starts';
@@ -99,7 +100,11 @@ async function holdOp(
   return { status, json: docs[0], stderr };
 }
 
-test('a fire under the hold is listed as held and starts exactly once after the lift', async () => {
+/**
+ * A registered folder project with a workflow that prepares, and a trigger file on this
+ * install naming host `host`: `config` fires it, and `triggerFile` writes another.
+ */
+async function firedProject() {
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const project = join(await realpath(root), 'project');
@@ -112,8 +117,6 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
-  // The lift drains the host a trigger file on this install names, and not one named only
-  // by a config kept elsewhere.
   const triggers = join(root, 'home', 'triggers');
   await mkdir(triggers, { recursive: true });
   const triggerFile = (sourceInstanceId: string, bindingId: string, hostId: string) =>
@@ -138,6 +141,13 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     });
   const config = join(triggers, 'timer.json');
   await writeFile(config, triggerFile('timer', 'fired', 'host'));
+  return { host, project, config, triggerFile };
+}
+
+test('a fire under the hold is listed as held and starts exactly once after the lift', async () => {
+  const { host, project, config, triggerFile } = await firedProject();
+  // The lift drains the host a trigger file on this install names, and not one named only
+  // by a config kept elsewhere.
   const elsewhere = join(root, 'elsewhere.json');
   await writeFile(elsewhere, triggerFile('elsewhere', 'fired-elsewhere', 'other-host'));
   const dispatched: string[] = [];
@@ -329,49 +339,48 @@ test('a project hold outlives the install lift, which names it as what still kee
   });
 });
 
-test('a lift whose drain fails still lifts, exits 0 and says how to retry', async () => {
-  const project = join(await realpath(root), 'archon');
-  await mkdir(project, { recursive: true });
-  const host = createSqlWorkflowHost();
-  await registerFolder(host.records.codebases, project, 'archon');
-  await mkdir(join(root, 'home', 'triggers'), { recursive: true });
-  await writeFile(join(root, 'home', 'triggers', 'broken.json'), '{');
-  const dispatch = async (): Promise<null> => null;
-  expect((await holdOp(host, 'set', {}, dispatch)).status).toBe(0);
-  const receiptId = crypto.randomUUID();
-  await host.deps.store.acceptStartReceipt({
-    receipt: {
-      id: receiptId,
-      sourceInstanceId: 'held',
-      deliveryId: null,
-      contentDigest: receiptId,
-      receivedAt: new Date().toISOString(),
-      occurredAt: null,
-      sourceActor: null,
-    },
-    outcome: 'matched',
-    bindings: [
-      {
-        bindingId: 'stage',
-        bindingRevision: null,
-        hostId: 'host',
-        runAsUserId: 'operator',
-        resource: 'pool',
-        capacity: 1,
-        overlap: 'queue',
-        launch: {
-          cwd: project,
-          workflowName: 'stage',
-          inputs: {},
-          isolation: { kind: 'in-place' },
-        },
-      },
-    ],
-  });
+test('a lift whose start fails still lifts, exits 0 and names the retry for its host', async () => {
+  const { host, config } = await firedProject();
+  const noDispatch = async (): Promise<null> => null;
+  expect((await holdOp(host, 'set', {}, noDispatch)).status).toBe(0);
+  await jsonLines(() =>
+    triggerCommand(host, 'fire', [], { binding: config }, { dispatch: noDispatch })
+  );
 
-  const lifted = await holdOp(host, 'lift', {}, dispatch);
+  const lifted = await holdOp(host, 'lift', {}, async () => {
+    throw new Error('the executor did not start');
+  });
   expect(lifted.status).toBe(0);
   expect(lifted.json).toMatchObject({ ok: true, lifted: 'hold', waitingHosts: ['host'] });
-  expect(lifted.stderr).toContain('A trigger file did not read');
+  expect(lifted.stderr).toContain('archon trigger drain --host host');
   expect((await host.deps.store.listHolds()).holds).toEqual([]);
+});
+
+test('archon hold runs each operation from its argv', async () => {
+  const project = join(await realpath(root), 'archon');
+  await mkdir(project, { recursive: true });
+  await registerFolder(createSqlWorkflowHost().records.codebases, project, 'archon');
+  const archon = async (...argv: string[]) => {
+    const { status, stdout } = await captureCli(['hold', ...argv, '--json']);
+    return { status, json: JSON.parse(stdout) as unknown };
+  };
+
+  expect(await archon('set')).toMatchObject({
+    status: 0,
+    json: { ok: true, hold: { target: { scope: 'install' } } },
+  });
+  // A project allowed through the install hold.
+  expect(await archon('allow', '--project', 'archon')).toMatchObject({
+    status: 0,
+    json: { ok: true, allows: [{ target: { scope: 'project' }, excepts: { id: 'install' } }] },
+  });
+  expect(await archon('list')).toMatchObject({
+    status: 0,
+    json: { ok: true, holds: [{ id: 'install' }], allows: [{ target: { scope: 'project' } }] },
+  });
+  expect(await archon('lift')).toMatchObject({ status: 0, json: { ok: true, lifted: 'hold' } });
+  expect(await archon('lift')).toMatchObject({
+    status: 2,
+    json: { ok: false, refusal: { code: 'nothing_to_lift' } },
+  });
 });
