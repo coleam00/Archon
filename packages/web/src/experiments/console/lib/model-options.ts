@@ -22,9 +22,8 @@ export function listedModels(
 }
 
 /**
- * The listing that constrains a model field once its lookup has settled: none when the latest
- * lookup failed, since the listing kept from before it may be stale. The picker's suggestions and
- * levels and the save-time check all read the listing through this.
+ * The listing that constrains a model field: none when the latest lookup failed, since the listing
+ * kept from before it may be stale. The picker's suggestions and effort levels read it through this.
  */
 export function constrainingCatalog(lookup: {
   data: ProviderModelCatalog | undefined;

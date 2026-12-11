@@ -4,7 +4,6 @@ import type { SafeConfig, ProviderInfo, AssistantConfigForm, UserAiPrefs } from 
 import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
-import { effortSavable } from '../lib/use-settings-save';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { useStoredForm } from '../lib/use-stored-form';
@@ -131,24 +130,9 @@ export function AssistantConfigPanel(): ReactElement {
     setSaving(true);
     setSaveError(null);
     try {
+      // A field the form cleared is sent as `null`, which removes it on disk.
       const stored = seedForm(config.config, providers);
-      // Only an edited Codex pair is checked, so saving something else keeps a working one. A
-      // level its model does not offer is cleared, which also clears it on disk.
-      const codexEdited =
-        form.models.codex !== stored.models.codex ||
-        form.modelReasoningEffort !== stored.modelReasoningEffort;
-      const savable =
-        !codexEdited ||
-        (await effortSavable(
-          'codex',
-          'install',
-          codexEffort,
-          form.models.codex ?? '',
-          form.modelReasoningEffort,
-          false
-        ));
-      const saved = savable ? form : { ...form, modelReasoningEffort: '' };
-      await skill.updateAssistantConfig(skill.buildAssistantUpdate(saved, stored));
+      await skill.updateAssistantConfig(skill.buildAssistantUpdate(form, stored));
       await reload(K.config, skill.getConfig);
       reset();
     } catch (e: unknown) {

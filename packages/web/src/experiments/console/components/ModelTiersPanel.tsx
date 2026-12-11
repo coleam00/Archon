@@ -17,7 +17,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { entriesToSave, useSettingsSave } from '../lib/use-settings-save';
+import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
 import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
@@ -129,16 +129,10 @@ export function ModelTiersPanel(): ReactElement {
   const onSave = (): void => {
     const { tiers } = skill.buildTiersUpdate(form);
     if (scope === 'install') {
-      void saveInstall(async () =>
-        skill.updateTiers({ tiers: await entriesToSave(tiers, cfg.tiers, scope, providers) })
-      );
+      void saveInstall(() => skill.updateTiers({ tiers: changedEntries(tiers, cfg.tiers) }));
       return;
     }
-    void saveUser(async () =>
-      skill.updateUserTiers({
-        tiers: await entriesToSave(tiers, userPrefs?.tiers, scope, providers),
-      })
-    );
+    void saveUser(() => skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) }));
   };
 
   // A write that names no tier still removes the stored ones that are not valid.

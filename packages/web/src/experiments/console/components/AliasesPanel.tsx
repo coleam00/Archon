@@ -14,7 +14,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { entriesToSave, useSettingsSave } from '../lib/use-settings-save';
+import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
 import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
@@ -106,10 +106,10 @@ export function AliasesPanel(): ReactElement {
   const onSave = (): void => {
     // Built inside the save, which reports a name the form rejects. Only changed entries are
     // checked and sent, so a stored name the form would now reject never blocks another alias.
-    const build = async (): Promise<UpdateAliasesBody> => {
+    const build = (): UpdateAliasesBody => {
       const { aliases } = skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
       const storedAliases = scope === 'install' ? config.config.aliases : userPrefs?.aliases;
-      const changed = await entriesToSave(aliases, storedAliases, scope, providers);
+      const changed = changedEntries(aliases, storedAliases);
       for (const [name, entry] of Object.entries(changed)) {
         const nameError = entry === null ? null : skill.aliasNameError(name);
         if (nameError !== null) throw new Error(nameError);
@@ -117,10 +117,10 @@ export function AliasesPanel(): ReactElement {
       return { aliases: changed };
     };
     if (scope === 'install') {
-      void saveInstall(async () => skill.updateAliases(await build()));
+      void saveInstall(async () => skill.updateAliases(build()));
       return;
     }
-    void saveUser(async () => skill.updateUserAliases(await build()));
+    void saveUser(async () => skill.updateUserAliases(build()));
   };
 
   // A write that names no alias still removes the stored ones that are not valid.

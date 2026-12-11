@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { subscribeKey, versionOf, get, set, invalidate, settled, useEntity } from './cache';
+import { subscribeKey, versionOf, get, set, invalidate, useEntity } from './cache';
 
 // The store's Maps are module-level, so every test uses its own unique key —
 // no cross-test state to reset.
@@ -702,51 +702,5 @@ describe('subscribeKey — enabled: false', () => {
     await flush();
     expect(get(key)).toBe('a');
     unsubA();
-  });
-});
-
-describe('settled', () => {
-  test('waits for a refresh in flight instead of answering with the value it replaces', async () => {
-    const key = 'test:settled-refresh';
-    let answer = 'old';
-    let gate = Promise.resolve();
-    const unsubscribe = subscribeKey(
-      key,
-      () => {},
-      async () => {
-        await gate;
-        return answer;
-      }
-    );
-    await flush();
-    const held = Promise.withResolvers<void>();
-    gate = held.promise;
-    answer = 'new';
-    invalidate(key); // the refresh: `old` stays cached while it runs
-    const value = settled(key);
-    held.resolve();
-    expect(await value).toEqual({ data: 'new', error: undefined });
-    unsubscribe();
-  });
-
-  test('a failed refresh reports its error beside the stale value', async () => {
-    const key = 'test:settled-failed';
-    let fail = false;
-    const unsubscribe = subscribeKey(
-      key,
-      () => {},
-      () => (fail ? Promise.reject(new Error('down')) : Promise.resolve('old'))
-    );
-    await flush();
-    fail = true;
-    invalidate(key);
-    const view = await settled(key);
-    expect(view.data).toBe('old');
-    expect(view.error?.message).toBe('down');
-    unsubscribe();
-  });
-
-  test('starts no load for a key nothing has loaded', async () => {
-    expect(await settled('test:settled-cold')).toEqual({ data: undefined, error: undefined });
   });
 });

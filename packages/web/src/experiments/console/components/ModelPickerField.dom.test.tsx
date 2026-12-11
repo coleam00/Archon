@@ -17,8 +17,8 @@ let config: Pick<SafeConfig, 'assistant' | 'assistants' | 'tiers' | 'aliases'>;
 let prefs: UserAiPrefs;
 /** Listings by `${provider}:${scope}`; a missing one is a 404, as for a provider not installed. */
 let catalogs: Record<string, ProviderModelCatalog>;
-/** Holds every listing response until it resolves. */
-let listingGate: Promise<void> | undefined;
+/** Holds every PATCH response until it resolves. */
+let patchGate: Promise<void> | undefined;
 let fetched: string[];
 let patches: { path: string; body: unknown }[];
 let unmount: (() => Promise<void>) | undefined;
@@ -41,11 +41,11 @@ globalThis.fetch = Object.assign(
     fetched.push(path);
     if (init?.method === 'PATCH') {
       patches.push({ path, body: JSON.parse(String(init.body)) });
+      await patchGate;
       return Response.json(path.startsWith('/api/config') ? { config, database: 'sqlite' } : prefs);
     }
     const listing = /^\/api\/providers\/([^/]+)\/models\?scope=(\w+)$/.exec(path);
     if (listing) {
-      await listingGate;
       const catalog = catalogs[`${listing[1]}:${listing[2]}`];
       return catalog
         ? Response.json(catalog)
@@ -67,7 +67,7 @@ beforeEach(() => {
   clearCache();
   fetched = [];
   patches = [];
-  listingGate = undefined;
+  patchGate = undefined;
   config = {
     assistant: 'claude',
     assistants: { codex: { model: 'gpt-a', modelReasoningEffort: 'max' } },
@@ -146,16 +146,6 @@ async function enter(input: HTMLInputElement | undefined, value: string): Promis
 
 const type = (container: HTMLElement, label: string, value: string): Promise<void> =>
   enter(field(container, label), value);
-
-async function choose(container: HTMLElement, selector: string, value: string): Promise<void> {
-  const select = container.querySelector<HTMLSelectElement>(selector);
-  if (!select) throw new Error(`No select '${selector}'`);
-  await act(async () => {
-    select.value = value;
-    select.dispatchEvent(new dom.Event('change', { bubbles: true }) as unknown as Event);
-  });
-  await settle();
-}
 
 async function click(container: HTMLElement, text: string): Promise<void> {
   const button = [...container.querySelectorAll('button')].find(b => b.textContent === text);
@@ -299,10 +289,6 @@ test('the effort select offers the levels the chosen model reports', async () =>
   const offered = [...(select?.options ?? [])].filter(o => !o.disabled).map(o => o.value);
   expect(offered).toEqual(['', 'low', 'high']);
   expect(select?.textContent).toContain('max (not offered by this model)');
-
-  // Typed, not picked: the stored `max` stays on screen, and the save leaves it out.
-  await click(container, 'Save changes');
-  expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
 });
 
 test('picking a model clears an effort it does not offer', async () => {
@@ -313,43 +299,20 @@ test('picking a model clears an effort it does not offer', async () => {
   expect(select?.value).toBe('');
 });
 
-test('a save while the listing is still loading waits for it before keeping an effort', async () => {
+test('the editor is read-only while a save runs', async () => {
   const gate = Promise.withResolvers<void>();
-  listingGate = gate.promise;
+  patchGate = gate.promise;
   const container = await open(<ModelTiersPanel />);
   await type(container, 'large model', 'opus-y');
   await click(container, 'Save changes');
-  expect(patches).toEqual([]);
-  // The editor is read-only while the save runs: an edit then would be lost when it lands.
+  // An edit made now would be lost when the stored values load again.
   expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(true);
   gate.resolve();
   await settle();
-  expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
   expect(field(container, 'large model').closest('fieldset')?.disabled).toBe(false);
 });
 
-test('a save during a Refresh checks the effort against the refreshed listing', async () => {
-  catalogs['claude:install'] = { state: 'failed', reason: 'down' };
-  const container = await open(<ModelTiersPanel />);
-  await focus(container, 'large model');
-  expect(container.textContent).toContain('Model lookup failed: down');
-
-  const gate = Promise.withResolvers<void>();
-  listingGate = gate.promise;
-  catalogs['claude:install'] = {
-    state: 'models',
-    models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'] }],
-  };
-  await click(container, 'Refresh');
-  await type(container, 'large model', 'opus-y');
-  await click(container, 'Save changes');
-  gate.resolve();
-  await settle();
-  // The cached `failed` would have kept `max`; the refresh says opus-y offers only `low`.
-  expect(patches[0]?.body).toEqual({ tiers: { large: { provider: 'claude', model: 'opus-y' } } });
-});
-
-test('after a Refresh fails, the picker and the save agree about an effort', async () => {
+test('after a Refresh fails, the picker stops holding the model to the old listing', async () => {
   catalogs['claude:install'] = {
     state: 'models',
     models: [{ id: 'opus-y', label: 'Opus Y', reasoningLevels: ['low'] }],
@@ -363,55 +326,30 @@ test('after a Refresh fails, the picker and the save agree about an effort', asy
   delete catalogs['claude:install']; // the Refresh answers an HTTP error
   await click(container, 'Refresh');
   expect(container.textContent).toContain('Model lookup failed:');
-  // The failed lookup cannot say, so neither the picker nor the save holds the old listing to it.
   expect(select()?.textContent).not.toContain('not offered');
-  await click(container, 'Save changes');
-  expect(patches[0]?.body).toEqual({
-    tiers: { large: { provider: 'claude', model: 'opus-y', effort: 'max' } },
-  });
 });
 
-test('an alias moved to another provider, with no field opened, is saved without its effort and no lookup', async () => {
-  config.aliases = { '@fast': { provider: 'claude', model: 'shared', effort: 'max' } };
+test('a save sends what the operator edited: a renamed alias keeps its effort and nothing is looked up', async () => {
+  config.aliases = { '@fast': { provider: 'claude', model: 'opus-x', effort: 'max' } };
+  catalogs['claude:install'] = { state: 'failed', reason: 'down' };
   const container = await open(<AliasesPanel />);
-  // No field is opened, so nothing confirmed `max` on codex: the save drops it and looks nothing up.
-  await choose(container, 'select[aria-label="Provider"]', 'codex');
+  const names = container.querySelectorAll<HTMLInputElement>('input[aria-label="Alias name"]');
+  await enter(names[0], '@renamed');
   await click(container, 'Save changes');
   expect(listings()).toEqual([]);
   expect(patches[0]?.body).toEqual({
-    aliases: { '@fast': { provider: 'codex', model: 'shared' } },
+    aliases: { '@fast': null, '@renamed': { provider: 'claude', model: 'opus-x', effort: 'max' } },
   });
 });
 
-test('a personal tier is checked against the personal listing, not the install one', async () => {
-  prefs.tiers = { large: { provider: 'codex', model: 'codex-personal', effort: 'max' } };
-  catalogs['codex:install'] = {
-    state: 'models',
-    models: [{ id: 'codex-narrow', label: 'Narrow', reasoningLevels: ['max'] }],
-  };
-  catalogs['codex:user'] = {
-    state: 'models',
-    models: [{ id: 'codex-narrow', label: 'Narrow', reasoningLevels: ['low'] }],
-  };
-  const container = await open(<ModelTiersPanel />);
-  await click(container, 'Just me');
-  await type(container, 'large model', 'codex-narrow');
-  await click(container, 'Save changes');
-  expect(patches).toEqual([
-    {
-      path: '/api/auth/me/ai-prefs/tiers',
-      body: { tiers: { large: { provider: 'codex', model: 'codex-narrow' } } },
-    },
-  ]);
-});
-
-test('a Defaults Codex model change clears a stored level the new model does not offer', async () => {
+test('picking a Codex default model that drops the stored level clears it on disk', async () => {
   catalogs['codex:install'] = {
     state: 'models',
     models: [{ id: 'gpt-b', label: 'GPT B', reasoningLevels: ['low'] }],
   };
   const container = await open(<AssistantConfigPanel />);
   await type(container, 'Codex default model', 'gpt-b');
+  await click(container, 'gpt-breasoning: low');
   await click(container, 'Save changes');
   // `null` removes the stored `max` (an omitted field would keep it).
   expect(patches[0]?.body).toEqual({
