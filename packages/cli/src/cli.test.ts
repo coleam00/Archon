@@ -3203,7 +3203,10 @@ it.each([true, false])(
 describe('cli entry boot order', () => {
   it('imports the env boot module first, so a source CLI checks its checkout before anything reads env', async () => {
     // scanImports does not accept a shebang line.
-    const source = (await Bun.file(join(import.meta.dir, 'cli.ts')).text()).replace(/^#!.*\n/, '');
+    const source = (await Bun.file(join(import.meta.dir, 'cli.ts')).text()).replace(
+      /^#!.*\r?\n/,
+      ''
+    );
     const [first] = new Bun.Transpiler({ loader: 'ts' }).scanImports(source);
     expect(first?.path).toBe('@archon/paths/strip-cwd-env-boot');
   });
