@@ -160,7 +160,11 @@ tool:
   environment, wins over `GITHUB_APP_PRIVATE_KEY_PATH` as it does at runtime,
   and either is stored under `files/external/` unless the key file lives in
   the home. The event-sources file `ARCHON_WEBHOOK_SOURCES` names is held the
-  same way, in the home or outside it. A backup holds no links: a link to a
+  same way, in the home or outside it, and so is the sources file an installed
+  wake watcher loads (its `--sources`), taken from the record the watcher
+  keeps. A watcher's file the backup cannot copy is named by path in the
+  result's `notHeld`, so the backup never reports plain success without it.
+  A backup holds no links: a link to a
   file is copied as the file, so the backup holds it independently, and a link
   to a directory inside a copied entry is left out.
   Secret files keep owner-only permissions, and the backup directory is
@@ -184,10 +188,10 @@ result and the manifest, so nothing is skipped silently.
   because Archon does not own that server's dumps: take one with `pg_dump` or
   your provider. The file store (`store: files`) is refused too, because it
   cannot be copied consistently while runs write to it.
-- `archon home backups` lists each backup with its time, install, version and
-  files, and names any directory that looks like a backup but is not a complete
-  one under `unusable`, such as one missing a file its manifest lists, or
-  holding one whose size changed.
+- `archon home backups` reads each backup's manifest and lists its time,
+  install, version and files, each reported present or missing. A directory
+  that looks like a backup but whose manifest does not read, such as an
+  unfinished `.partial` one, is named under `unreadable`.
 
 `archon update` takes its pre-upgrade backup the same way, into
 `<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`

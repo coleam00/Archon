@@ -33,10 +33,10 @@ export function homeBackupConformance(host: ConformanceHost): void {
 
       const listed = await call('listBackups', { from: to });
       expect(listed.ok).toBe(true);
-      const { backups, unusable } = (listed as { result: ListBackupsResult }).result;
-      expect(unusable).toEqual([]);
+      const { backups, unreadable } = (listed as { result: ListBackupsResult }).result;
+      expect(unreadable).toEqual([]);
       expect(backups.map(backup => backup.path)).toEqual([result.path]);
-      expect(backups[0]?.files).toEqual(result.files);
+      expect(backups[0]?.files).toEqual(result.files.map(file => ({ ...file, present: true })));
     });
 
     test('refuses a destination inside the home unless the caller says so on purpose', async () => {

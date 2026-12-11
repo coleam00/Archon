@@ -273,6 +273,7 @@ function fakeInstall(overrides: Partial<Install> = {}) {
               database: { quickCheck: 'ok', bytes: 1 },
               files: [],
               unclassified: [],
+              notHeld: [],
             },
           }
         : {

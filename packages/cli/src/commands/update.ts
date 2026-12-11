@@ -507,7 +507,13 @@ class Update {
       );
     }
     if (!outcome.ok) return this.steps.fail('backup', outcome.refusal.message);
-    this.steps.record('backup', 'done', `${outcome.result.path} (quick_check ok)`);
+    // A file the install names that the backup could not copy is named, never passed over.
+    const notHeld = outcome.result.notHeld.map(file => `; not held: ${file.path} (${file.reason})`);
+    this.steps.record(
+      'backup',
+      'done',
+      `${outcome.result.path} (quick_check ok)${notHeld.join('')}`
+    );
   }
 
   /** The checks, each with the step name and summary it records: the command it runs, and where. */

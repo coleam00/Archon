@@ -1613,7 +1613,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       expect(listed.envelope()).toMatchObject({
         ok: true,
         backups: [{ path: backedUp.path }],
-        unusable: [],
+        unreadable: [],
       });
     } finally {
       await removeTempTree(dest);

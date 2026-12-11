@@ -132,14 +132,19 @@ export function envFileBackupSources(
       contents: appKey.value,
     });
   } else if (appKey?.kind === 'path')
-    sources.push(envNamedFile(home, 'GITHUB_APP_PRIVATE_KEY_PATH', appKey.path));
+    sources.push(namedFileBackupSource(home, 'GITHUB_APP_PRIVATE_KEY_PATH', appKey.path));
   const webhookSources = env.ARCHON_WEBHOOK_SOURCES;
   if (webhookSources?.trim())
-    sources.push(envNamedFile(home, 'ARCHON_WEBHOOK_SOURCES', webhookSources));
+    sources.push(namedFileBackupSource(home, 'ARCHON_WEBHOOK_SOURCES', webhookSources));
   return sources;
 }
 
-function envNamedFile(home: string, name: string, value: string): HomeFileSource {
+/**
+ * A file the install names by path, held under `name`: at its place in the home, or under
+ * `external/<name>/` from elsewhere, with `originalPath`. Secret, since such a file may hold
+ * a key or a webhook secret.
+ */
+export function namedFileBackupSource(home: string, name: string, value: string): HomeFileSource {
   const path = resolve(value);
   const inHome = isPathInside(home, path);
   return {

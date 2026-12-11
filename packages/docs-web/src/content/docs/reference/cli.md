@@ -115,8 +115,10 @@ echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
 `--to` takes an absolute directory, created when missing. The backup goes into
 `<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
 once the database copy checked and every file was written. `--json` prints
-`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified }`;
-`unclassified` names the entries of the home the backup does not know and did not copy.
+`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
+`unclassified` names the entries of the home the backup does not know and did not copy, and
+`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
+with the reason.
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
 
@@ -137,12 +139,12 @@ archon home backups --from ~/archon-backups
 archon home backups --from ~/archon-backups --json
 ```
 
-`--json` prints `{ ok: true, backups, unusable }`. Each backup has its `name`, `path`,
-`takenAt`, `install.home`, `engineVersion`, `database`, `files` and `unclassified`, oldest
-first; no file contents. `unusable` names each directory that looks like a backup but is not
-a complete one, with the reason: an unfinished `.partial` directory, or an `archon-backup-*`
-directory without a readable manifest, or one where the database copy or an item its manifest
-lists is missing or no longer matches (a file of another size, a directory in place of a file, or an item reached through a link out of the backup). Other directories are ignored. A
+`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
+`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
+oldest first, as its manifest records them; no file contents. The database and each file carry
+`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
+directory that looks like a backup but whose manifest does not read, with the reason, such as an
+unfinished `.partial` directory. Other directories are ignored. A
 directory that does not exist is refused as `destination_missing`.
 
 ```text

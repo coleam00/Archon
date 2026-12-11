@@ -45,7 +45,7 @@ test('the server backs up its install and lists the backup', async () => {
 
     const listed = await app.request(`/api/home/backups?${new URLSearchParams({ from: to })}`);
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toMatchObject({ backups: [{ path: body.path }], unusable: [] });
+    expect(await listed.json()).toMatchObject({ backups: [{ path: body.path }], unreadable: [] });
   } finally {
     keys.forEach((key, index) => {
       const value = saved[index];

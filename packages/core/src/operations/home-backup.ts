@@ -16,20 +16,21 @@ import {
   mkdir,
   readdir,
   readFile,
-  realpath,
   rename,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { getArchonHome, isPathInside, type ArchonStoreKind } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import {
   envFileBackupSources,
+  namedFileBackupSource,
   classifyHomeEntry,
   homeBackupSources,
   type HomeBackupSource,
+  type HomeFileSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
 import { loadOpenedStoreKind } from '../config/store-selection';
@@ -39,6 +40,7 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import { authorizeRunAction, type RunActor } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
+import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
 
 /** What the backup operations read of the install they run in. */
 export interface HomeBackupDeps {
@@ -155,6 +157,8 @@ const storedFileSchema = z.looseObject({
   items: z.array(payloadItemSchema),
 });
 
+const notHeldSchema = z.looseObject({ name: z.string(), path: z.string(), reason: z.string() });
+
 /**
  * What a backup holds, read by `listBackups` and by a restore. Loose throughout, so a later
  * version may add keys and this one still reads its backups.
@@ -174,6 +178,8 @@ export const homeBackupManifestSchema = z.looseObject({
   skipped: z.array(z.looseObject({ name: z.string(), reason: z.string() })),
   /** Entries of the home the backup does not know, named rather than skipped silently. */
   unclassified: z.array(z.string()),
+  /** Files the install names that the backup could not copy, by path, and why. */
+  notHeld: z.array(notHeldSchema),
 });
 export type HomeBackupManifest = z.infer<typeof homeBackupManifestSchema>;
 
@@ -191,6 +197,8 @@ export const backupHomeResultSchema = z.object({
   database: z.object({ quickCheck: z.literal('ok'), bytes: z.number() }),
   files: z.array(fileSummarySchema),
   unclassified: z.array(z.string()),
+  /** Files the install names that the backup could not copy: the backup is not complete. */
+  notHeld: z.array(z.object({ name: z.string(), path: z.string(), reason: z.string() })),
 });
 export type BackupHomeResult = z.infer<typeof backupHomeResultSchema>;
 
@@ -243,23 +251,28 @@ async function copySource(
   return { name, stored, kind, bytes, secret, ...(originalPath ? { originalPath } : {}), items };
 }
 
-/**
- * Whether `path` is still the item the inventory recorded, held by the backup at `root` itself:
- * an item reached through a link is not.
- */
-async function holds(root: string, path: string, item: PayloadItem): Promise<boolean> {
-  const real = await realpath(path).catch(() => undefined);
-  if (real === undefined || real !== resolve(await realpath(root), relative(root, path)))
-    return false;
-  const info = await lstat(path);
-  return item.type === 'dir' ? info.isDirectory() : info.isFile() && info.size === item.bytes;
-}
-
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
     () => false
   );
+}
+
+/**
+ * The sources file the installed wake watcher last loaded (its `--sources`), when the
+ * environment does not already name that file. Undefined when no watcher recorded one.
+ */
+async function watcherSourcesBackupSource(
+  home: string,
+  envFiles: readonly HomeBackupSource[]
+): Promise<HomeFileSource | undefined> {
+  const recorded = await readWakeLastPass(wakeLastPassPath());
+  const sources = recorded.kind === 'read' ? recorded.pass.sources?.trim() : undefined;
+  if (!sources) return undefined;
+  const watched = namedFileBackupSource(home, 'wake-watcher-sources', sources);
+  return envFiles.some(source => 'path' in source && source.path === watched.path)
+    ? undefined
+    : watched;
 }
 
 /** Back up the install's database and operator-owned files into a new directory under `to`. */
@@ -366,12 +379,24 @@ const backup = operation(operatorDeclarations.backup, {
           throw new Error(`Failed to copy the file ${source.name} names (${code}).`);
         }
       }
+      // The event-sources file an installed wake watcher loads, from the record it keeps: the
+      // install may name it nowhere else. One the backup cannot copy is reported, by path.
+      const notHeld: HomeBackupManifest['notHeld'] = [];
+      const watched = await watcherSourcesBackupSource(home, envFiles);
+      if (watched !== undefined) {
+        try {
+          files.push(await copySource(watched, filesDir));
+        } catch (error) {
+          const reason = (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+          notHeld.push({ name: watched.name, path: watched.path, reason });
+        }
+      }
       const skipped = present.flatMap(entry => {
         const classified = classifyHomeEntry(entry);
         return classified.backup === 'skip' ? [{ name: entry, reason: classified.reason }] : [];
       });
       // A top-level file the environment names, such as `event-sources.json`, is held.
-      const heldByEnv = new Set(envFiles.map(source => source.stored));
+      const heldByEnv = new Set(files.map(file => file.stored));
       const unclassified = present.filter(
         entry => classifyHomeEntry(entry).backup === 'unclassified' && !heldByEnv.has(entry)
       );
@@ -385,6 +410,7 @@ const backup = operation(operatorDeclarations.backup, {
         files,
         skipped,
         unclassified,
+        notHeld,
       };
       await writeFile(join(partial, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, {
         mode: OWNER_ONLY_FILE,
@@ -402,6 +428,7 @@ const backup = operation(operatorDeclarations.backup, {
             bytes,
           })),
           unclassified,
+          notHeld,
         },
       };
     } finally {
@@ -413,8 +440,13 @@ const backup = operation(operatorDeclarations.backup, {
 
 export const listBackupsInputSchema = z.strictObject({ from: absolutePath });
 
+const listedFileSchema = fileSummarySchema.extend({
+  /** Whether every item the manifest lists for this file is in the backup. */
+  present: z.boolean(),
+});
+
 export const listBackupsResultSchema = z.object({
-  /** Every complete backup in the directory, oldest first. */
+  /** Every backup in the directory whose manifest reads, oldest first. */
   backups: z.array(
     z.object({
       name: z.string(),
@@ -422,56 +454,48 @@ export const listBackupsResultSchema = z.object({
       takenAt: z.string(),
       install: z.object({ home: z.string() }),
       engineVersion: z.string(),
-      database: z.object({ quickCheck: z.literal('ok'), bytes: z.number() }),
-      files: z.array(fileSummarySchema),
+      database: z.object({ quickCheck: z.literal('ok'), bytes: z.number(), present: z.boolean() }),
+      files: z.array(listedFileSchema),
       unclassified: z.array(z.string()),
+      notHeld: z.array(z.object({ name: z.string(), path: z.string(), reason: z.string() })),
     })
   ),
-  /** Directories that look like a backup but are not a complete one, and why. */
-  unusable: z.array(z.object({ name: z.string(), reason: z.string() })),
+  /** Directories that look like a backup whose manifest does not read, and why. */
+  unreadable: z.array(z.object({ name: z.string(), reason: z.string() })),
 });
 export type ListBackupsResult = z.infer<typeof listBackupsResultSchema>;
 
 type Listed =
   | { backup: ListBackupsResult['backups'][number] }
-  | { unusable: ListBackupsResult['unusable'][number] };
+  | { unreadable: ListBackupsResult['unreadable'][number] };
 
-/** What the directory `name` in `from` is, when it looks like a backup. */
+/**
+ * What the directory `name` in `from` is, when it looks like a backup: its manifest, with each
+ * item it lists reported present or missing.
+ */
 async function readBackup(from: string, name: string): Promise<Listed | undefined> {
   if (name.startsWith(`.${BACKUP_PREFIX}`) && name.endsWith('.partial'))
-    return { unusable: { name, reason: 'an unfinished backup: its copy failed or was cut off' } };
+    return { unreadable: { name, reason: 'an unfinished backup: its copy failed or was cut off' } };
   if (!name.startsWith(BACKUP_PREFIX)) return undefined;
   const path = join(from, name);
-  let raw: string;
-  try {
-    raw = await readFile(join(path, MANIFEST_FILE), 'utf8');
-  } catch {
-    return { unusable: { name, reason: `it has no readable ${MANIFEST_FILE}` } };
-  }
   let parsed: ReturnType<typeof homeBackupManifestSchema.safeParse>;
   try {
-    parsed = homeBackupManifestSchema.safeParse(JSON.parse(raw));
-  } catch {
-    return { unusable: { name, reason: `its ${MANIFEST_FILE} is not JSON` } };
+    parsed = homeBackupManifestSchema.safeParse(
+      JSON.parse(await readFile(join(path, MANIFEST_FILE), 'utf8'))
+    );
+  } catch (error) {
+    return {
+      unreadable: {
+        name,
+        reason: `its ${MANIFEST_FILE} does not read: ${(error as Error).message}`,
+      },
+    };
   }
   if (!parsed.success)
-    return {
-      unusable: { name, reason: `its ${MANIFEST_FILE} does not read as a backup manifest` },
-    };
+    return { unreadable: { name, reason: `its ${MANIFEST_FILE} is not a backup manifest` } };
   const manifest = parsed.data;
-  // The manifest's inventory says what the backup holds; anything it lists that is gone or
-  // changed makes it unusable. The database copy must be the file the copy wrote.
-  const inventory: PayloadItem[] = [
-    { path: DATABASE_FILE, type: 'file', bytes: manifest.database.bytes },
-    ...manifest.files.flatMap(file =>
-      file.items.map(item => ({ ...item, path: join(FILES_DIR, item.path) }))
-    ),
-  ];
-  for (const item of inventory)
-    if (!(await holds(path, join(path, item.path), item)))
-      return {
-        unusable: { name, reason: `${item.path}, which its manifest lists, is missing or changed` },
-      };
+  const present = async (stored: string[]) =>
+    (await Promise.all(stored.map(item => exists(join(path, item))))).every(Boolean);
   return {
     backup: {
       name,
@@ -479,13 +503,21 @@ async function readBackup(from: string, name: string): Promise<Listed | undefine
       takenAt: manifest.takenAt,
       install: { home: manifest.install.home },
       engineVersion: manifest.engine.version,
-      database: { quickCheck: manifest.database.quickCheck, bytes: manifest.database.bytes },
-      files: manifest.files.map(({ name: fileName, secret, bytes }) => ({
-        name: fileName,
-        secret,
-        bytes,
-      })),
+      database: {
+        quickCheck: manifest.database.quickCheck,
+        bytes: manifest.database.bytes,
+        present: await present([DATABASE_FILE]),
+      },
+      files: await Promise.all(
+        manifest.files.map(async file => ({
+          name: file.name,
+          secret: file.secret,
+          bytes: file.bytes,
+          present: await present(file.items.map(item => join(FILES_DIR, item.path))),
+        }))
+      ),
       unclassified: manifest.unclassified,
+      notHeld: manifest.notHeld,
     },
   };
 }
@@ -508,12 +540,12 @@ const listBackups = operation(operatorDeclarations.listBackups, {
       children.filter(child => child.isDirectory()).map(child => readBackup(from, child.name))
     );
     const backups = listed.flatMap(entry => (entry && 'backup' in entry ? [entry.backup] : []));
-    const unusable = listed.flatMap(entry =>
-      entry && 'unusable' in entry ? [entry.unusable] : []
+    const unreadable = listed.flatMap(entry =>
+      entry && 'unreadable' in entry ? [entry.unreadable] : []
     );
     backups.sort((a, b) => a.takenAt.localeCompare(b.takenAt));
-    unusable.sort((a, b) => a.name.localeCompare(b.name));
-    return { ok: true, result: { backups, unusable } };
+    unreadable.sort((a, b) => a.name.localeCompare(b.name));
+    return { ok: true, result: { backups, unreadable } };
   },
 });
 

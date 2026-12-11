@@ -9194,6 +9194,11 @@ export interface components {
         bytes: number;
       }[];
       unclassified: string[];
+      notHeld: {
+        name: string;
+        path: string;
+        reason: string;
+      }[];
     };
     HomeBackupRefusalError: {
       error: string;
@@ -9256,15 +9261,22 @@ export interface components {
           /** @enum {string} */
           quickCheck: 'ok';
           bytes: number;
+          present: boolean;
         };
         files: {
           name: string;
           secret: boolean;
           bytes: number;
+          present: boolean;
         }[];
         unclassified: string[];
+        notHeld: {
+          name: string;
+          path: string;
+          reason: string;
+        }[];
       }[];
-      unusable: {
+      unreadable: {
         name: string;
         reason: string;
       }[];

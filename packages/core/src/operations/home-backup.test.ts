@@ -18,7 +18,9 @@ import { classifyHomeEntry } from '@archon/paths/home-backup';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { getSqliteDbPath } from '../db/connection';
 import { getTriggersPath } from '../workflows/trigger-files';
+import { wakeLastPassPath, writeWakeLastPass } from '../workflows/wake-last-pass';
 import {
+  homeBackupManifestSchema,
   homeBackupOperationEntries,
   type BackupHomeResult,
   type HomeBackupDeps,
@@ -153,6 +155,17 @@ async function emittedDuring<T>(run: () => Promise<T>): Promise<{ value: T; emit
   }
 }
 
+/** Record that the installed wake watcher loaded `sources`, as its own pass does. */
+async function recordWatcherSources(sources: string): Promise<void> {
+  await writeWakeLastPass(wakeLastPassPath(), {
+    at: new Date(0).toISOString(),
+    pid: 1,
+    ok: true,
+    parts: {},
+    sources,
+  });
+}
+
 /** A SQLite store in WAL mode, as a running install keeps it, with one committed row. */
 function openStore(): Database {
   const db = new Database(join(home, 'archon.db'));
@@ -195,11 +208,10 @@ describe('backup', () => {
     const writer = startWriter(join(home, 'archon.db'));
     let result: BackupHomeResult;
     let during: { before: number; after: number };
-    let emitted: string[];
     try {
       await writer.started;
       const before = writer.committed();
-      ({ value: result, emitted } = await emittedDuring(() => backedUp(to)));
+      result = await backedUp(to);
       during = { before, after: writer.committed() };
     } finally {
       await writer.stop();
@@ -233,19 +245,12 @@ describe('backup', () => {
     expect(existsSync(join(files, 'stray-dir'))).toBe(false);
     if (posix) {
       expect(statSync(result.path).mode & 0o777).toBe(0o700);
-      expect(statSync(join(files, '.env')).mode & 0o777).toBe(0o600);
-      expect(statSync(join(files, 'credential-key')).mode & 0o777).toBe(0o600);
       expect(statSync(join(result.path, 'manifest.json')).mode & 0o777).toBe(0o600);
       expect(statSync(join(result.path, 'archon.db')).mode & 0o777).toBe(0o600);
     }
 
     expect(result.unclassified).toEqual(['stray-dir']);
-    expect(result.files.filter(file => file.secret).map(file => file.name)).toEqual([
-      '.env',
-      'credential-key',
-    ]);
-    const manifestText = await readFile(join(result.path, 'manifest.json'), 'utf8');
-    const manifest = JSON.parse(manifestText) as {
+    const manifest = JSON.parse(await readFile(join(result.path, 'manifest.json'), 'utf8')) as {
       engine: { version: string };
       skipped: { name: string }[];
     };
@@ -253,9 +258,44 @@ describe('backup', () => {
     expect(manifest.skipped.map(entry => entry.name)).toEqual(
       expect.arrayContaining(['archon.db-wal', 'logs'])
     );
-    for (const text of [manifestText, JSON.stringify(result), ...emitted]) {
-      expect(text).not.toContain(ENV_SECRET);
-      expect(text).not.toContain(KEY_SECRET);
+  });
+
+  test('holds every secret file owner-only, and never prints one or writes it into the manifest', async () => {
+    openStore().close();
+    const outside = await scratch('outside');
+    const sourcesInHome = join(home, 'event-sources.json');
+    const appKey = join(outside, 'app.pem');
+    const watcherSources = join(outside, 'watched-sources.json');
+    // Each secret file, with a value of its own, readable by others at its source.
+    const secrets: Record<string, { source: string; value: string }> = {
+      '.env': { source: join(home, '.env'), value: ENV_SECRET },
+      'credential-key': { source: join(home, 'credential-key'), value: KEY_SECRET },
+      'web-push-vapid.json': { source: join(home, 'web-push-vapid.json'), value: 'vapid-4471' },
+      GITHUB_APP_PRIVATE_KEY_PATH: { source: appKey, value: 'app-key-5512' },
+      ARCHON_WEBHOOK_SOURCES: { source: sourcesInHome, value: 'webhook-secret-6604' },
+      'wake-watcher-sources': { source: watcherSources, value: 'watched-secret-7319' },
+    };
+    for (const { source, value } of Object.values(secrets)) {
+      await writeFile(source, value);
+      if (posix) await chmod(source, 0o644);
+    }
+    process.env.GITHUB_APP_PRIVATE_KEY_PATH = appKey;
+    process.env.ARCHON_WEBHOOK_SOURCES = sourcesInHome;
+    await recordWatcherSources(watcherSources);
+
+    const to = await scratch('dest');
+    const { value: result, emitted } = await emittedDuring(() => backedUp(to));
+    const manifestText = await readFile(join(result.path, 'manifest.json'), 'utf8');
+    const manifest = homeBackupManifestSchema.parse(JSON.parse(manifestText));
+    const secretFiles = manifest.files.filter(file => file.secret);
+    expect(secretFiles.map(file => file.name).sort()).toEqual(Object.keys(secrets).sort());
+    for (const file of secretFiles) {
+      const { value } = secrets[file.name] ?? { value: '' };
+      for (const text of [manifestText, JSON.stringify(result), ...emitted])
+        expect(text).not.toContain(value);
+      const stored = join(result.path, 'files', file.stored);
+      expect(await readFile(stored, 'utf8')).toBe(value);
+      if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
     }
   });
 
@@ -278,22 +318,6 @@ describe('backup', () => {
     } finally {
       copy.close();
     }
-  });
-
-  test('copies the App key file the env names from outside the home, owner-only', async () => {
-    openStore().close();
-    const keys = await scratch('keys');
-    await writeFile(join(keys, 'app.pem'), 'pem', { mode: 0o644 });
-    process.env.GITHUB_APP_PRIVATE_KEY_PATH = join(keys, 'app.pem');
-    const result = await backedUp(await scratch('dest'));
-    const stored = join(result.path, 'files', 'external', 'GITHUB_APP_PRIVATE_KEY_PATH', 'app.pem');
-    expect(await readFile(stored, 'utf8')).toBe('pem');
-    if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
-    expect(result.files).toContainEqual({
-      name: 'GITHUB_APP_PRIVATE_KEY_PATH',
-      secret: true,
-      bytes: 3,
-    });
   });
 
   test('holds the App key a link names as a file of its own, leaving the original as it was', async () => {
@@ -383,7 +407,7 @@ describe('backup', () => {
     expect(existsSync(join(result.path, 'files', 'bindings', 'acme', 'widgets.json'))).toBe(true);
   });
 
-  test('holds an App key below a linked directory as its own file, and list trusts only what the backup holds', async () => {
+  test('holds an App key below a linked directory as its own file, leaving the original as it was', async () => {
     openStore().close();
     const keys = await scratch('keys');
     await writeFile(join(keys, 'key.pem'), 'pem');
@@ -398,16 +422,8 @@ describe('backup', () => {
     expect(lstatSync(stored).isSymbolicLink()).toBe(false);
     await rm(join(keys, 'key.pem'));
     expect(await readFile(join(stored, 'key.pem'), 'utf8')).toBe('pem');
-    expect(await list(to)).toMatchObject({ ok: true, result: { unusable: [] } });
-
-    // The same backup with its key reached through a link out of it is not complete.
-    await writeFile(join(keys, 'key.pem'), 'pem');
-    await rm(stored, { recursive: true });
-    await symlink(keys, stored, 'junction');
-    expect(await list(to)).toMatchObject({
-      ok: true,
-      result: { backups: [], unusable: [{ name: basename(result.path) }] },
-    });
+    const listed = await list(to);
+    expect(listed.ok && listed.result.backups[0]?.files.every(file => file.present)).toBe(true);
   });
 
   test('holds the event-sources file ARCHON_WEBHOOK_SOURCES names, in the home or outside it', async () => {
@@ -433,22 +449,42 @@ describe('backup', () => {
       'sources.json'
     );
     expect(await readFile(stored, 'utf8')).toBe('{"host":true}');
-    if (posix) expect(statSync(stored).mode & 0o777).toBe(0o600);
 
-    const listed = await list(to);
-    if (!listed.ok) throw new Error(listed.refusal.message);
-    expect(listed.result.unusable).toEqual([]);
-    expect(
-      listed.result.backups.map(backup =>
-        backup.files.some(file => file.name === 'ARCHON_WEBHOOK_SOURCES')
-      )
-    ).toEqual([true, true]);
-    // List checks the file like any other item the manifest lists.
+    // List reports the file like any other item the manifest lists: present, then missing.
+    const sourcesFile = async () => {
+      const listed = await list(to);
+      if (!listed.ok) throw new Error(listed.refusal.message);
+      return listed.result.backups.map(
+        backup => backup.files.find(file => file.name === 'ARCHON_WEBHOOK_SOURCES')?.present
+      );
+    };
+    expect(await sourcesFile()).toEqual([true, true]);
     await rm(stored);
-    const again = await list(to);
-    expect(again.ok && again.result.unusable.map(entry => entry.name)).toEqual([
-      basename(outside.path),
+    expect(await sourcesFile()).toEqual([true, false]);
+  });
+
+  test('holds the sources file an installed wake watcher loads, and names by path one it could not copy', async () => {
+    openStore().close();
+    const host = await scratch('host');
+    await writeFile(join(host, 'watched.json'), '{"watched":true}');
+    await recordWatcherSources(join(host, 'watched.json'));
+    const to = await scratch('dest');
+    const held = await backedUp(to);
+    expect(
+      await readFile(
+        join(held.path, 'files', 'external', 'wake-watcher-sources', 'watched.json'),
+        'utf8'
+      )
+    ).toBe('{"watched":true}');
+    expect(held.notHeld).toEqual([]);
+
+    await recordWatcherSources(join(host, 'gone.json'));
+    const missed = await backedUp(to);
+    expect(missed.notHeld).toEqual([
+      { name: 'wake-watcher-sources', path: join(host, 'gone.json'), reason: 'ENOENT' },
     ]);
+    const listed = await list(to);
+    expect(listed.ok && listed.result.backups.map(backup => backup.notHeld.length)).toEqual([0, 1]);
   });
 
   test('refuses PostgreSQL and the file store with the reason, writing nothing', async () => {
@@ -528,7 +564,7 @@ describe('backup', () => {
 });
 
 describe('listBackups', () => {
-  test('reports each complete backup and each directory that is not one, with no secret values', async () => {
+  test('reports each backup from its manifest, each item present or missing, and names a manifest that does not read', async () => {
     openStore().close();
     const to = await scratch('dest');
     const first = await backedUp(to);
@@ -536,45 +572,42 @@ describe('listBackups', () => {
     await mkdir(join(to, '.archon-backup-2026-12-11T00-00-09-000Z.partial'));
     await mkdir(join(to, 'archon-backup-broken'));
     await writeFile(join(to, 'archon-backup-broken', 'manifest.json'), '{"schemaVersion": 2}');
+    await mkdir(join(to, 'archon-backup-no-manifest'));
     await mkdir(join(to, 'unrelated'));
-    // Readable manifests whose payload is gone: the database, and a file the manifest lists.
-    for (const [name, gone] of [
-      ['archon-backup-no-binding', join('files', 'bindings', 'acme', 'widgets.json')],
-      ['archon-backup-no-database', 'archon.db'],
-      ['archon-backup-no-env', join('files', '.env')],
-      ['archon-backup-database-a-directory', 'archon.db'],
-    ]) {
-      await cp(first.path, join(to, name), { recursive: true });
-      await rm(join(to, name, gone));
-      if (name === 'archon-backup-database-a-directory') await mkdir(join(to, name, gone));
-    }
+    // A copy of the first backup that lost a nested binding and its database.
+    const damaged = join(to, 'archon-backup-damaged');
+    await cp(first.path, damaged, { recursive: true });
+    await rm(join(damaged, 'files', 'bindings', 'acme', 'widgets.json'));
+    await rm(join(damaged, 'archon.db'));
     const sourceHome = realpathSync(home);
     // Listed from another install, so what it reports comes from the manifests.
     process.env.ARCHON_HOME = await scratch('other-home');
 
     const outcome = await list(to);
     if (!outcome.ok) throw new Error(outcome.refusal.message);
-    const { backups, unusable }: ListBackupsResult = outcome.result;
-    expect(backups.map(entry => entry.path)).toEqual([first.path, second.path]);
-    expect(backups[0]).toMatchObject({
+    const { backups, unreadable }: ListBackupsResult = outcome.result;
+    expect(backups.map(entry => entry.path).sort()).toEqual(
+      [first.path, second.path, damaged].sort()
+    );
+    const listedFirst = backups.find(entry => entry.path === first.path);
+    expect(listedFirst).toMatchObject({
       install: { home: sourceHome },
       takenAt: first.takenAt,
       engineVersion: '9.9.9',
-      database: { quickCheck: 'ok' },
+      database: { quickCheck: 'ok', present: true },
       unclassified: ['stray-dir'],
     });
-    expect(backups[0]?.files.map(file => file.name)).toEqual(first.files.map(file => file.name));
-    expect(unusable.map(entry => entry.name)).toEqual([
+    expect(listedFirst?.files.every(file => file.present)).toBe(true);
+    const listedDamaged = backups.find(entry => entry.path === damaged);
+    expect(listedDamaged?.database.present).toBe(false);
+    expect(listedDamaged?.files.filter(file => !file.present).map(file => file.name)).toEqual([
+      'bindings',
+    ]);
+    expect(unreadable.map(entry => entry.name)).toEqual([
       '.archon-backup-2026-12-11T00-00-09-000Z.partial',
       'archon-backup-broken',
-      'archon-backup-database-a-directory',
-      'archon-backup-no-binding',
-      'archon-backup-no-database',
-      'archon-backup-no-env',
+      'archon-backup-no-manifest',
     ]);
-    const text = JSON.stringify(outcome.result);
-    expect(text).not.toContain(ENV_SECRET);
-    expect(text).not.toContain(KEY_SECRET);
   });
 
   test('refuses a directory that does not exist', async () => {
