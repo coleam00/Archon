@@ -177,7 +177,6 @@ mock.module('@archon/paths', () => ({
   captureArchonActive: (props: { multiUser?: boolean }): void => {
     telemetryEvents.push({ event: 'active', props });
   },
-  captureApprovalResolved: (): void => undefined,
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
 

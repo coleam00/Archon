@@ -16,7 +16,6 @@ import {
   makeRun,
   makeSession,
   mockAddMessage,
-  mockCaptureApprovalResolved,
   mockCreateWorkflowEvent,
   mockDiscoverWorkflowsWithConfig,
   mockLaunchRun,
@@ -738,7 +737,6 @@ describe('paused run routing', () => {
     mockHydrateResumableRun.mockClear();
     mockUpdateWorkflowRun.mockClear();
     mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
-    mockCaptureApprovalResolved.mockClear();
     mockSendQuery.mockClear();
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>

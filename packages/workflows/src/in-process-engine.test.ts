@@ -352,6 +352,57 @@ describe('InProcessWorkflowEngine', () => {
     expect(await store.getWorkflowRun(run.id)).toEqual(failed);
   });
 
+  // The rule the operator route reads (`removedPauseRefusal`) also guards the engine's claim,
+  // so a direct resume through the port never takes a run attention offers only abandon.
+  it.each([
+    ['an old approval gate', 'gate'],
+    ['an event wait without a pause id', 'event'],
+    ['a message wait without a pause id', 'message'],
+  ] as const)('refuses %s before anything claims the run', async (_, shape) => {
+    const { engine, store } = await makeEngine();
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: opsCwd(),
+    });
+    const waitingSince = '2026-01-01T00:00:00.000Z';
+    if (shape === 'gate') {
+      await store.updateWorkflowRun(run.id, {
+        status: 'paused',
+        metadata: { approval: { nodeId: 'first', message: 'Approve?', type: 'approval' } },
+      });
+    } else {
+      await store.updateWorkflowRun(run.id, { status: 'running' });
+      await store.pauseWorkflowRunForWait(
+        run.id,
+        shape === 'event'
+          ? {
+              owner: 'node',
+              nodeId: 'first',
+              kind: 'event',
+              event: 'ready',
+              waitingSince,
+              resumeAt: '2026-01-02T00:00:00.000Z',
+            }
+          : { owner: 'node', nodeId: 'first', kind: 'attention', waitingSince, message: 'Ok?' },
+        { kind: 'started', stepName: 'first' }
+      );
+    }
+    const paused = await store.getWorkflowRun(run.id);
+    if (paused?.status !== 'paused') throw new Error('expected paused run');
+    await expect(
+      engine.resume({
+        platform,
+        conversationId: 'conv-1',
+        cwd: opsCwd(),
+        userMessage: '',
+        run: paused,
+        legacyWorkflow: parent,
+      })
+    ).rejects.toThrow(`Abandon it with: archon workflow abandon ${run.id}`);
+    expect(await store.getWorkflowRun(run.id)).toEqual(paused);
+  });
+
   it('preserves a configuration load failure with exactly one terminal write on resume', async () => {
     const { engine, store, deps } = await makeEngine();
     const run = await store.createWorkflowRun({

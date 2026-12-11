@@ -11,7 +11,6 @@ mock.module('@archon/paths', () => ({
   ...realPaths,
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {} }),
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));

@@ -288,14 +288,12 @@ function storagePathsForRootFake(root: string): {
   };
 }
 
-export const mockCaptureApprovalResolved = mock(() => undefined);
 const realCanonicalPath = await import('@archon/paths/canonical-path');
 mock.module('@archon/paths/canonical-path', () => ({
   ...realCanonicalPath,
   canonicalPath: async (path: string) => path,
 }));
 mock.module('@archon/paths', () => ({
-  captureApprovalResolved: mockCaptureApprovalResolved,
   createLogger: () => mockLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),

@@ -5,7 +5,7 @@ import {
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
-  removedPause,
+  removedPauseRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -127,13 +127,9 @@ export async function resumeWorkflow(
     );
   }
   // A pause an older version recorded in a shape this build removed takes only abandon, as
-  // attention says (`removedPause`); resuming it would decide that pause a second way.
-  const removed = removedPause(run);
-  if (removed !== undefined)
-    throw notResumableError(
-      `Run ${run.id} cannot be resumed: ${removed.detail}. ` +
-        `Abandon it with: archon workflow abandon ${run.id}`
-    );
+  // attention says; the engine's claim refuses it too, by the same rule.
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) throw notResumableError(removed);
   // A bare resume continues a message-form wait with empty text. Any other form has no
   // answer to continue with.
   const wait = pausedAttentionWait(run);

@@ -97,20 +97,6 @@ export function captureChatTurn(props: ChatTurnProperties): void {
 }
 
 /**
- * Capture a `workflow_approval_resolved` event — one per human approve/reject
- * decision at an approval gate, across every surface (CLI, web API, Slack buttons,
- * the attention tool). Carries ONLY the binary
- * resolution — no run ids, workflow names, comments, or rejection reasons.
- */
-export function captureApprovalResolved(props: { resolution: 'approved' | 'rejected' }): void {
-  if (isTelemetryDisabled()) return;
-  sendEvent('workflow_approval_resolved', () => ({
-    resolution: props.resolution,
-    schema_version: TELEMETRY_SCHEMA_VERSION,
-  }));
-}
-
-/**
  * Capture a `codebase_registered` event — a pure count (no name, path, or remote
  * URL ever) emitted when a new codebase row is created. Together with
  * `archon_started` this gives the activation funnel: installed → registered a

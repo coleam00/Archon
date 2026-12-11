@@ -328,7 +328,7 @@ describe('continuablePause', () => {
   });
 
   test('leaves out pauses the host cannot continue by itself', () => {
-    // A wait from before pause identities has nothing to claim against; `resume` moves it.
+    // A wait from before pause identities has nothing to claim against; only abandon ends it.
     expect(continuablePause(paused({ wait: attentionWait }))).toBeUndefined();
     expect(
       continuablePause(

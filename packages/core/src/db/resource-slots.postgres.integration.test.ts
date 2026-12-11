@@ -40,7 +40,6 @@ mock.module('@archon/paths', () => ({
     trace() {},
     fatal() {},
   }),
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));

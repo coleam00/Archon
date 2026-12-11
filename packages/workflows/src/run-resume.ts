@@ -3,6 +3,7 @@ import type { PriorRunUsage } from './dag-executor';
 import type { WorkflowDeps } from './deps';
 import type { WorkflowRun, WorkflowRunNodeSession } from './schemas';
 import { readPauseCause } from './schemas';
+import { removedPauseRefusal } from './schemas/run-attention';
 import { isAutomaticClaim } from './unknown-outcome';
 import type {
   CheckoutClaimedRun,
@@ -102,6 +103,10 @@ export async function hydrateResumableRun(
   priorUsage: PriorRunUsage;
   priorNodeSessions: readonly WorkflowRunNodeSession[];
 }> {
+  // A pause an older version recorded in a shape this build removed is the operator's to
+  // abandon: refused before anything claims the run, whoever asks (`removedPauseRefusal`).
+  const removed = removedPauseRefusal(candidate);
+  if (removed !== undefined) throw new Error(removed);
   const inspection = await inspectResumableRun(deps, candidate);
   const { priorCompletedNodes, priorUsage } = inspection;
   // Every row is forwarded: `restoreRunState` keeps the ones whose node, or whose

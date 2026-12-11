@@ -142,7 +142,6 @@ export const mockCaptureWorkflowNoMatch = mock<typeof Paths.captureWorkflowNoMat
   () => undefined
 );
 export const mockCaptureChatTurn = mock<typeof Paths.captureChatTurn>(() => undefined);
-export const mockCaptureApprovalResolved = mock(() => undefined);
 // The one canonicalizer every `default_cwd` writer resolves through (#2927).
 // Tests below derive their expected path from it rather than from a POSIX
 // literal: it makes a path absolute, and on Windows `resolve('/path')` is
@@ -154,7 +153,6 @@ mock.module('@archon/paths', () => ({
   BUNDLED_VERSION: 'test',
   getProjectStoragePaths,
   resolveProjectStorageKey,
-  captureApprovalResolved: mockCaptureApprovalResolved,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   ensureArchonWorkspacesPath: mockEnsureArchonWorkspacesPath,

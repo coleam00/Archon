@@ -33,7 +33,6 @@ mock.module('@archon/paths', () => ({
     fatal() {},
   }),
   // Named imports of ./workflows; unused by the paths under test.
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));

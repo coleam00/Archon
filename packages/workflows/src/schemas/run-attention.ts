@@ -338,18 +338,19 @@ function removedPauseAttention(run: RunAttentionInput): RunAttention {
 }
 
 /**
- * The paused run's removed pause, when an older version recorded one this build does not
- * interpret: the unreadable attention `pausedAttention` gives it. Such a run takes only
- * `abandon`; attention text and the resume route both read it here, so they agree.
+ * Why a resume of `run` is refused, when an older version paused it at a pause shape this
+ * build removed: the unreadable attention `pausedAttention` gives it. Such a run takes only
+ * `abandon`. Attention text, the operator resume route and the engine's resume claim all
+ * read this one rule, so none of them decides that pause another way.
  */
-export function removedPause(
-  run: RunAttentionInput
-): Extract<RunAttention, { kind: 'unreadable' }> | undefined {
+export function removedPauseRefusal(run: RunAttentionInput): string | undefined {
   if (run.status !== 'paused') return undefined;
   const attention = pausedAttention(run);
-  return attention?.kind === 'unreadable' && isRemovedPauseReason(attention.reason)
-    ? attention
-    : undefined;
+  if (attention?.kind !== 'unreadable' || !isRemovedPauseReason(attention.reason)) return undefined;
+  return (
+    `Run ${run.id} cannot be resumed: ${attention.detail}. ` +
+    `Abandon it with: archon workflow abandon ${run.id}`
+  );
 }
 
 /** Whether an unreadable reason names a pause shape this build removed. */
