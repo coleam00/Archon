@@ -2,7 +2,6 @@
 import { mock } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type * as ConversationDb from '../db/conversations';
-import type { ProjectSelection } from '../schemas/conversation';
 import type * as CodebaseDb from '../db/codebases';
 import type * as SessionDb from '../db/sessions';
 import type * as WorkflowDb from '../db/workflows';
@@ -11,6 +10,7 @@ import type * as MessageDb from '../db/messages';
 import type * as UserProviderKeyStore from '../db/user-provider-key-store';
 import type { ResolvedCredential } from '../credentials/delivery';
 import {
+  makeConversation,
   makeIsolationEnvironment,
   makeMessage,
   type AgentIsolationEnvironment,
@@ -43,7 +43,7 @@ export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConve
   () => Promise.resolve(true)
 );
 export const mockSelectConversationProject = mock<typeof ConversationDb.selectConversationProject>(
-  (_id, project) => Promise.resolve({ project, generation: 0 })
+  () => Promise.resolve()
 );
 export const mockDetachConversationProject =
   mock<typeof ConversationDb.detachConversationProject>();
@@ -220,16 +220,12 @@ export const mockRequireUserAiPrefs = mock(
 
 /**
  * The conversations module as the harness registers it. The fixture conversation holds no
- * checkout, so its binding under any selection is none.
+ * checkout, so its binding for any project is none.
  */
 export const conversationsModuleMock = {
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationCheckoutFor: async (conversationId: string, selection: ProjectSelection) => ({
-    conversationId,
-    selection,
-    isolationEnvId: null,
-  }),
+  getConversationCheckoutFor: async (id: string) => makeConversation({ id }),
   selectConversationProject: mockSelectConversationProject,
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,

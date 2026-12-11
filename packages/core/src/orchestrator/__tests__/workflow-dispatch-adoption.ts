@@ -204,14 +204,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     };
     expect(opts.adoptedFromRunId).toBe('11111111-1111-4111-8111-111111111111');
     expect(opts.continuationMode).toBe('adopt');
-    expect(mockBindConversationCheckout).toHaveBeenCalledWith(
-      'conv-1-db',
-      { project: 'codebase-1', generation: 0 },
-      {
-        cwd: '/wt/adopted',
-        isolation_env_id: 'env-1',
-      }
-    );
+    expect(mockBindConversationCheckout).toHaveBeenCalledWith('conv-1-db', 'codebase-1', {
+      cwd: '/wt/adopted',
+      isolation_env_id: 'env-1',
+    });
   });
 
   test.each([
@@ -430,8 +426,8 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     expect(mockValidateAndResolveIsolation).toHaveBeenCalled();
     const isoArgs = mockValidateAndResolveIsolation.mock.calls[0] as unknown[];
-    const bindingArg = isoArgs[0] as { isolationEnvId?: string | null };
-    expect(bindingArg.isolationEnvId).toBeNull();
+    const convArg = isoArgs[0] as { isolation_env_id?: string | null };
+    expect(convArg.isolation_env_id).toBeNull();
     const hints = isoArgs[4] as {
       workflowId?: string;
       taskBranch?: { kind: string; branch?: string };

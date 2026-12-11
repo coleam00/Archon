@@ -80,13 +80,13 @@ export async function resolveRunCheckout(
  * switch's binding.
  */
 async function inheritAdoptedWorktree(
-  { platform, conversationId }: DispatchScope,
+  { platform, conversationId, codebase }: DispatchScope,
   estate: RunEstate,
   adoptedEnvironment: AdoptedEnvironment
 ): Promise<string> {
   const cwd = adoptedEnvironment.working_path;
   await db
-    .bindConversationCheckout(estate.conversation.id, estate.selection, {
+    .bindConversationCheckout(estate.conversation.id, codebase.id, {
       cwd,
       isolation_env_id: adoptedEnvironment.id,
     })
@@ -114,26 +114,24 @@ async function resolveNewIsolation(
   { adoptionLane, deps, run, preparedAiConfiguration, landing }: RunCheckoutInput
 ): Promise<RunCheckout> {
   const { platform, conversationId, codebase, userId } = scope;
+  // A thread's checkout is resolved detached, after earlier starts in the thread may have
+  // bound one to it and a project switch may have replaced it, so its binding for this
+  // start's project is read now rather than when the message arrived.
+  const conversation =
+    estate.kind === 'thread'
+      ? await db.getConversationCheckoutFor(estate.conversation.id, codebase.id)
+      : estate.conversation;
   const ownCheckout =
     estate.kind === 'worker' ||
     adoptionLane?.kind === 'checkout-branch' ||
     adoptionLane?.kind === 'fresh-worktree' ||
     landing !== undefined;
-  // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
-  // conversation's existing env would win over a checkout of its own: a worker's, a
-  // checkout-branch or fresh-worktree adoption's, or a landing start's. It starts from no
-  // binding, the same shape the `stale_cleaned` retry sees. The thread's shared checkout is
-  // resolved detached, after earlier starts in the thread may have bound one and a project
-  // switch may have replaced it, so its binding under the start's selection is read now.
-  const binding = ownCheckout
-    ? {
-        conversationId: estate.conversation.id,
-        selection: estate.selection,
-        isolationEnvId: null,
-      }
-    : await db.getConversationCheckoutFor(estate.conversation.id, estate.selection);
   const result = await validateAndResolveIsolation(
-    binding,
+    // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
+    // conversation's existing env would win over a checkout of its own: a worker's, a
+    // checkout-branch or fresh-worktree adoption's, or a landing start's. Null it out, the
+    // same shape the `stale_cleaned` retry sees.
+    ownCheckout ? { ...conversation, isolation_env_id: null } : conversation,
     codebase,
     platform,
     // Its notices, a block's reason among them, go where the start was asked for.
@@ -143,10 +141,10 @@ async function resolveNewIsolation(
     userId,
     createRunWorktreeSetupExecutor(deps, run, preparedAiConfiguration.config)
   );
-  // A worker's record is its own, so its selection always holds.
+  // A worker's record was created for this project, so its binding always applies.
   if (estate.kind === 'worker')
     await db
-      .bindConversationCheckout(estate.conversation.id, estate.selection, { cwd: result.cwd })
+      .bindConversationCheckout(estate.conversation.id, codebase.id, { cwd: result.cwd })
       .catch((e: unknown) => {
         getLog().warn(
           { err: toError(e), conversationId: estate.conversationId },

@@ -659,7 +659,6 @@ describe('chat adapter project selection and capability transport', () => {
           cwd: null,
           isolation_env_id: null,
         };
-        return { project: codebaseId, generation: 1 };
       });
       const platform = makePlatform();
       platform.getPlatformType.mockReturnValue(adapter);

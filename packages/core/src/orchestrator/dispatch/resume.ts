@@ -17,7 +17,6 @@ import { getLog } from '../agent-log';
 import { formatResumableRunState } from './resume-prompt';
 import { refuseStart } from '../../operations/workflow/launch-outcome';
 import { runDetached } from './detached-run';
-import type { ProjectSelection } from '../../schemas/conversation';
 import type { DispatchScope } from './scope';
 
 export interface ResumeInput {
@@ -25,8 +24,6 @@ export interface ResumeInput {
   resumableRun: WorkflowRun;
   resumableWorkingPath: string;
   deferredInputError: Error | undefined;
-  /** The thread's project selection the continuation attached, in its request turn. */
-  selection: ProjectSelection;
 }
 
 /**
@@ -75,7 +72,6 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
         kind: 'thread',
         conversationId: scope.conversationId,
         conversation: scope.conversation,
-        selection: input.selection,
       },
       workflowName: workflow.name,
       runId: resumableRun.id,

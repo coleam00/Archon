@@ -35,22 +35,5 @@ export type UpdateConversationInput = Partial<
   Pick<Conversation, 'codebase_id' | 'cwd' | 'isolation_env_id' | 'hidden'>
 >;
 
-/** A conversation's checkout binding, which holds only under the project selection it was made for. */
+/** A conversation's checkout binding, which holds only for the project it names. */
 export type ConversationCheckout = Partial<Pick<Conversation, 'cwd' | 'isolation_env_id'>>;
-
-/**
- * One selection of a conversation's project, as a start captures it when it attaches its
- * project: a later selection, of the same project or another, ends the start's right to bind
- * the conversation's checkout.
- */
-export interface ProjectSelection {
-  readonly project: string;
-  readonly generation: number;
-}
-
-/** The checkout a conversation holds under a project selection: none under a later one. */
-export interface ConversationBinding {
-  readonly conversationId: string;
-  readonly selection: ProjectSelection;
-  readonly isolationEnvId: string | null;
-}

@@ -1,11 +1,6 @@
 import { noDefaultProviderMessage } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
-import type {
-  ConversationBinding,
-  ConversationCheckout,
-  ProjectSelection,
-  UpdateConversationInput,
-} from '../schemas/conversation';
+import type { ConversationCheckout, UpdateConversationInput } from '../schemas/conversation';
 /**
  * Database operations for conversations
  */
@@ -164,91 +159,73 @@ export async function updateConversation(
 }
 
 /**
- * Select the conversation's project and return the selection. `clear` always drops the
- * conversation's checkout binding (an operator's project switch); `keep-same-project` keeps it
- * when the conversation already names `project` (a start attaching the project it runs on).
- * Every selection that drops the binding starts a new generation, so a start that captured an
- * earlier selection can no longer bind its checkout over it, even after a switch away and back.
+ * Select the conversation's project. `clear` always drops its checkout binding (an operator's
+ * project switch); `keep-same-project` keeps the binding when the conversation already names
+ * `project` (a start attaching the project it runs on), and drops it otherwise, so a start on
+ * another project never inherits the old project's checkout.
  */
 export async function selectConversationProject(
   id: string,
   project: string,
   binding: 'clear' | 'keep-same-project'
-): Promise<ProjectSelection> {
+): Promise<void> {
   assertPublicConversation(id);
-  return getDatabase().withTransaction(async query => {
-    const current = await query<{ codebase_id: string | null; binding_generation: number }>(
-      `SELECT codebase_id, binding_generation FROM remote_agent_conversations WHERE id = $1${getDialect().rowLock()}`,
-      [id]
-    );
-    const row = current.rows[0];
-    if (!row) {
-      getLog().error({ conversationId: id, project }, 'db.conversation_update_not_found');
-      throw new ConversationNotFoundError(id);
-    }
-    const generation = Number(row.binding_generation);
-    if (binding === 'keep-same-project' && row.codebase_id === project) {
-      return { project, generation };
-    }
-    await query(
-      `UPDATE remote_agent_conversations SET codebase_id = $1, cwd = NULL, isolation_env_id = NULL, binding_generation = $2, updated_at = ${getDialect().now()} WHERE id = $3`,
-      [project, generation + 1, id]
-    );
-    return { project, generation: generation + 1 };
-  });
+  // SET expressions read the row as it was before the update, on SQLite and PostgreSQL alike.
+  const kept = binding === 'keep-same-project' ? 'codebase_id = $1' : 'FALSE';
+  const result = await pool.query(
+    `UPDATE remote_agent_conversations SET
+       cwd = CASE WHEN ${kept} THEN cwd ELSE NULL END,
+       isolation_env_id = CASE WHEN ${kept} THEN isolation_env_id ELSE NULL END,
+       codebase_id = $1,
+       updated_at = ${getDialect().now()}
+     WHERE id = $2`,
+    [project, id]
+  );
+  if (result.rowCount > 0) return;
+  getLog().error({ conversationId: id, project }, 'db.conversation_update_not_found');
+  throw new ConversationNotFoundError(id);
 }
 
 /**
- * Bind a start's checkout to its conversation, only while the conversation still holds
- * `selection`, the project selection the start captured; `true` when the binding was written.
+ * Bind a start's checkout to its conversation, only while the conversation still names
+ * `project`, the project the start was made for; `true` when the binding was written.
  *
  * A start binds its checkout long after the message that started it, by which time the
- * conversation may have been switched to another project, or away and back, and that switch's
- * binding must stand. The selection test and the write are one UPDATE, so no switch lands
- * between them. A conversation that does not exist is reported as skipped too: this write
- * cannot tell the two apart without a second read, and neither leaves a binding to keep.
+ * conversation may have been switched to another project, whose binding the start must not
+ * overwrite. The project test and the write are one UPDATE, so no switch lands between them.
+ * A conversation that does not exist is reported as skipped too: this write cannot tell the
+ * two apart without a second read, and neither leaves a binding to keep.
  */
 export async function bindConversationCheckout(
   id: string,
-  selection: ProjectSelection,
+  project: string,
   checkout: ConversationCheckout
 ): Promise<boolean> {
   assertPublicConversation(id);
   const set = assignments(checkout);
   if (set === undefined) return true;
-  const n = set.values.length;
   const result = await pool.query(
-    `UPDATE remote_agent_conversations SET ${set.sql} WHERE id = $${String(n + 1)} AND codebase_id = $${String(n + 2)} AND binding_generation = $${String(n + 3)}`,
-    [...set.values, id, selection.project, selection.generation]
+    `UPDATE remote_agent_conversations SET ${set.sql} WHERE id = $${String(set.values.length + 1)} AND codebase_id = $${String(set.values.length + 2)}`,
+    [...set.values, id, project]
   );
   if (result.rowCount > 0) return true;
-  getLog().info({ conversationId: id, selection }, 'db.conversation_update_skipped');
+  getLog().info({ conversationId: id, project }, 'db.conversation_update_skipped');
   return false;
 }
 
 /**
- * The checkout the conversation holds now under `selection`: none when it has since been
- * switched, so a start never takes a checkout another selection bound.
+ * The conversation as it is now, with the checkout it holds for `project`: none when it names
+ * another project, so a start never takes a checkout bound for a project it was not made for.
  */
 export async function getConversationCheckoutFor(
   id: string,
-  selection: ProjectSelection
-): Promise<ConversationBinding> {
-  assertPublicConversation(id);
-  const result = await pool.query<{
-    codebase_id: string | null;
-    isolation_env_id: string | null;
-    binding_generation: number;
-  }>(
-    'SELECT codebase_id, isolation_env_id, binding_generation FROM remote_agent_conversations WHERE id = $1',
-    [id]
-  );
-  const row = result.rows[0];
-  if (!row) throw new ConversationNotFoundError(id);
-  const held =
-    row.codebase_id === selection.project &&
-    Number(row.binding_generation) === selection.generation;
-  return { conversationId: id, selection, isolationEnvId: held ? row.isolation_env_id : null };
+  project: string
+): Promise<Conversation> {
+  const conversation = await getConversationById(id);
+  if (!conversation) throw new ConversationNotFoundError(id);
+  return conversation.codebase_id === project
+    ? conversation
+    : { ...conversation, cwd: null, isolation_env_id: null };
 }
 
 /** The SET clause for `updates` with `updated_at`, its values numbered from $1. */

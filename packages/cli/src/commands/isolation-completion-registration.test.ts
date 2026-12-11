@@ -67,10 +67,7 @@ mock.module('@archon/isolation', () => ({
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
   getConversationCheckoutFor: mock(async () => null),
-  selectConversationProject: mock(async (_id: string, project: string) => ({
-    project,
-    generation: 0,
-  })),
+  selectConversationProject: mock(() => Promise.resolve()),
 }));
 mock.module('@archon/core/db/sessions', () => ({ SessionNotFoundError: class extends Error {} }));
 mock.module('@archon/core/db/workflows', () => ({

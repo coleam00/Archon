@@ -97,10 +97,7 @@ const mockUpdateConversation = mock(async () => {});
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
   getConversationCheckoutFor: mock(async () => null),
-  selectConversationProject: mock(async (_id: string, project: string) => ({
-    project,
-    generation: 0,
-  })),
+  selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
 }));
