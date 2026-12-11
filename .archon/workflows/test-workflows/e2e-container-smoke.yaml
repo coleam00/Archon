@@ -5,11 +5,12 @@
 # overlay of the folder root, and that an overlay write is visible in the merged
 # view across separate exec calls within the run.
 #
-# The HOST-folder-unchanged and clean-teardown assertions live in the CI job
-# (.github/workflows/e2e-smoke.yml): they can only be observed from the host after
-# the container is gone, because Phase B discards the overlay on teardown.
+# The run ends paused at the write-back attention wait. The CI job
+# (.github/workflows/e2e-smoke.yml) resolves it both ways and checks the host:
+# discard must leave the host folder unchanged, apply must land the marker with its
+# content, and both must leave no container or volume behind.
 name: e2e-container-smoke
-description: "Container-isolation smoke. Asserts bash nodes run in-container (hostname == container id, overlay mounts present) and an overlay write is visible in the merged view. Host-unchanged + teardown are asserted by the CI job."
+description: "Container-isolation smoke. Asserts bash nodes run in-container (hostname == container id, overlay mounts present) and an overlay write is visible in the merged view. The CI job answers the write-back wait with discard (host unchanged) and apply (marker lands), and asserts teardown for both."
 
 nodes:
   # Prove the deterministic node executed INSIDE the runner container, not on the host.
