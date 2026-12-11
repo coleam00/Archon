@@ -58,7 +58,6 @@ layout below. Existing projects keep their names and storage.
 │           ├── store/<key>/        # One frozen workflow source, shared by every run that captured the same bytes
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
-├── backups/                        # SQLite copies `archon update` takes before it updates (archon-<time>-<commit or version>.db)
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
 ├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
@@ -158,6 +157,12 @@ layout below. Existing projects keep their names and storage.
   down cleanly. Records of killed servers are removed by the next server to start, or when
   the server named in `server.json` shuts down cleanly.
 - `config.yaml` - Non-secret user preferences
+
+Nothing in the home is a backup of it. [`archon home backup`](/reference/cli/#home-backup)
+copies the database and the files you own to a directory you name outside the home, and
+`archon update` takes its pre-upgrade backup the same way, into `<home>-backups` beside the
+home (`~/.archon-backups` for `~/.archon`). [Back up the install](/getting-started/updating/#back-up-the-install)
+says which entries of the home a backup holds.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.

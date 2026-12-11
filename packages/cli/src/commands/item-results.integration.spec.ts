@@ -9,6 +9,7 @@ import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { runAttention } from '@archon/workflows/schemas/run-attention';
 import { route } from '../test-support/cli-route';
 import { detail, itemRuns, makeFixture, run } from '../test-support/item-results-fixture';
 
@@ -84,7 +85,22 @@ test('a resumed run preserves a result_of input that resolved to null at start (
   expect(started.stdout).toContain('Waiting for a response at gate');
   const [, pausedRun] = await itemRuns(fixture);
   expect(pausedRun?.status).toBe('paused');
-  await fixture.cli(route.approve, ['workflow', 'approve', String(pausedRun?.id)]);
+  const row = fixture.rows().find(candidate => candidate.id === pausedRun?.id);
+  const attention = runAttention({
+    id: String(row?.id),
+    status: 'paused',
+    metadata: JSON.parse(row?.metadata ?? '{}') as Record<string, unknown>,
+  });
+  if (attention?.kind !== 'awaiting_response') throw new Error('The run is not at its gate');
+  await fixture.cli(route.answer, [
+    'workflow',
+    'answer',
+    '--ref',
+    attention.ref,
+    '--choose',
+    'approve',
+  ]);
+  await fixture.cli(route.resume, ['workflow', 'resume', String(pausedRun?.id)]);
   const runs = await itemRuns(fixture);
   expect(runs.map(read => [read.workflow, read.status, read.hasResult])).toEqual([
     ['fails-late', 'failed', false],

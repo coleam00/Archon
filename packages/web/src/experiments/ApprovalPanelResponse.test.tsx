@@ -59,6 +59,17 @@ mock.module('react/jsx-runtime', () => ({
 }));
 const approvalPanelComponent = (await import('./console/components/ApprovalPanel')).ApprovalPanel;
 
+/** The attention the server reports for review-run's gate, with the ref it is answered by. */
+const gateAttention = (decisions: { id: string; label?: string }[]) => ({
+  kind: 'awaiting_response' as const,
+  runId: 'review-run',
+  respondTo: { runId: 'review-run', nodeId: 'review-gate' },
+  message: 'Review the plan',
+  occurrence: 'pause-before',
+  ref: 'review-run:pause-before',
+  decisions,
+});
+
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -68,7 +79,7 @@ afterEach(() => {
   cursor = 0;
 });
 
-test('clicking approval sends the displayed pause-before through the real response skill', () => {
+test('clicking approval answers the gate by its ref through the real answer skill', () => {
   const request = mock((_url: string | URL | Request, _init?: RequestInit) =>
     Promise.resolve(Response.json({ success: true }))
   );
@@ -88,6 +99,7 @@ test('clicking approval sends the displayed pause-before through the real respon
         decisionsAuthored: true,
       },
     },
+    attention: gateAttention([{ id: 'approve' }, { id: 'revise' }, { id: 'escalate' }]),
   });
 
   renderToStaticMarkup(createElement(approvalPanelComponent, { run }));
@@ -96,16 +108,13 @@ test('clicking approval sends the displayed pause-before through the real respon
 
   expect(request).toHaveBeenCalledTimes(1);
   const [url, init] = request.mock.calls[0];
-  expect(url).toBe('/api/workflows/runs/review-run/respond');
+  expect(url).toBe('/api/attention/answer');
   expect(init?.method).toBe('POST');
   if (typeof init?.body !== 'string') throw new Error('Expected a JSON response body');
-  expect(JSON.parse(init.body)).toEqual({
-    decision: 'approve',
-    expectedGate: { nodeId: 'review-gate', pauseId: 'pause-before' },
-  });
+  expect(JSON.parse(init.body)).toEqual({ ref: 'review-run:pause-before', choose: ['approve'] });
 });
 
-test('confirming a custom decision sends accept and the displayed pause-before', () => {
+test('confirming a custom decision answers the gate by its ref with the text', () => {
   const request = mock((_url: string | URL | Request, _init?: RequestInit) =>
     Promise.resolve(Response.json({ success: true }))
   );
@@ -128,6 +137,10 @@ test('confirming a custom decision sends accept and the displayed pause-before',
         ],
       },
     },
+    attention: gateAttention([
+      { id: 'accept', label: 'Accept plan' },
+      { id: 'revise', label: 'Revise plan' },
+    ]),
   });
   const render = (): string => {
     cursor = 0;
@@ -152,12 +165,12 @@ test('confirming a custom decision sends accept and the displayed pause-before',
   confirm.onClick();
   expect(request).toHaveBeenCalledTimes(1);
   const [url, init] = request.mock.calls[0];
-  expect(url).toBe('/api/workflows/runs/review-run/respond');
+  expect(url).toBe('/api/attention/answer');
   expect(init?.method).toBe('POST');
   if (typeof init?.body !== 'string') throw new Error('Expected JSON response body');
   expect(JSON.parse(init.body)).toEqual({
-    decision: 'accept',
+    ref: 'review-run:pause-before',
+    choose: ['accept'],
     text: 'Use this plan',
-    expectedGate: { nodeId: 'review-gate', pauseId: 'pause-before' },
   });
 });

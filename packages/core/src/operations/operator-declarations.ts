@@ -39,7 +39,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['workflow', 'answer'],
       input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
-      selectedBy: 'ref',
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
@@ -102,6 +101,40 @@ export const operatorDeclarations = {
       summary: 'Remove a project: its worktrees, its registration, and its managed clone',
       names: { input: 'RemoveProjectBody', result: 'RemoveProjectResponse' },
       failure: 'Failed to remove the project',
+    },
+  },
+  backup: {
+    name: 'backup',
+    cli: {
+      command: ['home', 'backup'],
+      input: { to: 'string', 'inside-home': 'boolean' },
+      usage:
+        'Usage: archon home backup --to <absolute dir> [--inside-home] [--json]\n' +
+        '       archon home backup --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/home/backups',
+      summary: "Back up the install's database and operator files to a directory",
+      names: { input: 'BackupHomeBody', result: 'BackupHomeResponse' },
+      failure: 'Failed to back up the install',
+    },
+  },
+  listBackups: {
+    name: 'listBackups',
+    cli: {
+      command: ['home', 'backups'],
+      input: { from: 'string' },
+      usage:
+        'Usage: archon home backups --from <absolute dir> [--json]\n' +
+        '       archon home backups --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'get',
+      path: '/api/home/backups',
+      summary: 'List the backups of the install in a directory',
+      names: { input: 'ListBackupsQuery', result: 'ListBackupsResponse' },
+      failure: 'Failed to list the backups',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;

@@ -501,9 +501,7 @@ describe('workflow model arguments', () => {
 
   it('rejects run-only flags on every continuation', () => {
     // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    for (const subcommand of ['resume', 'approve', 'reject', 'respond', 'answer']) {
-      expect(isContinueSubcommand(subcommand)).toBe(true);
-    }
+    expect(isContinueSubcommand('resume')).toBe(true);
     for (const [values, flag] of [
       [{ model: 'large=opus' }, '--model'],
       [{ input: ['ticket=1'] }, '--input'],
@@ -517,7 +515,7 @@ describe('workflow model arguments', () => {
   });
 
   it('does not classify fresh runs or queries as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', undefined]) {
+    for (const subcommand of ['run', 'list', 'attention', 'answer', undefined]) {
       expect(isContinueSubcommand(subcommand)).toBe(false);
       expect(
         rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
@@ -541,45 +539,46 @@ describe('workflow answer flag rejection and command discovery', () => {
       TOKEN_ENCRYPTION_KEY: '',
     });
 
-  it('refuses --model on answer with the continuation error before run lookup', async () => {
-    const result = await invoke([
-      'answer',
-      'missing-run',
-      '--occurrence',
-      'x',
-      '--model',
-      'large=foo',
-    ]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      '--model cannot be used when continuing an existing workflow run'
-    );
-    expect(result.stderr).toContain('keeps the model bindings it started with');
-  });
-
-  it('refuses --detach on answer, which only gates that continue take, before recording an answer', async () => {
-    const result = await invoke([
-      'answer',
-      'missing-run',
-      '--occurrence',
-      'x',
-      '--detach',
-      '--json',
-    ]);
-    expect(result.status).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      ok: false,
-      error: 'Error: --detach does not apply to archon workflow answer.',
-    });
-  });
-
-  it('returns nonzero when a JSON answer cannot find its run', async () => {
-    const result = await invoke(['answer', 'missing-run', '--occurrence', 'x', '--json']);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Workflow run not found'),
-    });
-    expect(result.status).toBe(1);
+  it('knows no approve, reject or respond: a pause is decided only by answer --ref', async () => {
+    for (const subcommand of ['approve', 'reject', 'respond']) {
+      const result = await invoke([subcommand, 'run-id']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
+    }
+    // From a directory that is no project, under a config that does not load, the verb is
+    // still unknown: it is refused before the project or the config is read.
+    const plain = mkdtempSync(join(tmpdir(), 'archon-cli-plain-'));
+    const brokenHome = join(plain, 'home');
+    mkdirSync(brokenHome);
+    writeFileSync(join(brokenHome, 'config.yaml'), 'concurrency:\n  runs: -3\n');
+    try {
+      for (const subcommand of ['approve', 'reject', 'respond']) {
+        const result = await captureCli(['workflow', subcommand, 'run-id', '--cwd', plain], {
+          ARCHON_HOME: brokenHome,
+          GITHUB_APP_ID: '',
+          TOKEN_ENCRYPTION_KEY: '',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(`Unknown workflow subcommand: ${subcommand}`);
+        expect(result.stderr).not.toContain('Invalid concurrency config');
+      }
+    } finally {
+      await removeTempTree(plain);
+    }
+    // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
+    const refusals: [string[], string][] = [
+      [['answer'], 'Usage: archon workflow answer --ref <ref>'],
+      [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
+      [
+        ['answer', 'run-id', '--occurrence', 'o'],
+        '--occurrence does not apply to archon workflow answer',
+      ],
+    ];
+    for (const [args, refusal] of refusals) {
+      const result = await invoke(args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(refusal);
+    }
   });
 
   it('routes end-turn to its run lookup', async () => {
@@ -1596,6 +1595,26 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       }
     } finally {
       await removeTempTree(root);
+    }
+  });
+
+  it('home backup and home backups reach the backup operations of the install', async () => {
+    const dest = mkdtempSync(join(tmpdir(), 'archon-home-backup-cli-'));
+    try {
+      const env = { GITHUB_APP_PRIVATE_KEY: '', GITHUB_APP_PRIVATE_KEY_PATH: '' };
+      const backup = await jsonError(['home', 'backup', '--to', dest, '--json'], env);
+      expect(backup.status).toBe(0);
+      const backedUp = backup.envelope() as { ok: true; path: string; database: unknown };
+      expect(backedUp).toMatchObject({ ok: true, database: { quickCheck: 'ok' } });
+      const listed = await jsonError(['home', 'backups', '--from', dest, '--json'], env);
+      expect(listed.status).toBe(0);
+      expect(listed.envelope()).toMatchObject({
+        ok: true,
+        backups: [{ path: backedUp.path }],
+        unreadable: [],
+      });
+    } finally {
+      await removeTempTree(dest);
     }
   });
 

@@ -28,6 +28,11 @@ const REFUSAL_STATUS = {
   registration_changed: 409,
   worktree_cleanup_failed: 500,
   workspace_retained: 500,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
 };
 
 runOperatorConformance(

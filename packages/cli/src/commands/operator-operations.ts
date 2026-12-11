@@ -9,6 +9,7 @@ import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -33,6 +34,7 @@ import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -163,6 +165,15 @@ async function refuseOnFileStore(): Promise<never> {
   throw new FileStoreUnsupportedError('project removal');
 }
 
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -178,6 +189,7 @@ export async function operatorOperationCommand(
       users: host.records.users,
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
+    ...(await cliInstallDeps()),
     store: host.deps.store,
   };
   return runOperationCommand(

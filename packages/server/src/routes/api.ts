@@ -10,6 +10,8 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { listSlotOccupancy } from '@archon/core/db/resource-slots';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
@@ -24,6 +26,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
+import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -58,7 +61,6 @@ import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.
 import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
@@ -103,13 +105,9 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  host: {
-    observing?: readonly ObservingSource[];
-    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-    wakes?: boolean;
-  } = {}
+  host: { observing?: readonly ObservingSource[] } = {}
 ): ApiRoutes {
-  const { observing = [], wakes = true } = host;
+  const { observing = [] } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -172,6 +170,7 @@ export function registerApiRoutes(
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
     projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
@@ -181,7 +180,6 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());

@@ -17,6 +17,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
+import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -70,6 +71,7 @@ export interface ConformanceHost extends ConformanceInstall {
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   projectConformance,
+  homeBackupConformance,
 ];
 
 /** The operations of `table` called directly: the surface every other one translates. */
@@ -133,6 +135,8 @@ export function runOperatorConformance(
       const home = await mkdtemp(join(tmpdir(), 'archon-operator-conformance-'));
       process.env.ARCHON_HOME = home;
       process.env.DATABASE_URL = '';
+      // A backup copies the App key file the env names; the scratch install names none.
+      process.env.GITHUB_APP_PRIVATE_KEY_PATH = '';
       // Loaded only now, so the database they open is the scratch home's.
       const { attentionQueueSource } = await import('./attention-queue');
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
@@ -144,10 +148,18 @@ export function runOperatorConformance(
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
+      // One second apart, so two backups into one directory never share a name.
+      let tick = 0;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         projects: { codebases: records.codebases, users: records.users, deleteProject },
+        install: {
+          engineVersion: 'conformance',
+          storeKind: async () => 'sqlite',
+          getUserRole: async () => undefined,
+          now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
+        },
       };
       const connected = await connect({ deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.
