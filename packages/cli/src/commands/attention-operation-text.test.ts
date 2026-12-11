@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { settlementText, startsText } from './attention-operations';
+import { settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
   kind: 'attention',

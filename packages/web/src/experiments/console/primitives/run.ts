@@ -174,16 +174,28 @@ export function runPhaseStart(run: Pick<Run, 'startedAt' | 'activePhaseStartedAt
   return run.activePhaseStartedAt ?? run.startedAt;
 }
 
+/** The views a project has, each a route under the project; `runs` is the project root. */
+export type ProjectView =
+  | 'runs'
+  | 'overview'
+  | 'board'
+  | 'needs-you'
+  | 'chat'
+  | 'metrics'
+  | 'forge';
+
+/** A project's view. The one place a project URL is built and its id encoded. */
+export function projectPath(projectId: string, view: ProjectView = 'runs'): string {
+  const root = `/console/p/${encodeURIComponent(projectId)}`;
+  return view === 'runs' ? root : `${root}/${view}`;
+}
+
+/** A run's page: under its project, or at `/console/r/` for a run with none. */
 export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
   const runId = encodeURIComponent(run.id);
   return run.projectId === null
     ? `/console/r/${runId}`
-    : `/console/p/${encodeURIComponent(run.projectId)}/r/${runId}`;
-}
-
-/** A project's board. */
-export function boardPath(projectId: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/board`;
+    : `${projectPath(run.projectId)}/r/${runId}`;
 }
 
 type WorkflowRun = components['schemas']['WorkflowRun'];

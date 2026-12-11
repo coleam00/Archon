@@ -27,12 +27,18 @@ process.env.ARCHON_TELEMETRY_DISABLED ??= '1';
  * An inherited DATABASE_URL would send that reopen to the operator's PostgreSQL instead;
  * a test that needs PostgreSQL sets its own scratch URL.
  */
-// The operator's real home and ~/.archon, captured before anything below changes them, for
+// The operator's real home and Archon home, captured before anything below changes them, for
 // the removal guard. `homedir()` is Bun's startup home here: the guard is not installed yet.
+// getArchonHome, not ARCHON_HOME alone: in an agent node's shell ARCHON_HOME is blank and the
+// install's home is carried in ARCHON_INSTALL_HOME, so that is the home to protect.
 const realHome = homedir();
-const realArchonHome = process.env.ARCHON_HOME || join(realHome, '.archon');
+const realArchonHome = getArchonHome();
 const testArchonHome = mkdtempSync(join(tmpdir(), 'archon-test-home-'));
 process.env.ARCHON_HOME = testArchonHome;
+// A suite run from an agent node's shell inherits the install's home in ARCHON_INSTALL_HOME.
+// Tests that unset ARCHON_HOME expect the default, and no test process acts on the install.
+// '' for the reason given below.
+process.env.ARCHON_INSTALL_HOME = '';
 // `~` is a scratch home too, for this process and every child that inherits its env: code
 // that finds the home through HOME or os.homedir() instead of getArchonHome() lands there.
 // Its own directory, so files a tool writes under `~` never show up in ARCHON_HOME.

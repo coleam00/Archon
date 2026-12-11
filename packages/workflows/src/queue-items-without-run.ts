@@ -414,12 +414,13 @@ export async function stoppedItems(
 /**
  * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
  * or abandoned, even past an item end. A step's launch failure is the run-failure list's
- * (`runFailureListed`), listed there by its own closing rule and not again as a stop. Any other
- * is hidden once its item needs nothing more.
+ * while it is failed (`runFailureListed`), listed there by its own closing rule and not again as
+ * a stop; once abandoned it is listed as the cancelled stop it is. Any other is hidden once its
+ * item needs nothing more.
  */
 async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (isOutcomeUnknownRun(run)) return false;
-  return runFailureListed(run.metadata) || isItemDone(store, run.item_id);
+  return runFailureListed(run) || isItemDone(store, run.item_id);
 }
 
 /** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
@@ -494,7 +495,8 @@ export async function runFailedItems(
       continue;
     }
     // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
-    // nothing else watches, so the item's state must not hide it; its abandon dismisses it.
+    // nothing else watches, so the item's state must not hide it; its abandon takes it off
+    // this list, and a step's is then its item's cancelled stop like any other abandoned step.
     if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);

@@ -24,7 +24,7 @@ import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
-import { attentionOperationCommand } from './attention-operations';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
@@ -419,7 +419,7 @@ test.each(['apply', 'discard'] as const)(
       const host = await f.restarted();
       const ref = `${run.id}:${wait.pauseId}`;
       const answered = await captureCommand(process.env, () =>
-        attentionOperationCommand(host, 'answer', { ref, choose: [decision] }, false)
+        operatorOperationCommand(host, 'answer', { ref, choose: [decision] }, false)
       );
       expect(answered.status).toBe(0);
       expect(answered.stdout).toContain(`Continue it with archon workflow resume ${run.id}.`);
@@ -437,7 +437,7 @@ test.each(['apply', 'discard'] as const)(
       expect(f.destroy).toHaveBeenCalledTimes(1);
       // The answer is spent: answering again is refused and settles nothing twice.
       expect(
-        await attentionOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true)
+        await operatorOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true)
       ).not.toBe(0);
       expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
     });

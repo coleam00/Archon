@@ -7,7 +7,13 @@ import { RunningDot } from './LiveDot';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OriginBadge } from './OriginBadge';
-import { runDetailPath, runPhaseStart, type Run, type StuckRun } from '../primitives/run';
+import {
+  projectPath,
+  runDetailPath,
+  runPhaseStart,
+  type Run,
+  type StuckRun,
+} from '../primitives/run';
 import {
   shortRunId,
   formatElapsed,
@@ -70,7 +76,7 @@ export function RunDetailHeader({
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 font-mono text-console-12">
         <Link
-          to={projectId === undefined ? '/console' : `/console/p/${projectId}`}
+          to={projectId === undefined ? '/console' : projectPath(projectId)}
           className="text-text-tertiary transition-colors hover:text-text-primary"
         >
           {projectName}

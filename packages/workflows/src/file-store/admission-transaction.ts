@@ -23,7 +23,11 @@ import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths/logger';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
-import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
+import {
+  isResumableRunStatus,
+  isTerminalRunStatus,
+  type WorkflowRun,
+} from '../schemas/workflow-run';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartIntent,
@@ -552,8 +556,7 @@ export function createAdmissionTransaction(
         return decideStart({ checkoutHolder });
       throw new WorkflowNotResumableError(run.id, run.status);
     }
-    if (run.status !== 'failed' && run.status !== 'paused')
-      throw new WorkflowNotResumableError(run.id, run.status);
+    if (!isResumableRunStatus(run.status)) throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
     const held = decideStart({
       checkoutHolder,

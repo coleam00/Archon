@@ -19,13 +19,6 @@ import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
 
 export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
-export const NODE_LIFECYCLE_EVENT_TYPES = [
-  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
-  NODE_REPLAY_EVENT_TYPES.replayed,
-] as const;
-
-export type NodeLifecycleEventType = (typeof NODE_LIFECYCLE_EVENT_TYPES)[number];
-
 /** Node state writes must remain durable, including resume-cache invalidations. */
 export const NODE_STATE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
@@ -79,7 +72,7 @@ export interface QueuedNode {
 
 /**
  * Fold one event into `queued` (step to provider): a `provider_slot_wait` that is `waiting`
- * queues its step, and its `admitted`, or any lifecycle event of the step, unqueues it. Read
+ * queues its step, and its `admitted`, or any node-state event of the step, unqueues it. Read
  * with the active set from `foldActiveNodeIds`, so a wait left by an ended node never counts.
  */
 export function foldQueuedNodes(
@@ -90,8 +83,7 @@ export function foldQueuedNodes(
 ): void {
   if (!stepName) return;
   if (eventType !== PROVIDER_SLOT_WAIT_EVENT_TYPE) {
-    if ((NODE_LIFECYCLE_EVENT_TYPES as readonly string[]).includes(eventType))
-      queued.delete(stepName);
+    if (NODE_STATE_EVENT_TYPES.some(type => type === eventType)) queued.delete(stepName);
     return;
   }
   // A state a newer binary added is not one this build can place; it leaves the step as it was.
