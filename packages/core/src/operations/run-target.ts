@@ -200,7 +200,7 @@ export async function resolveRunTarget(
             code: 'unknown_run',
             message:
               `No run has id '${target.run}'. Give the run's full id, not a prefix: ` +
-              '`archon workflow runs` lists runs with their ids, as does the run page in the console.',
+              '`archon workflow runs --json` lists each run with its full id.',
           },
         }
       : { ok: true, runs: [run] };
