@@ -46,7 +46,7 @@ import { sealWorkflowRunConfig } from '@archon/core/config';
 import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
-import { renderHelpFor } from './help';
+import { helpEntries } from './help';
 import { ATTENTION_COMMAND_ROUTES } from './routes/attention-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
@@ -936,7 +936,10 @@ describe('flags a command does not read (#7443)', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('--inputs');
       expect(result.stderr).toContain('--input or --input-file');
-      expect(result.stdout).toContain(renderHelpFor(argv));
+      // The run entry's own synopsis, from the help table: present only when the usage printed.
+      const run = helpEntries.find(e => e.command === 'workflow' && e.subcommand === 'run');
+      expect(run?.spec).toBeDefined();
+      expect(result.stdout).toContain(run?.spec ?? '');
     } finally {
       await removeTempTree(root);
     }

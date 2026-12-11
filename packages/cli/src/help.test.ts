@@ -8,7 +8,8 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
-import { ACCEPTED_FLAGS, acceptedFlagsFor } from './accepted-flags';
+import { acceptedFlagsFor } from './accepted-flags';
+import { rejectFlags } from './dispatch-guards';
 import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
@@ -74,38 +75,60 @@ it('advertises only flags the strict parser accepts', () => {
 });
 
 describe('help shows only flags the command accepts', () => {
+  /** Every whole `--name` token a help spec shows, such as `from` and `from-branch` in `--from, --from-branch <name>`. */
+  const flagsIn = (spec: string): string[] =>
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version');
+
   /**
-   * Whether `archon <path>` accepts the flag, or a declared path under it does: help for a
-   * command documents its sub-paths, such as `--interval` under `workflow wake`.
+   * The argv positionals a help spec advertises: the literal words it starts with, each
+   * `a|b` alternative its own invocation, after `base` when the spec is relative to its entry.
    */
-  const accepts = (path: string, flag: string): boolean =>
-    acceptedFlagsFor(path.split(' '))?.flags.has(flag) === true ||
-    Object.entries(ACCEPTED_FLAGS).some(
-      ([declared, flags]) =>
-        declared.startsWith(`${path} `) && (flags as readonly string[]).includes(flag)
-    );
-  const pathOf = (owner: { command: string; subcommand?: string }): string =>
-    owner.subcommand === undefined ? owner.command : `${owner.command} ${owner.subcommand}`;
+  const invocationsOf = (spec: string, base: readonly string[]): string[][] => {
+    let invocations = [[...base]];
+    for (const token of spec.split(/\s+/)) {
+      const words = token.replace(/,$/, '').split('|');
+      if (!words.every(word => /^[a-z][a-z0-9.-]*$/.test(word))) break;
+      invocations = invocations.flatMap(invocation => words.map(word => [...invocation, word]));
+    }
+    return invocations;
+  };
+
+  /** The refusal the dispatch guard gives `archon <positionals> --<flag>`, if any. */
+  const refusal = (positionals: readonly string[], flag: string): string | undefined =>
+    rejectFlags(positionals, { [flag]: true });
 
   it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
     const globals: readonly string[] = GLOBAL_FLAGS;
-    for (const { spec, owners = [] } of orderedFlags) {
-      const name = flagNameOf(spec);
-      if (owners.length === 0) expect(globals, spec).toContain(name);
-      for (const owner of owners)
-        expect(accepts(pathOf(owner), name), `${pathOf(owner)} ${spec}`).toBe(true);
-    }
+    for (const { spec, owners = [] } of orderedFlags)
+      for (const name of flagsIn(spec)) {
+        if (owners.length === 0) expect(globals, spec).toContain(name);
+        for (const { command, subcommand } of owners) {
+          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
+          expect(refusal(positionals, name), spec).toBeUndefined();
+        }
+      }
   });
 
-  it("every entry's command is declared, and accepts each flag its synopsis and scoped help show", () => {
+  it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
-      const path = pathOf(entry);
-      expect(acceptedFlagsFor(path.split(' ')), path).toBeDefined();
-      const specs = [entry.spec, ...(entry.scopedFlags ?? []).map(flag => flag.spec)];
-      // `--version` anywhere in argv is answered before the parse (`isVersionRequest`).
-      for (const spec of specs)
-        for (const [, name = ''] of spec.matchAll(/--([a-z][a-z-]*)/g))
-          if (name !== 'version') expect(accepts(path, name), `${path}: ${spec}`).toBe(true);
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      expect(acceptedFlagsFor(base), base.join(' ')).toBeDefined();
+      for (const flag of [{ spec: entry.spec }, ...(entry.scopedFlags ?? [])]) {
+        // A synopsis names its command; a scoped spec is relative to its entry.
+        const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
+        for (const positionals of invocationsOf(flag.spec, relativeTo))
+          for (const name of flagsIn(flag.spec))
+            expect(
+              refusal(positionals, name),
+              `${positionals.join(' ')}: ${flag.spec}`
+            ).toBeUndefined();
+      }
     }
   });
 });
