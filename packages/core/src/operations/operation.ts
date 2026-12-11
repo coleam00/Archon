@@ -79,20 +79,39 @@ export interface RefusedOutcome<R> {
 /** What an operation did: its result, or the refusal saying why not. */
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
+/**
+ * How a CLI flag carries one input key: a string, a boolean switch, or a repeatable string
+ * that fills an array.
+ */
+export type CliFlagKind = 'string' | 'boolean' | 'strings';
+
+/** The flag kind that carries a value of type `V`; `never` when no flag can. */
+export type CliFlagOf<V> = V extends boolean
+  ? 'boolean'
+  : V extends string
+    ? 'string'
+    : V extends readonly string[]
+      ? 'strings'
+      : never;
+
+/** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
+type FlaggedInput = Record<string, string | boolean | readonly string[]>;
+
 /** How the CLI reaches an operation. */
-export interface CliAddress<Flag extends string = string> {
+export interface CliAddress<Input = FlaggedInput> {
   /** The words after `archon` that name the command. */
   command: readonly [string, string];
   /**
-   * The flags that carry the input, each named as the input key it fills. These,
-   * `--data-file`, `--as` and the global flags are all the command takes.
+   * The flags that carry the input, each named as the input key it fills, with the kind its
+   * value's type allows. The CLI's argument parser accepts them from here; they, `--data-file`,
+   * `--as` and the global flags are all the command takes.
    */
-  input: readonly Flag[];
+  input: { readonly [K in keyof Input & string]?: CliFlagOf<NonNullable<Input[K]>> };
   /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
-  selectedBy?: Flag;
+  selectedBy?: keyof Input & string;
   usage: string;
 }
 
@@ -103,13 +122,21 @@ export interface OperationHttp {
   summary: string;
   /** The OpenAPI component names of the operation's input and result. */
   names: { input: string; result: string };
+  /** The error a 500 answers with when `run` throws. */
+  failure: string;
 }
+
+/**
+ * A result every surface carries whole: an object, which the CLI prints flat beside its
+ * `ok`, so it has no `ok` of its own.
+ */
+export type OperationResult = Record<string, unknown> & { ok?: never };
 
 export interface Operation<
   Name extends string,
   Deps,
   Input,
-  Result,
+  Result extends OperationResult,
   R extends Refusal,
   Code extends R['code'],
 > {
@@ -121,7 +148,7 @@ export interface Operation<
    * `input_invalid` comes before `run`, from `parseOperationInput`.
    */
   refusals: { set: RefusalSet<R>; codes: readonly Code[] };
-  cli: CliAddress<keyof NoInfer<Input> & string>;
+  cli: CliAddress<NoInfer<Input>>;
   http: OperationHttp;
   /** Unexpected failures still throw: a refusal is the caller's to act on, a throw is not. */
   run(
@@ -149,12 +176,18 @@ export interface AnyOperation {
     input: never,
     actor: RunActor,
     via: RecordSurface
-  ): Promise<OperationOutcome<unknown, Refusal>>;
+  ): Promise<OperationOutcome<OperationResult, Refusal>>;
 }
 
 /** Operations whose `run` reads `Deps`. Curried, since `Deps` is given and the rest inferred. */
 export function operationOver<Deps>() {
-  return <Name extends string, Input, Result, R extends Refusal, Code extends R['code']>(
+  return <
+    Name extends string,
+    Input,
+    Result extends OperationResult,
+    R extends Refusal,
+    Code extends R['code'],
+  >(
     definition: Operation<Name, Deps, Input, Result, R, Code>
   ): Operation<Name, Deps, Input, Result, R, Code> => definition;
 }

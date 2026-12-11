@@ -8,7 +8,8 @@
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import {
   depsOf,
-  invokeOperation,
+  parseOperationInput,
+  runOperation,
   type AnyOperation,
   type DepsOf,
   type OperationTable,
@@ -33,7 +34,7 @@ import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
  * The JSON `refusal.code` says which refusal; scripts branch on it, never on the message.
  */
-export const OPERATION_REFUSAL_EXIT = 2;
+const OPERATION_REFUSAL_EXIT = 2;
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type OperationFlags = Record<string, unknown>;
@@ -106,7 +107,7 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(operation.cli.input, flags);
+    raw = await readInput(Object.keys(operation.cli.input), flags);
     if (raw === undefined) throw new UsageError(operation.cli.usage);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -114,8 +115,12 @@ async function execute<Op extends AnyOperation>(
     else console.error(error.message);
     return 1;
   }
+  // The input is checked before the caller is resolved: a malformed input is `input_invalid`
+  // even where the caller cannot be.
+  const parsed = parseOperationInput<Op['input']>(operation, raw);
+  if (!parsed.ok) return printRefusal(parsed.refusal, json, text?.refusal);
   const actor = cliActor(string(flags.as), env);
-  const outcome = await invokeOperation(operation, deps, raw, actor, 'cli');
+  const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
   if (json) await writeJsonLine({ ok: true, ...outcome.result });
   else

@@ -1,11 +1,15 @@
 import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { CliFlagKind, OperationTable } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 
 type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
+type CliArgOption = CliArgOptions[string];
 
-// The single options map for the top-level CLI parse. Kept in its own module
-// so tests can import it without executing cli.ts (whose import runs main).
-export const cliArgOptions: CliArgOptions = {
+// The commands' options for the top-level CLI parse; the operations served add their own
+// input flags (`cliArgOptionsServing`). Kept in its own module so tests can import it
+// without executing cli.ts (whose import runs main).
+const commandArgOptions: CliArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
   // No parser default: main() falls back to the process directory, and `pack bindings`
   // tells an omitted --cwd from one that names the current directory.
@@ -159,7 +163,7 @@ export const cliArgOptions: CliArgOptions = {
   kind: { type: 'string' },
   to: { type: 'string' },
   end: { type: 'string' },
-  // `workflow attention|answer|withdraw --ref <ref>`: the attention item the queue gave that ref.
+  // `update --ref <ref>`: the commit to update to. The attention operations declare it too.
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
@@ -183,3 +187,37 @@ export const cliArgOptions: CliArgOptions = {
   'internal-detached-run-id': { type: 'string' },
   'internal-detached-worktree-identifier': { type: 'string' },
 };
+
+const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
+  string: { type: 'string' },
+  boolean: { type: 'boolean' },
+  strings: { type: 'string', multiple: true },
+};
+
+/**
+ * The options of a CLI that serves `table`: the commands' options and every input flag an
+ * entry declares. One name is one flag for every command, so an entry's flag that a command
+ * already declares differently is a defect, refused here rather than parsed one way for both.
+ */
+export function cliArgOptionsServing(table: OperationTable): CliArgOptions {
+  const options: CliArgOptions = { ...commandArgOptions };
+  for (const operation of Object.values(table)) {
+    for (const [flag, kind] of Object.entries(operation.cli.input)) {
+      if (kind === undefined) continue;
+      const option = FLAG_OPTIONS[kind];
+      const declared = options[flag];
+      if (
+        declared !== undefined &&
+        (declared.type !== option.type || declared.multiple !== option.multiple)
+      )
+        throw new Error(
+          `--${flag} of operation '${operation.name}' is a ${kind} flag, but the CLI already declares it otherwise.`
+        );
+      options[flag] = declared ?? option;
+    }
+  }
+  return options;
+}
+
+/** The options of the CLI as it ships: the commands' and the operator operations'. */
+export const cliArgOptions: CliArgOptions = cliArgOptionsServing(operatorOperations);

@@ -23,7 +23,7 @@ const echo = operationOver<object>()({
   refusals: { set: echoRefusals, codes: ['echo_refused'] },
   cli: {
     command: ['test', 'echo'],
-    input: ['value'],
+    input: { value: 'string' },
     usage: 'Usage: archon test echo --value <value> | --data-file <path|->',
   },
   http: {
@@ -31,6 +31,7 @@ const echo = operationOver<object>()({
     path: '/api/test/echo',
     summary: 'Echo a value',
     names: { input: 'EchoBody', result: 'EchoResponse' },
+    failure: 'Failed to echo',
   },
   run: async (_deps, { value }) =>
     value === 'no'

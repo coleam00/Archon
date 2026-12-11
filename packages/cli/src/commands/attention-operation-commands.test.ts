@@ -5,7 +5,7 @@
  * with the refusal's exit code.
  */
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -13,7 +13,6 @@ import { attentionOperationEntries } from '@archon/core/operations/attention-ope
 import { operationNames } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli } from '../test-support/command';
-import { OPERATION_REFUSAL_EXIT } from './operator-operations';
 
 const track = trackTempRoots();
 const names = operationNames(attentionOperationEntries);
@@ -32,7 +31,7 @@ test.each(names)('the %s command routes to its operation', async name => {
     expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1' });
     expect(run.mock.calls[0]?.[3]).toBe('cli');
     expect(JSON.parse(stdout)).toEqual({ ok: false, refusal });
-    expect(status).toBe(OPERATION_REFUSAL_EXIT);
+    expect(status).toBe(2);
   } finally {
     run.mockRestore();
   }
@@ -59,4 +58,17 @@ test.each([
   } finally {
     for (const run of runs) run.mockRestore();
   }
+});
+
+test('an input the schema refuses is input_invalid before the caller is resolved', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
+  const file = join(home, 'answer.json');
+  await writeFile(file, '{}');
+  // A node's call with no node identity cannot be resolved; the input is refused first.
+  const { status, stdout } = await captureCli(
+    ['workflow', 'answer', '--data-file', file, '--json', '--cwd', home],
+    { ARCHON_HOME: home, WORKFLOW_ID: 'run-without-identity' }
+  );
+  expect(JSON.parse(stdout)).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
+  expect(status).toBe(2);
 });

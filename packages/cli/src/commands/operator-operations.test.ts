@@ -1,63 +1,92 @@
+// @archon-test-isolated
 /**
- * A new operation gets its CLI command from its table entry alone: the `echo` fixture has no
- * code in the CLI, and is selected, read from flags or `--data-file`, run, and printed with
- * the operator envelope and exit codes.
+ * A new operation gets its CLI command from its table entry alone. The `echo` fixture has no
+ * code in the CLI: handed to `runCli` as the table it serves, it is parsed with the flags its
+ * entry declares, selected, gated, checked and run through the CLI's own dispatch, and printed
+ * with the operator envelope and exit codes.
  */
-import { describe, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
-import { operationArgvRefusal, operationOf } from '../routes/operator-operations';
-import { captureCommand } from '../test-support/command';
-import { cliSurface } from '../test-support/operation-surface';
+import type { CliOperations } from '../routes/operator-operations';
+import { captureCli } from '../test-support/command';
 import { runOperationCommand } from './operator-operations';
 
 const track = trackTempRoots();
-const deps = { store: { getWorkflowRun: async () => null } };
-const surface = cliSurface(echoOperations, deps, track);
 
-describe('an operation the CLI has no code for', () => {
-  test('its command words select it', () => {
-    expect(operationOf(echoOperations, 'test', 'echo', {})).toBe('echo');
-    expect(operationOf(echoOperations, 'test', 'other', {})).toBeUndefined();
-  });
+/** The fixture table, served over the CLI's workflow host as the operator table is. */
+const echoCli: CliOperations<typeof echoOperations> = {
+  table: echoOperations,
+  run: (route, name) =>
+    runOperationCommand(
+      echoOperations,
+      { store: route.host.deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
 
-  test('a flag it does not read, or a positional, is refused', () => {
-    const { cli } = echoOperations.echo;
-    expect(operationArgvRefusal(cli, ['test', 'echo'], { value: 'x' })).toBeUndefined();
-    expect(operationArgvRefusal(cli, ['test', 'echo'], { value: 'x', ref: 'r' })).toContain(
-      '--ref does not apply'
-    );
-    expect(operationArgvRefusal(cli, ['test', 'echo', 'x'], {})).toContain("'x' does not apply");
-  });
+async function echo(...args: string[]) {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-cli-')));
+  const run = await captureCli(
+    ['test', 'echo', ...args, '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    echoCli
+  );
+  return { ...run, home };
+}
 
-  test('its result, typed refusal and input refusal come through --data-file', async () => {
-    expect(await surface.call('echo', { value: 'x' })).toEqual({
-      ok: true,
-      result: { value: 'x' },
-    });
-    expect(await surface.call('echo', { value: 'no' })).toEqual({
-      ok: false,
-      refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
-    });
-    expect(await surface.call('echo', {})).toMatchObject({
-      ok: false,
-      refusal: { code: 'input_invalid' },
-    });
-  });
+test('its declared flag carries its input, and its result prints flat beside ok', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x' });
+  expect(status).toBe(0);
+});
 
-  test('its input flags fill its input, and text mode prints the result', async () => {
-    const { status, stdout } = await captureCommand({}, () =>
-      runOperationCommand(echoOperations, deps, 'echo', { value: 'x' }, false)
-    );
-    expect(status).toBe(0);
-    expect(JSON.parse(stdout)).toEqual({ value: 'x' });
-  });
+test('--data-file carries its input as JSON', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-cli-')));
+  const file = join(home, 'input.json');
+  await writeFile(file, JSON.stringify({ value: 'x' }));
+  const { status, stdout } = await captureCli(
+    ['test', 'echo', '--data-file', file, '--json', '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    echoCli
+  );
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x' });
+  expect(status).toBe(0);
+});
 
-  test('no input at all is a usage error', async () => {
-    const { status, stdout } = await captureCommand({}, () =>
-      runOperationCommand(echoOperations, deps, 'echo', {}, true)
-    );
-    expect(status).toBe(1);
-    expect(JSON.parse(stdout)).toEqual({ ok: false, error: echoOperations.echo.cli.usage });
+test('its typed refusal and an input its schema refuses exit 2 with the refusal', async () => {
+  const refused = await echo('--value', 'no', '--json');
+  expect(JSON.parse(refused.stdout)).toEqual({
+    ok: false,
+    refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
   });
+  expect(refused.status).toBe(2);
+  const invalid = await echo('--value', '', '--json');
+  expect(JSON.parse(invalid.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'input_invalid' },
+  });
+  expect(invalid.status).toBe(2);
+});
+
+test('a flag it does not read, a positional, or no input at all is a usage error', async () => {
+  const stray = await echo('--value', 'x', '--ref', 'r', '--json');
+  expect(JSON.parse(stray.stdout).error).toContain('--ref does not apply');
+  expect(stray.status).toBe(1);
+  const positional = await echo('extra', '--value', 'x', '--json');
+  expect(JSON.parse(positional.stdout).error).toContain("'extra' does not apply");
+  expect(positional.status).toBe(1);
+  const none = await echo('--json');
+  expect(JSON.parse(none.stdout)).toEqual({
+    ok: false,
+    error: echoOperations.echo.cli.usage,
+  });
+  expect(none.status).toBe(1);
 });

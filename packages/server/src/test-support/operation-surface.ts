@@ -9,7 +9,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import { refusalStatus, registerOperationRoutes } from '../routes/api.operator-operations';
+import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
 /** An app serving `table`, built as the server builds it, so its default validation answer is in play. */
@@ -19,10 +19,15 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
   return app;
 }
 
-/** `table`'s operations through the HTTP API. */
+/**
+ * `table`'s operations through the HTTP API. `status` is the status the caller expects for
+ * each refusal code, stated by the test rather than read from the server's own map, so a
+ * status that moves fails here.
+ */
 export function httpSurface<T extends OperationTable>(
   table: T,
-  deps: TableDeps<T>
+  deps: TableDeps<T>,
+  status: Readonly<Record<string, number>>
 ): OperationSurface<keyof T & string> {
   const app = operationApp(table, deps);
   return {
@@ -42,7 +47,7 @@ export function httpSurface<T extends OperationTable>(
       const body = (await response.json()) as Record<string, unknown>;
       if (response.status === 200) return { ok: true, result: body };
       const { error, refusal } = body as { error: string } & Extract<SurfaceOutcome, { ok: false }>;
-      if (refusal === undefined || response.status !== refusalStatus(operation, refusal.code))
+      if (refusal === undefined || response.status !== status[refusal.code])
         throw new Error(`${String(response.status)}: ${JSON.stringify(body)}`);
       if (error !== refusal.message)
         throw new Error(`error is not the refusal's message: ${error}`);

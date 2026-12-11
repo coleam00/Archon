@@ -38,7 +38,7 @@ const REFUSAL_KIND_STATUS = {
 } as const satisfies Record<RefusalKind, 400 | 403 | 404 | 409>;
 
 /** The status a refusal of `operation` with `code` answers with. */
-export function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
+function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
   return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
 }
 
@@ -128,7 +128,7 @@ function registerOperation<Op extends AnyOperation>(
         // Not knowing who asks is the request's failure, never a refusal of the operation.
         if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
         getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
-        return apiError(c, 500, `Failed to run operation '${operation.name}'`);
+        return apiError(c, 500, http.failure);
       }
     }) as never,
     hook as never

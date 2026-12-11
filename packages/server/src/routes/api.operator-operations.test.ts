@@ -3,14 +3,15 @@
  * fixture has no code in the server, and is served at its address with its refusals'
  * statuses and its refusal set's error component.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
+import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
 
 describe('an operation the server has no code for', () => {
   test('answers its result, its typed refusal and its input refusal', async () => {
     // The surface checks each refusal's status against its kind and its body's `error`.
-    const surface = httpSurface(echoOperations, {});
+    const surface = httpSurface(echoOperations, {}, { echo_refused: 409, input_invalid: 400 });
     expect(await surface.call('echo', { value: 'x' })).toEqual({
       ok: true,
       result: { value: 'x' },
@@ -41,4 +42,17 @@ describe('an operation the server has no code for', () => {
     });
     expect(document.components?.schemas).toHaveProperty('EchoRefusal');
   });
+});
+
+test('an attention read whose store fails answers 500 with its own message', async () => {
+  const run = spyOn(operatorOperations.get, 'run').mockRejectedValue(new Error('store down'));
+  try {
+    // `run` is stubbed, so nothing reads the deps.
+    const app = operationApp(operatorOperations, {} as OperatorDeps);
+    const response = await app.request('/api/attention/item?ref=ask:a1');
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to get the attention item' });
+  } finally {
+    run.mockRestore();
+  }
 });

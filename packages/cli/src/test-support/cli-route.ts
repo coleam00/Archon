@@ -20,7 +20,7 @@ import {
   runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
-import { operatorOperationOf, runOperatorOperation } from '../routes/operator-operations';
+import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
@@ -36,10 +36,11 @@ export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): C
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
     if (typeof route === 'number') return route;
-    const operation = operatorOperationOf(route.command, route.subcommand, route.values);
+    const operations = operatorCliOperations;
+    const operation = operationOf(operations.table, route.command, route.subcommand, route.values);
     return operation === undefined
       ? await run(route)
-      : await runOperatorOperation(route, operation);
+      : await runOperation(route, operations, operation);
   };
 }
 

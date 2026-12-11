@@ -186,7 +186,7 @@ const get = operation({
   refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
   cli: {
     command: ['workflow', 'attention'],
-    input: ['ref'],
+    input: { ref: 'string' },
     selectedBy: 'ref',
     usage:
       'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
@@ -196,6 +196,7 @@ const get = operation({
     path: '/api/attention/item',
     summary: 'Read the open attention item a ref names',
     names: { input: 'GetAttentionItemQuery', result: 'GetAttentionItemResponse' },
+    failure: 'Failed to get the attention item',
   },
   run: async (deps, { ref }) => {
     const read = await readAttentionItem(deps, ref);
@@ -415,7 +416,7 @@ const answer = operation({
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },
   cli: {
     command: ['workflow', 'answer'],
-    input: ['ref', 'choose', 'recommended', 'text'],
+    input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
     selectedBy: 'ref',
     usage:
       'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
@@ -426,6 +427,7 @@ const answer = operation({
     path: '/api/attention/answer',
     summary: 'Answer an attention queue item by its ref',
     names: { input: 'AnswerAttentionItemBody', result: 'AnswerAttentionItemResponse' },
+    failure: 'Failed to answer the attention item',
   },
   run: async (deps, input, actor, via) => {
     try {
@@ -472,7 +474,7 @@ const withdraw = operation({
   },
   cli: {
     command: ['workflow', 'withdraw'],
-    input: ['ref'],
+    input: { ref: 'string' },
     usage:
       'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
   },
@@ -481,6 +483,7 @@ const withdraw = operation({
     path: '/api/attention/withdraw',
     summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
     names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
+    failure: 'Failed to withdraw the attention item',
   },
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);

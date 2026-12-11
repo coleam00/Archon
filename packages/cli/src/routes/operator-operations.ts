@@ -1,8 +1,8 @@
 /**
- * How the CLI reaches each operator operation: from the CLI address on its entry in the
- * operator table, the words that name its command, the flag that selects it when its command
- * also has another mode, and the flags that carry its input. The CLI's dispatch, its project
- * gate and its flag check read that address, so a new entry is routed by its own data.
+ * How the CLI reaches each operation it serves: from the CLI address on its table entry, the
+ * words that name its command, the flag that selects it when its command also has another
+ * mode, and the flags that carry its input. The CLI's argument parser, its dispatch, its
+ * project gate and its flag check read that address, so a new entry is routed by its own data.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import {
@@ -12,13 +12,30 @@ import {
 } from '@archon/core/operations/operation';
 import {
   operatorOperations,
-  type OperatorOperationName,
+  type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
 import { GLOBAL_FLAG_NAMES } from '../help-table/options';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
 type Flags = Record<string, unknown>;
+
+/**
+ * The operations a CLI serves: their table, and how one of them runs over the CLI's workflow
+ * route, which builds the deps it reads. The CLI serves `operatorCliOperations`; a test hands
+ * `runCli` another table to drive a fixture entry through the same parse and dispatch.
+ */
+export interface CliOperations<T extends OperationTable = OperationTable> {
+  table: T;
+  run(route: WorkflowRoute, name: keyof T & string): Promise<number>;
+}
+
+/** The operator table, served over the CLI's workflow host. */
+export const operatorCliOperations: CliOperations<OperatorOperations> = {
+  table: operatorOperations,
+  run: (route, name) =>
+    route.commands.operatorOperationCommand(route.host, name, route.values, route.json),
+};
 
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
 const OPERATION_FLAGS = ['data-file', 'as'];
@@ -48,15 +65,6 @@ export function operationOf<T extends OperationTable>(
   return operationNames(table).find(name => selects(table[name].cli, command, subcommand, flags));
 }
 
-/** The operator operation `<command> <subcommand>` with these flags runs, if any. */
-export function operatorOperationOf(
-  command: string | undefined,
-  subcommand: string | undefined,
-  flags: Flags
-): OperatorOperationName | undefined {
-  return operationOf(operatorOperations, command, subcommand, flags);
-}
-
 /**
  * Why `cli`'s command refuses these flags or positionals, if it does. A positional, or a
  * flag the operation does not read, is refused rather than dropped: `withdraw --ref x
@@ -71,7 +79,7 @@ export function operationArgvRefusal(
   // An operation's scope is its input; a project flag would be silently ignored.
   if (given.includes(CHAT_PROJECT_ID_ARG))
     return `--${CHAT_PROJECT_ID_ARG} does not apply to this command: an operation's scope is its input.\n${cli.usage}`;
-  const input: readonly string[] = cli.input;
+  const input = Object.keys(cli.input);
   const stray = given.find(
     flag => !input.includes(flag) && !OPERATION_FLAGS.includes(flag) && !GLOBAL_FLAG_NAMES.has(flag)
   );
@@ -81,13 +89,14 @@ export function operationArgvRefusal(
   return undefined;
 }
 
-/** Run operator operation `name` from its command, once its argv is checked. */
-export async function runOperatorOperation(
+/** Run operation `name` of `operations` from its command, once its argv is checked. */
+export async function runOperation<T extends OperationTable>(
   route: WorkflowRoute,
-  name: OperatorOperationName
+  operations: CliOperations<T>,
+  name: keyof T & string
 ): Promise<number> {
-  const { positionals, values, json, commands } = route;
-  const refusal = operationArgvRefusal(operatorOperations[name].cli, positionals, values);
+  const { positionals, values, json } = route;
+  const refusal = operationArgvRefusal(operations.table[name].cli, positionals, values);
   if (refusal !== undefined) return await fail(json, refusal);
-  return await commands.operatorOperationCommand(route.host, name, values, json);
+  return await operations.run(route, name);
 }
