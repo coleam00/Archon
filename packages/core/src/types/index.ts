@@ -2,13 +2,16 @@
  * Core type definitions for the Remote Coding Agent platform
  */
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 
 // TokenUsage is used by IPlatformAdapter below.
 import type { TokenUsage } from '@archon/providers/types';
-import type { PlatformStructuredEvent, WorkflowMessageMetadata } from '@archon/workflows/deps';
+import type {
+  PlatformStructuredEvent,
+  WorkflowCommandSurface,
+  WorkflowMessageMetadata,
+} from '@archon/workflows/deps';
 
 // Re-export schema-derived types so existing imports from '@archon/core/types' keep working.
 export type {
@@ -44,6 +47,15 @@ export interface AttachedFile {
   name: string;
   mimeType: string;
   size: number;
+}
+
+/** A run a message started or continued, as it detaches from the message's turn. */
+export interface DetachedRunHandle {
+  /** Whether the message started the run (a fresh launch) or continued a paused one. */
+  readonly kind: 'started' | 'continued';
+  readonly runId: string;
+  /** Settles once the run settled and its result was reported; never rejects. */
+  readonly settled: Promise<void>;
 }
 
 export interface HandleMessageContext {
@@ -90,18 +102,24 @@ export interface HandleMessageContext {
    * created none, before any node runs (`launch-outcome.ts`).
    */
   readonly onLaunchOutcome?: LaunchReporter;
+  /**
+   * Handed each run this message starts or continues, however it was asked for (a typed
+   * command or the assistant), as it detaches and before it executes. `handleMessage` returns
+   * before the run settles; a caller that must outlive the run, such as `archon chat`, awaits
+   * `settled`.
+   */
+  readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }
 
-export type WorkflowRequest =
-  | {
-      kind: 'start';
-      definition: ResolvedWorkflow;
-      args: string;
-      force?: boolean;
-      /** Keys the engine dropped from this workflow's YAML (#2213). */
-      parseWarnings?: readonly string[];
-    }
-  | { kind: 'resume'; run: WorkflowRun };
+/** A workflow start a chat command or chat tool asks the dispatch for. */
+export interface WorkflowRequest {
+  kind: 'start';
+  definition: ResolvedWorkflow;
+  args: string;
+  force?: boolean;
+  /** Keys the engine dropped from this workflow's YAML (#2213). */
+  parseWarnings?: readonly string[];
+}
 
 export interface CommandResult {
   success: boolean;
@@ -115,14 +133,18 @@ export type MessageMetadata = WorkflowMessageMetadata;
 
 export { toPersistedMessageMetadata } from './message-metadata';
 
-export interface IPlatformAdapter {
+export interface IPlatformAdapter extends WorkflowCommandSurface {
   readonly capabilities: {
     readonly messagePersistence: 'core' | 'adapter';
     readonly canDetachProject?: true;
-    readonly defaultWorkflowDispatch: 'foreground' | 'background';
   };
 
-  /** The returned finalizer is awaited when dispatch setup or worker execution ends. */
+  /**
+   * A platform that implements this shows worker conversations: a run it starts gets a
+   * hidden worker conversation and a worktree of its own (`dispatch/launch.ts`). Every other
+   * platform's run lives in the conversation that started it, in that conversation's
+   * checkout. The returned finalizer is awaited when the worker's run settles.
+   */
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;
@@ -174,13 +196,6 @@ export interface IPlatformAdapter {
   emitRetract?(conversationId: string): Promise<void>;
 
   /**
-   * Optional: how an operator types a workflow command on this surface, given the
-   * command after the verb prefix (`cancel <id>`). Absent means the chat grammar the
-   * core command handler parses, `/workflow <command>`.
-   */
-  formatWorkflowCommand?(command: string): string;
-
-  /**
    * Optional: Append a small footer summarising cost / token usage / stop reason
    * after a direct-chat assistant turn. Implemented by adapters that surface
    * usage info in-band (e.g. Slack posts an italic context line). No-op for
@@ -194,7 +209,7 @@ export interface IPlatformAdapter {
 }
 
 // Re-export workflow schema types for config-types.ts compatibility
-import type { ModelReasoningEffort, WebSearchMode } from '@archon/workflows/schemas/workflow';
-export type { ModelReasoningEffort, WebSearchMode };
+import type { WebSearchMode } from '@archon/workflows/schemas/workflow';
+export type { WebSearchMode };
 import type { EffortLevel, SandboxSettings } from '@archon/workflows/schemas/dag-node';
 export type { EffortLevel, SandboxSettings };

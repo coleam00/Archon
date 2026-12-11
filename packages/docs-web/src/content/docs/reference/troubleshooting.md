@@ -441,7 +441,7 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
 - `Cannot adopt <path>: path contains a full git checkout, not a worktree.`
 - `Cannot adopt <path>: .git pointer is not a git-worktree reference.`
 
-**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. For a fresh run from the separate clone, bind it to the existing project instead:
+**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. When the registered path is a linked worktree that has since been removed, an older version registered the project there. Move it with `/update-project "<name>" <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. For a fresh run from a separate clone, bind it to the existing project instead:
 
 ```bash
 archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree
@@ -481,8 +481,7 @@ Archon refuses the turn instead of passing the missing path to the AI provider. 
 
 **Fix — follow the message:**
 
-1. **`/setproject <name>`** clears the stale override and rebinds the conversation to a project. This always works and is the suggestion you will always be offered.
-2. **`/worktree remove`** is offered *only* when the conversation is still bound to an isolation environment. It detaches and returns you to the project root. When the environment reference has already been cleared, this command reports `This conversation is not using a worktree.`, which is why it is not suggested in that state.
+**`/setproject <name>`** clears the stale override and rebinds the conversation to a project. It is the one command the message offers.
 
 The refusal writes nothing and changes no state, so a transient cause (a mount blip, a directory mid-move) costs one refused message and nothing else — the next turn re-evaluates from scratch. Operators can find these events in the logs under `orchestrator.conversation_cwd_missing`, which records the conversation id, the path, and the isolation environment id.
 

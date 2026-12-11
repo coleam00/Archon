@@ -14,7 +14,11 @@ import {
 } from '../../../node-record-serialization';
 import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
 import { spellWorkflowCommand } from '../../../deps';
-import { approvalContextSchema, gateOccurrence } from '../../../schemas/workflow-run';
+import {
+  approvalContextSchema,
+  DEFAULT_ON_REJECT_MAX_ATTEMPTS,
+  gateOccurrence,
+} from '../../../schemas/workflow-run';
 import type { GateNode } from '../../../schemas';
 import type { NodeExecutionRecord } from '../../../schemas/node-execution';
 import { isApprovalContext } from '../../../schemas';
@@ -67,7 +71,7 @@ export async function executeApprovalNode(
   const rejectDecision = node.decisions.find(d => d.id === 'reject');
   const rework = rejectDecision?.rework;
   if (rejectionReason !== '' && rework) {
-    const maxAttempts = rework.maxAttempts ?? 3;
+    const maxAttempts = rework.maxAttempts ?? DEFAULT_ON_REJECT_MAX_ATTEMPTS;
     const rejectionCount = (workflowRun.metadata?.rejection_count as number | undefined) ?? 0;
 
     // Check if max attempts exhausted
@@ -123,11 +127,13 @@ export async function executeApprovalNode(
       tier: resolvedTier,
       effort: resolvedEffort,
     } = await resolveNodeProviderAndModel(ctx, syntheticNode, {
-      // Engine-synthesised from `approval.on_reject.prompt` alone — it carries no
-      // systemPrompt/agents, so there is no AI-configuration text to resolve.
+      // Engine-synthesised from `approval.on_reject.prompt` plus the gate's provider,
+      // model, effort, fallbackModel, betas and sandbox (gateReworkNode). None of those
+      // is systemPrompt/agents text, so there is no AI-configuration text to resolve.
       resolveAiText: text => text,
-      // Also carries no `model:`, so it cannot raise a provider conflict to de-duplicate.
-      warnedProviderConflicts: undefined,
+      // The gate's `model:` can override its `provider:`; warn about that once per run,
+      // as for any other node.
+      warnedProviderConflicts: ctx.warnedProviderConflicts,
     });
 
     const output = await runBudgetedAttempt(ctx, syntheticNode, reserve =>

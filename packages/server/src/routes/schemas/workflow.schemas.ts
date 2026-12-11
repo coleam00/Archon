@@ -1,4 +1,3 @@
-import { runFilesReportSchema } from '@archon/core/schemas/run-files';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
 import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
@@ -13,6 +12,7 @@ import {
 } from '@archon/workflows/schemas/terminal-record';
 import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@archon/workflows/schemas/provider-event';
 import { z } from '@hono/zod-openapi';
+import { pageLimitSchema } from './common.schemas';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
@@ -371,32 +371,15 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** GET /api/workflows/runs/by-worker/:platformId response. */
-export const workflowRunByWorkerResponseSchema = z
-  .object({ run: workflowRunSchema })
-  .openapi('WorkflowRunByWorkerResponse');
-
 /** POST /api/workflows/runs/:runId/cancel response. */
 export const cancelWorkflowRunResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('CancelWorkflowRunResponse');
 
-/** Generic workflow run action response (resume, abandon, delete). */
+/** Generic workflow run action response (resume, abandon). */
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');
-
-/**
- * DELETE /api/workflows/runs/:runId response. The row is deleted whenever this is returned;
- * `files` says what of the run's artifacts, log and frozen source is still on disk.
- */
-export const deleteWorkflowRunResponseSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string(),
-    files: runFilesReportSchema,
-  })
-  .openapi('DeleteWorkflowRunResponse');
 
 /** POST /api/workflows/runs/:runId/approve request body. */
 export const approveWorkflowRunBodySchema = z
@@ -725,23 +708,21 @@ export const listArtifactsResponseSchema = z
 
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
-  // z.string() — handler validates the enum value and ignores invalid values
-  status: z.string().optional(),
+  status: workflowRunStatusSchema.optional(),
   codebaseId: z.string().optional(),
   search: z.string().optional(),
   after: z.string().optional(),
   before: z.string().optional(),
-  limit: z.string().optional(),
-  offset: z.string().optional(),
+  limit: pageLimitSchema({ fallback: 50, max: 200 }),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 /** GET /api/workflows/runs query params. */
 export const workflowRunsQuerySchema = z.object({
   conversationId: z.string().optional(),
-  // z.string() — handler validates the enum value and ignores invalid values
-  status: z.string().optional(),
+  status: workflowRunStatusSchema.optional(),
   codebaseId: z.string().optional(),
-  limit: z.string().optional(),
+  limit: pageLimitSchema({ fallback: 50, max: 200 }),
   // Non-enforcing "mine" filter: 'true' restricts to the caller's own runs
   // when an identity resolves. Default lists everything. Enum makes the boolean
   // contract explicit (the handler treats only 'true' as on).

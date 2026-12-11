@@ -23,17 +23,21 @@ import {
 } from '@archon/workflows/terminal-record';
 import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
+import {
+  apiError,
+  getLog,
+  getValidatedQuery,
+  jsonError,
+  openApiRouteRegistrar,
+} from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
-  workflowRunByWorkerResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
-  workflowRunStatusSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
 import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
@@ -49,22 +53,7 @@ const getDashboardRunsRoute = createRoute({
       content: { 'application/json': { schema: dashboardRunsResponseSchema } },
       description: 'OK',
     },
-    500: jsonError('Server error'),
-  },
-});
-
-const getWorkflowRunByWorkerRoute = createRoute({
-  method: 'get',
-  path: '/api/workflows/runs/by-worker/{platformId}',
-  tags: ['Workflows'],
-  summary: 'Look up a workflow run by its worker conversation platform ID',
-  request: { params: z.object({ platformId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunByWorkerResponseSchema } },
-      description: 'Workflow run',
-    },
-    404: jsonError('Not found'),
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -80,6 +69,7 @@ const listWorkflowRunsRoute = createRoute({
       content: { 'application/json': { schema: workflowRunListResponseSchema } },
       description: 'OK',
     },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -154,26 +144,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const rawStatus = c.req.query('status');
-      const validStatuses = workflowRunStatusSchema.options;
-      type DashboardRunStatus = (typeof validStatuses)[number];
-      const status: DashboardRunStatus | undefined =
-        rawStatus && (validStatuses as readonly string[]).includes(rawStatus)
-          ? (rawStatus as DashboardRunStatus)
-          : undefined;
-      const codebaseId = c.req.query('codebaseId') ?? undefined;
-      const search = c.req.query('search')?.trim() || undefined;
-      const after = c.req.query('after') ?? undefined;
-      const before = c.req.query('before') ?? undefined;
-      const limitRaw = Number(c.req.query('limit'));
-      const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
-      const offsetRaw = Number(c.req.query('offset'));
-      const offset = Number.isNaN(offsetRaw) ? 0 : Math.max(0, offsetRaw);
-
+      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
+        c,
+        dashboardRunsQuerySchema
+      );
       const result = await workflowDb.listDashboardRuns({
         status,
         codebaseId,
-        search,
+        search: search?.trim() || undefined,
         after,
         before,
         limit,
@@ -218,25 +196,17 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
   // GET /api/workflows/runs - List workflow runs
   registerOpenApiRoute(listWorkflowRunsRoute, async c => {
     try {
-      const conversationId = c.req.query('conversationId') ?? undefined;
-      const rawStatus = c.req.query('status');
-      const validStatuses = workflowRunStatusSchema.options;
-      type WorkflowRunStatus = (typeof validStatuses)[number];
-      const status: WorkflowRunStatus | undefined =
-        rawStatus && (validStatuses as readonly string[]).includes(rawStatus)
-          ? (rawStatus as WorkflowRunStatus)
-          : undefined;
-      const codebaseId = c.req.query('codebaseId') ?? undefined;
-      const limitRaw = Number(c.req.query('limit'));
-      const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
+      const { conversationId, status, codebaseId, limit, mine, open } = getValidatedQuery(
+        c,
+        workflowRunsQuerySchema
+      );
       // Non-enforcing "mine" filter: an anonymous request is not narrowed.
       // Default visibility stays open (everyone sees everyone's runs).
-      const mine = c.req.query('mine') === 'true';
-      const userId = mine ? await resolveWebUserId(c) : undefined;
+      const userId = mine === 'true' ? await resolveWebUserId(c) : undefined;
 
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
-      if (c.req.query('open') === 'true') {
+      if (open === 'true') {
         const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
@@ -252,22 +222,6 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');
-    }
-  });
-
-  // GET /api/workflows/runs/by-worker/:platformId - Look up run by worker conversation
-  // Must be registered before :runId to avoid "by-worker" matching as a runId
-  registerOpenApiRoute(getWorkflowRunByWorkerRoute, async c => {
-    try {
-      const platformId = c.req.param('platformId') ?? '';
-      const run = await workflowDb.getWorkflowRunByWorkerPlatformId(platformId);
-      if (!run) {
-        return apiError(c, 404, 'No workflow run found for this worker');
-      }
-      return c.json({ run: toApiWorkflowRun(run) });
-    } catch (error) {
-      getLog().error({ err: error }, 'workflow_run_by_worker_lookup_failed');
-      return apiError(c, 500, 'Failed to look up workflow run');
     }
   });
 

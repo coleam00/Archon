@@ -63,7 +63,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     ],
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     held: [],
     preparing: [],
     runLimit: null,
@@ -134,6 +134,7 @@ const graph: PackGraph = {
   settingsFile: { path: '.archon/packs/flow.yaml', problems: [] },
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 };
 
 const ask: ItemAsk = {

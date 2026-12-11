@@ -30,6 +30,7 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialKey,
   ProviderDiagnostics,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   query,
@@ -49,12 +50,11 @@ import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/pr
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
-import { checkClaudeNativeAuth } from './native-auth';
+import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
-import { markStaleResume } from './stale-resume';
 import { createLogger } from '@archon/paths';
 import { withResumedOutcome, resumedOutcome } from '../shared/resumed';
 import { closeOpenToolCalls } from '../shared/tool-calls';
@@ -549,7 +549,7 @@ async function* buildQueryOptions(
 }
 
 /**
- * Register in-process native tools (e.g. manage_run) as an archon MCP server,
+ * Register in-process native tools (e.g. attention) as an archon MCP server,
  * alongside the file-based MCP servers.
  */
 function registerNativeTools(
@@ -636,6 +636,13 @@ export class ClaudeProvider implements IAgentProvider {
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
     return checkClaudeNativeAuth(request, buildRequestSubprocessEnv(request));
+  }
+
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    // A delivered user credential replaces every install credential here, as in a turn.
+    return listClaudeModels(request, buildRequestSubprocessEnv(request));
   }
 
   constructor() {
@@ -734,7 +741,7 @@ export class ClaudeProvider implements IAgentProvider {
       // Claude resumes-or-errors: an invalid resume id fails the turn, so reaching
       // the result stream means the prior session was restored. Hence `true`
       // whenever a resume was requested.
-      for await (const streamed of withResumedOutcome(
+      for await (const chunk of withResumedOutcome(
         closeOpenToolCalls(
           streamClaudeMessages(events, toolResultQueue, spendBaseline, closeInput),
           // A result can arrive while background agents still run their tools.
@@ -742,12 +749,6 @@ export class ClaudeProvider implements IAgentProvider {
         ),
         resumedOutcome(resumeSessionId, true)
       )) {
-        const chunk = await markStaleResume(streamed, resumeSessionId, {
-          cwd,
-          env,
-          signal: controller.signal,
-          isContainerRun,
-        });
         if (chunk.type === 'result') resultReported = true;
         else if (chunk.type === 'subtask') openSubtasks.track(chunk);
         yield chunk;

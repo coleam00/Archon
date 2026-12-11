@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { terminateTree } from './plugin-process';
+import { stopOwnedGroup, terminateTree } from './plugin-process';
 
 /**
  * A spawned command and every process it starts, held so that a stop can always reach them.
@@ -14,8 +14,9 @@ import { terminateTree } from './plugin-process';
  * from inside the group. That also catches a child the command starts while a stop is under
  * way, which a single `kill(-pgid)` can miss on macOS.
  *
- * On Windows the tree is stopped through `terminateTree` while the command runs; a tree whose
- * root already exited cannot be reached there yet (the Job Object side of issue 7039).
+ * On Windows the tree is stopped through `stopOwnedGroup` until the command's exit is observed;
+ * a tree whose root exit was already observed cannot be reached there yet (the Job Object
+ * side of issue 7039).
  */
 export interface OwnedTree {
   /** The command itself: its pid, stdio, exit code and signal are its own. */
@@ -89,8 +90,14 @@ const LEADER = `k=$1; shift
 exec 3>&-
 exec "$@"`;
 
-/** Whether `command` names an executable `spawn` would find, so a missing one fails natively. */
-function findable(command: string, options: OwnedTreeOptions): boolean {
+/**
+ * Whether `command` names an executable `spawn` would find, so a missing one fails natively.
+ * Exported so a check that a command is available asks the question the spawn asks.
+ */
+export function findableCommand(
+  command: string,
+  options: Pick<OwnedTreeOptions, 'cwd' | 'env'>
+): boolean {
   const cwd = options.cwd ?? process.cwd();
   if (command.includes('/')) {
     return Bun.which(isAbsolute(command) ? command : resolve(cwd, command)) !== null;
@@ -106,7 +113,8 @@ export function spawnOwnedTree(
   const base = { cwd: options.cwd, env: options.env, windowsHide: true };
   // A command `spawn` cannot start keeps its native error ('error' with ENOENT or EACCES).
   // Nothing runs then, so there is no tree to own.
-  if (process.platform === 'win32' || !findable(command, options)) {
+  if (process.platform === 'win32' || !findableCommand(command, options)) {
+    const spawnedAt = Date.now();
     const child = spawn(command, [...args], {
       ...base,
       detached: process.platform !== 'win32',
@@ -117,7 +125,7 @@ export function spawnOwnedTree(
       stop: async () => {
         if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
           return false;
-        await terminateTree(child.pid);
+        await stopOwnedGroup(child, spawnedAt);
         return true;
       },
       release: () => undefined,

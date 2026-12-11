@@ -3,7 +3,8 @@ import { mkdir } from 'fs/promises';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { RATE_LIMIT_MAX_RETRIES, RATE_LIMIT_PAUSE_DELAY_MS } from '../../../../executor-shared';
+import { RATE_LIMIT_MAX_RETRIES } from '../../../../executor-shared';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 import {
   createMockDeps,
   createMockPlatform,
@@ -17,6 +18,7 @@ import {
   persistedEvents,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
+import { limitFailureProvider } from '../../../../node-record-reader';
 import type { DagNode } from '../../../../schemas';
 import type { WorkflowConfig, WorkflowDeps } from '../../../../deps';
 import type { IWorkflowStore } from '../../../../store';
@@ -40,6 +42,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -87,6 +90,7 @@ export function setupCreditExhaustionTests() {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -133,6 +137,20 @@ export function setupCreditExhaustionTests() {
   };
 }
 
+/** The provider the usage-limit wait on `nodeId` waits for, read from the recorded failures. */
+function limitedProvider(
+  store: ReturnType<typeof createMockStore>,
+  runId: string,
+  nodeId: string
+): string | undefined {
+  const failures = persistedEvents(store).flatMap(event =>
+    event.event_type === 'node_failed'
+      ? [{ step_name: event.step_name ?? null, data: event.data ?? {} }]
+      : []
+  );
+  return limitFailureProvider(new Map([[runId, failures]]), runId, nodeId);
+}
+
 export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExhaustionTests>) {
   it.each([
     'The error message "Your credit balance is too low" is what the API returns when funds run out.',
@@ -147,6 +165,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     });
@@ -193,6 +212,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       mockGetAgentProviderDag.mockReturnValue({
         sendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       });
@@ -323,7 +343,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } }],
               },
@@ -341,6 +361,46 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       expect.objectContaining({ kind: 'quota', nodeId: 'refine', resumeAt: resetAt }),
       { kind: 'started', stepName: 'refine' }
     );
+    expect(limitedProvider(store, 'credit-wait-group-run', 'refine')).toBe('claude');
+  });
+
+  it('a nested loop group forwards the body provider of the limit it waits for', async () => {
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
+    const store = createMockStore();
+    const group = (id: string, nodes: DagNode[]) =>
+      ({
+        id,
+        kind: 'loop_group',
+        loop_group: { until_bash: 'false', max_iterations: 2, nodes },
+      }) as DagNode;
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        conversationId: 'conv-credit',
+        cwd: fixture.testDir,
+        workflow: {
+          name: 'credit-wait-nested-group',
+          nodes: [
+            group('outer', [
+              group('inner', [
+                { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } },
+              ]),
+            ]),
+          ],
+        },
+        workflowRun: makeWorkflowRun('credit-wait-nested-run'),
+        config: fixture.quotaConfig(),
+      })
+    );
+
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
+      'credit-wait-nested-run',
+      expect.objectContaining({ kind: 'quota', nodeId: 'outer', resumeAt: resetAt }),
+      { kind: 'started', stepName: 'outer' }
+    );
+    expect(limitedProvider(store, 'credit-wait-nested-run', 'outer')).toBe('claude');
   });
 
   it('waits when a loop-group body node failed reading the limited node output', async () => {
@@ -360,7 +420,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'prep', kind: 'exec', runtime: 'sh', script: 'echo ready' },
@@ -642,8 +702,8 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       );
       const wait = store.pauseWorkflowRunForWait.mock.calls[0]?.[1];
       const resumeAt = Date.parse(wait?.kind === 'quota' ? wait.resumeAt : '');
-      expect(resumeAt).toBeGreaterThanOrEqual(before + RATE_LIMIT_PAUSE_DELAY_MS / 2);
-      expect(resumeAt).toBeLessThanOrEqual(Date.now() + (RATE_LIMIT_PAUSE_DELAY_MS * 3) / 2);
+      expect(resumeAt).toBeGreaterThanOrEqual(before + RATE_LIMIT_BACKOFF_MS / 2);
+      expect(resumeAt).toBeLessThanOrEqual(Date.now() + (RATE_LIMIT_BACKOFF_MS * 3) / 2);
       const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
       expect(failed?.data?.provider_failure).toEqual({
         class: 'rate_limited',

@@ -13,7 +13,11 @@ import {
   BUNDLED_SERVER_SHA256,
 } from '@archon/paths';
 
-import { serverLaunchArgv, serverReleaseAsset } from '@archon/paths/server-launch';
+import {
+  type ServerLaunchOptions,
+  serverLaunchArgv,
+  serverReleaseAsset,
+} from '@archon/paths/server-launch';
 
 import { extractWebArchive } from './serve-web-archive';
 
@@ -38,6 +42,8 @@ export interface ServeOptions {
   port?: number;
   /** Download the server and web UI and exit without starting the server. */
   downloadOnly?: boolean;
+  /** Start a server that continues no paused run and is not a waker. */
+  noWake?: boolean;
 }
 
 type ServerChild = Pick<Bun.Subprocess, 'exited' | 'kill' | 'pid'>;
@@ -102,13 +108,16 @@ export async function serveCommand(
     return 0;
   }
 
-  return launchServer([serverPath], webDistDir, opts.port, spawn);
+  return launchServer(
+    [serverPath],
+    { port: opts.port, webDistPath: webDistDir, noWake: opts.noWake },
+    spawn
+  );
 }
 
 async function launchServer(
   command: string[],
-  webDistDir: string,
-  port: number | undefined,
+  launch: Omit<ServerLaunchOptions, 'cliVersion'>,
   spawn: SpawnServer
 ): Promise<number> {
   const ignoreInterrupt = (): void => undefined;
@@ -118,14 +127,7 @@ async function launchServer(
     // the server twice and cut its graceful shutdown short.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
-      [
-        ...command,
-        ...serverLaunchArgv({
-          cliVersion: BUNDLED_VERSION,
-          port,
-          webDistPath: webDistDir,
-        }),
-      ],
+      [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
       {
         stdin: 'inherit',
         stdout: 'inherit',
@@ -140,7 +142,10 @@ async function launchServer(
     log.info({ serverPid: child.pid }, 'server.spawned');
     return await child.exited;
   } catch (err) {
-    log.error({ err: toError(err), webDistDir, port }, 'server.start_failed');
+    log.error(
+      { err: toError(err), webDistDir: launch.webDistPath, port: launch.port },
+      'server.start_failed'
+    );
     console.error(`Error: Server failed to start: ${toError(err).message}`);
     return 1;
   } finally {
@@ -312,8 +317,7 @@ function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<nu
   log.info({ webDistDir }, 'web_dist.source_build_found');
   return launchServer(
     [process.execPath, '--no-env-file', getSourceServerEntry()],
-    webDistDir,
-    opts.port,
+    { port: opts.port, webDistPath: webDistDir, noWake: opts.noWake },
     spawn
   );
 }

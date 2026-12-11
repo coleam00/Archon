@@ -14,7 +14,12 @@ import {
   piModelOptions,
   usablePiBackends,
 } from './model-options';
-import type { AgentCredentialStatus, AgentCredentials, PiModelInfo, ProviderInfo } from '../skills';
+import type {
+  AgentCredentialStatus,
+  AgentCredentials,
+  ProviderInfo,
+  ProviderModel,
+} from '../skills';
 
 /** Server-shaped row: a connection is consumed and the row usable unless the override says otherwise. */
 function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentCredentialStatus {
@@ -35,15 +40,8 @@ function piAgent(credentials: AgentCredentialStatus[]): AgentCredentials {
   return { id: 'pi', displayName: 'Pi', catalog: 'static', readiness: 'ready', credentials };
 }
 
-function model(over: Partial<PiModelInfo> & { ref: string; provider: string }): PiModelInfo {
-  return {
-    id: over.ref.split('/').slice(1).join('/'),
-    name: over.ref,
-    reasoning: false,
-    cost: { input: 1, output: 2 },
-    contextWindow: 200_000,
-    ...over,
-  };
+function model(id: string, over: Partial<ProviderModel> = {}): ProviderModel {
+  return { id, label: id, ...over };
 }
 
 describe('modelPickerShape', () => {
@@ -140,10 +138,10 @@ describe('usablePiBackends', () => {
 
 describe('piModelOptions', () => {
   const catalog = [
-    model({ ref: 'anthropic/claude-haiku-4-5', provider: 'anthropic' }),
-    model({ ref: 'anthropic/claude-opus-4-5', provider: 'anthropic', reasoning: true }),
-    model({ ref: 'groq/llama-4', provider: 'groq' }),
-    model({ ref: 'openrouter/qwen/qwen3-coder', provider: 'openrouter' }),
+    model('anthropic/claude-haiku-4-5'),
+    model('anthropic/claude-opus-4-5', { reasoningLevels: ['low', 'high'] }),
+    model('groq/llama-4'),
+    model('openrouter/qwen/qwen3-coder'),
   ];
   const connected = new Set(['anthropic']);
 
@@ -168,17 +166,17 @@ describe('piModelOptions', () => {
     expect(r.options).toHaveLength(4);
   });
 
-  test('query matches ref and name case-insensitively', () => {
+  test('query matches id and label case-insensitively', () => {
     const r = piModelOptions(catalog, 'QWEN', connected, true, 30);
     expect(r.options.map(o => o.value)).toEqual(['openrouter/qwen/qwen3-coder']);
   });
 
-  test('matches the display name alone when it differs from the ref', () => {
+  test('matches the label alone when it differs from the id', () => {
     const named = [
-      model({ ref: 'anthropic/claude-haiku-4-5', provider: 'anthropic', name: 'Claude Haiku 4.5' }),
-      model({ ref: 'groq/llama-4', provider: 'groq', name: 'Llama 4' }),
+      model('anthropic/claude-haiku-4-5', { label: 'Claude Haiku 4.5' }),
+      model('groq/llama-4', { label: 'Llama 4' }),
     ];
-    // '4.5' appears only in the display name — the ref spells it '4-5'.
+    // '4.5' appears only in the label — the id spells it '4-5'.
     const r = piModelOptions(named, '4.5', null, false, 30);
     expect(r.options.map(o => o.value)).toEqual(['anthropic/claude-haiku-4-5']);
   });
@@ -191,11 +189,11 @@ describe('piModelOptions', () => {
 
   test('backend filter and limit cap combine without double-counting', () => {
     const wide = [
-      model({ ref: 'anthropic/a', provider: 'anthropic' }),
-      model({ ref: 'anthropic/b', provider: 'anthropic' }),
-      model({ ref: 'anthropic/c', provider: 'anthropic' }),
-      model({ ref: 'groq/d', provider: 'groq' }),
-      model({ ref: 'xai/e', provider: 'xai' }),
+      model('anthropic/a'),
+      model('anthropic/b'),
+      model('anthropic/c'),
+      model('groq/d'),
+      model('xai/e'),
     ];
     const r = piModelOptions(wide, '', new Set(['anthropic']), false, 2);
     expect(r.options.map(o => o.value)).toEqual(['anthropic/a', 'anthropic/b']);
@@ -210,37 +208,27 @@ describe('piModelOptions', () => {
     expect(r.hiddenByFilter).toBe(0);
   });
 
-  test('options carry the cost/context hint', () => {
+  test('options carry the reasoning-level hint', () => {
     const r = piModelOptions(catalog, 'opus', connected, false, 30);
-    expect(r.options[0]?.hint).toBe('$1/M in · $2/M out · reasoning · 200k ctx');
+    expect(r.options[0]?.hint).toBe('reasoning: low · high');
   });
 });
 
 describe('piModelHint', () => {
-  test('formats cost, reasoning flag, and rounded context window', () => {
-    const m = model({
-      ref: 'x/y',
-      provider: 'x',
-      reasoning: true,
-      cost: { input: 3, output: 15 },
-      contextWindow: 1_048_576,
-    });
-    expect(piModelHint(m)).toBe('$3/M in · $15/M out · reasoning · 1049k ctx');
-    expect(piModelHint(model({ ref: 'x/z', provider: 'x' }))).toBe('$1/M in · $2/M out · 200k ctx');
-  });
-
-  test('zero-cost (free-tier) models render $0 rather than dropping the hint', () => {
-    expect(
-      piModelHint(model({ ref: 'x/free', provider: 'x', cost: { input: 0, output: 0 } }))
-    ).toBe('$0/M in · $0/M out · 200k ctx');
+  test("lists the model's reasoning levels, and nothing when it reports none", () => {
+    expect(piModelHint(model('x/y', { reasoningLevels: ['minimal', 'high'] }))).toBe(
+      'reasoning: minimal · high'
+    );
+    expect(piModelHint(model('x/z'))).toBeUndefined();
+    expect(piModelHint(model('x/z', { reasoningLevels: [] }))).toBeUndefined();
   });
 });
 
 describe('findPiModel', () => {
-  const catalog = [model({ ref: 'groq/llama-4', provider: 'groq' })];
+  const catalog = [model('groq/llama-4')];
 
-  test('exact ref match, input trimmed', () => {
-    expect(findPiModel(catalog, '  groq/llama-4 ')?.ref).toBe('groq/llama-4');
+  test('exact id match, input trimmed', () => {
+    expect(findPiModel(catalog, '  groq/llama-4 ')?.id).toBe('groq/llama-4');
   });
 
   test('no match / blank / undefined catalog → undefined', () => {

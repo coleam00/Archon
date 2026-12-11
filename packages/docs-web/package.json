@@ -1,6 +1,6 @@
 {
   "name": "@archon/docs-web",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "private": true,
   "scripts": {
@@ -21,9 +21,6 @@
   "testGroups": [
     [
       "src/data/plugins.test.ts"
-    ],
-    [
-      "src/reverse-proxy.test.ts"
     ],
     [
       "src/api.test.ts"

@@ -1,10 +1,12 @@
 import { beforeEach, afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { RunTriggers } from './run-triggers';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { HandleMessageContext } from '@archon/core/types';
 import { parseAllowlist } from '@archon/core/utils/allowlist';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -74,6 +76,7 @@ const originalEnv = {
 let root: string;
 let conversationId: string;
 let userId: string;
+let triggers: RunTriggers;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'chat-inbound-'));
   process.env.ARCHON_HOME = root;
@@ -94,7 +97,8 @@ beforeEach(async () => {
     readChatAllowlist(descriptor),
     platform,
     new ConversationLockManager(),
-    platforms
+    platforms,
+    (triggers = new RunTriggers())
   );
 });
 afterEach(async () => {
@@ -155,6 +159,7 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
       parentConversationId: 'parent',
       threadContext: 'history',
       text: 'private message',
+      messageId: 'message-1',
       sender: { platformUserId: 'starter' },
     })
   ).toEqual({ status: 'accepted' });
@@ -163,7 +168,14 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     threadContext: 'history',
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
+    onRunDetached: expect.any(Function),
   });
+  // A run the message starts, by command or through the assistant, is recorded as started by
+  // it; a later message that continues the run, such as a typed answer, does not replace that.
+  const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
+  context?.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunDetached?.({ kind: 'continued', runId: 'run-1', settled: Promise.resolve() });
+  expect(triggers.take('run-1')).toBe('message-1');
 });
 
 test('a failed sender lookup reaches core as unresolved, a message without a sender as unidentified', async () => {
@@ -173,7 +185,8 @@ test('a failed sender lookup reaches core as unresolved, a message without a sen
     parseAllowlist(undefined),
     platform,
     new ConversationLockManager(),
-    platforms
+    platforms,
+    new RunTriggers()
   );
   const send = (platformUserId: string) =>
     inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId } });
@@ -206,7 +219,8 @@ test('an allowlist that is set but names no valid entry refuses everyone and war
       allowlist,
       platform,
       new ConversationLockManager(),
-      platforms
+      platforms,
+      new RunTriggers()
     );
   expect(warn).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(warn.mock.calls)).not.toContain(value);
@@ -619,7 +633,7 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
     await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
   ).toMatchObject({
     status: 'refused',
-    abandonHint: expect.stringContaining(`/fixture-workflow abandon ${started.id}`),
+    abandonHint: expect.stringContaining(`archon workflow abandon ${started.id}`),
   });
   expect((await getWorkflowRun(started.id))?.status).toBe('running');
 });
@@ -633,7 +647,8 @@ test('message failures send an error reply despite the lock swallowing handler f
     readChatAllowlist(descriptor),
     new ChatPluginPlatform(descriptor, { request: operation => operation(replying) }, {}),
     new ConversationLockManager(),
-    platforms
+    platforms,
+    new RunTriggers()
   );
   handleMessage.mockRejectedValueOnce(new Error('PRIVATE_USER_MESSAGE'));
   await inbound({
@@ -654,7 +669,7 @@ const chatActor: ChatActor = operator;
 void chatActor;
 
 test.each(['approve', 'reject'] as const)(
-  'blocked parent %s redirects with the configured spelling',
+  'blocked parent %s redirects with the CLI command',
   async decision => {
     const parent = await run();
     await pauseWorkflowRun(parent.id, {
@@ -672,7 +687,7 @@ test.each(['approve', 'reject'] as const)(
     });
     expect(response).toMatchObject({
       status: 'refused',
-      message: expect.stringContaining(`/fixture-workflow ${decision} child-full-id`),
+      message: expect.stringContaining(`archon workflow ${decision} child-full-id`),
     });
     expect(resume).not.toHaveBeenCalled();
     expect((await getWorkflowRun(parent.id))?.metadata.approval).not.toHaveProperty('resolved');

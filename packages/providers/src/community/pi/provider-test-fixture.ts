@@ -8,7 +8,7 @@ import type {
   ModelRegistry,
   ModelRuntime,
 } from '@earendil-works/pi-coding-agent';
-import type { Api, Model } from '@earendil-works/pi-ai';
+import type { Api, Credential, Model } from '@earendil-works/pi-ai';
 import type { ExtensionProviderRegistration } from './resource-loader';
 import { createMockLogger } from '../../test/mocks/logger';
 import { resetReloadedExtensionLoaderCache } from './resource-loader';
@@ -151,12 +151,16 @@ export type MockModelRegistry = Pick<ModelRegistry, 'find'> &
 export type MockModelRuntime = Pick<
   ModelRuntime,
   | 'checkAuth'
+  | 'getAvailable'
+  | 'getError'
+  | 'refresh'
   | 'getModels'
   | 'setRuntimeApiKey'
   | 'getAuth'
   | 'hasConfiguredAuth'
   | 'getProviderAuthStatus'
   | 'listCredentials'
+  | 'streamSimple'
 >;
 function makeMockRegistry(runtime: MockModelRuntime): MockModelRegistry {
   return {
@@ -191,15 +195,50 @@ export const mockModelRegistryConstruct = mock(
   MockModelRegistryCtorImpl as unknown as (...args: unknown[]) => unknown
 );
 
+// The backend call. A scripted session only reaches it when a test's prompt calls it.
+function noBackend(): never {
+  throw new Error('this scripted session does not call the backend');
+}
+export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
+
+/** The catalog every mock runtime reports; `getAvailable` keeps the models with auth. */
+export const mockCatalog = mock((): Model<Api>[] => [createMockModel('google', 'gemini-2.5-pro')]);
+
+/** What every mock runtime's `getError` reports: Pi's record of a catalog it could not load. */
+export const mockCatalogError = mock((): string | undefined => undefined);
+
+/** The per-backend errors every mock runtime's `refresh` reports, as Pi's saved-catalog load does. */
+export const mockRefreshErrors = mock((): ReadonlyMap<string, Error> => new Map());
+
+/** Whether the mock Pi accepts a credential read from the store it was created with. */
+export const mockStoredCredentialAccepted = mock((_credential: Credential): boolean => true);
+
 export const mockModelRuntimeCreate = mock(
-  async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
+  async (...[options]: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
-    getModels: () => [createMockModel('google', 'gemini-2.5-pro')],
+    // Available: a backend Pi has auth for, or one whose credential is in the runtime's own
+    // store and accepted, as Pi resolves a delivered credential.
+    getAvailable: async () => {
+      const models = mockCatalog();
+      const auth = await Promise.all(
+        models.map(async model => {
+          if ((await mockCheckAuth(model.provider)) !== undefined) return true;
+          const stored = await options?.credentials?.read(model.provider);
+          return stored !== undefined && mockStoredCredentialAccepted(stored);
+        })
+      );
+      return models.filter((_model, index) => auth[index]);
+    },
+    getError: () => mockCatalogError(),
+    refresh: async () => ({ aborted: false, errors: mockRefreshErrors() }),
+    getModels: (providerId?: string) =>
+      mockCatalog().filter(model => providerId === undefined || model.provider === providerId),
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,
     hasConfiguredAuth: mockHasConfiguredAuth,
     getProviderAuthStatus: () => ({ configured: false }),
     listCredentials: async () => [],
+    streamSimple: mockStreamSimple,
   })
 );
 
@@ -295,6 +334,7 @@ mock.module('@earendil-works/pi-coding-agent', () => ({
   createLsTool: mockCreateLsTool,
   createPowerShellTool: mockCreatePowerShellTool,
   defineTool: mockDefineTool,
+  SHELL_COMMAND_ENV_VAR: 'PI_BASH_COMMAND',
 }));
 
 export async function consume(generator: AsyncGenerator<unknown>): Promise<{
@@ -357,6 +397,7 @@ export function scriptedAgentEnd(): FakeEvent[] {
 beforeEach(() => {
   mock.clearAllMocks();
   mockLoaderRuntime.pendingProviderRegistrations = [];
+  mockStreamSimple.mockImplementation(noBackend);
   mockSessionList.mockImplementation(async () => []);
   mockSettingsManagerDrainErrors.mockReset();
   mockSettingsManagerDrainErrors.mockImplementation(() => []);
@@ -371,7 +412,6 @@ beforeEach(() => {
   delete process.env.GEMINI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_OAUTH_TOKEN;
-  delete process.env.ARCHON_PI_AUTH_PATH;
 
   resetReloadedExtensionLoaderCache();
 });

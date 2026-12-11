@@ -21,9 +21,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import {
   DISPOSABLE_PROVIDER_EVENT_TYPES,
-  WorkflowRunDeleteRefusedError,
-  liveAdoptersRefusal,
-  liveDescendantsRefusal,
   type DeletedWorkflowRun,
   type RunEventRetention,
   type RunEventRetentionBatch,
@@ -643,91 +640,5 @@ export async function deleteRunEventsPastRetention(
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.run_events_retention_failed');
     throw new Error(`Failed to remove retained run events: ${err.message}`);
-  }
-}
-
-/**
- * Delete a workflow run and its associated events.
- * Only terminal runs (completed, failed, cancelled) can be deleted, and not one that left
- * asks or waits still open: those asks would have no rule for who may answer them and no
- * run to record the answer on, and those waits none for who may withdraw them. Nor one with
- * a sub-run, at any depth, that has not ended: deleting it nulls the sub-run's parent link,
- * which splits the tree `concurrency.runs` counts as one. Nor one that a run which has not
- * ended continues from, whose artifacts that run still reads. Every refusal is a
- * `WorkflowRunDeleteRefusedError` whose message names what to do first.
- */
-export async function deleteWorkflowRun(id: string): Promise<void> {
-  try {
-    await getDatabase().withTransaction(async query => {
-      // Guard: verify run exists and is terminal before deleting
-      const check = await query<{ status: string }>(
-        'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
-        [id]
-      );
-      if (check.rows.length === 0) {
-        throw new WorkflowRunDeleteRefusedError(`Workflow run not found: ${id}`);
-      }
-      if (!TERMINAL_WORKFLOW_STATUSES.includes(check.rows[0].status as WorkflowRunStatus)) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run in '${check.rows[0].status}' status — cancel it first`
-        );
-      }
-      const asks = await query<{ open: number | string }>(
-        'SELECT COUNT(*) AS open FROM remote_agent_item_asks WHERE run_id = $1 AND closed_as IS NULL',
-        [id]
-      );
-      const open = Number(asks.rows[0]?.open ?? 0);
-      if (open > 0) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run ${id}: it left ${String(open)} open ask(s) on its item. Answer or withdraw them first (archon workflow answer --withdraw <ref>); archon workflow attention lists their refs.`
-        );
-      }
-      const waits = await query<{ open: number | string }>(
-        'SELECT COUNT(*) AS open FROM remote_agent_item_waits WHERE run_id = $1 AND closed_as IS NULL',
-        [id]
-      );
-      if (Number(waits.rows[0]?.open ?? 0) > 0) {
-        throw new WorkflowRunDeleteRefusedError(
-          `Cannot delete workflow run ${id}: its item still waits for what it named (returns.waits). Withdraw the waits first (archon workflow answer --withdraw wait:${id}).`
-        );
-      }
-      const live = await query<{ id: string; status: string }>(
-        `WITH RECURSIVE down(id) AS (
-           SELECT id FROM remote_agent_workflow_runs WHERE parent_run_id = $1
-           UNION
-           SELECT c.id FROM remote_agent_workflow_runs c JOIN down ON c.parent_run_id = down.id)
-         SELECT r.id, r.status FROM remote_agent_workflow_runs r JOIN down ON r.id = down.id
-          WHERE r.status NOT IN (${terminalList})
-          ORDER BY r.started_at, r.id`,
-        [id]
-      );
-      if (live.rows.length > 0) {
-        throw liveDescendantsRefusal(
-          id,
-          live.rows.map(row => ({ id: String(row.id), status: row.status }))
-        );
-      }
-      const adopters = await query<{ id: string; status: string }>(
-        `SELECT id, status FROM remote_agent_workflow_runs
-          WHERE adopted_from_run_id = $1 AND status NOT IN (${terminalList})
-          ORDER BY started_at, id`,
-        [id]
-      );
-      if (adopters.rows.length > 0) {
-        throw liveAdoptersRefusal(
-          id,
-          adopters.rows.map(row => ({ id: String(row.id), status: row.status }))
-        );
-      }
-      await recordItemsMovedOn(query, [id]);
-      await closeRunFailuresBefore(query, [id]);
-      await query('DELETE FROM remote_agent_workflow_events WHERE workflow_run_id = $1', [id]);
-      await query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
-    });
-  } catch (error) {
-    if (error instanceof WorkflowRunDeleteRefusedError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_delete_failed');
-    throw new Error(`Failed to delete workflow run: ${err.message}`);
   }
 }

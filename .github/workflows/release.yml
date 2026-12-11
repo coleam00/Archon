@@ -289,8 +289,9 @@ jobs:
         env:
           RAW_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: |
-          chmod +x dist/archon-provider-*
-          bun packages/core/src/test/provider-plugin-smoke.ts initialize "${RAW_VERSION#v}" dist/archon-provider-*
+          # Executables only: dist/ also holds the plugins' companion files.
+          chmod +x dist/archon-provider-*-linux-x64
+          bun packages/core/src/test/provider-plugin-smoke.ts initialize "${RAW_VERSION#v}" dist/archon-provider-*-linux-x64
 
       - name: Smoke-test Claude provider plugin without Claude Code
         if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
@@ -320,6 +321,15 @@ jobs:
       - name: Smoke-test Pi OAuth credential check in the compiled plugin
         if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
         run: bun packages/core/src/test/provider-plugin-smoke.ts pi-oauth dist/archon-provider-pi-linux-x64
+
+      - name: Smoke-test Pi image reads in the installed compiled plugin
+        if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
+        run: |
+          # The compiled plugin also finds photon's wasm at the node_modules path baked in at
+          # build time, which would hide a missing companion. Remove it so only the installed
+          # companion can serve the read.
+          rm "$(bun scripts/plugin-companion-sources.ts photon_rs_bg.wasm)"
+          bun packages/core/src/test/provider-plugin-smoke.ts pi-image dist/archon-provider-pi-linux-x64
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
@@ -462,6 +472,7 @@ jobs:
           | `archon-provider-claude-<os>-<arch>[.exe]` | Claude provider plugin, installed by `archon provider add claude` |
           | `archon-provider-codex-<os>-<arch>[.exe]` | Codex provider plugin, installed by `archon provider add codex` |
           | `archon-provider-pi-<os>-<arch>[.exe]` | Pi provider plugin, installed by `archon provider add pi` |
+          | `archon-provider-pi-photon_rs_bg.wasm` | Image library the Pi provider plugin loads, installed beside it by `archon provider add pi` |
           | `archon-web.tar.gz` | Web UI |
           | `checksums.txt` | SHA-256 checksums for every asset |
 

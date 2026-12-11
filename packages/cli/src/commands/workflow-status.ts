@@ -96,14 +96,14 @@ export async function writeStatusJson(
   owners: ReadonlyMap<string, RunOwnerObservation | null>,
   notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,
   scopeFallback: boolean,
-  hold: HeldStarts['hold'],
+  holds: HeldStarts['holds'],
   heldStarts: HeldStarts['heldStarts'],
   opts: { verbose?: boolean; rawEvents?: boolean; lost?: boolean }
 ): Promise<void> {
   const common = {
     ownerFilter: opts.lost ? 'unreachable' : null,
     scopeFallback,
-    hold,
+    holds,
     heldStarts,
   };
   if (!opts.verbose) {

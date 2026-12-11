@@ -268,8 +268,8 @@ export async function handleSetProject(
   // conversation from its worktree WITHOUT destroying it — the worktree may
   // hold uncommitted work and the user may switch back (project-switch is not
   // terminal, unlike conversation-closed). The env row stays active until
-  // /worktree remove or the periodic isolation cleanup reaps it; we surface
-  // that to the user below instead of tearing it down.
+  // `archon isolation cleanup` or the periodic isolation cleanup reaps it; we
+  // surface that to the user below instead of tearing it down.
   const detachedWorktree = conversation.isolation_env_id !== null;
   await db.updateConversation(conversation.id, {
     codebase_id: codebase.id,
@@ -289,10 +289,8 @@ export async function handleSetProject(
   );
   let reply = `Project set to **${codebase.name}**\nWorking directory: ${codebase.default_cwd}`;
   if (detachedWorktree) {
-    // Don't suggest `/worktree remove` here: it reads isolation_env_id from
-    // THIS conversation, which we just cleared — it would short-circuit with
-    // "not using a worktree". Cleanup tools that operate on the environments
-    // table directly are the working remedies.
+    // Cleanup tools that operate on the environments table directly are the
+    // remedies: this conversation no longer names the worktree.
     reply +=
       '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup` or from the project’s Environments list in the web UI.';
   }
@@ -326,7 +324,7 @@ export async function handleDetachProject(
       const blockers = result.runs.map(run => `- Run ${run.id}: ${run.status}`);
       if (result.environmentId !== null)
         blockers.push(`- Attached environment: ${result.environmentId}`);
-      return `Cannot detach while this conversation owns work or an environment:\n${blockers.join('\n')}\nResolve runs through manage_run, CLI or Web run controls, and clean the environment through the existing isolation controls before retrying. Nothing was cancelled or removed.`;
+      return `Cannot detach while this conversation owns work or an environment:\n${blockers.join('\n')}\nResolve runs through the CLI (\`archon workflow cancel|abandon <run-id>\`) or the Web UI run controls, and clean the environment through the existing isolation controls before retrying. Nothing was cancelled or removed.`;
     }
     case 'refused':
       switch (result.reason) {

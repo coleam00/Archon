@@ -140,7 +140,6 @@ export const mockPersistWorkflowEvent = mock<
 export const store: WorkflowOperationsDeps['store'] = {
   persistWorkflowEvent: mockPersistWorkflowEvent,
   signalWorkflowWait: mock(async () => ({ signaled: true })),
-  deleteWorkflowRun: mock(async () => undefined),
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,

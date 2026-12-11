@@ -24,6 +24,7 @@ function makeMockProvider(id: string): IAgentProvider {
   return {
     getType: () => id,
     checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+    listModels: async () => ({ state: 'unsupported' }),
     getCapabilities: () => ({
       backgroundWork: 'unobserved' as const,
       sessionResume: false,
@@ -185,7 +186,7 @@ describe('registry', () => {
             };
           }
           async listModels() {
-            return { models: [{ id: this.#id }] };
+            return { state: 'models' as const, models: [{ id: this.#id, label: this.#id }] };
           }
         }
         const native = new NativeProvider();
@@ -230,7 +231,10 @@ describe('registry', () => {
           expect(await provider.diagnose?.({ signal })).toEqual({
             checks: [{ id: 'custom', label: 'native', status: 'ok', message: '' }],
           });
-          expect(await provider.listModels?.({ signal })).toEqual({ models: [{ id: 'custom' }] });
+          expect(await provider.listModels({ scope: 'install', env: {}, signal })).toEqual({
+            state: 'models',
+            models: [{ id: 'custom', label: 'custom' }],
+          });
         }
         expect(Object.getOwnPropertyDescriptors(native)).toEqual(before);
         expect(native.getCapabilities()).toBe(nativeCaps);
@@ -302,6 +306,8 @@ describe('credential vendor mapping', () => {
     expect(vendorFor('github-copilot/gpt-5.6')).toBe('github-copilot');
     expect(vendorFor('google/gemini-3-pro')).toBe('google');
     expect(vendorFor('copilot/gpt-5.6')).toBe('github-copilot');
+    // The ChatGPT subscription's backend names the openai credential.
+    expect(vendorFor('openai-codex/gpt-5.5')).toBe('openai');
     expect(vendorFor('ollama/local')).toBeUndefined();
     expect(vendorFor('broken')).toBeUndefined();
     expect(vendorFor(undefined)).toBeUndefined();

@@ -1,6 +1,6 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph, resolvedBodyNodes } from '../../graph-plan';
-import { describeUnmetCompletion, stripCompletionTags } from '../../executor-shared';
+import { describeUnmetCompletion } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
@@ -122,7 +122,7 @@ export async function simulateLoopGroup(
       return;
     }
     const previousOutput = lastOutput;
-    lastOutput = groupOutput(iterationResult, node.loop_group.until, ctx);
+    lastOutput = groupOutput(iterationResult, ctx);
     const groupCompletion = await evaluateLoopCompletion(
       node,
       iterationResult,
@@ -208,15 +208,8 @@ function publishGroupExports(
   }
 }
 
-function groupOutput(
-  output: NodeOutput,
-  signal: string | undefined,
-  ctx: DryRunContext
-): NodeOutput {
-  const result: NodeOutput = {
-    state: 'completed',
-    output: stripCompletionTags(output.output, signal),
-  };
+function groupOutput(output: NodeOutput, ctx: DryRunContext): NodeOutput {
+  const result: NodeOutput = { state: 'completed', output: output.output };
   if (ctx.generatedOutputs.has(output)) ctx.generatedOutputs.add(result);
   return result;
 }

@@ -112,7 +112,7 @@ description: loop group parallel shared
 nodes:
   - id: group
     loop_group:
-      until: DONE
+      until_bash: exit 1
       max_iterations: 2
       nodes:
         - id: source
@@ -740,7 +740,7 @@ describe('suspension placement', () => {
       `  - id: refine
     loop:
       prompt: Iterate.
-      until: DONE
+      until_bash: exit 1
       max_iterations: 2
       interactive: true
       gate_message: Review.`,

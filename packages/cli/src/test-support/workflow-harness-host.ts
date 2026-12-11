@@ -66,7 +66,6 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       store: {
         persistWorkflowEvent: mockPersistWorkflowEvent,
         signalWorkflowWait: (...args) => operationWorkflowDb.signalWorkflowWait(...args),
-        deleteWorkflowRun: (...args) => operationWorkflowDb.deleteWorkflowRun(...args),
         getCodebase: async () => null,
         getWorkflowRun: (...args) => operationWorkflowDb.getWorkflowRun(...args),
         findChildRuns: (...args) => operationWorkflowDb.findChildRuns(...args),
@@ -104,7 +103,7 @@ const { createSqlWorkflowOperations } = await import('@archon/core/workflows/sql
 export function createTestWorkflowHost(): import('@archon/core/workflows/host-store').WorkflowHost {
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
-  host.deps.store.getInstallHold = async () => null;
+  host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;

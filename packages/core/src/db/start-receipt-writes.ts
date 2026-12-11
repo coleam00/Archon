@@ -8,6 +8,7 @@ import { getDatabase } from './connection';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
+import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -51,13 +52,23 @@ export async function acceptStartReceipt(
         ? undefined
         : claimed => resolveWakes(query, claimed, prepared, wakes?.start)
     );
-    // Only the acceptance that claims the delivery gives priority; a replay changes nothing.
-    if (!accepted.replay)
+    // Only the acceptance that claims the delivery gives priority or records a stop; a
+    // replay changes nothing.
+    if (!accepted.replay) {
       for (const target of priority)
         await giveItemPriority(
           query,
           await ensureItemInProject(query, target.projectKey, target.key)
         );
+      // A retry (`retry-start.ts`) replaces the refusal it retries on its causing run's stop:
+      // refused again at the hand-off, its own refusal shows there, as the write that
+      // completes a run or settles asks records one.
+      const { retries } = input.receipt;
+      if (retries !== undefined)
+        for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
+          await dropRetriedRefusal(query, { receiptId: retries, bindingId });
+      await recordRefusedHandoffStops(query, [input]);
+    }
     return accepted;
   });
 }
@@ -114,8 +125,8 @@ export async function insertStartReceipt(
 ): Promise<{ receiptId: string; replay: boolean }> {
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
-     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      ON CONFLICT DO NOTHING`,
     [
       input.receipt.id,
@@ -128,6 +139,7 @@ export async function insertStartReceipt(
       input.outcome,
       input.reason ?? null,
       input.receipt.itemKey ?? null,
+      input.receipt.retries ?? null,
     ]
   );
   if (inserted.rowCount === 0) {
@@ -183,23 +195,50 @@ async function insertReceiptBindings(
   for (const evaluated of recorded.evaluatedBindings ?? []) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key)
-       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7)`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
+       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7,$9,$10,$11)`,
       [
         recorded.receipt.id,
         evaluated.bindingId,
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        // An unmatched binding was not refused; a rejection is the hand-off's or the source's.
-        evaluated.status !== 'rejected'
-          ? null
-          : storedBindingRefusal(evaluated.refused?.reason ?? 'rejected_by_source'),
+        evaluatedRefusal(evaluated),
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
+        recordedInputNames(evaluated.intent),
+        // Kept as a start's are, so a retry admits it under its binding's limit and grant.
+        evaluated.intent?.limit ? JSON.stringify(evaluated.intent.limit) : null,
+        evaluated.intent?.grants ?? null,
       ]
     );
   }
+}
+
+/**
+ * The names of the inputs a refused binding mapped before it was refused, recorded even when
+ * there are none, so a retry reads that its inputs were frozen (`refusedAcceptance`). An older
+ * binary reads the inputs where it always did: merged into `launch.inputs`.
+ */
+function recordedInputNames(intent: ResourceStartBindingIntent | undefined): string | null {
+  const inputs = intent?.eventInputs;
+  return inputs === undefined ? null : JSON.stringify(Object.keys(inputs));
+}
+
+/**
+ * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
+ * rejection is the hand-off's, with the binding's own report when it cannot start, or the
+ * source's.
+ */
+function evaluatedRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
+): string | null {
+  if (evaluated.status !== 'rejected') return null;
+  const { refused } = evaluated;
+  return storedBindingRefusal(
+    refused?.reason ?? 'rejected_by_source',
+    refused?.binding === undefined ? {} : { binding: refused.binding }
+  );
 }
 
 /**

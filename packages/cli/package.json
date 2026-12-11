@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -202,7 +202,8 @@
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
-      "src/utils/tracker-exit.test.ts"
+      "src/utils/tracker-exit.test.ts",
+      "src/utils/install-hosts.test.ts"
     ],
     [
       "src/utils/detached-resume-receipt.test.ts"
@@ -271,6 +272,9 @@
     ],
     [
       "src/commands/token-hygiene.test.ts"
+    ],
+    [
+      "src/commands/update.test.ts"
     ]
   ]
 }

@@ -23,19 +23,22 @@ workflow or `.archon/config.yaml`). A ✅ means Archon translates the correspond
 capability for that provider; a ❌ means the capability is unsupported. Unsupported
 behavior is feature-specific: some optional fields are ignored with a warning, while
 strict contracts fail closed. In particular, a node naming `mcp:`, a required
-`skills:` entry, `plugins:`, `agents:` or `allowed_tools`/`denied_tools` on a provider
-without that capability fails the run before any node starts when the node invokes a
-provider — an agent node, including one reached through a composed fan-out body, and
-a `loop:` node for `allowed_tools`/`denied_tools`. A `loop:` loaded from YAML keeps only
-the AI fields it applies, so `mcp:`, `skills:`, `plugins:`, `tools:` and `agents:` on one
-are dropped with a load-time warning and it runs instead of being refused. A node kind
-that never calls a provider ignores those fields instead, and the loader warns about
-each one it names. A `context.resume` node whose resolved provider cannot fork a
-session or differs from its source's fails the run before any node starts too. A resumed
-run checks only the nodes it may run again; a source it may reuse is judged on the
-provider it recorded. An `mcp:` declared `optional: true` instead runs the node without
-its servers and records why. A skill declared `{ name, optional: true }` runs the node
-without that skill and records why.
+`skills:` entry, `plugins:`, `tools:`, `agents:`, `allowed_tools`/`denied_tools` or
+`maxBudgetUsd` on a provider without that capability fails the run before any node
+starts when the node invokes a provider — an agent node, including one reached through
+a composed fan-out body, and a `loop:` node for `allowed_tools`/`denied_tools`. A
+`loop:` loaded from YAML keeps only the AI fields it applies, so `mcp:`, `skills:`,
+`plugins:`, `tools:` and `agents:` on one are dropped with a load-time warning and it
+runs instead of being refused. A node kind that never calls a provider ignores those
+fields instead, and the loader warns about each one it names. A `context.resume` node
+whose resolved provider cannot fork a session or differs from its source's fails the
+run before any node starts too. A resumed run checks only the nodes it may run again;
+a source it may reuse is judged on the provider it recorded. An `mcp:` declared
+`optional: true` instead runs the node without its servers and records why. A skill
+declared `{ name, optional: true }` runs the node without that skill and records why.
+A workflow whose `budget:` sets `max_spend_usd` is refused before any node starts when
+a node that can call a provider resolves to one without cost reporting, since the
+ceiling could not be enforced.
 
 The columns are the providers built from this repository. Release binaries install
 Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party
@@ -114,8 +117,8 @@ for the background-start admission and observation cutoff rules.
   See [AI Assistants → Structured output guarantees](/getting-started/ai-assistants/#structured-output-guarantees).
 - **In-process native tools** — the provider can register Archon `NativeTool`s for a
   turn. It gates auto-injection of Archon's `invoke_workflow`, `register_project` and
-  `attention` tools into every chat, and of `manage_run` into project-scoped chat. Providers without it
-  use the existing CLI for run launch and management after project selection.
+  `attention` tools into every chat. Providers without it use the existing CLI for run
+  launch and management after project selection.
   These launches are detached and headless, with CLI identity and no originating-chat
   delivery. Registration requires an explicit user command; assistant prose has no effects.
   A workflow node's [`tools:`](/reference/workflow-language/#script-tools) needs it too: on a

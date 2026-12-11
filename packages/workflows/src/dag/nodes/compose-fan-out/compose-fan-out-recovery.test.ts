@@ -75,7 +75,7 @@ nodes:
   - id: refine
     loop:
       prompt: Refine.
-      until: APPROVED
+      until_bash: "true"
       max_iterations: 3
       fresh_context: false
 `);
@@ -85,7 +85,7 @@ nodes:
     const node: LoopNode = {
       id: `fan__${instance.identity}__refine`,
       kind: 'loop',
-      loop: { prompt: 'Refine.', until: 'APPROVED', max_iterations: 3, fresh_context: false },
+      loop: { prompt: 'Refine.', until_bash: 'true', max_iterations: 3, fresh_context: false },
     };
     const start = startNodeExecution({
       runId,
@@ -118,7 +118,7 @@ nodes:
     const snapshot = await store.getDagResumeSnapshot(runId);
     expect(snapshot.loopUsageBaselines?.has(execution.invocation.id)).toBe(true);
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: '<promise>APPROVED</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Approved.' };
       yield {
         type: 'result',
         sessionId: 'continued',
@@ -209,7 +209,7 @@ nodes:
   - id: prior
     loop:
       prompt: Already completed.
-      until: DONE
+      until_bash: "true"
       max_iterations: 1
   - id: work
     prompt: New work.
@@ -230,7 +230,12 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
               node: {
                 id: 'prior',
                 kind: 'loop',
-                loop: { prompt: 'Prior', until: 'DONE', max_iterations: 1, fresh_context: false },
+                loop: {
+                  prompt: 'Prior',
+                  until_bash: 'true',
+                  max_iterations: 1,
+                  fresh_context: false,
+                },
               },
               invocation: newNodeInvocation(),
               provider: 'claude',
@@ -365,7 +370,7 @@ nodes:
   - id: prior
     loop:
       prompt: Prior work.
-      until: DONE
+      until_bash: "true"
       max_iterations: 1
   - id: work
     prompt: New work.
@@ -390,7 +395,12 @@ nodes:
                 node: {
                   id: 'prior',
                   kind: 'loop',
-                  loop: { prompt: 'Prior', until: 'DONE', max_iterations: 1, fresh_context: false },
+                  loop: {
+                    prompt: 'Prior',
+                    until_bash: 'true',
+                    max_iterations: 1,
+                    fresh_context: false,
+                  },
                 },
                 invocation: newNodeInvocation(),
                 provider: 'claude',
@@ -585,15 +595,13 @@ nodes:
     );
     const cause = new Error('instance usage unavailable');
     let priorUsageReads = 0;
-    const listEvents = store.listEventsForRuns.getMockImplementation();
-    if (!listEvents) throw new Error('missing event reader');
-    store.listEventsForRuns.mockImplementation(async (runIds, types, options) => {
+    const listHistories = store.listUsageHistories.getMockImplementation();
+    if (!listHistories) throw new Error('missing usage history reader');
+    store.listUsageHistories.mockImplementation(async (runIds, types) => {
       const priorUsageRead =
-        Bun.deepEquals(runIds, ['parent']) &&
-        Bun.deepEquals(types, DAG_RESUME_EVENT_TYPES) &&
-        options?.strict === true;
+        Bun.deepEquals(runIds, ['parent']) && Bun.deepEquals(types, DAG_RESUME_EVENT_TYPES);
       if (priorUsageRead && ++priorUsageReads === 2) throw cause;
-      return listEvents(runIds, types, options);
+      return listHistories(runIds, types);
     });
     const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
       childRunId: 'paid-child',
@@ -648,6 +656,64 @@ nodes:
     const folded = await store.getDagResumeSnapshot('parent');
     expect(folded.costUsd).toBeCloseTo(0.04);
     expect(folded.tokens).toMatchObject({ input: 28, output: 12 });
+  });
+
+  it('keeps readable inner spend when the instance terminal after it does not read', async () => {
+    await writeBlock(
+      'name: compose-blk\ndescription: composed child\nmutates_checkout: false\nnodes:\n  - id: child\n    workflow: child-workflow'
+    );
+    await writeBlock(
+      'name: child-workflow\ndescription: child\nnodes:\n  - id: work\n    bash: echo child',
+      'child-workflow'
+    );
+    const store = createMockStore();
+    const [instance] = buildInstanceSnapshots(['paid']);
+    await store.persistWorkflowEvent({
+      workflow_run_id: 'parent',
+      step_name: composeInnerStep(instance.identity, 'child'),
+      event_type: 'node_completed',
+      data: { type: 'workflow', node_output: 'paid', child_run_id: 'paid-child', cost_usd: 0.25 },
+    });
+    // The instance terminal after it is not JSON, so it owns no usage of its own.
+    await store.persistWorkflowEvent({
+      workflow_run_id: 'parent',
+      step_name: `${composeScope()}__${instance.identity}`,
+      event_type: 'node_failed',
+      data: '{' as unknown as Record<string, unknown>,
+    });
+    store.getDagResumeSnapshot.mockImplementation(async runId =>
+      foldDagResumeSnapshot(persistedEvents(store), runId)
+    );
+    const runChildWorkflow = mock<RunChildWorkflowFn>(async () => {
+      throw new Error('the completed child is reused');
+    });
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('parent'),
+        priorUsage: await store.getDagResumeSnapshot('parent'),
+        runChildWorkflow,
+        workflow: {
+          name: 'parent',
+          nodes: [
+            {
+              id: 'fan',
+              kind: 'compose_fan_out',
+              include: 'compose-blk',
+              fan_out: { items: '["paid"]', as: 'item', max_parallel: 1, join: 'all_done' },
+            },
+          ],
+        },
+      })
+    );
+    expect(runChildWorkflow).not.toHaveBeenCalled();
+    const terminal = eventsOf(store).find(
+      event =>
+        event.step_name === `${composeScope()}__${instance.identity}` &&
+        event.event_type === 'node_completed'
+    );
+    expect(terminal?.data.cost_usd).toBeCloseTo(0.25);
   });
 
   async function assertRecoveredInstanceUsage(

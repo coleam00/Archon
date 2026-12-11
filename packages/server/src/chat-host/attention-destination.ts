@@ -13,6 +13,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -47,7 +48,7 @@ function gateNotice(run: WorkflowRun): ChatAttentionNotice {
  * declared with `other: true` is refused without text. So it is never offered as a
  * control: the message says how to answer in words, and the plugin gets the rest.
  */
-function waitNotice(run: WorkflowRun, commandPrefix: string): ChatAttentionNotice {
+function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
   if (attention?.kind !== 'attention')
     throw new Error(`Run ${run.id} is no longer paused at an attention wait`);
@@ -60,7 +61,7 @@ function waitNotice(run: WorkflowRun, commandPrefix: string): ChatAttentionNotic
     ...(pauseId ? { pauseId } : {}),
     message:
       attention.other === true
-        ? `${attention.message}\n\nNone of these? Answer in your own words: \`${commandPrefix}respond ${run.id} ${OTHER_ATTENTION_OPTION.id} <your answer>\``
+        ? `${attention.message}\n\nNone of these? Answer in your own words: \`${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `respond ${run.id} ${OTHER_ATTENTION_OPTION.id} <your answer>`)}\``
         : attention.message,
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
@@ -93,16 +94,12 @@ function terminalNotice(run: WorkflowRun): ChatAttentionNotice {
  * The chat projection of a selected notice. Selection already read `runAttention`; a run
  * that moved since then throws, so the router logs the failure and selects again next scan.
  */
-export function chatAttentionNotice(
-  notice: AttentionNotice,
-  /** How the plugin's platform spells a workflow command; the core chat grammar otherwise. */
-  commandPrefix = '/workflow '
-): ChatAttentionNotice {
+export function chatAttentionNotice(notice: AttentionNotice): ChatAttentionNotice {
   switch (notice.kind) {
     case 'gate':
       return gateNotice(notice.run);
     case 'attention':
-      return waitNotice(notice.run, commandPrefix);
+      return waitNotice(notice.run);
     case 'terminal':
       return terminalNotice(notice.run);
     case 'stalled': {
@@ -172,7 +169,7 @@ export class ChatAttentionDestination implements PushDestination {
     const params = {
       destination: this.route.destination,
       ...(previous?.conversationId ? { conversationId: previous.conversationId } : {}),
-      notice: chatAttentionNotice(notice, supervisor.plugin.descriptor.workflowCommand?.prefix),
+      notice: chatAttentionNotice(notice),
     };
     return supervisor.request(chat => chat.attentionNotice(params));
   }

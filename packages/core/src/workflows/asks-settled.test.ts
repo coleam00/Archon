@@ -205,7 +205,7 @@ describe('asks-settled starts', () => {
     });
 
     test('trigger check reports two files that both start when one option is chosen', async () => {
-      const bindings = await readAsksSettledBindings(
+      const { bindings } = await readAsksSettledBindings(
         await triggersWith({
           'a-keep.json': trigger({}, PROJECT_CWD, { option: 'keep' }, 'build'),
           'b-keep.json': trigger({}, PROJECT_CWD, { option: 'keep' }, 'review'),

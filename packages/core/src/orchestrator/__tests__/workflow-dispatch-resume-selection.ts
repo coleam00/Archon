@@ -1,16 +1,12 @@
-import { resolve } from 'node:path';
 import { expect, mock, spyOn, test } from 'bun:test';
 import {
   DEFAULT_PROVIDER_CAPS,
   makeCodebase,
   makeDispatchConversation,
-  makeForegroundPlatform,
-  makeIsolationEnvironment,
   makePlatform,
   makeResumableRun,
-  mockAdoptionMetadata,
   mockCreateWorkflowRun,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
@@ -22,7 +18,6 @@ import {
   mockListCodebases,
   mockPrepareWorkflowSource,
   mockResolveWorkflowAdoption,
-  mockResumedEnvironment,
   mockSendQuery,
   mockStartRunLiveOwner,
   mockValidateAndResolveIsolation,
@@ -42,7 +37,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       lane: { kind: 'in-place' },
     });
     mockPrepareWorkflowSource.mockClear();
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     try {
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
         actor: operator,
@@ -60,27 +55,20 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
       expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     } finally {
       mockResolveWorkflowAdoption.mockImplementation(resolveAdoption);
     }
   });
 
-  test.each([
-    { label: 'implicit continuation of a paused run', explicit: false },
-    { label: 'explicit resume of a failed run', explicit: true },
-  ])('supersede is refused before $label', async ({ explicit }) => {
-    const run = explicit
-      ? makeResumableRun({ status: 'failed' })
-      : makeResumableRun({ id: 'unrelated-paused', status: 'paused' });
+  test('supersede is refused before implicit continuation of a paused run', async () => {
+    const run = makeResumableRun({ id: 'unrelated-paused', status: 'paused' });
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    mockHandleCommand.mockResolvedValueOnce(
-      fixture.makeWorkflowResult(explicit ? { resumeRun: run } : {})
-    );
-    if (!explicit) mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+    mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
     mockPrepareWorkflowSource.mockClear();
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowSupersedesRunId: '22222222-2222-4222-8222-222222222222',
@@ -92,13 +80,13 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       )
     );
     // The implicit candidate is never looked up for resume (#6678).
-    if (!explicit) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
+    expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
     expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('direct supersede resolves a project prefix before recording and executing', async () => {
@@ -113,7 +101,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
     mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([ancestor]);
 
-    await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+    await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowSupersedesRunId: '22222222',
     });
@@ -135,7 +123,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ force }));
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowSupersedesRunId: '22222222-2222-4222-8222-222222222222',
@@ -152,33 +140,30 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     });
   });
 
-  test.each([false, true])(
-    'a target resumed after admission refuses before execution (background=%s)',
-    async background => {
-      makeResumableRun({ id: '22222222-2222-4222-8222-222222222222', status: 'running' });
-      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
-      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-      mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
-      mockPrepareWorkflowSource.mockClear();
-      const platform = background ? makePlatform() : makeForegroundPlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-        actor: operator,
-        workflowSupersedesRunId: '22222222-2222-4222-8222-222222222222',
-      });
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'conv-1',
-        expect.stringContaining(
-          "Cannot supersede run '22222222-2222-4222-8222-222222222222': it is still running."
-        )
-      );
-      expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
-      expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
-    }
-  );
+  test('a target resumed after admission refuses before execution', async () => {
+    makeResumableRun({ id: '22222222-2222-4222-8222-222222222222', status: 'running' });
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+    mockPrepareWorkflowSource.mockClear();
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      workflowSupersedesRunId: '22222222-2222-4222-8222-222222222222',
+    });
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      expect.stringContaining(
+        "Cannot supersede run '22222222-2222-4222-8222-222222222222': it is still running."
+      )
+    );
+    expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
+    expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
+  });
 
-  test('fresh background supersede forwards provenance to dispatch', async () => {
+  test('a fresh supersede forwards provenance to the launch and the run', async () => {
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
@@ -186,17 +171,17 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       actor: operator,
       workflowSupersedesRunId: '22222222-2222-4222-8222-222222222222',
     });
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
+    expect(mockLaunchRun).toHaveBeenCalledWith(
       expect.objectContaining({
         declaredContinuation: {
           run: expect.objectContaining({ id: '22222222-2222-4222-8222-222222222222' }),
           stamp: { mode: 'supersede' },
         },
       }),
-      expect.objectContaining({ workflow: expect.objectContaining({ name: 'test-workflow' }) }),
-      expect.anything()
+      expect.objectContaining({ workflow: expect.objectContaining({ name: 'test-workflow' }) })
     );
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    const opts = mockExecuteWorkflow.mock.calls[0]?.[7] as { continuationMode?: string };
+    expect(opts.continuationMode).toBe('supersede');
   });
 
   test('a fresh-worktree adoption is refused when the workflow opts out of worktrees', async () => {
@@ -212,7 +197,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       lane: { kind: 'fresh-worktree' },
     });
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -233,23 +218,23 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve([makeResumableRun()])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
       expect.stringContaining('Found a prior failed run of **test-workflow**')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('/workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume resumable-run-1')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('/workflow abandon resumable-run-1')
+      expect.stringContaining('archon workflow abandon resumable-run-1')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
@@ -267,14 +252,14 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve([makeResumableRun({ status: 'running' })])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     // Gate still fires (no silent auto-resume) ...
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('/workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume resumable-run-1')
     );
     // ... but the copy reflects the real status, not "failed".
     expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -309,7 +294,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     const prompt = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.at(-1)?.[1] as
@@ -333,7 +318,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     const prompt = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.at(-1)?.[1] as
@@ -352,7 +337,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve(fixture.makeWorkflowResult({ force: true }))
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow --force', {
       actor: operator,
     });
@@ -362,99 +347,6 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
     expect(callArgs[3]).toBe('/test/cwd');
-  });
-
-  test('resume request hydrates the requested run without latest-run lookup', async () => {
-    mockAdoptionMetadata.mockClear();
-    mockResumedEnvironment.mockResolvedValueOnce(makeIsolationEnvironment());
-    const requestedRun = makeResumableRun({
-      id: 'old-run',
-      user_message: 'requested prompt',
-      working_path: '/repos/test-repo/worktrees/old',
-    });
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ resumeRun: requestedRun }))
-    );
-
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow resume old-run', { actor: operator });
-
-    expect(mockAdoptionMetadata.mock.calls).toEqual([
-      [
-        'env-1',
-        {
-          adopted: true,
-          worktree_registration_id: expect.stringMatching(
-            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-          ),
-        },
-        expect.objectContaining({ id: 'env-1' }),
-      ],
-    ]);
-    expect(mockListResumableRunsByParentConversation).not.toHaveBeenCalled();
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ id: 'old-run' }),
-      undefined,
-      // The engine records the path in canonical form (`resolveCheckoutPath`).
-      expect.objectContaining({
-        mutatesCheckout: true,
-        workingPath: resolve('/repos/test-repo/worktrees/old'),
-      })
-    );
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    expect(callArgs[3]).toBe('/repos/test-repo/worktrees/old');
-    expect(platform.sendMessage).not.toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('Found a prior failed run')
-    );
-  });
-
-  test('resume request for a run whose checkout another run holds names that run and starts nothing', async () => {
-    const { ResumeCheckoutHeldError } = await import('@archon/workflows/store');
-    const failed = makeResumableRun({ id: 'failed-run', status: 'failed' });
-    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
-    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ resumeRun: failed }));
-    mockHydrateResumableRun.mockRejectedValueOnce(
-      new ResumeCheckoutHeldError(failed.id, 'failed', 'holder-run')
-    );
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow resume failed-run', { actor: operator });
-    const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
-    expect(sent).toContain('**test-workflow** cannot resume yet.');
-    expect(sent).toContain('holder-run');
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
-  });
-
-  test('resume request reports requested run with missing working path', async () => {
-    const requestedRun = makeResumableRun({
-      id: 'old-run-missing-path',
-      user_message: 'requested prompt',
-      working_path: null,
-    });
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ resumeRun: requestedRun }))
-    );
-
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow resume old-run-missing-path', {
-      actor: operator,
-    });
-
-    expect(mockListResumableRunsByParentConversation).not.toHaveBeenCalled();
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      'Cannot resume old-run-missing-path: missing working path.'
-    );
   });
 
   for (const entry of ['slash command', 'batch invocation', 'stream invocation'] as const) {
@@ -488,7 +380,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
         const providers = await import('@archon/providers');
         const caps = providers.getProviderCapabilities as ReturnType<typeof mock>;
         caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
-        const platform = makeForegroundPlatform();
+        const platform = makePlatform();
         if (entry === 'slash command')
           mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
         else {
@@ -542,8 +434,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     }
   }
 
-  test('foreground_resume_detected: preserves origin when a paused run exists', async () => {
-    // Regression for the foreground-resume branch: when
+  test('resume_detected: preserves origin when a paused run exists', async () => {
+    // Regression for the resume branch: when
     // listResumableRunsByParentConversation returns a paused run, the
     // orchestrator must hydrate it (single DB roundtrip — no second
     // lookup) and hand the resumed run + priorCompletedNodes to
@@ -561,7 +453,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockHydrateResumableRun).toHaveBeenCalled();
@@ -604,15 +496,15 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('/workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume resumable-run-1')
     );
   });
 
@@ -637,7 +529,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
-    await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+    await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
       actor: operator,
     });
 
@@ -657,20 +549,20 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       makeResumableRun({ id: 'run-b', status: second }),
     ]);
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     const replies = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
       call => call[1] as string
     );
     const listing = replies.find(reply => reply.includes('Found 2 open runs of **test-workflow**'));
-    expect(listing).toContain('/workflow resume run-a');
-    expect(listing).toContain('/workflow resume run-b');
+    expect(listing).toContain('archon workflow resume run-a');
+    expect(listing).toContain('archon workflow resume run-b');
     expect(listing).toContain('/workflow run test-workflow --force "test message"');
     expect(replies.some(reply => reply.includes('Found a prior'))).toBe(false);
   });
@@ -705,7 +597,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       makeResumableRun({ id: 'gate-run', status: 'paused' }),
     ]);
 
-    await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+    await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
       actor: operator,
     });
 
@@ -713,41 +605,5 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
     const opts = callArgs[callArgs.length - 1] as { preCreatedRun?: { id: string } };
     expect(opts.preCreatedRun?.id).toBe('gate-run');
-  });
-
-  test('an explicit workflow resume consumes an attention pause', async () => {
-    const requestedRun = makeResumableRun({
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'rerun-ci',
-          kind: 'attention',
-          waitingSince: '2026-09-01T10:00:00.000Z',
-          message: 'Re-run the failing check, then resume.',
-        },
-      },
-    });
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ resumeRun: requestedRun }))
-    );
-
-    await handleMessage(makeForegroundPlatform(), 'conv-1', `/workflow resume ${requestedRun.id}`, {
-      actor: operator,
-    });
-
-    expect(mockListResumableRunsByParentConversation).not.toHaveBeenCalled();
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ id: requestedRun.id }),
-      undefined,
-      // The engine records the path in canonical form (`resolveCheckoutPath`).
-      expect.objectContaining({
-        mutatesCheckout: true,
-        workingPath: resolve('/repos/test-repo/worktrees/feature'),
-      })
-    );
   });
 }

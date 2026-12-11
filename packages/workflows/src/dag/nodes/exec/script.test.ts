@@ -308,6 +308,7 @@ describe('executeDagWorkflow -- script nodes', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -837,7 +838,7 @@ describe('executeDagWorkflow -- script nodes', () => {
               depends_on: ['change-capture'],
               loop: {
                 command: 'iterate',
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 1,
                 fresh_context: false,
               },

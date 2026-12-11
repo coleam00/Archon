@@ -3,7 +3,6 @@ import type { BlockButtonAction, ButtonAction } from '@slack/bolt';
 import type { ChatContext, ChatRunActionResponse, RunActionResult } from '@archon/chat-contract';
 import { SlackAdapter } from './adapter';
 import { SlackPlugin } from './plugin';
-import { descriptor } from './descriptor';
 import { resolutionNote } from './workflow-bridge';
 import { StubSlack } from './test/slack';
 
@@ -33,12 +32,13 @@ afterEach(async () => {
   if (saved.app === undefined) delete process.env.SLACK_APP_TOKEN;
   else process.env.SLACK_APP_TOKEN = saved.app;
 });
-async function started(): Promise<void> {
+async function started(runId = 'run', triggerMessageId = '1'): Promise<void> {
   await plugin.onRunEvent({
     type: 'workflow_started',
-    runId: 'run',
+    runId,
     workflowName: 'assist',
     conversationId: 'C1:1',
+    triggerMessageId,
   });
 }
 async function approval(): Promise<void> {
@@ -201,7 +201,7 @@ test('invalid button values never dispatch an action', async () => {
   expect(runAction).not.toHaveBeenCalled();
 });
 for (const status of ['completed', 'failed', 'cancelled'] as const) {
-  test(`${status} removes controls, closes approvals, shows final facts and clears trigger`, async () => {
+  test(`${status} removes controls, closes approvals, shows final facts and marks its trigger`, async () => {
     await started();
     await approval();
     await plugin.onRunEvent({
@@ -223,13 +223,39 @@ for (const status of ['completed', 'failed', 'cancelled'] as const) {
     expect(rendered()).toContain('Authored outcome');
     expect(rendered()).toContain('0.0234');
     expect(JSON.stringify(slack.updates.slice(-2))).not.toContain('cancel:run');
-    expect(adapter.getTriggeringMessage('C1:1')).toBeUndefined();
     expect(slack.removed[0]?.name).toBe('arrows_counterclockwise');
     if (status === 'completed')
       expect(slack.added.map(reaction => reaction.name)).toContain('white_check_mark');
     expect(slack.added.map(reaction => reaction.name)).toContain('x');
   });
 }
+// One thread, two runs from two messages: each run's reactions mark the message that started
+// it, and a resumed run keeps its first trigger.
+test('each run marks the message that started it', async () => {
+  await started('run-1', '10');
+  await started('run-2', '20');
+  await plugin.onRunEvent({
+    type: 'workflow_started',
+    runId: 'run-1',
+    workflowName: 'assist',
+    conversationId: 'C1:1',
+  });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-1', status: 'completed' });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-2', status: 'failed', error: 'no' });
+  const marks = (list: { name: string; timestamp?: string }[]) =>
+    list.map(reaction => `${reaction.timestamp}:${reaction.name}`);
+  expect(marks(slack.added)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+    '10:arrows_counterclockwise',
+    '10:white_check_mark',
+    '20:x',
+  ]);
+  expect(marks(slack.removed)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+  ]);
+});
 test('event rendering preserves emission order through a slow initial post', async () => {
   let release = (): void => {};
   slack.postBarrier = new Promise<void>(resolve => {
@@ -252,7 +278,7 @@ test('renderer failures do not poison subsequent events', async () => {
 for (const response of [
   { status: 'rejected', reason: 'not_allowed' },
   { status: 'forbidden', message: 'Only the starter or an admin' },
-  { status: 'refused', message: 'No owner answered', abandonHint: '/archon-workflow abandon run' },
+  { status: 'refused', message: 'No owner answered', abandonHint: 'archon workflow abandon run' },
 ] satisfies ChatRunActionResponse[]) {
   for (const action of ['cancel:run', 'respond:0']) {
     test(`${action} renders host ${response.status} without editing controls`, async () => {
@@ -593,7 +619,7 @@ test('approval delivery recovery survives paused edits and clears after resume',
   expect(update?.ts).toBe('msg-1');
   const text = update && 'text' in update ? update.text : undefined;
   expect(text).toContain('Approval card could not be delivered');
-  expect(text).toContain('/archon-workflow get run');
+  expect(text).toContain('archon workflow get run');
   expect(text).toContain('Web UI');
   expect(JSON.stringify(update)).toContain('Approval card could not be delivered');
   expect(JSON.stringify(update)).not.toContain('private SDK details');
@@ -623,7 +649,7 @@ test('approval delivery recovery survives paused edits and clears after resume',
   const paused = JSON.stringify(slack.updates.at(-1));
   expect(paused).toContain('Workflow paused');
   expect(paused).toContain('Approval card could not be delivered');
-  expect(paused).toContain('/archon-workflow get run');
+  expect(paused).toContain('archon workflow get run');
 
   await nodeUpdate('running');
   expect(slack.updates).toHaveLength(4);
@@ -665,9 +691,9 @@ for (const [cause, setup] of [
   });
 }
 
-test('child card and refused approve preserve host-rendered Slack guidance', async () => {
+test('child card and refused approve preserve host-rendered guidance', async () => {
   await started();
-  const message = 'Review the child: `/archon-workflow approve child-full-id`';
+  const message = 'Review the child: `archon workflow approve child-full-id`';
   await plugin.onRunEvent({
     type: 'approval_pending',
     runId: 'run',
@@ -678,12 +704,11 @@ test('child card and refused approve preserve host-rendered Slack guidance', asy
   });
   const card = slack.posts.at(-1);
   expect(card && 'text' in card ? card.text : undefined).toContain(
-    '/archon-workflow approve child-full-id'
+    'archon workflow approve child-full-id'
   );
   expect(JSON.stringify(card && 'blocks' in card ? card.blocks : undefined)).toContain(
-    '/archon-workflow approve child-full-id'
+    'archon workflow approve child-full-id'
   );
-  expect(JSON.stringify(card)).not.toContain('/workflow ');
   const updates = slack.updates.length;
   runAction.mockResolvedValue({ status: 'refused', message });
   await click(
@@ -692,26 +717,20 @@ test('child card and refused approve preserve host-rendered Slack guidance', asy
   );
   const note = slack.posts.at(-1);
   expect(note && 'text' in note ? note.text : undefined).toContain(
-    '/archon-workflow approve child-full-id'
+    'archon workflow approve child-full-id'
   );
   expect(note && 'text' in note ? note.text : undefined).not.toContain('Could not record');
   expect(slack.updates).toHaveLength(updates);
 });
 
-test('cancel cascade guidance follows the descriptor prefix', async () => {
-  const original = descriptor.workflowCommand.prefix;
-  descriptor.workflowCommand.prefix = '/test-workflow ';
-  try {
-    await started();
-    runAction.mockResolvedValue({
-      status: 'done',
-      result: { kind: 'stopped', pid: 123, cascadeFailures: 2, blockedParentRunId: null },
-    });
-    await click('cancel:run');
-    expect(slack.posts.at(-1)).toMatchObject({
-      text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running — check `/test-workflow status`.",
-    });
-  } finally {
-    descriptor.workflowCommand.prefix = original;
-  }
+test('cancel cascade guidance names the CLI command', async () => {
+  await started();
+  runAction.mockResolvedValue({
+    status: 'done',
+    result: { kind: 'stopped', pid: 123, cascadeFailures: 2, blockedParentRunId: null },
+  });
+  await click('cancel:run');
+  expect(slack.posts.at(-1)).toMatchObject({
+    text: "Stopped the run's live owner process (pid 123), then cancelled the run.\n:warning: 2 sub-run(s) could not be cancelled and may still be running — check `archon workflow status`.",
+  });
 });

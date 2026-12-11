@@ -172,13 +172,15 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     const workflow = makeTestWorkflow({
       name: 'inputs-loop-command',
       inputs: { work: { default: '' } },
-      nodes: [{ id: 'impl', loop: { command: 'loop-impl', until: 'DONE', max_iterations: 2 } }],
+      nodes: [
+        { id: 'impl', loop: { command: 'loop-impl', until_bash: 'true', max_iterations: 2 } },
+      ],
     });
 
     const result = await dryRunWorkflow({
       workflow,
       cwd,
-      stubs: { impl: '<promise>DONE</promise>' },
+      stubs: { impl: 'DONE' },
       inputs: { work: 'ship it' },
     });
 
@@ -197,7 +199,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
       name: 'implement',
       inputs: { work: { required: true } },
       nodes: [
-        { id: 'implement', loop: { command: 'loop-impl', until: 'DONE', max_iterations: 1 } },
+        { id: 'implement', loop: { command: 'loop-impl', until_bash: 'true', max_iterations: 1 } },
       ],
     });
     const deliver = makeTestWorkflow({
@@ -223,7 +225,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     const result = await dryRunWorkflow({
       workflow: workflows.get('fix')!,
       cwd,
-      stubs: { deliver__impl__implement: '<promise>DONE</promise>' },
+      stubs: { deliver__impl__implement: 'DONE' },
       inputs: { target: 'issue 2629' },
     });
 
@@ -595,7 +597,7 @@ describe('dryRunWorkflow — substituted values are previewed verbatim (#4046)',
           {
             id: 'grp',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 2,
               nodes: [{ id: 'draft', prompt: 'Prior: [$LOOP_PREV.draft.output]' }],
             },
@@ -603,6 +605,7 @@ describe('dryRunWorkflow — substituted values are previewed verbatim (#4046)',
         ],
       }),
       stubs: { draft: quoted },
+      execCode: true,
     });
 
     const drafts = result.trace.filter(entry => entry.nodeId === 'draft');

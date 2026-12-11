@@ -9,14 +9,17 @@ import {
 } from '@archon/workflows/store';
 import { spellWorkflowCommand } from '@archon/workflows/deps';
 import { resumeRefusalOf, type ResumeRefusal } from '../../operations/workflow/resume-refusal';
+import { recordWorktreeAdoption } from '@archon/isolation';
+import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { formatResumableRunState } from './resume-prompt';
 import { refuseStart } from '../../operations/workflow/launch-outcome';
+import { runDetached } from './detached-run';
 import type { DispatchScope } from './scope';
 
-export interface ForegroundResumeInput {
+export interface ResumeInput {
   workflow: ResolvedWorkflow;
   resumableRun: WorkflowRun;
   resumableWorkingPath: string;
@@ -24,13 +27,12 @@ export interface ForegroundResumeInput {
 }
 
 /**
- * Continue the detected run in the foreground under its own id, with the inputs, source and
- * configuration it started with. A run with no completed node runs again from its first node.
+ * Continue the detected run under its own id, with the inputs, source and configuration it
+ * started with, in the conversation that continues it. A run with no completed node runs
+ * again from its first node. Returns once the engine admitted the resume; the run settles
+ * detached, so the conversation is free while it works.
  */
-export async function continueForegroundResume(
-  scope: DispatchScope,
-  input: ForegroundResumeInput
-): Promise<void> {
+export async function continueResume(scope: DispatchScope, input: ResumeInput): Promise<void> {
   const { workflow, resumableRun } = input;
   getLog().info(
     {
@@ -39,8 +41,16 @@ export async function continueForegroundResume(
       workingPath: resumableRun.working_path,
       platformType: scope.platform.getPlatformType(),
     },
-    'orchestrator.foreground_resume_detected'
+    'orchestrator.resume_detected'
   );
+  // The run takes its worktree over again.
+  const env = await sqlIsolation.findLatestByCodebaseAndWorkingPath(
+    scope.codebase.id,
+    input.resumableWorkingPath,
+    new Date()
+  );
+  if (env?.status === 'active')
+    await recordWorktreeAdoption(sqlIsolation, env, scope.codebase.default_cwd);
   // A lost claim never falls through to a fresh run on another owner's worktree.
   const engine = new InProcessWorkflowEngine(createWorkflowDeps());
   let resumeOwner: Awaited<ReturnType<typeof startRunLiveOwner>>;
@@ -50,20 +60,35 @@ export async function continueForegroundResume(
     await reportRefusedResume(scope, input, err);
     return;
   }
+  let detached = false;
   try {
     const admission = await admitResume(scope, input, engine, resumeOwner.lease);
     if (admission === undefined) return;
-    scope.options?.reportLaunch?.({ started: true, runId: input.resumableRun.id });
-    await admission.settled;
+    scope.options?.reportLaunch?.({ started: true, runId: resumableRun.id });
+    const settled = runDetached({
+      platform: scope.platform,
+      conversationId: scope.conversationId,
+      estate: {
+        kind: 'thread',
+        conversationId: scope.conversationId,
+        conversation: scope.conversation,
+      },
+      workflowName: workflow.name,
+      runId: resumableRun.id,
+      settle: () => admission.settled,
+      closeOwner: () => resumeOwner.close(),
+    });
+    detached = true;
+    scope.options?.onRunDetached?.({ kind: 'continued', runId: resumableRun.id, settled });
   } finally {
-    await resumeOwner.close();
+    if (!detached) await resumeOwner.close();
   }
 }
 
 /** The engine's answer to resuming the run; `undefined` after telling the user it did not. */
 async function admitResume(
   scope: DispatchScope,
-  input: ForegroundResumeInput,
+  input: ResumeInput,
   engine: InProcessWorkflowEngine,
   lease: RunOwnerLease
 ): Promise<WorkflowResumeAdmission | undefined> {
@@ -165,7 +190,7 @@ async function noticeIgnoredOverrides(
 /** Tell the user why the run could not be resumed here, or rethrow what is not a refusal. */
 async function reportRefusedResume(
   scope: DispatchScope,
-  { workflow, resumableRun, deferredInputError }: ForegroundResumeInput,
+  { workflow, resumableRun, deferredInputError }: ResumeInput,
   err: unknown
 ): Promise<void> {
   // A refused resume never falls through to a fresh run: the run keeps its state, and
@@ -200,16 +225,16 @@ async function reportRefusedResume(
 
 /**
  * A resume refusal as chat shows it: an hourglass when the run resumes once other work ends,
- * a warning otherwise. `workflowName` names the run once its record was read.
+ * a warning otherwise.
  */
-export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: string): string {
+function chatResumeRefusalText(refusal: ResumeRefusal, workflowName: string): string {
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
-    case 'install_held':
-      return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
+    case 'held':
+      return `⏳ **${workflowName}** cannot resume yet. ${refusal.message}`;
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

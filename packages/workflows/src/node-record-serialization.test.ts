@@ -140,6 +140,7 @@ describe('node record serializers', () => {
       retryable: false,
       failureKind: 'exec_failed',
       providerFailure: { class: 'rate_limited', evidence: 'slow down' },
+      failureProvider: 'claude',
     };
     // A field added to the failed variant but not populated above fails here, not in review.
     const failedShape = executionLifecycleSchema.options.find(
@@ -522,7 +523,7 @@ describe('node record serializers', () => {
         id: 'group',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
           nodes: [{ id: 'child', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],

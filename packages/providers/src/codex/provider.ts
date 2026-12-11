@@ -7,16 +7,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  accountResponseSchema,
-  nativeAccountStatus,
-  type NativeAccount,
-} from './native-account-status';
+import { accountResponseSchema, nativeAccountStatus } from './native-account-status';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
+import { codexModelCatalog, readCodexModels } from './model-list';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
   ProviderLifecycleEvent,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -39,13 +37,15 @@ import { buildCodexNativeTools } from './native-tools';
 import { CODEX_CAPABILITIES } from './capabilities';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
-import { BUNDLED_VERSION, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
 import { settlesWithin } from '../shared/settles-within';
 import {
   AppServerConnection,
   ConnectionClosedError,
   JsonRpcError,
+  errorEvidence,
+  withAppServer,
   type Spawner,
   type ProcessGroupOwner,
 } from './app-server';
@@ -157,6 +157,8 @@ function appServerArgs(
   nodePlugins: readonly string[] | undefined,
   modelCatalogPath?: string
 ) {
+  // Codex 0.175 deprecated `-c`, but `codex app-server` skips its legacy-key check
+  // (openai/codex#65357), and two of these three keys have no dedicated flag.
   return [
     // An Archon-supplied login stays out of the user's CODEX_HOME; without one Codex
     // uses the user's own login there.
@@ -168,6 +170,22 @@ function appServerArgs(
     // TOML basic strings take JSON string escapes, so a Windows path survives.
     ...(modelCatalogPath ? ['-c', `model_catalog_json=${JSON.stringify(modelCatalogPath)}`] : []),
   ];
+}
+
+/**
+ * A promise that rejects with `signal`'s abort reason; `release` stops listening. Create it
+ * only once an await will race it, so its rejection is always observed.
+ */
+function abortRace(signal: AbortSignal): { aborted: Promise<never>; release: () => void } {
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = (): void => {
+      const reason: unknown = signal.reason;
+      reject(reason instanceof Error ? reason : new Error(String(reason)));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return { aborted, release: () => signal.removeEventListener('abort', onAbort) };
 }
 
 /** A turn's result as `sendQuery` reports it, with the thread id as Archon's session id. */
@@ -267,19 +285,12 @@ export class CodexProvider implements IAgentProvider {
   ): Promise<CredentialStatus> {
     const { signal } = request;
     const { env, resolveBinary } = codexLaunch(request.assistantConfig, request.env);
-    let onAbort: (() => void) | undefined;
+    let race: ReturnType<typeof abortRace> | undefined;
     try {
       signal.throwIfAborted();
       if (codexLogin(env)) return { state: 'usable', source: 'native' };
-      // Created only once a process is due: every await below races it, so its rejection
-      // is always observed.
-      const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = (): void => {
-          const reason: unknown = signal.reason;
-          reject(reason instanceof Error ? reason : new Error(String(reason)));
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
+      race = abortRace(signal);
+      const { aborted } = race;
       const binary = await Promise.race([aborted, resolveBinary()]);
       const status = await this.readNativeAccount(binary, env, false, signal, aborted);
       if (status.state !== 'unusable') return status;
@@ -289,21 +300,16 @@ export class CodexProvider implements IAgentProvider {
       getLog().info({ state: rechecked.state }, 'codex.native_login_rechecked');
       return rechecked;
     } catch (error) {
-      const reason: unknown = signal.aborted ? signal.reason : error;
       return {
         state: 'check_failed',
         source: 'native',
         evidence: redactCredentialValues(
-          reason instanceof ConnectionClosedError
-            ? reason.evidence
-            : reason instanceof Error
-              ? reason.message
-              : String(reason),
+          errorEvidence(signal.aborted ? signal.reason : error),
           collectCredentialValues(env)
         ),
       };
     } finally {
-      if (onAbort) signal.removeEventListener('abort', onAbort);
+      race?.release();
     }
   }
 
@@ -315,53 +321,87 @@ export class CodexProvider implements IAgentProvider {
     signal: AbortSignal,
     aborted: Promise<never>
   ): Promise<CredentialStatus> {
-    signal.throwIfAborted();
-    const connection = AppServerConnection.start(binary, [], env, this.spawner, {
-      processGroupOwner: this.processGroupOwner,
-    });
-    let account: NativeAccount | undefined;
-    let authStatus: unknown;
-    const errors: string[] = [];
-    try {
-      await Promise.race([
-        aborted,
-        connection.request('initialize', {
-          clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
-          capabilities: null,
-        }),
-      ]);
-      connection.notify('initialized');
-      account = accountResponseSchema.safeParse(
+    return this.withAppServer(binary, env, undefined, signal, aborted, async connection => {
+      const account = accountResponseSchema.safeParse(
         await Promise.race([aborted, connection.request('account/read', { refreshToken })])
       ).data;
       // account/read answers null both for no login and for a stored login that cannot be
       // refreshed. Codex's auth manager tells them apart from whichever store
       // `cli_auth_credentials_store` selects. Asked only here, so a Codex that fails it
       // cannot turn a usable login into a failed check.
-      if (account?.account === null && account.requiresOpenaiAuth) {
-        authStatus = await Promise.race([
-          aborted,
-          connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
-        ]);
-      }
-    } catch (error) {
-      errors.push(
-        error instanceof ConnectionClosedError
-          ? error.evidence
-          : error instanceof Error
-            ? error.message
-            : String(error)
+      const authStatus =
+        account?.account === null && account.requiresOpenaiAuth
+          ? await Promise.race([
+              aborted,
+              connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
+            ])
+          : undefined;
+      return nativeAccountStatus(account, authStatus);
+    });
+  }
+
+  /** {@link withAppServer} with this provider's process settings. */
+  private withAppServer<T>(
+    binary: CodexBinary,
+    env: Record<string, string>,
+    login: CodexLogin | undefined,
+    signal: AbortSignal,
+    aborted: Promise<never>,
+    use: (connection: AppServerConnection) => Promise<T>
+  ): Promise<T> {
+    return withAppServer(
+      {
+        binary,
+        args: appServerArgs(login, undefined),
+        env,
+        login,
+        spawner: this.spawner,
+        processGroupOwner: this.processGroupOwner,
+        shutdownGraceMs: this.shutdownGraceMs,
+        signal,
+        aborted,
+      },
+      use
+    );
+  }
+
+  /**
+   * The models the app-server offers the login a turn would use: the delivered user
+   * credential or install key, logged in as a turn logs in, else the user's own Codex login.
+   */
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    const { signal } = request;
+    const { env, resolveBinary } = codexLaunch(
+      request.assistantConfig,
+      request.env,
+      request.userCredentialEnvKeys
+    );
+    let race: ReturnType<typeof abortRace> | undefined;
+    try {
+      signal.throwIfAborted();
+      const login = codexLogin(env);
+      race = abortRace(signal);
+      const { aborted } = race;
+      const binary = await Promise.race([aborted, resolveBinary()]);
+      return codexModelCatalog(
+        await this.withAppServer(binary, env, login, signal, aborted, connection =>
+          readCodexModels(connection, login, aborted)
+        )
       );
+    } catch (error) {
+      return {
+        state: 'failed',
+        reason:
+          redactCredentialValues(
+            errorEvidence(signal.aborted ? signal.reason : error),
+            collectCredentialValues(env)
+          ) || 'Codex model lookup failed',
+      };
+    } finally {
+      race?.release();
     }
-    // Cleanup keeps observing the process after cancellation; the credential decision
-    // must still end at the caller's deadline.
-    const end = await Promise.race([aborted, connection.shutdown(this.shutdownGraceMs)]);
-    signal.throwIfAborted();
-    if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
-      throw connection.closedError(end, errors);
-    }
-    if (errors.length) throw new Error(errors.join('\n'));
-    return nativeAccountStatus(account, authStatus);
   }
 
   getCapabilities(): ProviderCapabilities {

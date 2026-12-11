@@ -447,6 +447,7 @@ describe('CLI help output', () => {
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },
         { repo, at: { kind: 'default_branch' } },
+        { repo, at: { kind: 'branch', name: '<name>' } },
       ],
       check: [
         { operations: ['<operations>'], host: '<host>' },
@@ -508,14 +509,14 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
+  trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|lift>            Hold all new runs on this install, or lift the hold and start what it kept;
-                             running runs continue
+  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
+                             hold, or lift either and start what it kept; running runs continue
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             registers and schedules nothing. Needs --repo; prints each default it uses
+                             with --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -621,6 +622,8 @@ Commands:
   plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
+  update                     Update a source install: hold new starts, wait for live runs, back up, fast-forward,
+                             check, and lift only the hold it set; other installs are told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
@@ -696,7 +699,7 @@ Options:
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
-                             the resource when the workflow's resource is full, or who set the install hold while it is set
+                             the resource when the workflow's resource is full, or the holds that keep the start
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
@@ -713,6 +716,7 @@ Options:
                              conversation and no persist_session scope
   --port <port>              Override server port for 'serve' (default: 3090)
   --download-only            Download server and web UI without starting the server
+  --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
                              For 'complete': remove even when safety checks block it
 

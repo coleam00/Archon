@@ -11,7 +11,7 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { holdCommand } from './hold';
 import { triggerCommand } from './trigger';
-import { readHeldStarts } from './workflow-held-starts';
+import { listLiveRuns, readHeldStarts } from './workflow-held-starts';
 import { workflowStatusCommand } from './workflow-query';
 
 const saved = {
@@ -115,14 +115,19 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     return null;
   };
 
-  const [set] = await jsonLines(() => holdCommand(host, 'set', { json: true }, dispatch));
+  const [set] = await jsonLines(() =>
+    holdCommand(host, 'set', { json: true, cwd: project }, dispatch)
+  );
   const hold = (set as { hold: { setBy: string; setAt: string } }).hold;
   expect(hold.setBy).toBe('operator');
 
   const [fired] = await jsonLines(() =>
     triggerCommand(host, 'fire', [], { binding: config }, { dispatch })
   );
-  expect(fired).toMatchObject({ hold, bindings: [{ status: 'pending', disposition: null }] });
+  expect(fired).toMatchObject({
+    holds: [hold],
+    bindings: [{ status: 'pending', disposition: null }],
+  });
   const receiptId = (fired as { id: string }).id;
   const [firedElsewhere] = await jsonLines(() =>
     triggerCommand(host, 'fire', [], { binding: elsewhere }, { dispatch })
@@ -133,14 +138,14 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   // Newest receipt first.
   const [listed] = await jsonLines(() => triggerCommand(host, 'list', [], {}, { dispatch }));
   expect(listed).toEqual([
-    expect.objectContaining({ id: elsewhereId, hold }),
-    expect.objectContaining({ id: receiptId, hold }),
+    expect.objectContaining({ id: elsewhereId, holds: [hold] }),
+    expect.objectContaining({ id: receiptId, holds: [hold] }),
   ]);
   const [status] = await jsonLines(() =>
     workflowStatusCommand(host, project, { json: true, all: true })
   );
   expect(status).toMatchObject({
-    hold,
+    holds: { holds: [hold], allows: [] },
     heldStarts: [
       { kind: 'trigger', receiptId, bindingId: 'fired', workflow: 'portable' },
       { kind: 'trigger', receiptId: elsewhereId, bindingId: 'fired-elsewhere' },
@@ -150,22 +155,27 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   const [heldDrain] = await jsonLines(() =>
     triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch })
   );
-  expect(heldDrain).toEqual({ hostId: 'host', drained: false, hold });
+  expect(heldDrain).toEqual({ hostId: 'host', drained: true, holds: [hold] });
   expect(dispatched).toEqual([]);
 
   // A host named only by ARCHON_TRIGGER_HOST is not one this install drains.
   process.env.ARCHON_TRIGGER_HOST = 'other-host';
-  const [lifted] = await jsonLines(() => holdCommand(host, 'lift', { json: true }, dispatch));
+  const [lifted] = await jsonLines(() =>
+    holdCommand(host, 'lift', { json: true, cwd: project }, dispatch)
+  );
   expect(lifted).toEqual({
-    lifted: hold,
+    lifted: 'hold',
+    hold,
+    allows: [],
     drainedHosts: ['host'],
     failures: [],
     elsewhere: ['other-host'],
+    stillHeld: [],
   });
   const [after] = await jsonLines(() => triggerCommand(host, 'list', [], {}, { dispatch }));
   expect(after).toEqual([
-    expect.objectContaining({ id: elsewhereId, hold: null }),
-    expect.objectContaining({ id: receiptId, hold: null }),
+    expect.objectContaining({ id: elsewhereId, holds: [] }),
+    expect.objectContaining({ id: receiptId, holds: [] }),
   ]);
   // Another machine's start stays for that machine's drain.
   expect((await host.deps.store.getStartReceipt(elsewhereId))?.bindings[0]?.status).toBe('pending');
@@ -191,10 +201,84 @@ test('the oldest held hand start is listed behind more newer pending runs than o
       user_message: '',
       parent_run_id: parent.id,
     });
-  const { hold } = await store.setInstallHold({ setBy: 'operator' });
+  const { hold } = await store.setHold({
+    target: { scope: 'install' },
+    setBy: 'operator',
+    reason: null,
+  });
 
   expect(await readHeldStarts(host, undefined)).toEqual({
-    hold,
-    heldStarts: [{ kind: 'run', runId: hand.id, workflow: 'oldest' }],
+    holds: { holds: [hold], allows: [] },
+    heldStarts: [{ kind: 'run', runId: hand.id, workflow: 'oldest', holds: [hold] }],
   });
+  // What `archon update` waits on: the running parent and its pending children, read past
+  // one page, and not the hand start the hold keeps.
+  const { live } = await listLiveRuns(host);
+  expect(live).toHaveLength(401);
+  expect(live).toContain(parent.id);
+  expect(live).not.toContain(hand.id);
+});
+
+test('a project hold outlives the install lift, which names it as what still keeps the start', async () => {
+  const project = join(await realpath(root), 'archon');
+  await mkdir(project, { recursive: true });
+  const host = createSqlWorkflowHost();
+  await registerFolder(host.records.codebases, project, 'archon');
+  const dispatch = async (): Promise<null> => null;
+  const hold = (action: string, flags: { project?: string; item?: string; reason?: string } = {}) =>
+    jsonLines(() => holdCommand(host, action, { json: true, cwd: project, ...flags }, dispatch));
+
+  const [install] = (await hold('set', { reason: 'update' })) as [{ hold: { id: string } }];
+  const [onProject] = (await hold('set', { project: 'archon' })) as [
+    { hold: { id: string; target: { scope: string; projectKey: string } } },
+  ];
+  expect(onProject.hold.target.scope).toBe('project');
+  const receiptId = crypto.randomUUID();
+  await host.deps.store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'held',
+      deliveryId: null,
+      contentDigest: receiptId,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+      itemKey: 'issue-1',
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        bindingId: 'stage',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'pool',
+        capacity: 1,
+        overlap: 'queue',
+        launch: {
+          cwd: project,
+          workflowName: 'stage',
+          inputs: {},
+          isolation: { kind: 'in-place' },
+        },
+      },
+    ],
+  });
+
+  const [lifted] = await hold('lift');
+  expect(lifted).toMatchObject({
+    lifted: 'hold',
+    hold: { id: install.hold.id },
+    stillHeld: [{ kind: 'trigger', receiptId, holds: [onProject.hold] }],
+  });
+
+  // An item allowed through the project hold cannot be held too until the allow is lifted.
+  expect(await hold('allow', { item: 'issue-1' })).toMatchObject([
+    { allows: [{ excepts: onProject.hold }], alreadySet: false },
+  ]);
+  expect(await hold('set', { item: 'issue-1' })).toMatchObject([{ ok: false, error: 'allowed' }]);
+  expect(await hold('list')).toMatchObject([
+    { holds: [onProject.hold], allows: [{ target: { scope: 'item', item: { key: 'issue-1' } } }] },
+  ]);
+  expect(await hold('allow')).toMatchObject([{ ok: false, error: 'not_held' }]);
 });

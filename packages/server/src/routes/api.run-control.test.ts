@@ -12,7 +12,6 @@ import {
   mockGetConversationById,
   mockHandleMessage,
   type MockWorkflowRun,
-  mockDeleteWorkflowRun,
   mockResolveApprovalGate,
   mockResolveAndCancelApprovalGate,
   mockFindChildRuns,
@@ -35,7 +34,6 @@ import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
 import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { join } from 'node:path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
 import type { RunActor } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
 import * as resumeService from '../services/workflow-resume-service';
@@ -585,8 +583,16 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       'the install hold',
       409,
       async () => {
-        const { InstallHeldError } = await import('@archon/workflows/store');
-        return new InstallHeldError({ setBy: 'operator', setAt: '2026-12-08T09:00:00.000Z' });
+        const { StartHeldError } = await import('@archon/workflows/store');
+        return new StartHeldError([
+          {
+            id: 'install',
+            target: { scope: 'install' },
+            setBy: 'operator',
+            setAt: '2026-12-08T09:00:00.000Z',
+            reason: null,
+          },
+        ]);
       },
     ],
   ] as const)(
@@ -1167,86 +1173,6 @@ describe('POST /api/workflows/runs/:runId/abandon', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Tests: DELETE /api/workflows/runs/:runId
-// ---------------------------------------------------------------------------
-
-describe('DELETE /api/workflows/runs/:runId', () => {
-  beforeEach(() => {
-    mockGetWorkflowRun.mockReset();
-    mockDeleteWorkflowRun.mockReset();
-  });
-
-  test('returns 404 when run not found', async () => {
-    mockGetWorkflowRun.mockResolvedValue(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-missing', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test('returns 400 when run is not terminal', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(400);
-    expect(mockDeleteWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test.each([MOCK_COMPLETED_RUN, MOCK_FAILED_RUN])('deletes a $status run', async run => {
-    mockGetWorkflowRun.mockResolvedValue(run);
-    const { app } = makeApp();
-    const response = await app.request(`/api/workflows/runs/${run.id}`, { method: 'DELETE' });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Deleted');
-    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith(run.id);
-  });
-
-  test('reports the file paths it could not remove beside the deleted row', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const runFiles = await import('@archon/core/services/cleanup/run-files');
-    const failed = [{ path: '/archon/workspaces/o/r/logs/x.jsonl', error: 'EACCES: denied' }];
-    const removal = spyOn(runFiles, 'removeRunFiles').mockResolvedValueOnce({
-      removedBytes: 10,
-      removedSourceEntries: 0,
-      failed,
-      unlocated: [],
-    });
-    try {
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/runs/run-uuid-2', { method: 'DELETE' });
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        success: boolean;
-        message: string;
-        files: { failed: unknown[] };
-      };
-      expect(body.success).toBe(true);
-      expect(body.files.failed).toEqual(failed);
-      expect(body.message).toContain('1 of its file path(s) could not be removed');
-      expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-2');
-    } finally {
-      removal.mockRestore();
-    }
-  });
-
-  test("returns 400 with the store's reason when the store refuses the delete", async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const reason =
-      'Cannot delete workflow run run-uuid-2: its sub-runs have not ended: child (running).';
-    mockDeleteWorkflowRun.mockRejectedValueOnce(new WorkflowRunDeleteRefusedError(reason));
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-2', { method: 'DELETE' });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: string }).error).toBe(reason);
-  });
-});
-
 describe('authenticated web run-action actor forwarding', () => {
   const originalHeader = process.env.ARCHON_WEB_AUTH_HEADER;
 
@@ -1357,7 +1283,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
     setDistinctUsers(false);
   });
 
-  test("a persisted admin can delete another user's terminal run through the SQL host", async () => {
+  test("a persisted admin can abandon another user's run through the SQL host", async () => {
     const { SqliteAdapter } = await import('@archon/core/db/adapters/sqlite');
     const { pool } = await import('@archon/core/db/connection');
     const database = new SqliteAdapter(':memory:');
@@ -1368,14 +1294,18 @@ describe('starter or admin authorization on every HTTP run action', () => {
     mockGetUserById.mockImplementation(realGetUserById);
     mockFindOrCreateUser.mockResolvedValueOnce({ ...makeUser('admin-b'), role: 'member' });
     setSessionUserId('admin-session');
-    const run = { ...MOCK_COMPLETED_RUN, user_id: 'starter-a' };
+    const run = { ...MOCK_FAILED_RUN, user_id: 'starter-a' };
     mockGetWorkflowRun.mockResolvedValue(run);
-    mockDeleteWorkflowRun.mockClear();
+    mockFindChildRuns.mockResolvedValue([]);
+    mockCancelWorkflowRun.mockClear();
+    mockCancelWorkflowRun.mockResolvedValue({ cancelled: true });
     try {
       const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${run.id}`, { method: 'DELETE' });
+      const response = await app.request(`/api/workflows/runs/${run.id}/abandon`, {
+        method: 'POST',
+      });
       expect(response.status).toBe(200);
-      expect(mockDeleteWorkflowRun).toHaveBeenCalledWith(run.id);
+      expect(mockCancelWorkflowRun.mock.calls[0]?.[0]).toBe(run.id);
     } finally {
       mockGetUserById.mockImplementation(async id => makeUser(id));
       querySpy.mockRestore();
@@ -1419,7 +1349,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         };
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
-        mockDeleteWorkflowRun.mockClear();
         mockSignalWorkflowWait.mockClear();
         mockResolveApprovalGate.mockClear();
         mockResolveAndCancelApprovalGate.mockClear();
@@ -1438,21 +1367,17 @@ describe('starter or admin authorization on every HTTP run action', () => {
               : action === 'end-turn'
                 ? { stalls: [STALLED_CALL] }
                 : {};
-        const response = await app.request(
-          `/api/workflows/runs/${run.id}${action === 'delete' ? '' : `/${action}`}`,
-          {
-            method: action === 'delete' ? 'DELETE' : 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(identity === 'failed proxy identity' ? { 'X-Archon-User': 'proxy-member' } : {}),
-            },
-            ...(action === 'delete' ? {} : { body: JSON.stringify(body) }),
-          }
-        );
+        const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(identity === 'failed proxy identity' ? { 'X-Archon-User': 'proxy-member' } : {}),
+          },
+          body: JSON.stringify(body),
+        });
         expect(response.status).toBe(403);
         expect(await response.text()).toContain('Only the user who started this run or an admin');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-        expect(mockDeleteWorkflowRun).not.toHaveBeenCalled();
         expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
         expect(mockResolveApprovalGate).not.toHaveBeenCalled();
         expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();

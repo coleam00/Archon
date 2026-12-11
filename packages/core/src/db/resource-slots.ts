@@ -11,13 +11,14 @@ import {
 } from '@archon/workflows/resource-start-store';
 import {
   preparedWorkflowLaunchSchema,
-  type InstallHold,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { toIsoTimestamp } from './timestamps';
+import { liveUsageLimits, type ProviderUsageLimits } from '@archon/workflows/provider-usage-limits';
+import { runEventsSql } from './run-events-sql';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
+import { readHoldCover } from './holds';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
  *
@@ -114,24 +115,6 @@ export async function liveItemRuns(
     status: row.status,
     admitted: Boolean(row.admitted),
   }));
-}
-
-// One hold per install. The key leaves room for a scoped hold without a table change.
-export const INSTALL_HOLD_ID = 'install';
-
-interface InstallHoldRow {
-  set_by: string;
-  set_at: string | Date;
-}
-
-export async function readInstallHold(query: TransactionQuery): Promise<InstallHold | null> {
-  const row = (
-    await query<InstallHoldRow>(
-      'SELECT set_by, set_at FROM remote_agent_install_hold WHERE id = $1',
-      [INSTALL_HOLD_ID]
-    )
-  ).rows[0];
-  return row ? { setBy: row.set_by, setAt: toIsoTimestamp(row.set_at) } : null;
 }
 
 /**
@@ -452,11 +435,56 @@ export async function pendingRunSlotFull(input: {
 }
 
 /**
+ * The install's live usage limits (`liveUsageLimits`) among `runs`, live run rows as read in
+ * `query`, with their waiting nodes' `node_failed` rows read in the same transaction. An event
+ * whose data does not read names no provider, as the attention queue reads it.
+ */
+async function readLiveUsageLimits(
+  query: TransactionQuery,
+  runs: readonly { id: string; status: WorkflowRunStatus; metadata: unknown }[]
+): Promise<ProviderUsageLimits> {
+  const paused = runs
+    .filter(run => run.status === 'paused')
+    .map(run => ({
+      id: String(run.id),
+      status: run.status,
+      metadata: normalizeMetadata(run.metadata, { workflowRunId: String(run.id) }),
+    }));
+  return liveUsageLimits(paused, Date.now(), async ids => {
+    const params: unknown[] = [];
+    const rows = await query<{ workflow_run_id: string; step_name: string | null; data: unknown }>(
+      runEventsSql('workflow_run_id, step_name, data', params, ids, ['node_failed']),
+      params
+    );
+    const byRun = new Map<string, { step_name: string | null; data: Record<string, unknown> }[]>();
+    for (const row of rows.rows) {
+      const runId = String(row.workflow_run_id);
+      const failures = byRun.get(runId) ?? [];
+      failures.push({ step_name: row.step_name, data: eventData(runId, row.data) });
+      byRun.set(runId, failures);
+    }
+    return byRun;
+  });
+}
+
+const eventDataSchema = z.record(z.string(), z.unknown());
+
+function eventData(runId: string, value: unknown): Record<string, unknown> {
+  try {
+    return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
+  } catch {
+    getLog().warn({ runId }, 'db.usage_limit_failure_data_unreadable');
+    return {};
+  }
+}
+
+/**
  * What a run-start slot holds, read under its lock (`lockResourceSlot`) and `lockAdmission`:
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
- * hold, the items with priority, and the queued start requests in queue order
- * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race
- * their admission. The checkouts of `sharers` are left out: the start works beside those runs.
+ * hold, the items with priority, the providers' live usage limits, and the queued start
+ * requests in queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent
+ * withdrawal cannot race their admission. The checkouts of `sharers` are left out: the start
+ * works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -543,11 +571,19 @@ export async function resourceStartOccupancy(
       }
     });
   const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
+  // A queued start a hold keeps is out of the queue while it does: it is neither admitted nor
+  // ahead of a start no hold keeps, so a held project does not stall another on the resource.
+  const cover = await readHoldCover(query);
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
   for (const row of queued.rows) {
     try {
-      queue.push(parseQueuedResourceStart(row, resource));
+      const start = parseQueuedResourceStart(row, resource);
+      const holds = await cover.keeping({
+        codebaseId: start.launch.run.codebase_id,
+        itemId: start.itemId,
+      });
+      if (holds.length === 0) queue.push(start);
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       queueError = new Error(`Invalid queued request '${String(row.id)}'`, { cause: error });
@@ -570,6 +606,7 @@ export async function resourceStartOccupancy(
     unknownForeignCheckoutHolder,
     heldItems: itemHolders(await liveItemRuns(query)),
     priorityItems: await readPriorityItems(query),
+    usageLimits: await readLiveUsageLimits(query, live.rows),
   };
 }
 

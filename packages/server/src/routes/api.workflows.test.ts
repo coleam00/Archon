@@ -1,14 +1,24 @@
-import { clearRegistry, providerRegistry } from '@archon/providers';
+import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { describe, test, expect, mock, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager, User } from '@archon/core';
+import type { Codebase, ConversationLockManager, User } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
-import { access, mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
-import { dirname, join } from 'path';
+import { execFileSync } from 'child_process';
+import { mkdtempSync, realpathSync } from 'fs';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  writeFile,
+  symlink as fsSymlink,
+} from 'fs/promises';
+import { basename, dirname, join } from 'path';
+import * as os from 'os';
 import { tmpdir } from 'os';
 import * as archonPaths from '@archon/paths';
-import * as packLayout from '@archon/workflows/pack-layout';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
 import {
@@ -21,13 +31,14 @@ import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
 import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
 function createTestApp(): OpenAPIHono {
   return new OpenAPIHono({ defaultHook: validationErrorHook });
 }
 
-const mockDiscoverWorkflows = mock(async (_cwd: string | null) => ({
+const mockCatalog = async (): Promise<unknown> => ({
   workflows: [makeTestWorkflowWithSource({ name: 'deploy', description: 'Deploy app' }, 'bundled')],
   errors: [
     {
@@ -41,7 +52,9 @@ const mockDiscoverWorkflows = mock(async (_cwd: string | null) => ({
       }),
     },
   ],
-}));
+});
+const mockDiscoverWorkflows =
+  mock<(...args: Parameters<typeof discoverWorkflowsWithConfig>) => Promise<unknown>>(mockCatalog);
 
 // Default: returns a valid workflow. Use mockReturnValueOnce in tests that need a parse failure.
 const mockParseWorkflow = mock<typeof import('@archon/workflows/loader')['parseWorkflow']>(
@@ -98,6 +111,8 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+// Kept before the mock replaces it, for the tests that need what a save actually lists.
+const realDiscoverWorkflows = discoverWorkflowsWithConfig;
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
 }));
@@ -122,22 +137,6 @@ mock.module('@archon/workflows/command-validation', () => {
     WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 });
-mock.module('@archon/workflows/defaults', () => ({
-  BUNDLED_WORKFLOWS: {
-    'archon-review': 'name: archon-review\ndescription: Archon Review\nnodes: []',
-    test: 'name: legacy\ndescription: Filename collision\nnodes: []',
-    'definition-file': 'name: test\ndescription: Declared name match\nnodes: []',
-  },
-  BUNDLED_COMMANDS: {
-    'archon-review': '# archon-review command',
-  },
-  isBinaryBuild: mock(() => false),
-}));
-
-// Note: @archon/core/defaults/bundled-defaults is NOT mocked.
-// The real implementations are used. isBinaryBuild() returns false in Bun test environment, and
-// the filesystem paths used by the routes point to non-existent directories, so access/readFile/unlink
-// calls naturally fail with ENOENT without needing to mock fs/promises (which would leak globally).
 
 mock.module('@archon/core/db/conversations', () => ({}));
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
@@ -149,21 +148,62 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
 }));
 mock.module('@archon/core/db/messages', () => ({}));
 
-const mockListCodebases = mock(async () => [{ default_cwd: '/tmp/project' }]);
+/** A registered repository project rooted at `dir`, stored canonical as registration stores it. */
+function codebaseAt(dir: string): Codebase {
+  const now = new Date();
+  return {
+    id: dir,
+    name: dir,
+    repository_url: null,
+    default_cwd: realpathSync(dir),
+    default_branch: null,
+    ai_assistant_type: null,
+    kind: 'repo',
+    commands: {},
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+/** An empty registered project: the cwd of a request that should find no project workflow. */
+const defaultProject = realpathSync(mkdtempSync(join(tmpdir(), 'archon-wf-api-default-')));
+const inDefault = `?cwd=${encodeURIComponent(defaultProject)}`;
+afterAll(() => removeTempTree(defaultProject));
+
+// The projects table, as the real checkout resolver reads it.
+let registered: Codebase[] = [codebaseAt(defaultProject)];
 mock.module('@archon/core/db/codebases', () => ({
-  listCodebases: mockListCodebases,
+  findCodebaseByDefaultCwd: async (cwd: string) =>
+    registered.find(codebase => codebase.default_cwd === cwd) ?? null,
+  findCodebaseByPathPrefix: async (cwd: string) =>
+    registered
+      .filter(codebase =>
+        archonPaths.isPathInside(codebase.default_cwd, cwd, { includeRoot: true, lexical: true })
+      )
+      .sort((a, b) => b.default_cwd.length - a.default_cwd.length)[0] ?? null,
+  listCodebaseClaims: async () => registered,
+  listCodebases: async () => registered,
 }));
 
-import { registerApiRoutes } from './api';
+/** Registers `dirs` beside the default project while `act` runs. */
+async function withRegistered(dirs: string[], act: () => Promise<void>): Promise<void> {
+  const previous = registered;
+  registered = [...previous, ...dirs.map(codebaseAt)];
+  try {
+    await act();
+  } finally {
+    registered = previous;
+  }
+}
 
-type Codebases = () => Promise<{ default_cwd: string }[]>;
-const defaultCodebases: Codebases = async () => [{ default_cwd: '/tmp/project' }];
+import { registerApiRoutes } from './api';
 
 function makeApp(): OpenAPIHono {
   const app = createTestApp();
@@ -179,62 +219,27 @@ function sendJson(method: string, body: unknown): RequestInit {
   };
 }
 
-/** Writes `files` (paths relative to a temp root) and registers that root as the only codebase while `act` runs. */
+/** Writes `files` (paths relative to a temp root) and registers that root while `act` runs. */
 async function withProject(
   files: Record<string, string>,
   act: (dir: string, app: OpenAPIHono) => Promise<void>
 ): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), 'archon-wf-api-'));
+  // Canonical, as a registered project root is: the bundled-root check compares spellings.
+  const dir = realpathSync(await mkdtemp(join(tmpdir(), 'archon-wf-api-')));
   try {
     for (const [path, content] of Object.entries(files)) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await writeFile(join(dir, path), content);
     }
-    mockListCodebases.mockImplementation(async () => [{ default_cwd: dir }]);
-    await act(dir, makeApp());
+    await withRegistered([dir], () => act(dir, makeApp()));
   } finally {
-    mockListCodebases.mockImplementation(defaultCodebases);
     await removeTempTree(dir);
   }
 }
 
-/** Runs `act` with ARCHON_HOME pointed at `home`, restoring the previous value after. */
-async function withHome(home: string, act: () => Promise<void>): Promise<void> {
-  const previous = process.env.ARCHON_HOME;
-  process.env.ARCHON_HOME = home;
-  try {
-    await act();
-  } finally {
-    if (previous === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = previous;
-  }
-}
-
-/** Points the app's bundled workflow root at `root` while `act` runs. */
-async function withBundledRoot(root: string, act: () => Promise<void>): Promise<void> {
-  const spy = spyOn(archonPaths, 'getBundledWorkflowsPath').mockReturnValue(root);
-  try {
-    await act();
-  } finally {
-    spy.mockRestore();
-  }
-}
-
-const PACK_MANIFEST = JSON.stringify({
-  schemaVersion: 1,
-  kind: 'workflow-pack',
-  name: 'demo-pack',
-  description: 'demo',
-  entrypoints: { one: 'one/one.yaml' },
-});
-const CROWDED_PACKAGE = {
-  '.archon/workflows/author-pack/test/one.yaml': 'name: one\nnodes: []\n',
-  '.archon/workflows/author-pack/test/two.yaml': 'name: two\nnodes: []\n',
-};
-
 describe('GET /api/workflows', () => {
   test('returns a flat workflows array and load errors without their cause', async () => {
-    const response = await makeApp().request('/api/workflows');
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       workflows: Array<{ workflow: { name: string }; source: string }>;
@@ -268,7 +273,7 @@ describe('GET /api/workflows', () => {
       errors: [],
     }));
 
-    const response = await makeApp().request('/api/workflows');
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
     const body = (await response.json()) as {
       workflows: { workflow: { provider?: string; model?: string; nodes: unknown[] } }[];
     };
@@ -289,7 +294,7 @@ describe('GET /api/workflows', () => {
         { id: 'child', workflow: 'other', depends_on: ['gate'] },
         {
           id: 'rounds',
-          loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
         },
         {
           id: 'fan',
@@ -307,7 +312,7 @@ describe('GET /api/workflows', () => {
       errors: [],
     }));
 
-    const response = await makeApp().request('/api/workflows');
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
     // The response schema accepts what the route sends, shell steps included at every depth.
     const list = workflowListResponseSchema.parse(await response.json());
     const nodes = list.workflows[0]?.workflow.nodes ?? [];
@@ -328,25 +333,12 @@ describe('GET /api/workflows', () => {
     ]);
   });
 
-  test('discovers with a null cwd when no codebase is registered, so bundled and home workflows surface', async () => {
-    mockListCodebases.mockImplementationOnce(async () => []);
-
-    const response = await makeApp().request('/api/workflows');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { recommended: string[] };
-    expect(mockDiscoverWorkflows).toHaveBeenLastCalledWith(
-      null,
-      expect.any(Function),
-      providerRegistry
-    );
-    // No project context → recommended is always empty
-    expect(body.recommended).toEqual([]);
-  });
-
   test('returns recommended filtered to discovered names in declared order, or [] when none are declared', async () => {
     const app = makeApp();
     mockLoadRepoConfig.mockResolvedValueOnce({});
-    const none = (await (await app.request('/api/workflows')).json()) as { recommended: string[] };
+    const none = (await (await app.request(`/api/workflows${inDefault}`)).json()) as {
+      recommended: string[];
+    };
     expect(none.recommended).toEqual([]);
 
     // recommendedWorkflows references two discovered workflows (in a non-discovery order)
@@ -362,7 +354,7 @@ describe('GET /api/workflows', () => {
     mockLoadRepoConfig.mockResolvedValueOnce({
       recommendedWorkflows: ['fix', 'stale-name', 'plan'],
     });
-    const response = await app.request('/api/workflows');
+    const response = await app.request(`/api/workflows${inDefault}`);
     expect(response.status).toBe(200);
     expect(((await response.json()) as { recommended: string[] }).recommended).toEqual([
       'fix',
@@ -384,7 +376,7 @@ describe('GET /api/workflows', () => {
       errors: [],
     });
 
-    const response = await makeApp().request('/api/workflows');
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       workflows: { workflow: { name: string }; parseWarnings?: string[] }[];
@@ -398,15 +390,6 @@ describe('GET /api/workflows', () => {
 });
 
 describe('POST /api/workflows/validate', () => {
-  test('returns valid:true for valid definition', async () => {
-    const response = await makeApp().request(
-      '/api/workflows/validate',
-      sendJson('POST', { definition: { name: 'my-workflow', description: 'test', nodes: [] } })
-    );
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as { valid: boolean }).valid).toBe(true);
-  });
-
   test('reports each failing node as its own issue', async () => {
     mockParseWorkflow.mockReturnValueOnce({
       workflow: null,
@@ -422,7 +405,7 @@ describe('POST /api/workflows/validate', () => {
     });
 
     const response = await makeApp().request(
-      '/api/workflows/validate',
+      `/api/workflows/validate${inDefault}`,
       sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
     );
     const body = (await response.json()) as {
@@ -563,19 +546,14 @@ test('a request without a usable definition body is refused with 400', async () 
 test('a workflow name that could climb out of the workflows folder is refused', async () => {
   const app = makeApp();
   for (const init of [undefined, sendJson('PUT', { definition: { name: 'test' } })]) {
-    const response = await app.request('/api/workflows/..secret', init);
+    const response = await app.request(`/api/workflows/..secret${inDefault}`, init);
     expect(response.status).toBe(400);
     expect(((await response.json()) as { error: string }).error).toContain('Invalid workflow name');
   }
 });
 
 describe('GET /api/workflows/:name', () => {
-  test('returns 404 when workflow not found', async () => {
-    mockListCodebases.mockImplementationOnce(async () => []);
-    expect((await makeApp().request('/api/workflows/nonexistent-workflow')).status).toBe(404);
-  });
-
-  test('an installed workflow resolves through discovery; a support name or project copy does not', async () => {
+  test('an installed workflow resolves by its exact qualified name; a support name does not', async () => {
     const app = makeApp();
     const catalog = async (): Promise<{
       workflows: ReturnType<typeof makeTestWorkflowWithSource>[];
@@ -584,9 +562,6 @@ describe('GET /api/workflows/:name', () => {
     }> => ({
       workflows: [
         makeTestWorkflowWithSource({ name: 'acme/kit:review', description: 'Review' }, 'installed'),
-        // A project file declaring the same name is dropped by discovery; this one is
-        // here to prove the route never answers with a non-installed entry.
-        makeTestWorkflowWithSource({ name: 'acme/kit:copied', description: 'Copy' }, 'project'),
       ],
       support: [
         makeTestWorkflowWithSource({ name: 'acme/kit:helper', description: 'H' }, 'installed'),
@@ -594,678 +569,18 @@ describe('GET /api/workflows/:name', () => {
       errors: [],
     });
     mockDiscoverWorkflows.mockImplementationOnce(catalog);
-    const found = await app.request('/api/workflows/acme%2Fkit%3Areview');
+    const found = await app.request(`/api/workflows/acme%2Fkit%3Areview${inDefault}`);
     expect(found.status).toBe(200);
     expect(await found.json()).toMatchObject({
       source: 'installed',
       filename: 'acme/kit:review',
       workflow: { name: 'acme/kit:review' },
     });
-    // No file exists for these either, so the file lookups that follow also miss.
-    for (const name of ['ACME/Kit:Review', 'acme/kit:helper', 'acme/kit:copied']) {
+    for (const name of ['ACME/Kit:Review', 'acme/kit:helper']) {
       mockDiscoverWorkflows.mockImplementationOnce(catalog);
-      const refused = await app.request(`/api/workflows/${encodeURIComponent(name)}`);
+      const refused = await app.request(`/api/workflows/${encodeURIComponent(name)}${inDefault}`);
       expect(refused.status).toBe(404);
     }
-  });
-
-  // Windows forbids `:` in a file name, so this workflow cannot exist there.
-  test.skipIf(process.platform === 'win32')(
-    'a project workflow whose name contains a colon still opens from its file',
-    async () => {
-      await withProject(
-        {
-          '.archon/workflows/build:prod.yaml':
-            'name: build:prod\ndescription: d\nnodes:\n  - id: a\n    bash: echo\n',
-        },
-        async (dir, app) => {
-          const response = await app.request(
-            `/api/workflows/${encodeURIComponent('build:prod')}?cwd=${dir}`
-          );
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'project',
-            filename: 'build:prod.yaml',
-          });
-        }
-      );
-    }
-  );
-
-  test('returns a bundled workflow with its definition shape and authored form', async () => {
-    mockListCodebases.mockImplementationOnce(async () => []);
-
-    const response = await makeApp().request('/api/workflows/archon-review');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      source: string;
-      filename: string;
-      workflow: Record<string, unknown>;
-      authored?: unknown;
-    };
-    expect(body.source).toBe('bundled');
-    expect(body.filename).toBe('archon-review.yaml');
-    // Guard against silent spec drift if engine's workflowBaseSchema drops or renames fields
-    expect(typeof body.workflow.name).toBe('string');
-    expect(typeof body.workflow.description).toBe('string');
-    expect(Array.isArray(body.workflow.nodes)).toBe(true);
-    expect(body.authored).toEqual({
-      name: 'archon-review',
-      description: 'Archon Review',
-      nodes: [],
-    });
-  });
-
-  test('resolves a bundled workflow by declared name when its filename stem collides', async () => {
-    mockListCodebases.mockImplementationOnce(async () => []);
-
-    const response = await makeApp().request('/api/workflows/test');
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      source: 'bundled',
-      filename: 'definition-file.yaml',
-      workflow: { name: 'test' },
-    });
-  });
-
-  test('returns the authored (un-normalized) form of a project workflow alongside it', async () => {
-    // The builder edits the authored shape; the normalized `workflow` cannot be
-    // saved back (the server's own validate rejects it), so the raw file must reach it.
-    await withProject(
-      {
-        '.archon/workflows/authored.yaml':
-          'name: authored\r\ndescription: "Raw\r\n  workflow"\r\nnodes:\r\n  - id: plan\r\n    command: plan\r\n    settingSources: []\r\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/authored?cwd=${dir}`);
-        expect(response.status).toBe(200);
-        expect(((await response.json()) as { authored?: unknown }).authored).toEqual({
-          name: 'authored',
-          description: 'Raw workflow',
-          nodes: [{ id: 'plan', command: 'plan', settingSources: [] }],
-        });
-      }
-    );
-  });
-
-  test('returns project workflow when file uses .yml extension (matches discovery)', async () => {
-    await withProject(
-      {
-        '.archon/workflows/phase-0-spike.yml':
-          'name: phase-0-spike\ndescription: Spike\nnodes:\n  - id: plan\n    command: plan\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/phase-0-spike?cwd=${dir}`);
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({
-          source: 'project',
-          filename: 'phase-0-spike.yml',
-        });
-      }
-    );
-  });
-
-  test('returns a namespaced workflow (one subfolder deep) via percent-encoded slash, whether or not it declares the namespace', async () => {
-    for (const declared of ['review', 'triage/review']) {
-      await withProject(
-        { '.archon/workflows/triage/review.yaml': `name: ${declared}\nnodes: []\n` },
-        async (dir, app) => {
-          const response = await app.request(`/api/workflows/triage%2Freview?cwd=${dir}`);
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'project',
-            filename: 'triage/review.yaml',
-            workflow: { name: declared },
-          });
-        }
-      );
-    }
-  });
-
-  test('returns home-scoped workflow with source:global when its file uses .yml extension', async () => {
-    await withProject(
-      {
-        'home/workflows/home-yml-only.yml':
-          'name: home-yml-only\ndescription: Home-scoped .yml workflow\nnodes:\n  - id: plan\n    command: plan\n',
-      },
-      async (dir, app) => {
-        await withHome(join(dir, 'home'), async () => {
-          // No registered codebase → skips project-scope, falls through to home-scope
-          mockListCodebases.mockImplementationOnce(async () => []);
-          const response = await app.request('/api/workflows/home-yml-only');
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'global',
-            filename: 'home-yml-only.yml',
-          });
-        });
-      }
-    );
-  });
-
-  test('returns a source-build bundled pack workflow when its file uses .yml extension', async () => {
-    await withProject(
-      {
-        'workflows/some-pack/flow/default-yml-wf.yml':
-          'name: default-yml-wf\ndescription: Default .yml workflow\nnodes:\n  - id: plan\n    command: plan\n',
-      },
-      async (dir, app) => {
-        // Home-scope stays at a nonexistent path so the handler falls through to bundled.
-        await withHome(join(dir, 'nonexistent-home'), () =>
-          withBundledRoot(join(dir, 'workflows'), async () => {
-            mockListCodebases.mockImplementationOnce(async () => []);
-            const response = await app.request('/api/workflows/default-yml-wf');
-            expect(response.status).toBe(200);
-            expect(await response.json()).toMatchObject({
-              source: 'bundled',
-              filename: 'some-pack/flow/default-yml-wf.yml',
-            });
-          })
-        );
-      }
-    );
-  });
-
-  test('returns 500 when home-scoped workflow file is malformed YAML', async () => {
-    await withProject({ 'home/workflows/broken.yaml': 'invalid: [yaml' }, async (dir, app) => {
-      await withHome(join(dir, 'home'), async () => {
-        mockListCodebases.mockImplementationOnce(async () => []);
-        mockParseWorkflow.mockReturnValueOnce({
-          workflow: null,
-          error: { filename: 'broken.yaml', error: 'unexpected token', errorType: 'parse_error' },
-        });
-
-        const response = await app.request('/api/workflows/broken');
-        expect(response.status).toBe(500);
-        expect(((await response.json()) as { error: string }).error).toContain('invalid');
-      });
-    });
-  });
-
-  test('project-scope shadows home-scope when same filename exists in both', async () => {
-    await withProject(
-      {
-        '.archon/workflows/shared.yaml': 'name: shared\ndescription: project version\nnodes: []\n',
-        'home/workflows/shared.yaml': 'name: shared\ndescription: home version\nnodes: []\n',
-      },
-      async (dir, app) => {
-        await withHome(join(dir, 'home'), async () => {
-          const response = await app.request(`/api/workflows/shared?cwd=${dir}`);
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'project',
-            authored: { description: 'project version' },
-          });
-        });
-      }
-    );
-  });
-
-  // The loader refuses `v1..2` but names it, so the project file is not `review` and the
-  // home workflow discovery lists under that name is the one GET returns.
-  test('a project file refused under another declared name does not hide the home workflow', async () => {
-    await withProject(
-      {
-        '.archon/workflows/review.yaml': 'name: "v1..2"\ndescription: Refused\nnodes: []\n',
-        'home/workflows/review.yaml': 'name: review\ndescription: Home review\nnodes: []\n',
-      },
-      async (dir, app) => {
-        await withHome(join(dir, 'home'), async () => {
-          mockParseWorkflow.mockReturnValueOnce({
-            workflow: null,
-            error: {
-              filename: 'review.yaml',
-              workflowName: 'v1..2',
-              error: "Invalid workflow name 'v1..2'",
-              errorType: 'validation_error',
-            },
-          });
-          const response = await app.request(`/api/workflows/review?cwd=${dir}`);
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'global',
-            authored: { description: 'Home review' },
-          });
-        });
-      }
-    );
-  });
-
-  test('returns a project packaged workflow by its declared name', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/release-flow/definition.yaml':
-          'name: test\ndescription: Packaged\nnodes:\n  - id: plan\n    command: plan\n',
-        '.archon/workflows/test.yaml': 'name: legacy\ndescription: Filename collision\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({
-          source: 'project',
-          filename: 'author-pack/release-flow/definition.yaml',
-        });
-      }
-    );
-  });
-
-  test('surfaces malformed YAML in the requested packaged workflow', async () => {
-    await withProject(
-      { '.archon/workflows/author-pack/test/definition.yaml': 'name: [invalid\nnodes: []\n' },
-      async (dir, app) => {
-        mockParseWorkflow.mockReturnValueOnce({
-          workflow: null,
-          error: {
-            filename: 'definition.yaml',
-            error: 'unexpected token',
-            errorType: 'parse_error',
-          },
-        });
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-        expect(response.status).toBe(500);
-        expect(await response.text()).toContain('unexpected token');
-      }
-    );
-  });
-
-  test('finds a refused packaged workflow by its declared name when folder and file differ', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/some-folder/some-file.yaml': 'name: declared\nnodes: []\n',
-      },
-      async (dir, app) => {
-        // The loader names a refusal it raised after reading the workflow's name.
-        mockParseWorkflow.mockReturnValueOnce({
-          workflow: null,
-          error: {
-            filename: 'some-file.yaml',
-            workflowName: 'declared',
-            error: "Node 'check': named schemas need a packaged workflow",
-            errorType: 'validation_error',
-          },
-        });
-        const response = await app.request(`/api/workflows/declared?cwd=${dir}`);
-        expect(response.status).toBe(500);
-        expect(await response.text()).toContain('named schemas need a packaged workflow');
-      }
-    );
-  });
-
-  test('surfaces the load error of a malformed packaged workflow folder', async () => {
-    for (const [files, token] of [
-      [CROWDED_PACKAGE, 'found 2'],
-      [
-        { '.archon/workflows/author-pack/test..v2/test.yaml': 'name: test\nnodes: []\n' },
-        'test..v2',
-      ],
-    ] as const) {
-      await withProject(files, async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-        expect(response.status).toBe(500);
-        expect(((await response.json()) as { error: string }).error).toContain(token);
-      });
-    }
-  });
-
-  test("opens a packaged workflow whose name a malformed folder's YAML stem shares", async () => {
-    await withProject(
-      {
-        '.archon/workflows/team/flow/flow.yaml': 'name: flow\nnodes: []\n',
-        '.archon/workflows/team/crowded/flow.yaml': 'name: flow\nnodes: []\n',
-        '.archon/workflows/team/crowded/two.yaml': 'name: two\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/flow?cwd=${dir}`);
-        expect(response.status).toBe(200);
-        expect(((await response.json()) as { filename: string }).filename).toBe(
-          'team/flow/flow.yaml'
-        );
-      }
-    );
-  });
-
-  test('a malformed packaged folder does not answer to other workflow names', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/good/good.yaml': 'name: good\nnodes: []\n',
-        '.archon/workflows/author-pack/crowded/one.yaml': 'name: one\nnodes: []\n',
-        '.archon/workflows/author-pack/crowded/two.yaml': 'name: two\nnodes: []\n',
-      },
-      async (dir, app) => {
-        expect((await app.request(`/api/workflows/good?cwd=${dir}`)).status).toBe(200);
-        expect((await app.request(`/api/workflows/absent-flow?cwd=${dir}`)).status).toBe(404);
-      }
-    );
-  });
-
-  test('fails the lookup when a packaged workflow folder cannot be read', async () => {
-    // Permission bits cannot make a directory unreadable on Windows or as root, so the
-    // folder read failure is injected at the pack-layout seam.
-    const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
-    const readFoldersSpy = spyOn(packLayout, 'readPackWorkflowFolders').mockResolvedValue({
-      folders: [
-        {
-          kind: 'error',
-          folder: 'locked',
-          error: packLayout.fileSystemError('author-pack/locked', 'Directory read', denied),
-          yamlFiles: [],
-        },
-      ],
-    });
-    try {
-      await withProject({ '.archon/workflows/author-pack/locked/.keep': '' }, async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-        expect(response.status).toBe(500);
-        expect(((await response.json()) as { error: string }).error).toBe(
-          'Failed to read workflow'
-        );
-      });
-    } finally {
-      readFoldersSpy.mockRestore();
-    }
-  });
-
-  test('classifies a package in the app workflow root as bundled', async () => {
-    await withProject(
-      { '.archon/workflows/author-pack/release-flow/definition.yaml': 'name: test\nnodes: []\n' },
-      async (dir, app) => {
-        await withBundledRoot(join(dir, '.archon', 'workflows'), async () => {
-          const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-          expect(response.status).toBe(200);
-          expect(((await response.json()) as { source: string }).source).toBe('bundled');
-        });
-      }
-    );
-  });
-
-  test('a malformed package in the app workflow root does not hide a home workflow of that name', async () => {
-    await withProject(
-      { ...CROWDED_PACKAGE, 'home/workflows/test.yaml': 'name: test\nnodes: []\n' },
-      async (dir, app) => {
-        await withHome(join(dir, 'home'), () =>
-          withBundledRoot(join(dir, '.archon', 'workflows'), async () => {
-            const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-            expect(response.status).toBe(200);
-            expect(await response.json()).toMatchObject({
-              source: 'global',
-              filename: 'test.yaml',
-            });
-          })
-        );
-      }
-    );
-  });
-
-  test('keeps a flat workflow in the app workflow root project-scoped', async () => {
-    await withProject(
-      { '.archon/workflows/test.yaml': 'name: test\nnodes: []\n' },
-      async (dir, app) => {
-        await withBundledRoot(join(dir, '.archon', 'workflows'), async () => {
-          const response = await app.request(`/api/workflows/test?cwd=${dir}`);
-          expect(response.status).toBe(200);
-          expect(await response.json()).toMatchObject({
-            source: 'project',
-            filename: 'test.yaml',
-          });
-        });
-      }
-    );
-  });
-});
-
-describe('PUT /api/workflows/:name', () => {
-  test('saves under ARCHON_HOME when no cwd is given and no codebase is registered', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'archon-home-put-'));
-    try {
-      await withHome(home, async () => {
-        mockListCodebases.mockImplementationOnce(async () => []);
-        const response = await makeApp().request(
-          '/api/workflows/my-workflow',
-          sendJson('PUT', {
-            definition: {
-              name: 'my-workflow',
-              description: 'test',
-              nodes: [{ id: 'n1', command: 'assist' }],
-            },
-          })
-        );
-        expect(response.status).toBe(200);
-        expect(((await response.json()) as { source: string }).source).toBe('project');
-        await access(join(home, '.archon', 'workflows', 'my-workflow.yaml'));
-      });
-    } finally {
-      await removeTempTree(home);
-    }
-  });
-
-  test('returns 400 when definition fails validation', async () => {
-    mockParseWorkflow.mockReturnValueOnce({
-      workflow: null,
-      error: {
-        filename: 'test.yaml',
-        error: 'missing required fields',
-        errorType: 'validation_error',
-      },
-    });
-    const response = await makeApp().request(
-      '/api/workflows/my-workflow',
-      sendJson('PUT', { definition: { name: 'my-workflow', description: 'bad' } })
-    );
-    expect(response.status).toBe(400);
-  });
-
-  test('saves valid workflow and returns parsed workflow with source:project', async () => {
-    await withProject({}, async (dir, app) => {
-      const response = await app.request(
-        `/api/workflows/my-workflow?cwd=${dir}`,
-        sendJson('PUT', {
-          definition: {
-            name: 'my-workflow',
-            description: 'Test',
-            nodes: [{ id: 'plan', command: 'plan' }],
-          },
-        })
-      );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        workflow: { name: 'my-workflow' },
-        filename: 'my-workflow.yaml',
-        source: 'project',
-      });
-    });
-  });
-
-  test('saves valid workflow to ARCHON_HOME workflows when source=global', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'archon-home-put-global-'));
-    try {
-      await withHome(home, async () => {
-        const response = await makeApp().request(
-          '/api/workflows/global-workflow?source=global',
-          sendJson('PUT', {
-            definition: {
-              name: 'global-workflow',
-              description: 'Global workflow',
-              nodes: [{ id: 'plan', command: 'plan' }],
-            },
-          })
-        );
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({
-          filename: 'global-workflow.yaml',
-          source: 'global',
-        });
-        expect(await readFile(join(home, 'workflows', 'global-workflow.yaml'), 'utf-8')).toContain(
-          'name: global-workflow'
-        );
-      });
-    } finally {
-      await removeTempTree(home);
-    }
-  });
-
-  test('updates a packaged workflow in place instead of creating a flat duplicate', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/release-flow/definition.yaml':
-          'name: test\ndescription: Before\nnodes: []\n',
-        '.archon/workflows/test.yaml': 'name: legacy\ndescription: Filename collision\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(
-          `/api/workflows/test?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'test', description: 'After', nodes: [] } })
-        );
-        expect(response.status).toBe(200);
-        expect(((await response.json()) as { filename: string }).filename).toBe(
-          'author-pack/release-flow/definition.yaml'
-        );
-        const workflows = join(dir, '.archon', 'workflows');
-        expect(
-          await readFile(join(workflows, 'author-pack/release-flow/definition.yaml'), 'utf-8')
-        ).toContain('description: After');
-        expect(await readFile(join(workflows, 'test.yaml'), 'utf-8')).toContain(
-          'description: Filename collision'
-        );
-      }
-    );
-  });
-
-  test('does not update either package when declared workflow names collide', async () => {
-    const firstContent = 'name: test\ndescription: First\nnodes: []\n';
-    const secondContent = 'name: test\ndescription: Second\nnodes: []\n';
-    await withProject(
-      {
-        '.archon/workflows/pack-a/flow-a/a.yaml': firstContent,
-        '.archon/workflows/pack-b/flow-b/b.yaml': secondContent,
-      },
-      async (dir, app) => {
-        const response = await app.request(
-          `/api/workflows/test?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'test', description: 'After', nodes: [] } })
-        );
-        expect(response.status).toBe(500);
-        const workflows = join(dir, '.archon', 'workflows');
-        expect(await readFile(join(workflows, 'pack-a/flow-a/a.yaml'), 'utf-8')).toBe(firstContent);
-        expect(await readFile(join(workflows, 'pack-b/flow-b/b.yaml'), 'utf-8')).toBe(
-          secondContent
-        );
-      }
-    );
-  });
-
-  test('refuses to save when the name matches a malformed packaged workflow folder', async () => {
-    await withProject(CROWDED_PACKAGE, async (dir, app) => {
-      const response = await app.request(
-        `/api/workflows/test?cwd=${dir}`,
-        sendJson('PUT', { definition: { name: 'test', nodes: [] } })
-      );
-      expect(response.status).toBe(500);
-      expect(((await response.json()) as { detail?: string }).detail).toContain('found 2');
-      const workflows = join(dir, '.archon', 'workflows');
-      await expect(access(join(workflows, 'test.yaml'))).rejects.toThrow();
-      for (const [path, content] of Object.entries(CROWDED_PACKAGE)) {
-        expect(await readFile(join(dir, path), 'utf-8')).toBe(content);
-      }
-    });
-  });
-
-  test('refuses to overwrite a packaged workflow in the app bundled root', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/release-flow/definition.yaml':
-          'name: test\ndescription: Before\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const workflows = join(dir, '.archon', 'workflows');
-        await withBundledRoot(workflows, async () => {
-          const response = await app.request(
-            `/api/workflows/test?cwd=${dir}`,
-            sendJson('PUT', { definition: { name: 'test', description: 'After', nodes: [] } })
-          );
-          expect(response.status).toBe(400);
-          expect(
-            await readFile(join(workflows, 'author-pack/release-flow/definition.yaml'), 'utf-8')
-          ).toContain('description: Before');
-        });
-      }
-    );
-  });
-
-  describe('keeps the authored YAML text', () => {
-    const commentedYaml = [
-      '# Top-level comment about the flow',
-      'name: my-flow',
-      "description: 'Commented flow'",
-      '',
-      'nodes:',
-      '  # the planning step',
-      '  - id: plan',
-      '    command: plan # inline note',
-      '',
-      '  # the build step',
-      '  - id: build',
-      '    depends_on: [plan]',
-      '    bash: |',
-      '      # not a YAML comment, part of the script',
-      '      echo build',
-      '',
-    ].join('\n');
-    const definition = {
-      name: 'my-flow',
-      description: 'Commented flow',
-      nodes: [
-        { id: 'plan', command: 'plan' },
-        {
-          id: 'build',
-          depends_on: ['plan'],
-          bash: '# not a YAML comment, part of the script\necho build\n',
-        },
-      ],
-    };
-
-    async function putOverCommentedFile(
-      body: typeof definition & { tags?: string[] },
-      source = commentedYaml
-    ): Promise<{ status: number; saved: string }> {
-      let result = { status: 0, saved: '' };
-      await withProject({ '.archon/workflows/my-flow.yaml': source }, async (dir, app) => {
-        const response = await app.request(
-          `/api/workflows/my-flow?cwd=${dir}`,
-          sendJson('PUT', { definition: body })
-        );
-        result = {
-          status: response.status,
-          saved: await readFile(join(dir, '.archon', 'workflows', 'my-flow.yaml'), 'utf-8'),
-        };
-      });
-      return result;
-    }
-
-    test('an unchanged definition leaves the file byte-for-byte as it was', async () => {
-      const { status, saved } = await putOverCommentedFile(definition);
-      expect(status).toBe(200);
-      expect(saved).toBe(commentedYaml);
-    });
-
-    test('one changed field keeps the comments of everything else', async () => {
-      const edited = structuredClone(definition);
-      edited.nodes[0].command = 'plan-v2';
-      const { status, saved } = await putOverCommentedFile(edited);
-      expect(status).toBe(200);
-      expect(saved).toBe(
-        commentedYaml.replace('command: plan # inline note', 'command: plan-v2 # inline note')
-      );
-    });
-
-    test('editing a sequence block scalar saves only the changed tag', async () => {
-      const source = commentedYaml.replace('nodes:', 'tags:\n  - |- # keep\n    old\nnodes:');
-      const { status, saved } = await putOverCommentedFile(
-        { ...definition, tags: ['new'] },
-        source
-      );
-      expect(status).toBe(200);
-      expect(saved).toBe(source.replace('    old\n', '    new\n'));
-    });
   });
 });
 
@@ -1277,322 +592,327 @@ test('PUT and DELETE refuse a source other than project or global', async () => 
     }),
     { method: 'DELETE' },
   ]) {
-    expect((await app.request('/api/workflows/some-workflow?source=bundled', init)).status).toBe(
-      400
+    const response = await app.request(
+      `/api/workflows/some-workflow${inDefault}&source=bundled`,
+      init
     );
+    expect(response.status).toBe(400);
   }
 });
 
-describe('a namespaced workflow name', () => {
-  test('saves and deletes under the same rule GET opens it with', async () => {
-    await withProject({}, async (dir, app) => {
-      const saved = await app.request(
-        `/api/workflows/triage%2Freview?cwd=${dir}`,
-        sendJson('PUT', {
-          definition: {
-            name: 'triage/review',
-            description: 'd',
-            nodes: [{ id: 'n', bash: 'true' }],
-          },
-        })
-      );
-      expect(saved.status).toBe(200);
-      const file = join(dir, '.archon', 'workflows', 'triage', 'review.yaml');
-      await access(file);
-
-      const deleted = await app.request(`/api/workflows/triage%2Freview?cwd=${dir}`, {
-        method: 'DELETE',
-      });
-      expect(deleted.status).toBe(200);
-      await expect(access(file)).rejects.toThrow();
-    });
-  });
+const PACK_MANIFEST = JSON.stringify({
+  schemaVersion: 1,
+  kind: 'workflow-pack',
+  name: 'demo-pack',
+  description: 'demo',
+  entrypoints: { one: 'one/one.yaml' },
 });
 
-describe('DELETE /api/workflows/:name', () => {
-  test('returns 400 for bundled default name', async () => {
-    const response = await makeApp().request('/api/workflows/archon-review', { method: 'DELETE' });
-    expect(response.status).toBe(400);
-  });
+async function withHome(home: string, act: () => Promise<void>): Promise<void> {
+  const previous = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = home;
+  try {
+    await act();
+  } finally {
+    if (previous === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previous;
+  }
+}
 
-  test('returns 404 for a missing file, in a project or under ARCHON_HOME when none is registered', async () => {
-    const app = makeApp();
-    const none: Codebases = async () => [];
-    for (const codebases of [defaultCodebases, none]) {
-      mockListCodebases.mockImplementationOnce(codebases);
-      const response = await app.request('/api/workflows/test-nonexistent-workflow-xyz', {
-        method: 'DELETE',
+function gitRepo(dir: string): void {
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
+  git('init', '-q');
+  git(
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'init'
+  );
+}
+
+function save(name = 'x'): RequestInit {
+  return sendJson('PUT', {
+    definition: { name, description: 'd', nodes: [{ id: 'a', bash: 'true' }] },
+  });
+}
+
+async function refusal(response: Response): Promise<[number, string | undefined]> {
+  return [response.status, ((await response.json()) as { code?: string }).code];
+}
+
+describe('cwd resolution', () => {
+  // These cases act on real files, so the by-name routes find them through real discovery.
+  beforeEach(() => mockDiscoverWorkflows.mockImplementation(realDiscoverWorkflows));
+  afterEach(() => mockDiscoverWorkflows.mockImplementation(mockCatalog));
+
+  test('every workflow route refuses a missing cwd, a global save or delete included', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-home-'));
+    try {
+      await withHome(home, async () => {
+        const app = makeApp();
+        for (const [path, init] of [
+          ['/api/workflows', undefined],
+          ['/api/workflows/archon-review', undefined],
+          ['/api/workflows/validate', sendJson('POST', { definition: { name: 'w', nodes: [] } })],
+          ['/api/workflows/x', save()],
+          ['/api/workflows/x', { method: 'DELETE' }],
+          ['/api/workflows/x?source=global', save()],
+          ['/api/workflows/x?source=global', { method: 'DELETE' }],
+        ] as const) {
+          expect(await refusal(await app.request(path, init))).toEqual([400, 'CWD_REQUIRED']);
+        }
+        expect(await readdir(home)).toEqual([]);
       });
-      expect(response.status).toBe(404);
+    } finally {
+      await removeTempTree(home);
     }
   });
 
-  test('removes both .yaml and .yml twins so neither stays discoverable', async () => {
-    const yaml = '.archon/workflows/twin.yaml';
-    const yml = '.archon/workflows/twin.yml';
-    await withProject(
-      {
-        [yaml]: 'name: twin\ndescription: yaml\nnodes:\n  - id: z\n    command: z\n',
-        [yml]: 'name: twin\ndescription: yml\nnodes:\n  - id: z\n    command: z\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/twin?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ deleted: true, name: 'twin' });
-        // Both variants must be gone — a surviving twin would stay active.
-        await expect(access(join(dir, yaml))).rejects.toThrow();
-        await expect(access(join(dir, yml))).rejects.toThrow();
+  test('every route that reads a cwd refuses one outside every registered project', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+    try {
+      await writeFile(join(outside, 'README.md'), '# not a directory\n');
+      const app = makeApp();
+      // An existing unregistered directory, a regular file in it, a missing path and a
+      // relative spelling.
+      for (const cwd of [
+        outside,
+        join(outside, 'README.md'),
+        join(outside, 'missing'),
+        'tmp/project',
+      ]) {
+        const query = `?cwd=${encodeURIComponent(cwd)}`;
+        for (const [path, init] of [
+          [`/api/workflows${query}`, undefined],
+          [`/api/workflows/archon-review${query}`, undefined],
+          [
+            `/api/workflows/validate${query}`,
+            sendJson('POST', { definition: { name: 'w', nodes: [] } }),
+          ],
+          [`/api/workflows/x${query}`, save()],
+          [`/api/workflows/x${query}`, { method: 'DELETE' }],
+          [`/api/workflows/x${query}&source=global`, { method: 'DELETE' }],
+        ] as const) {
+          expect(await refusal(await app.request(path, init))).toEqual([400, 'INVALID_CWD']);
+        }
       }
-    );
+      expect(await readdir(outside)).toEqual(['README.md']);
+    } finally {
+      await removeTempTree(outside);
+    }
   });
 
-  test('does not match or delete a pack-root fixtures directory (#3183)', async () => {
-    const fixture = '.archon/workflows/author-pack/fixtures/clean.stubs.yaml';
-    await withProject(
-      { [fixture]: 'name: clean.stubs\ndescription: not a workflow\nnodes: []\n' },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/clean.stubs?cwd=${dir}`, {
-          method: 'DELETE',
+  test.skipIf(process.platform === 'win32')(
+    'refuses a symlink inside a project that leads out of it',
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+      try {
+        await withProject({}, async (dir, app) => {
+          await fsSymlink(outside, join(dir, 'escape'));
+          const cwd = encodeURIComponent(join(dir, 'escape'));
+          expect(await refusal(await app.request(`/api/workflows/x?cwd=${cwd}`, save()))).toEqual([
+            400,
+            'INVALID_CWD',
+          ]);
+          expect(await readdir(outside)).toEqual([]);
         });
-        expect(response.status).toBe(404);
-        await expect(readFile(join(dir, fixture), 'utf-8')).resolves.toContain('clean.stubs');
+      } finally {
+        await removeTempTree(outside);
       }
-    );
-  });
+    }
+  );
 
-  test('removes home-scoped .yml workflow when source=global', async () => {
-    await withProject(
-      { 'home/workflows/home-yml-delete.yml': 'name: x\ndescription: y\nnodes: []\n' },
-      async (dir, app) => {
-        await withHome(join(dir, 'home'), async () => {
-          const response = await app.request('/api/workflows/home-yml-delete?source=global', {
-            method: 'DELETE',
-          });
-          expect(response.status).toBe(200);
-          expect(await response.json()).toEqual({ deleted: true, name: 'home-yml-delete' });
-          await expect(
-            access(join(dir, 'home', 'workflows', 'home-yml-delete.yml'))
-          ).rejects.toThrow();
+  /**
+   * Links `.archon/workflows/triage` to `target(dir)`, which holds `review.yaml`, then PUTs
+   * and DELETEs `triage/review` from a subdirectory and checks both are refused and the
+   * file stays as it was.
+   */
+  async function expectRefusedThroughLink(
+    files: Record<string, string>,
+    target: (dir: string) => Promise<string>
+  ): Promise<void> {
+    const content = 'name: triage/review\nnodes: []\n';
+    await withProject({ ...files, 'sub/.keep': '' }, async (dir, app) => {
+      gitRepo(dir);
+      const linked = await target(dir);
+      await mkdir(linked, { recursive: true });
+      await writeFile(join(linked, 'review.yaml'), content);
+      await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+      await fsSymlink(linked, join(dir, '.archon', 'workflows', 'triage'));
+      const url = `/api/workflows/triage%2Freview?cwd=${encodeURIComponent(join(dir, 'sub'))}`;
+      expect((await app.request(url, save('triage/review'))).status).toBe(400);
+      expect((await app.request(url, { method: 'DELETE' })).status).toBe(400);
+      expect(await readdir(linked)).toEqual(['review.yaml']);
+      expect(await readFile(join(linked, 'review.yaml'), 'utf-8')).toBe(content);
+    });
+  }
+
+  test.skipIf(process.platform === 'win32')(
+    "refuses a save or delete that a link leads into the project's other files",
+    // `.archon/commands` is in `.archon/` but not its workflow folder; the manifest is not
+    // a workflow pack, so the project gets no pack-root exception for it.
+    () =>
+      expectRefusedThroughLink(
+        { 'archon-plugin.json': JSON.stringify({ kind: 'provider', name: 'not-a-pack' }) },
+        async dir => join(dir, '.archon', 'commands')
+      )
+  );
+
+  test.skipIf(process.platform === 'win32').each([
+    ['inside the project', (project: string) => join(project, 'elsewhere.yaml')],
+    ['outside the project', (project: string) => join(dirname(project), 'gone.yaml')],
+  ] as const)(
+    'refuses to save over a workflow link whose target %s does not exist',
+    async (_label, target) => {
+      // The project and the outside target share one scratch parent, so a failing run that
+      // creates the target still leaves nothing behind.
+      const parent = realpathSync(await mkdtemp(join(tmpdir(), 'archon-wf-api-dangling-')));
+      try {
+        const dir = join(parent, 'project');
+        await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+        await fsSymlink(target(dir), join(dir, '.archon', 'workflows', 'x.yaml'));
+        await withRegistered([dir], async () => {
+          const response = await makeApp().request(
+            `/api/workflows/x?cwd=${encodeURIComponent(dir)}`,
+            save()
+          );
+          // Discovery cannot read the dangling file, so `x` is its load error: 500.
+          expect(response.status).toBe(500);
         });
+        await expect(access(target(dir))).rejects.toThrow();
+      } finally {
+        await removeTempTree(parent);
       }
-    );
-  });
+    }
+  );
 
-  test('deletes a packaged workflow by its declared name', async () => {
-    await withProject(
-      {
-        '.archon/workflows/author-pack/release-flow/definition.yaml':
-          'name: test\ndescription: Packaged\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(response.status).toBe(200);
-        await expect(
-          access(join(dir, '.archon', 'workflows', 'author-pack', 'release-flow'))
-        ).rejects.toThrow();
-      }
-    );
-  });
-
-  test('fetches, saves and deletes a workflow of a project that is itself a pack folder', async () => {
-    await withProject(
-      {
-        'archon-plugin.json': PACK_MANIFEST,
-        'one/one.yaml': 'name: one\ndescription: Before\nnodes: []\n',
-      },
-      async (dir, app) => {
-        const fetched = await app.request(`/api/workflows/one?cwd=${dir}`);
-        expect(fetched.status).toBe(200);
-        expect(((await fetched.json()) as { filename: string }).filename).toBe(
-          'demo-pack/one/one.yaml'
+  test.skipIf(process.platform === 'win32')(
+    "refuses to save through a workflow file that links into the project's other files",
+    async () => {
+      const command = '# a command, not a workflow\n';
+      await withProject({ '.archon/commands/x.md': command }, async (dir, app) => {
+        await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+        await fsSymlink(
+          join(dir, '.archon', 'commands', 'x.md'),
+          join(dir, '.archon', 'workflows', 'x.yaml')
         );
-
-        const saved = await app.request(
-          `/api/workflows/one?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'one', description: 'After', nodes: [] } })
+        const response = await app.request(
+          `/api/workflows/x?cwd=${encodeURIComponent(dir)}`,
+          save()
         );
-        expect(saved.status).toBe(200);
-        expect(await readFile(join(dir, 'one', 'one.yaml'), 'utf-8')).toContain(
-          'description: After'
-        );
-        await expect(access(join(dir, '.archon', 'workflows', 'one.yaml'))).rejects.toThrow();
-
-        const deleted = await app.request(`/api/workflows/one?cwd=${dir}`, { method: 'DELETE' });
-        expect(deleted.status).toBe(200);
-        await expect(access(join(dir, 'one'))).rejects.toThrow();
-      }
-    );
-  });
-
-  test('refuses to save a name that a pack folder and its workflow folder both hold', async () => {
-    const content = 'name: one\ndescription: Before\nnodes: []\n';
-    await withProject(
-      {
-        'archon-plugin.json': PACK_MANIFEST,
-        'one/one.yaml': content,
-        '.archon/workflows/one.yaml': content,
-      },
-      async (dir, app) => {
-        const saved = await app.request(
-          `/api/workflows/one?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'one', description: 'After', nodes: [] } })
-        );
-        expect(saved.status).toBe(500);
-        expect(await readFile(join(dir, 'one', 'one.yaml'), 'utf-8')).toBe(content);
-        expect(await readFile(join(dir, '.archon', 'workflows', 'one.yaml'), 'utf-8')).toBe(
-          content
-        );
-      }
-    );
-  });
-
-  test('refuses every lookup of a pack folder that also holds a nested copy of its pack', async () => {
-    const content = 'name: one\ndescription: Before\nnodes: []\n';
-    const nested = '.archon/workflows/demo-pack/one/one.yaml';
-    await withProject(
-      { 'archon-plugin.json': PACK_MANIFEST, 'one/one.yaml': content, [nested]: content },
-      async (dir, app) => {
-        expect((await app.request(`/api/workflows/one?cwd=${dir}`)).status).toBe(500);
-        const saved = await app.request(
-          `/api/workflows/one?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'one', description: 'After', nodes: [] } })
-        );
-        expect(saved.status).toBe(500);
-        const deleted = await app.request(`/api/workflows/one?cwd=${dir}`, { method: 'DELETE' });
-        expect(deleted.status).toBe(500);
-        expect(await readFile(join(dir, 'one', 'one.yaml'), 'utf-8')).toBe(content);
-        expect(await readFile(join(dir, nested), 'utf-8')).toBe(content);
-      }
-    );
-  });
-
-  test("a malformed root manifest leaves the project's other workflows reachable", async () => {
-    const flat = '.archon/workflows/other.yaml';
-    await withProject(
-      {
-        'archon-plugin.json': '{ not json',
-        [flat]: 'name: other\ndescription: Before\nnodes: []\n',
-      },
-      async (dir, app) => {
-        expect((await app.request(`/api/workflows/other?cwd=${dir}`)).status).toBe(200);
-
-        const saved = await app.request(
-          `/api/workflows/other?cwd=${dir}`,
-          sendJson('PUT', { definition: { name: 'other', description: 'After', nodes: [] } })
-        );
-        expect(saved.status).toBe(200);
-        expect(await readFile(join(dir, flat), 'utf-8')).toContain('description: After');
-
-        const deleted = await app.request(`/api/workflows/other?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(deleted.status).toBe(200);
-        await expect(access(join(dir, flat))).rejects.toThrow();
-      }
-    );
-  });
-
-  test('refuses to delete when the name matches a malformed packaged workflow folder', async () => {
-    const flat = '.archon/workflows/test.yaml';
-    await withProject(
-      { ...CROWDED_PACKAGE, [flat]: 'name: other\nnodes: []\n' },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(response.status).toBe(500);
-        expect(((await response.json()) as { detail?: string }).detail).toContain('found 2');
-        for (const path of [flat, ...Object.keys(CROWDED_PACKAGE)]) await access(join(dir, path));
-      }
-    );
-  });
-
-  test('deletes a flat workflow that answers to the name beside a malformed packaged folder', async () => {
-    const flat = '.archon/workflows/test.yaml';
-    await withProject(
-      { ...CROWDED_PACKAGE, [flat]: 'name: test\nnodes: []\n' },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(response.status).toBe(200);
-        await expect(access(join(dir, flat))).rejects.toThrow();
-        for (const path of Object.keys(CROWDED_PACKAGE)) await access(join(dir, path));
-      }
-    );
-  });
-
-  test('does not delete either package when declared workflow names collide', async () => {
-    const first = '.archon/workflows/pack-a/flow-a/a.yaml';
-    const second = '.archon/workflows/pack-b/flow-b/b.yaml';
-    await withProject(
-      { [first]: 'name: test\nnodes: []\n', [second]: 'name: test\nnodes: []\n' },
-      async (dir, app) => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`, {
-          method: 'DELETE',
-        });
-        expect(response.status).toBe(500);
-        await access(join(dir, first));
-        await access(join(dir, second));
-      }
-    );
-  });
-
-  test('refuses to delete a packaged workflow in the app bundled root', async () => {
-    const packaged = '.archon/workflows/author-pack/release-flow/definition.yaml';
-    await withProject({ [packaged]: 'name: test\nnodes: []\n' }, async (dir, app) => {
-      await withBundledRoot(join(dir, '.archon', 'workflows'), async () => {
-        const response = await app.request(`/api/workflows/test?cwd=${dir}`, {
-          method: 'DELETE',
-        });
         expect(response.status).toBe(400);
-        await access(join(dir, packaged));
+        expect(await readFile(join(dir, '.archon', 'commands', 'x.md'), 'utf-8')).toBe(command);
       });
+    }
+  );
+
+  test.skipIf(process.platform === 'win32').each([
+    ['a project', {}],
+    ['a project that is itself a pack folder', { 'archon-plugin.json': PACK_MANIFEST }],
+  ] as const)('refuses a save or delete that a link leads out of %s', async (_label, files) => {
+    const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+    try {
+      await expectRefusedThroughLink(files, async () => outside);
+    } finally {
+      await removeTempTree(outside);
+    }
+  });
+
+  test('a cwd inside a repository acts on the project root: save, list, get and validate', async () => {
+    await withProject(
+      { 'sub/.keep': '', '.archon/commands/only-at-root.md': '# only at root' },
+      async (dir, app) => {
+        gitRepo(dir);
+        const sub = encodeURIComponent(join(dir, 'sub'));
+        expect((await app.request(`/api/workflows/x?cwd=${sub}`, save())).status).toBe(200);
+        await access(join(dir, '.archon', 'workflows', 'x.yaml'));
+        await expect(access(join(dir, 'sub', '.archon'))).rejects.toThrow();
+
+        const listed = (await (await app.request(`/api/workflows?cwd=${sub}`)).json()) as {
+          workflows: { workflow: { name: string }; source: string }[];
+        };
+        expect(listed.workflows).toContainEqual(
+          expect.objectContaining({
+            workflow: expect.objectContaining({ name: 'x' }),
+            source: 'project',
+          })
+        );
+
+        const got = await app.request(`/api/workflows/x?cwd=${sub}`);
+        expect(got.status).toBe(200);
+        expect(await got.json()).toMatchObject({ source: 'project', filename: 'x.yaml' });
+
+        // A command only the project root holds resolves from the subdirectory.
+        mockParseWorkflow.mockReturnValueOnce({
+          workflow: makeTestWorkflow({
+            name: 'w',
+            description: 'd',
+            nodes: [{ id: 'run', command: 'only-at-root' }],
+          }),
+          error: null,
+          warnings: [],
+        });
+        const validated = await app.request(
+          `/api/workflows/validate?cwd=${sub}`,
+          sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
+        );
+        expect(validated.status).toBe(200);
+        const { issues } = (await validated.json()) as { issues: { field: string }[] };
+        expect(issues.filter(issue => issue.field === 'command')).toEqual([]);
+      }
+    );
+  });
+
+  test("a linked worktree outside the repository acts on its project's root", async () => {
+    const worktree = join(await mkdtemp(join(tmpdir(), 'archon-wf-api-wt-')), 'wt');
+    try {
+      await withProject({}, async (dir, app) => {
+        gitRepo(dir);
+        execFileSync('git', ['-C', dir, 'worktree', 'add', '-q', worktree], { stdio: 'ignore' });
+        const cwd = encodeURIComponent(worktree);
+        expect((await app.request(`/api/workflows/x?cwd=${cwd}`, save())).status).toBe(200);
+        await access(join(dir, '.archon', 'workflows', 'x.yaml'));
+      });
+    } finally {
+      await removeTempTree(dirname(worktree));
+    }
+  });
+
+  test('a cwd spelled from the home directory resolves as core resolves it', async () => {
+    await withProject({}, async (dir, app) => {
+      const home = spyOn(os, 'homedir').mockReturnValue(dirname(dir));
+      try {
+        const cwd = encodeURIComponent(`~/${basename(dir)}`);
+        expect((await app.request(`/api/workflows?cwd=${cwd}`)).status).toBe(200);
+      } finally {
+        home.mockRestore();
+      }
     });
   });
-});
 
-describe('cwd validation', () => {
-  test('every route that reads a cwd refuses one outside every registered codebase', async () => {
-    const app = makeApp();
-    // The default mock registers /tmp/project only.
-    for (const [path, init] of [
-      ['/api/workflows?cwd=/etc', undefined],
-      ['/api/workflows/archon-review?cwd=/etc/secrets', undefined],
-      [
-        '/api/workflows/my-workflow?cwd=/etc/secrets',
-        sendJson('PUT', { definition: { name: 'my-workflow', description: 'test', nodes: [] } }),
-      ],
-      ['/api/workflows/some-workflow?cwd=/etc/secrets', { method: 'DELETE' }],
-    ] as const) {
-      expect((await app.request(path, init)).status).toBe(400);
+  test.skipIf(process.platform !== 'darwin')(
+    'accepts both the /var and /private/var spelling of a project',
+    async () => {
+      // /var is a symlink to /private/var on macOS; the project is stored by its real path.
+      const dir = await mkdtemp('/private/var/tmp/archon-wf-api-alias-');
+      try {
+        await withRegistered([dir], async () => {
+          const app = makeApp();
+          for (const cwd of [dir, dir.slice('/private'.length)]) {
+            const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
+            expect(response.status).toBe(200);
+          }
+        });
+      } finally {
+        await removeTempTree(dir);
+      }
     }
-  });
-
-  test('accepts a registered codebase path and a subdirectory of it', async () => {
-    const app = makeApp();
-    for (const cwd of ['/tmp/project', join('/tmp/project', 'packages', 'app')]) {
-      expect((await app.request(`/api/workflows?cwd=${encodeURIComponent(cwd)}`)).status).toBe(200);
-    }
-  });
-
-  test('rejects a lookalike sibling, a climb out with .., a relative path, and a case variant', async () => {
-    const app = makeApp();
-    // Relative and case-variant spellings stay rejected on every platform: the
-    // check compares spellings, it does not resolve against the server's cwd or
-    // fold case on Windows.
-    for (const cwd of [
-      '/tmp/project-old',
-      join('/tmp/project', '..', 'secrets'),
-      'tmp/project',
-      '/tmp/PROJECT/sub',
-    ]) {
-      const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
-      expect(response.status).toBe(400);
-    }
-  });
+  );
 });

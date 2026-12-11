@@ -83,6 +83,8 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
         userMessage: '',
         cwd: fixture.testDir,
         stubs: { work: 'go', inc__entry: 'entry', inc__tail: 'tail', end: 'DONE' },
+        // Runs the until_bash probe, so the dry run iterates as the live run does.
+        execCode: true,
       });
       expect(dryRun.outcome).toBe('completed');
       for (const id of ['entry', 'tail']) {
@@ -123,7 +125,8 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
           id: 'inner',
           loop_group: {
             max_iterations: 2,
-            until: 'FIN',
+            // `finish` runs exactly when the previous iteration's `innerWork` produced 'inner'.
+            until_bash: 'prev=$LOOP_PREV.innerWork.output; test "$prev" = inner',
             nodes: [
               { id: 'innerWork', bash: 'echo inner' },
               {
@@ -149,7 +152,8 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
           id: 'outer',
           loop_group: {
             max_iterations: 2,
-            until: 'DONE',
+            // `end` runs exactly when the previous iteration's `work` produced 'go'.
+            until_bash: 'prev=$LOOP_PREV.work.output; test "$prev" = go',
             nodes: [
               { id: 'work', bash: 'echo go' },
               { id: 'inc', include: 'nested-block', when, depends_on: ['work'] },
@@ -216,6 +220,8 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
         workflow,
         userMessage: '',
         cwd: fixture.testDir,
+        // Run the until_bash probes so the dry run iterates like the real run.
+        execCode: true,
         stubs: {
           work: 'go',
           innerWork: 'inner',

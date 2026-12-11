@@ -9,7 +9,7 @@ import {
   makeConversation,
   makePlatform,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -329,7 +329,7 @@ describe('discoverAllWorkflows — remote sync', () => {
         expect.any(Array),
         'tools'
       );
-      // Native-tool provider gets the manage_run tool instead.
+      // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);
     } finally {
       capsMock.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
@@ -346,7 +346,7 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockGetCodebase.mockReset();
     mockListCodebases.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
-    mockDispatchBackgroundWorkflow.mockClear();
+    mockLaunchRun.mockClear();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

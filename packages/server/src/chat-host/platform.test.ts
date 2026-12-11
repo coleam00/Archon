@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ConnectedChat } from '@archon/chat-contract';
+import { spellWorkflowCommand } from '@archon/workflows/deps';
 import { ChatPluginPlatform, ChatPluginUnavailableError } from './platform';
 import { descriptor } from './fixtures/descriptor';
 
@@ -29,12 +30,14 @@ test('descriptor owns capabilities and optional operations; config owns streamin
   );
   expect(platform.capabilities).toEqual({
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   });
   expect(platform.getPlatformType()).toBe(descriptor.id);
   expect(platform.getStreamingMode()).toBe('stream');
   expect(await platform.ensureThread('thread-1')).toBe('thread-1');
-  expect(platform.formatWorkflowCommand?.('run fixture')).toBe('/fixture-workflow run fixture');
+  // The prefix spells the plugin's chat command; a run operation keeps the CLI spelling.
+  expect(platform.formatWorkflowChatCommand?.('run fixture')).toBe('/fixture-workflow run fixture');
+  expect('formatWorkflowCommand' in platform).toBe(false);
+  expect(spellWorkflowCommand(platform, 'resume run-1')).toBe('archon workflow resume run-1');
   await platform.sendMessage('thread-1', 'hello', { category: 'workflow_status', segment: 'new' });
   await platform.sendResultFooter?.('thread-1', { cost: 1 });
   expect(sends).toEqual([
@@ -48,7 +51,7 @@ test('descriptor owns capabilities and optional operations; config owns streamin
   const minimal = new ChatPluginPlatform(
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background' },
+      capabilities: {},
       workflowCommand: undefined,
     },
     {
@@ -59,7 +62,7 @@ test('descriptor owns capabilities and optional operations; config owns streamin
     {}
   );
   expect(minimal.sendResultFooter).toBeUndefined();
-  expect(minimal.formatWorkflowCommand).toBeUndefined();
+  expect(minimal.formatWorkflowChatCommand).toBeUndefined();
   await expect(minimal.sendMessage('thread-1', 'hello')).rejects.toBeInstanceOf(
     ChatPluginUnavailableError
   );

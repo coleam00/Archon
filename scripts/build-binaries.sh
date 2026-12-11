@@ -14,7 +14,8 @@
 #   GIT_COMMIT - short git commit (default: from `git rev-parse --short HEAD`)
 #   TARGET     - bun target triple (e.g. bun-darwin-arm64); CI mode
 #   OUTFILE    - output path for the CLI binary; CI mode. The server and provider
-#                plugin binaries are written beside it under their release asset names.
+#                plugin binaries, and the companion files a provider plugin's manifest
+#                declares, are written beside it under their release asset names.
 
 set -euo pipefail
 
@@ -128,20 +129,30 @@ for target_pair in "${TARGETS[@]}"; do
   IFS=':' read -r target outfile <<< "$target_pair"
   server_asset=$(TARGET="$target" bun -e 'import { serverReleaseAsset } from "./packages/paths/src/server-launch.ts"; console.log(serverReleaseAsset(process.env.TARGET));')
   server_outfile="$(dirname "$outfile")/$server_asset"
-  # Provider plugins are named the way `archon provider add` requests them.
+  # Provider plugins and their companion files are named the way `archon provider add`
+  # requests them. Each line is `entry <source entry> <asset>` or `companion <source> <asset>`.
   provider_plugins=$(TARGET="$target" bun -e '
     const { relative } = await import("node:path");
     const { MAINTAINED_PROVIDER_IDS } = await import("./packages/provider-contract/src/registration.ts");
     const { getSourceProviderEntry } = await import("./packages/paths/src/archon-paths.ts");
-    const { pluginReleaseAsset } = await import("./packages/plugin-manifest/src/index.ts");
+    const { pluginCompanionAsset, pluginReleaseAsset, providerManifestSchema } = await import("./packages/plugin-manifest/src/index.ts");
+    const { companionSource } = await import("./scripts/plugin-companion-sources.ts");
     for (const id of MAINTAINED_PROVIDER_IDS) {
-      const manifest = await Bun.file(`plugins/provider-${id}/archon-plugin.json`).json();
-      console.log(relative(process.cwd(), getSourceProviderEntry(id)), pluginReleaseAsset(manifest.executable, process.env.TARGET));
+      const manifest = providerManifestSchema.parse(await Bun.file(`plugins/provider-${id}/archon-plugin.json`).json());
+      console.log("entry", relative(process.cwd(), getSourceProviderEntry(id)), pluginReleaseAsset(manifest.executable, process.env.TARGET));
+      for (const file of manifest.companions ?? []) {
+        console.log("companion", relative(process.cwd(), companionSource(file)), pluginCompanionAsset(manifest.executable, file));
+      }
     }
   ')
   entry_outputs=("packages/server/src/bin.ts:$server_outfile" "packages/cli/src/cli.ts:$outfile")
-  while read -r entry asset; do
-    entry_outputs+=("$entry:$(dirname "$outfile")/$asset")
+  while read -r kind source asset; do
+    if [ "$kind" = 'companion' ]; then
+      echo "Copying $source → $(dirname "$outfile")/$asset"
+      cp "$source" "$(dirname "$outfile")/$asset"
+    else
+      entry_outputs+=("$source:$(dirname "$outfile")/$asset")
+    fi
   done <<< "$provider_plugins"
   SERVER_SHA256=''
   write_constants

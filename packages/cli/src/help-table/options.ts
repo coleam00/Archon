@@ -223,7 +223,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--no-wait',
     description:
-      "For 'workflow run': refuse instead of waiting, naming the holding run when another run\nholds the checkout or another run of the workflow on the same --item is not terminal,\nthe resource when the workflow's resource is full, or who set the install hold while it is set",
+      "For 'workflow run': refuse instead of waiting, naming the holding run when another run\nholds the checkout or another run of the workflow on the same --item is not terminal,\nthe resource when the workflow's resource is full, or the holds that keep the start",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -323,6 +323,12 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--download-only',
     description: 'Download server and web UI without starting the server',
+    owners: [{ command: 'serve' }],
+  },
+  {
+    spec: '--no-wake',
+    description:
+      "For 'serve': continue no paused runs and record no waker pass; another waker continues them",
     owners: [{ command: 'serve' }],
   },
   {

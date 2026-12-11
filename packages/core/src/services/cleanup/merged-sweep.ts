@@ -34,7 +34,7 @@ export interface CleanupOperationResult {
   releasedFailedRuns: ({ branchName: string } & ReleasedFailedRun)[];
 }
 
-export function recordCleanupRemoval(
+function recordCleanupRemoval(
   result: CleanupOperationResult,
   branchName: string,
   removal: RemoveEnvironmentResult,

@@ -32,6 +32,7 @@ import {
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { keepHandedOff } from './handed-off-worktree';
+import { retryCommand } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
@@ -55,6 +56,7 @@ export type RunTerminalContext = Pick<
   | 'cwd'
   | 'returnsCheckout'
   | 'config'
+  | 'baseBranch'
   | 'workflowRun'
   | 'artifactsDir'
   | 'logDir'
@@ -144,7 +146,7 @@ export async function finishRun(
   const { starts, asksCheckout, result } = handOffs;
 
   const terminal = selectTerminalOutput(workflow, workflowRun, nodeOutputs);
-  const item = itemCompletion(ctx, returned, result);
+  const item = itemCompletion(ctx, returned, result, starts.unread);
   const written = await completeRun(
     ctx,
     nodeCounts,
@@ -238,7 +240,7 @@ async function reportUnstartedStages(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Fix what it names, then start the stage again: for a binding that maps inputs, with archon trigger fire --item <key>; for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(accepted.receipt.id)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand: with archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }
@@ -248,8 +250,9 @@ async function reportUnstartedStages(
  * What this end hands on, read before the write that ends the run so it commits with it:
  * the run's result, the starts its outcome causes, and the checkout its asks hand an
  * asks-settled binding with `checkout`, or its waits a wake binding with `checkout` (read now,
- * so a start gets the commit this run ended on). Undefined when the result or a trigger could
- * not be read and the run was failed naming why.
+ * so a start gets the commit this run ended on). A trigger file that does not read fails
+ * nothing: the starts name it (`unread`) for the run's stop. Undefined when the result or the
+ * triggers directory could not be read and the run was failed naming why.
  */
 async function readHandOffs(
   ctx: RunTerminalContext,
@@ -270,10 +273,15 @@ async function readHandOffs(
       startsOnEnd || asks !== undefined || workflow.result?.summary !== undefined
         ? await readCompletingResult(deps.store, workflowRun, workflow.returns)
         : undefined;
-    const starts =
-      outcome === undefined || !deps.runEndedStarts
-        ? { receipts: [], linked: [] }
-        : await deps.runEndedStarts(runEndedFacts(workflow, workflowRun, outcome, result));
+    // Read with no outcome too: such an end starts nothing, but a trigger file that does not
+    // read may still have bound the asks it leaves, and its stop says so.
+    const starts = !deps.runEndedStarts
+      ? { receipts: [], linked: [], unread: [] }
+      : await deps.runEndedStarts(
+          outcome === undefined
+            ? { run: workflowRun }
+            : runEndedFacts(workflow, workflowRun, outcome, result)
+        );
     // Only for a wake its pack declares that takes the checkout for one of these waits.
     const waitsHandOn = packWakeTakesCheckout(
       workflow,
@@ -320,7 +328,7 @@ function runEndedFacts(
 
 /**
  * Fail a run whose nodes all completed but that cannot complete: its returns node broke
- * its declared outcome, or the starts its end causes could not be read.
+ * its declared outcome, or its result or the triggers directory could not be read.
  */
 async function failAtCompletion(
   ctx: RunTerminalContext,
@@ -381,12 +389,7 @@ async function failOnNodeOutcome(
   await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  const changeSize = await measureFailedChangeSize(
-    deps.store,
-    workflowRun,
-    ctx.cwd,
-    ctx.execContext
-  );
+  const changeSize = await measureFailedChangeSize(workflowRun, ctx, ctx.execContext);
   await failRun(
     deps,
     workflowRun,
@@ -509,7 +512,7 @@ async function completeRun(
     asksCheckout
   );
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
-  const changeSize = await measureChangeSize(deps.store, workflowRun, ctx.cwd, endCommit);
+  const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
   let written: Awaited<ReturnType<WorkflowDeps['store']['completeWorkflowRun']>>;
   try {

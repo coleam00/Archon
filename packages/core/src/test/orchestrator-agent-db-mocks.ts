@@ -146,7 +146,7 @@ export const mockGetWorkflowRunDb = mock<typeof WorkflowDb.getWorkflowRun>(() =>
 export const mockResolveAndCancelApprovalGate = mock<
   typeof WorkflowDb.resolveAndCancelApprovalGate
 >(() => Promise.resolve({ resolved: true }));
-// manage_run resolves every by-id action through this project-scoped prefix lookup.
+// The project-scoped run-id prefix lookup (`resolveProjectRun`).
 export const mockFindWorkflowRunsByIdPrefix = mock<typeof WorkflowDb.findWorkflowRunsByIdPrefix>(
   () => Promise.resolve([])
 );

@@ -19,7 +19,7 @@ import { getLog, type OperationContext } from './context';
 
 /**
  * Where an answer came from, recorded with it for audit. `via` names the surface the
- * answer arrived through: `cli`, `api`, `manage_run`, or a chat platform's id. Nothing
+ * answer arrived through: `cli`, `api`, `attention_tool`, or a chat platform's id. Nothing
  * routes, restricts or branches on it, and it never names who answered. `expectedGate`
  * refuses an answer meant for an earlier pause of the same run.
  */

@@ -3,7 +3,7 @@ import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { clearRegistry } from '@archon/providers';
@@ -26,11 +26,13 @@ import {
   validateWorkflowResources,
   validateCommand,
   discoverAvailableCommands,
+  scriptRuntimesOf,
 } from './validator';
 import type { WorkflowDefinition, AgentNode, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
-import { assertRunCapabilities } from './dag/capability-preflight';
+import { parseWorkflow } from './loader';
+import { assertRunCapabilities, walkProviderInvokingNodes } from './dag/capability-preflight';
 import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { formatPackagedResourceReference } from './packaged-workflow';
@@ -39,7 +41,6 @@ import * as bundleInventory from './defaults/bundle-inventory';
 
 // The bundled set these tests resolve against: a fake pack, never the shipped one. Binary
 // mode reads the records; source mode reads the tree through the bundled root and index.
-// `registry-target-probe` names a provider so an empty registry cannot admit it.
 const bundleRoot = await mkdtemp(join(tmpdir(), 'validator-bundle-'));
 afterAll(() => removeTempTree(bundleRoot));
 const fakeBundle = await writeFakeBundle(
@@ -48,14 +49,6 @@ const fakeBundle = await writeFakeBundle(
     'fake/review/fake-review.yaml':
       'name: fake-review\ndescription: Review fixture.\nnodes:\n  - id: check\n    command: check\n',
     'fake/review/commands/check.md': 'Check the change against its contract.\n',
-    'fake/probe/registry-target-probe.yaml': [
-      'name: registry-target-probe',
-      'description: Registry admission fixture.',
-      'provider: claude',
-      'nodes:',
-      '  - id: registry-target-probe-node',
-      '    prompt: Check registry admission.',
-    ].join('\n'),
   },
   ['fake']
 );
@@ -143,7 +136,7 @@ describe('validateWorkflowResources — command nodes', () => {
     const workflow = makeTestWorkflow({
       name: 'test',
       nodes: [
-        { id: 'repeat', loop: { command: 'turn', until: 'DONE', max_iterations: 1 } },
+        { id: 'repeat', loop: { command: 'turn', until_bash: 'true', max_iterations: 1 } },
         { id: 'ship', command: publish },
       ],
     });
@@ -234,25 +227,6 @@ describe('validateWorkflowResources — command nodes', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — bundled workflow: target check', () => {
-  test('bundled targets use the registry supplied to each call', async () => {
-    const name = 'registry-target-probe';
-    const emptyRegistry: ProviderRegistry = { get: () => undefined, list: () => [] };
-    const workflow = makeWorkflow('test', [{ id: 'sub', kind: 'workflow', workflow: name }]);
-    const config = { workflowSource: 'bundled' } as const;
-    const admitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(admitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-    const rejected = await validateWorkflowResources(workflow, tmpDir, emptyRegistry, config);
-    expect(rejected.filter(issue => issue.field === 'workflow')).toEqual([
-      expect.objectContaining({
-        level: 'error',
-        nodeId: 'sub',
-        message: `Node 'sub' targets sub-run '${name}', which is not a bundled workflow`,
-      }),
-    ]);
-    const readmitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(readmitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-  });
-
   test('project workflow with a workflow: node to a non-existent name is NOT checked (runtime-resolved)', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'sub', kind: 'workflow', workflow: 'definitely-not-a-bundled-workflow' } as DagNode,
@@ -433,7 +407,7 @@ describe('validateWorkflowResources — loop.command', () => {
       kind: 'loop',
       loop: {
         command: loopCommand,
-        until: 'DONE',
+        until_bash: 'true',
         max_iterations: 5,
         fresh_context: false,
       },
@@ -672,7 +646,7 @@ nodes:
         id: 'group',
         mcp: mcpPath,
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
         },
@@ -890,6 +864,47 @@ describe('validateWorkflowResources — script nodes', () => {
         issues.filter(issue => issue.level === 'error' && issue.field === 'script')
       ).toHaveLength(expectedErrors);
     }
+  });
+  test("the runtime warning follows the PATH the project's env gives a run", async () => {
+    const binDir = join(tmpDir, 'bin');
+    await mkdir(binDir);
+    await writeFile(join(binDir, 'bun'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(binDir, 'bun'), 0o755);
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
+    });
+    const runtimeIssues = async (PATH: string) =>
+      (await validateWorkflowResources(workflow, tmpDir, providerRegistry, { env: { PATH } }))
+        .filter(issue => issue.field === 'runtime')
+        .map(issue => issue.message);
+    expect(await runtimeIssues('')).toEqual(["Runtime 'bun' is not available on PATH"]);
+    expect(await runtimeIssues(binDir)).toEqual([]);
+  });
+});
+
+describe('scriptRuntimesOf', () => {
+  test('collects each runtime once, through loop_group bodies, and skips bash', () => {
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'a', script: 'console.log(1)', runtime: 'bun' },
+        { id: 'b', script: 'console.log(2)', runtime: 'bun' },
+        { id: 'sh', bash: 'echo hi' },
+        {
+          id: 'group',
+          loop_group: {
+            until_bash: 'true',
+            max_iterations: 1,
+            nodes: [{ id: 'py', script: 'print(1)', runtime: 'uv' }],
+          },
+        },
+      ],
+    });
+    expect([...scriptRuntimesOf(workflow)]).toEqual(['bun', 'uv']);
+    expect(
+      scriptRuntimesOf(makeTestWorkflow({ name: 'bash', nodes: [{ id: 'sh', bash: 'echo' }] })).size
+    ).toBe(0);
   });
 });
 
@@ -1176,7 +1191,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
         prompt: 'produce output',
         kind: 'loop',
         loop: {
-          until: 'DONE',
           until_bash: "status='$emit.output.status'",
         },
       } as unknown as DagNode,
@@ -1310,7 +1324,7 @@ describe('validateWorkflowResources — skills search roots', () => {
           id: 'group',
           skills: ['my-skill'],
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
           },
@@ -1500,6 +1514,25 @@ describe('validateWorkflowResources — skills search roots', () => {
     const error = issues.find(issue => issue.field === 'plugins');
     expect(error?.level).toBe('error');
     expect(error?.message).toContain("(provider 'pi') names plugins");
+  });
+
+  test('maxBudgetUsd on a provider without cost control is an error', async () => {
+    const workflow = makeWorkflow(
+      'test',
+      [dagNodeSchema.parse({ id: 'step1', prompt: 'do work', maxBudgetUsd: 1 })],
+      'codex'
+    );
+
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        nodeId: 'step1',
+        field: 'maxBudgetUsd',
+        message: expect.stringContaining("(provider 'codex') names maxBudgetUsd"),
+        hint: expect.stringContaining('budget.max_spend_usd'),
+      }),
+    ]);
   });
 
   test('uses a node model alias provider for Claude skill validation', async () => {
@@ -2014,20 +2047,29 @@ describe('validateWorkflowResources — provider resolution', () => {
 
   // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
   // its provider is installed.
-  test('a provider that is not installed is a warning naming the fix', async () => {
-    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+  test.each([
+    ['named on the node', { provider: 'retired' }, undefined],
+    ['named on the workflow', {}, 'retired'],
+    ['reached through a tier', { model: 'large' }, undefined],
+  ])(
+    'a provider that is not installed is a warning naming the fix when %s',
+    async (_, fields, workflowProvider) => {
+      const workflow = makeWorkflow('test', [prompt('draft', fields)], workflowProvider);
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
+        tiers: { large: { provider: 'retired', model: 'm' } },
+      });
 
-    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
-    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        nodeId: 'draft',
-        message: expect.stringContaining("Unknown provider: 'retired'"),
-        hint: expect.stringContaining('Install the provider'),
-      }),
-    ]);
-  });
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          nodeId: 'draft',
+          message: expect.stringContaining("Unknown provider: 'retired'"),
+          hint: expect.stringContaining('Install the provider'),
+        }),
+      ]);
+    }
+  );
 
   test('loop_group children use the group provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {
@@ -2150,18 +2192,20 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     node: Record<string, unknown>;
     workflow?: Partial<WorkflowDefinition>;
     config?: Parameters<typeof validateWorkflowResources>[3];
-    nodeId?: string;
+    /** The node the finding is on; none for a field set at workflow level. */
+    nodeId?: string | null;
     /** Where the hint sends the operator: the node unless the field came from elsewhere. */
     hint?: string;
   }[] = [
     // One case per place a field can come from: the node, the workflow, a tier, config,
     // and a gate's rework node.
-    { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
+    { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     {
       field: 'effort',
       provider: 'lean',
       node: {},
       workflow: { effort: 'high' },
+      nodeId: null,
       hint: 'workflow level',
     },
     {
@@ -2183,7 +2227,15 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       provider: 'codex',
       node: { approval: { message: 'Look', on_reject: { prompt: 'Fix it.' } } },
       workflow: { fallbackModel: 'gpt-5' },
-      nodeId: 'step:on_reject',
+      nodeId: null,
+      hint: 'workflow level',
+    },
+    {
+      field: 'sandbox',
+      provider: 'codex',
+      node: {},
+      workflow: { sandbox: { enabled: true } },
+      nodeId: null,
       hint: 'workflow level',
     },
   ];
@@ -2211,14 +2263,13 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       );
 
       expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
-      expect(issues.filter(issue => issue.field === field)).toEqual([
-        expect.objectContaining({
-          level: 'warning',
-          nodeId,
-          message: runWarning(nodeId, field, provider),
-          hint: expect.stringContaining(hint),
-        }),
+      const found = issues.filter(issue => issue.field === field);
+      expect(found).toEqual([
+        expect.objectContaining({ level: 'warning', hint: expect.stringContaining(hint) }),
       ]);
+      // A node's finding carries the run's warning; the workflow's is on no node.
+      if (nodeId === null) expect(found[0]?.nodeId).toBeUndefined();
+      else expect(found[0]).toMatchObject({ nodeId, message: runWarning(nodeId, field, provider) });
     });
   }
 
@@ -2275,6 +2326,19 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
   const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
     issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
+
+  test('a spend ceiling refuses a node whose provider cannot report cost, as run start does', async () => {
+    const nodes = [
+      { id: 'priced', prompt: 'p' },
+      { id: 'unpriced', prompt: 'p', provider: 'codex', when: "'a' == 'b'" },
+    ];
+    const issues = await validate(nodes, { budget: { max_spend_usd: 5 } });
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: 'unpriced', field: 'budget' }]);
+    expect(issues[0]?.message).toContain(
+      "node 'unpriced' runs on provider 'codex', which does not report cost"
+    );
+    expect(await validate(nodes, { budget: { max_work_units: 3 } })).toEqual([]);
+  });
 
   /** Write the workflow files and return one as discovery loads it. */
   async function discover(files: Record<string, string[]>, name: string) {
@@ -2363,6 +2427,196 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     expect(issues[0]?.message).toContain("Workflow 'wf'");
   });
 
+  /** Each provider-invoking node's id, with the provider the run's walk resolves it to. */
+  function resolvedProviders(workflow: Awaited<ReturnType<typeof discover>>, provider: string) {
+    const resolved: Record<string, string | undefined> = {};
+    walkProviderInvokingNodes(
+      workflow.nodes,
+      {
+        ...providerRunStart(provider, buildAiProfile(provider, { repoAliases: aliases })),
+        persistSessions: false,
+      },
+      ({ invoked, resolved: r }) => {
+        resolved[invoked.id] = r.ok ? r.resolution.provider : undefined;
+      }
+    );
+    return resolved;
+  }
+
+  // The workflow's `model:` moves it to Claude. `b` repeats `provider: codex`, so it inherits
+  // the model too and runs on Claude, where its skill loads and it can fork `a`'s Claude
+  // session. Judged on the raw draft, `b` would sit on Codex: a skills error, and a resume
+  // across providers. A source that pins its own literal Codex model stays on Codex, and
+  // the run refuses the resume.
+  const parity = [
+    { name: 'accepted', source: [], providers: { a: 'claude', b: 'claude' }, refused: false },
+    {
+      name: 'refused',
+      source: ['    provider: codex', '    model: gpt-5'],
+      providers: { a: 'codex', b: 'claude' },
+      refused: true,
+    },
+  ];
+  for (const { name, source, providers, refused } of parity) {
+    test(`a draft is judged on the graph its run executes, as its discovered workflow is (${name})`, async () => {
+      const skill = join(tmpDir, '.claude', 'skills', 'review-kit');
+      await mkdir(skill, { recursive: true });
+      await writeFile(join(skill, 'SKILL.md'), '---\nname: review-kit\ndescription: d\n---\n');
+      const lines = [
+        'name: equal',
+        'description: d',
+        'provider: codex',
+        "model: '@claude'",
+        'nodes:',
+        '  - id: a',
+        '    prompt: a',
+        ...source,
+        '  - id: b',
+        '    prompt: b',
+        '    provider: codex',
+        '    skills: [review-kit]',
+        '    depends_on: [a]',
+        '    context: { resume: a }',
+      ];
+      const parsed = parseWorkflow(lines.join('\n'), 'equal.yaml', registry);
+      if (!parsed.workflow) throw new Error(parsed.error?.error);
+      const discovered = await discover({ 'equal.yaml': lines }, 'equal');
+
+      const fromDraft = await validateWorkflowResources(parsed.workflow, tmpDir, registry, {
+        aliases,
+      });
+      const { issues: fromDiscovered, runStart } = await validateAndStart(discovered, 'claude');
+
+      expect(resolvedProviders(discovered, 'claude')).toEqual(providers);
+      expect(fromDraft).toEqual(fromDiscovered);
+      expect(summary(fromDraft)).toEqual([
+        { level: 'warning', nodeId: undefined, field: 'provider' },
+        ...(refused ? [{ level: 'error' as const, nodeId: 'b', field: 'context' }] : []),
+      ]);
+      if (refused) expect(runStart).toThrow();
+      else expect(runStart).not.toThrow();
+    });
+  }
+
+  test('an ignored field an included workflow set names that workflow, not the caller', async () => {
+    const caller = await discover(
+      {
+        'block.yaml': [
+          'name: block',
+          'description: d',
+          'provider: codex',
+          'fallbackModel: gpt-5',
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+        ],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    const ignored = issues.filter(issue => issue.field === 'fallbackModel');
+    expect(ignored).toEqual([
+      expect.objectContaining({ level: 'warning', message: expect.stringContaining("'block'") }),
+    ]);
+    expect(ignored[0]?.nodeId).toBeUndefined();
+  });
+
+  test("the caller's webSearchMode on an included node stays the caller's finding", async () => {
+    const caller = await discover(
+      {
+        'block.yaml': ['name: block', 'description: d', 'nodes:', '  - id: a', '    prompt: a'],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'webSearchMode: live',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    const ignored = issues.filter(issue => issue.field === 'webSearchMode');
+    expect(ignored).toHaveLength(1);
+    expect(ignored[0]?.nodeId).toBeUndefined();
+    expect(ignored[0]?.message).not.toContain("'block'");
+  });
+
+  test('a caller reports a broken model ref its included workflow declares', async () => {
+    const caller = await discover(
+      {
+        'block.yaml': [
+          'name: block',
+          'description: d',
+          "model: '@missing'",
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+        ],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    // On the included workflow that wrote it: an expanded node has nothing to edit.
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: undefined, field: 'model' }]);
+    expect(issues[0]?.message).toContain("Workflow 'block'");
+  });
+
+  test("an included workflow's provider its own model overrides is warned on each of its nodes", async () => {
+    const caller = await discover(
+      {
+        'block.yaml': [
+          'name: block',
+          'description: d',
+          'provider: pi',
+          "model: '@claude'",
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '  - id: b',
+          '    prompt: b',
+        ],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    // As before the collapse: the caller's workflow-level report covers only its own.
+    expect(summary(issues)).toEqual([
+      { level: 'warning', nodeId: 'part__a', field: 'provider' },
+      { level: 'warning', nodeId: 'part__b', field: 'provider' },
+    ]);
+  });
+
   test('a resolved provider without session resume is an error for persist_session and context: same', async () => {
     expect(
       summary(
@@ -2398,7 +2652,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     const issues = await validate(
       [
         { id: 'top', prompt: 'Write.', model: '@stateless' },
-        { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: [body] } },
+        { id: 'group', loop_group: { until_bash: 'true', max_iterations: 2, nodes: [body] } },
       ],
       { persist_sessions: true }
     );
@@ -2461,7 +2715,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         `  - id: ${id}`,
         `    provider: ${provider}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: inc',
@@ -2624,7 +2878,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
           '    depends_on: [a]',
           '    model: large',
           '    loop_group:',
-          '      until: DONE',
+          '      until_bash: "true"',
           '      max_iterations: 1',
           '      nodes:',
           '        - id: b',
@@ -2645,7 +2899,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       const group = (id: string, model: string) => [
         `  - id: ${id}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: s',

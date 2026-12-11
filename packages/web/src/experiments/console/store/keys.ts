@@ -11,10 +11,6 @@ export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
   workflows: (cwd: string): string => `workflows:${cwd}`,
-  // Encode both parts: workflow names may contain `:`, so a raw join could let
-  // distinct (cwd, name) pairs collapse to the same cache key.
-  workflow: (cwd: string, name: string): string =>
-    `workflow:${encodeURIComponent(cwd)}:${encodeURIComponent(name)}`,
   worktrees: (projectId: string): string => `worktrees:${projectId}`,
   runsAttention: 'runs:attention' as const,
   /**
@@ -69,5 +65,10 @@ export const K = {
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,
   userAiPrefs: 'user-ai-prefs' as const,
-  piModels: 'pi-models' as const,
+  /**
+   * A provider's model listing for a Settings scope; under `provider-connections`, so
+   * connecting or removing a credential refetches the listings it can change.
+   */
+  providerModels: (id: string, scope: string): string =>
+    `provider-connections:models:${id}:${scope}`,
 } as const;

@@ -17,10 +17,9 @@ import {
   makeSession,
   mockAddMessage,
   mockCaptureApprovalResolved,
-  mockCaptureWorkflowNoMatch,
   mockCreateWorkflowEvent,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockExecuteWorkflow,
   mockExistsSync,
@@ -46,7 +45,6 @@ import {
   mockValidateAndResolveIsolation,
   operator,
   makeDispatchConversation,
-  makeForegroundPlatform,
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { handleMessage } from './orchestrator-agent';
@@ -103,7 +101,7 @@ describe('provider cwd resolution', () => {
     expect(getSendQueryCwd()).toBe('/worktrees/feature-branch');
   });
 
-  test('scoped chat refuses the turn when conversation.cwd no longer exists and offers to detach', async () => {
+  test('scoped chat refuses the turn when conversation.cwd no longer exists and offers to rebind', async () => {
     const codebase = makeCodebaseForSync();
     const conversation = makeConversation({
       codebase_id: 'codebase-1',
@@ -123,32 +121,6 @@ describe('provider cwd resolution', () => {
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
     expect(sent).toContain('/worktrees/deleted-branch');
-    // Detaching is offered only while a worktree is still attached.
-    expect(sent).toContain('/worktree remove');
-    expect(sent).toContain('/setproject');
-  });
-
-  test('drops the worktree advice once isolation_env_id is already cleared', async () => {
-    const codebase = makeCodebaseForSync();
-    const conversation = makeConversation({
-      codebase_id: 'codebase-1',
-      cwd: '/worktrees/deleted-branch',
-      isolation_env_id: null,
-    });
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
-    mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/deleted-branch');
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-    // Reachable via the stale_cleaned branch in validateAndResolveIsolation, which
-    // clears isolation_env_id and leaves cwd set. `/worktree remove` answers "This
-    // conversation is not using a worktree." here, so suggesting it dead-ends.
-    expect(sent).not.toContain('/worktree remove');
-    expect(sent).not.toContain('isolated worktree was removed');
     expect(sent).toContain('/setproject');
   });
 
@@ -188,9 +160,6 @@ describe('provider cwd resolution', () => {
       // /update-project validates the new path and repairs the registration.
       expect(sent).toContain('/update-project');
       expect(sent).toContain('/setproject');
-      // /worktree remove answers "not using a worktree" when isolation_env_id is
-      // null, and otherwise repoints cwd at this same missing directory.
-      expect(sent).not.toContain('/worktree remove');
       // /register-project creates a new registration rather than repairing this one.
       expect(sent).not.toContain('/register-project');
     });
@@ -226,7 +195,6 @@ describe('provider cwd resolution', () => {
         ...makePlatform(),
         capabilities: {
           messagePersistence: 'core',
-          defaultWorkflowDispatch: 'background',
         } as const,
       };
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
@@ -259,15 +227,13 @@ describe('provider cwd resolution', () => {
       // the note on the guard itself carries the reason to keep it narrow.
       //
       // What this DOES catch is the two guards' messages crossing: this guard
-      // claiming the override case and answering with project-root advice that says
-      // nothing about `isolation_env_id`.
+      // claiming the override case and answering with project-root advice.
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       expect(sent).toContain('/worktrees/removed');
       expect(sent).toContain('working directory no longer exists');
       // This guard's own message signature — nothing else emits that sentence, so
       // it cannot false-alarm. Deliberately NOT also asserting the absence of
-      // `/update-project`: the guard above offers `/worktree remove` and
-      // `/setproject` and never that, so the two strings always co-occur and it
+      // `/update-project`: the guard above offers `/setproject` and never that, so the two strings always co-occur and it
       // would add no detection — while breaking this test if anyone ever adds
       // `/update-project` to that message, an edit that has nothing to do with
       // this guard.
@@ -401,7 +367,7 @@ describe('typed chat tools', () => {
       );
       mockSendQuery.mockImplementationOnce(async function* (prompt, cwd, sessionId, options) {
         for await (const chunk of provider.sendQuery(prompt, cwd, sessionId, options)) {
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           yield chunk;
         }
       });
@@ -412,10 +378,9 @@ describe('typed chat tools', () => {
         success: true,
         contentItems: [{ text: expect.stringContaining('Queued test-workflow') }],
       });
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-        expect.objectContaining({ originalMessage: task }),
-        expect.anything(),
+      expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+      expect(mockLaunchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ userMessage: task }),
         expect.anything()
       );
     }
@@ -472,7 +437,7 @@ describe('typed chat tools', () => {
         'conv-1',
         expect.stringContaining('A tool failed or was cancelled')
       );
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     }
   );
 
@@ -499,23 +464,16 @@ describe('typed chat tools', () => {
       expect.stringContaining('Start a new chat')
     );
     expect(server.processes).toHaveLength(0);
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
-  test('Codex registration uses the shared primitive and manage_run preserves actor and project authorization', async () => {
+  test('Codex registration uses the shared primitive', async () => {
     const { CodexProvider } = await import('@archon/providers/codex/provider');
     const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
     const { createFakeAppServer, THREAD_ID, TURN_ID } = await import(
       '../../../providers/src/test/codex-app-server-fake'
     );
     capsMock.mockReturnValue(CODEX_CAPABILITIES);
-    const run = makeRun({
-      id: 'aaaaaaaa-1111-2222-3333-444444444444',
-      status: 'running',
-      user_id: 'another-user',
-    });
-    mockGetWorkflowRunDb.mockResolvedValue(run);
-    mockFindWorkflowRunsByIdPrefix.mockResolvedValue([run]);
     mockGetOrCreateConversation.mockResolvedValueOnce(
       makeConversation({
         ai_assistant_type: 'codex',
@@ -535,87 +493,45 @@ describe('typed chat tools', () => {
           tool: 'register_project',
           arguments: { name: 'new-folder', path: '/', folder: true },
         },
-        {
-          threadId: THREAD_ID,
-          turnId: TURN_ID,
-          callId: 'cancel',
-          namespace: null,
-          tool: 'manage_run',
-          arguments: { action: 'cancel', runId: run.id, confirm: true },
-        },
       ],
     }));
     const provider = new CodexProvider(server, 1);
     mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
-    await handleMessage(makePlatform(), 'conv-1', 'register my folder and cancel the run', {
+    await handleMessage(makePlatform(), 'conv-1', 'register my folder', {
       actor: { kind: 'unidentified' },
     });
     expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'new-folder');
     expect(server.processes[0].toolResponses[0].result.contentItems).toEqual([
       { type: 'inputText', text: expect.stringContaining('registered successfully') },
     ]);
-    expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenCalledWith(run.id, 'codebase-1');
-    expect(server.processes[0].toolResponses[1].result.contentItems).toEqual([
-      {
-        type: 'inputText',
-        text: expect.stringContaining('Only the user who started this run or an admin'),
-      },
-    ]);
-    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
   });
 
-  test('a typed no-match decision emits one distinct event; ordinary replies emit none', async () => {
-    mockCaptureWorkflowNoMatch.mockClear();
+  test('scoped and unscoped chats get the same tools, and none controls a run', async () => {
+    const chatTools = ['invoke_workflow', 'register_project', 'attention'];
     await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
-    expect(mockCaptureWorkflowNoMatch).not.toHaveBeenCalled();
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      const report = options.nativeTools.find(tool => tool.name === 'report_workflow_no_match')!;
-      await report.handler({});
-      await report.handler({});
-      yield {
-        type: 'agent_message_chunk' as const,
-        text: 'No workflow fits. Here are the alternatives.',
-      };
-      yield { type: 'result' as const, sessionId: 'session-1' };
-    });
-    await handleMessage(makePlatform(), 'conv-1', 'please do this work', { actor: operator });
-    expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledTimes(1);
-    expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledWith('native_tool');
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-  });
-
-  test('every chat gets the launch, project and attention tools; scoped chats also get manage_run', async () => {
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
-    expect(turnToolNames()).toEqual([
-      'invoke_workflow',
-      'register_project',
-      'report_workflow_no_match',
-      'attention',
-    ]);
+    expect(turnToolNames()).toEqual(chatTools);
 
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
-    expect(turnToolNames()).toEqual([
-      'invoke_workflow',
-      'register_project',
-      'report_workflow_no_match',
-      'attention',
-      'manage_run',
-    ]);
+    expect(turnToolNames()).toEqual(chatTools);
   });
 
-  test('a background surface dispatches the typed prompt verbatim after the turn', async () => {
+  test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
     const results: string[] = [];
+    const detached: string[] = [];
     agentInvokes([launch], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      actor: operator,
+      onRunDetached: ({ runId }) => detached.push(runId),
+    });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
-      expect.anything(),
+    // As a typed start does, so a chat host can mark the message that started the run.
+    expect(detached).toEqual([expect.any(String)]);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -626,23 +542,22 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'release from dev', { actor: operator });
 
     expect(results[0]).toContain('with inputs: base_branch=dev');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ inputs: { base_branch: 'dev' } }),
+    expect(mockLaunchRun).toHaveBeenCalledWith(
       expect.anything(),
-      expect.anything()
+      expect.objectContaining({ inputs: { base_branch: 'dev' } })
     );
   });
 
-  test('a foreground surface runs the launch in the foreground with the isolation hints', async () => {
+  test("a thread surface runs the launch in the thread's checkout with the isolation hints", async () => {
     mockGetCodebase.mockResolvedValue(makeCodebase());
     const isolationHints = { workflowType: 'issue', workflowId: '42' } as const;
     agentInvokes([launch], []);
-    await handleMessage(makeForegroundPlatform(), 'conv-1', 'fix the login bug', {
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       actor: operator,
       isolationHints,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockValidateAndResolveIsolation.mock.calls[0]?.[4]).toMatchObject(isolationHints);
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
@@ -662,7 +577,7 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'clone and fix', { actor: operator });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
   });
 
   test('a second launch in the same turn is refused and only the first dispatches', async () => {
@@ -671,10 +586,9 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
     expect(results[1]).toContain('Only one workflow launch per reply');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
-      expect.anything(),
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -691,7 +605,7 @@ describe('typed chat tools', () => {
       platform.getStreamingMode.mockReturnValue(mode);
       await handleMessage(platform, 'conv-1', 'fix the login bug', { actor: operator });
 
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     }
   );
@@ -705,7 +619,7 @@ describe('typed chat tools', () => {
     });
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -723,8 +637,28 @@ describe('typed chat tools', () => {
       abortSignal: controller.signal,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Removed chat commands ──────────────────────────────────────────────────
+
+describe('removed chat commands', () => {
+  beforeEach(resetDispatchMocks);
+
+  test.each([
+    ['/worktree list', 'archon isolation list'],
+    ['/workflow cancel abc', 'archon workflow cancel <run-id>'],
+  ])('%s is answered with the CLI command, without an AI turn', async (command, cli) => {
+    mockSendQuery.mockClear();
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', command, { actor: operator });
+
+    expect(mockSendQuery).not.toHaveBeenCalled();
+    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
+    expect(sent).toContain('Unknown command');
+    expect(sent).toContain(cli);
   });
 });
 
@@ -732,8 +666,6 @@ describe('typed chat tools', () => {
 
 describe('paused approval gate routing', () => {
   const approvalWorkflow = makeTestResolvedWorkflow({ name: 'prd' });
-
-  type ManageRunHandler = (input: Record<string, unknown>) => Promise<string>;
 
   function makePausedRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     return makeRun({
@@ -747,29 +679,6 @@ describe('paused approval gate routing', () => {
   function lastPrompt(): string {
     const call = mockSendQuery.mock.calls.at(-1) as unknown[] | undefined;
     return (call?.[0] as string | undefined) ?? '';
-  }
-
-  /**
-   * The `manage_run` tool the orchestrator injected for the turn currently in
-   * flight. Read from `mock.calls` rather than the generator's own parameters so
-   * the once-implementation keeps the zero-arg shape the rest of this file uses.
-   */
-  function inFlightManageRunTool(): { name: string; handler: ManageRunHandler } | undefined {
-    const call = mockSendQuery.mock.calls.at(-1) as unknown[] | undefined;
-    const options = call?.[3] as
-      | { nativeTools?: { name: string; handler: ManageRunHandler }[] }
-      | undefined;
-    return options?.nativeTools?.find(t => t.name === 'manage_run');
-  }
-
-  /** Have the agent call `manage_run` once with `input`, then finish its turn. */
-  function agentCallsManageRun(input: Record<string, unknown>, sink: string[]): void {
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const tool = inFlightManageRunTool();
-      if (tool) sink.push(await tool.handler(input));
-      yield { type: 'agent_message_chunk', text: 'done' };
-      yield { type: 'result', sessionId: 'session-1' };
-    });
   }
 
   /**
@@ -831,8 +740,8 @@ describe('paused approval gate routing', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    // These turns reach the AI, so the provider must report native-tool support
-    // for `manage_run` to be injected. Restored in afterEach.
+    // These turns reach the AI with native tools on, as a Claude chat would.
+    // Restored in afterEach.
     const providers = await import('@archon/providers');
     capsMock = providers.getProviderCapabilities as ReturnType<typeof mock>;
     capsMock.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
@@ -934,101 +843,10 @@ describe('paused approval gate routing', () => {
     const prompt = lastPrompt();
     expect(prompt).toContain('## Paused Approval Gate');
     expect(prompt).toContain('missing or malformed');
-    expect(prompt).toContain('/workflow get run-1');
-    expect(prompt).not.toContain('/workflow approve run-1');
-    expect(prompt).toContain('/workflow reject run-1 <reason>');
+    expect(prompt).toContain('archon workflow get run-1');
+    expect(prompt).not.toContain('archon workflow approve run-1');
+    expect(prompt).toContain('archon workflow reject run-1 <reason>');
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-  });
-
-  // ── Resolution through manage_run also continues the run ───────────────────
-
-  test('the agent approving through manage_run resolves the gate AND resumes the run', async () => {
-    const run = arrangeGatedChat();
-    const toolReplies: string[] = [];
-    agentCallsManageRun(
-      { action: 'approve', runId: 'run-1', confirm: true, message: 'looks good, ship it' },
-      toolReplies
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'looks good, ship it', { actor: operator });
-
-    expect(mockResolveApprovalGate).toHaveBeenCalledWith(
-      'run-1',
-      {
-        approval: {
-          nodeId: 'gate-1',
-          message: 'Please review the plan',
-          resolved: 'approved',
-          answeredVia: 'manage_run',
-          answeredAt: expect.any(String),
-        },
-        approval_response: 'approved',
-        rejection_reason: '',
-        rejection_count: 0,
-      },
-      expect.any(Array),
-      undefined
-    );
-    expect(mockCaptureApprovalResolved).toHaveBeenCalledWith({ resolution: 'approved' });
-    // Continuation: resolution without it would leave the run stranded (#2565).
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('Continuation requested')
-    );
-    expect(mockHydrateResumableRun).toHaveBeenCalled();
-    const hydrated = mockHydrateResumableRun.mock.calls[0] as unknown[];
-    expect((hydrated[1] as { id: string }).id).toBe(run.id);
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    // The tool acknowledges the continuation request before the host prepares it.
-    expect(toolReplies[0]).toContain('Continuation requested');
-  });
-
-  test('the agent rejecting a gate with on_reject rework resumes the run', async () => {
-    arrangeGatedChat({
-      metadata: {
-        approval: {
-          nodeId: 'gate-1',
-          message: 'Please review the plan',
-          onRejectPrompt: 'Address $REJECTION_REASON',
-        },
-      },
-    });
-    const toolReplies: string[] = [];
-    agentCallsManageRun(
-      { action: 'reject', runId: 'run-1', confirm: true, message: 'the schema change is wrong' },
-      toolReplies
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'no, the schema change is wrong', { actor: operator });
-
-    expect(mockCaptureApprovalResolved).toHaveBeenCalledWith({ resolution: 'rejected' });
-    expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(toolReplies[0]).toContain('Continuation requested');
-  });
-
-  test('a reject that cancels the run does not try to resume it', async () => {
-    arrangeGatedChat();
-    const toolReplies: string[] = [];
-    agentCallsManageRun(
-      { action: 'reject', runId: 'run-1', confirm: true, message: 'abandon this' },
-      toolReplies
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'no, drop it', { actor: operator });
-
-    // No on_reject prompt on the gate → the run is cancelled, which IS its
-    // terminal state. Nothing to continue.
-    expect(mockResolveAndCancelApprovalGate).toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(platform.sendMessage).not.toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('Resuming')
-    );
-    expect(toolReplies[0]).toContain('Nothing further runs');
   });
 
   test('slash command with leading whitespace still bypasses approval interception (regression)', async (): Promise<void> => {
@@ -1052,114 +870,6 @@ describe('paused approval gate routing', () => {
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
   });
 
-  test('a provider crash after the gate is resolved still continues the run', async () => {
-    // The resolution commits to the DB the moment the tool call returns. If the
-    // rest of the turn throws — a provider subprocess crash, a dropped stream —
-    // skipping the continuation would leave the run resolved and parked with
-    // only a generic error to show for it.
-    arrangeGatedChat();
-    const toolReplies: string[] = [];
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const tool = inFlightManageRunTool();
-      if (tool) {
-        toolReplies.push(await tool.handler({ action: 'approve', runId: 'run-1', confirm: true }));
-      }
-      yield { type: 'agent_message_chunk', text: 'Approved.' };
-      throw new Error('provider subprocess exited unexpectedly');
-    });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'ship it', { actor: operator });
-
-    expect(mockResolveApprovalGate).toHaveBeenCalled();
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('Continuation requested')
-    );
-  });
-
-  test.each([
-    { action: 'approve', decision: undefined },
-    { action: 'reject', decision: undefined },
-    { action: 'respond', decision: 'reject' },
-    { action: 'respond', decision: 'approve' },
-  ])(
-    'Codex drains an in-flight gate decision after process exit: %j',
-    async ({ action, decision }) => {
-      const { CodexProvider } = await import('@archon/providers/codex/provider');
-      const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
-      const { createFakeAppServer, THREAD_ID, TURN_ID } = await import(
-        '../../../providers/src/test/codex-app-server-fake'
-      );
-      capsMock.mockReturnValue(CODEX_CAPABILITIES);
-      arrangeGatedChat({
-        metadata: { approval: { nodeId: 'gate-1', message: 'Review', onRejectPrompt: 'Rework' } },
-      });
-      const entered = Promise.withResolvers<void>();
-      const commit = Promise.withResolvers<void>();
-      mockResolveApprovalGate.mockImplementationOnce(async () => {
-        entered.resolve();
-        await commit.promise;
-        return { resolved: true };
-      });
-      const server = createFakeAppServer(() => ({
-        toolCalls: [
-          {
-            threadId: THREAD_ID,
-            turnId: TURN_ID,
-            callId: 'gate',
-            namespace: null,
-            tool: 'manage_run',
-            arguments: { action, decision, runId: 'run-1', confirm: true, message: 'feedback' },
-          },
-        ],
-      }));
-      const provider = new CodexProvider(server, 1);
-      mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
-      const platform = makePlatform();
-      let returned = false;
-      const handling = handleMessage(platform, 'conv-1', 'resolve the gate', {
-        actor: operator,
-      }).finally(() => {
-        returned = true;
-      });
-      await entered.promise;
-      server.processes[0].exit(1);
-      await new Promise<void>(resolve => setImmediate(resolve));
-      await new Promise<void>(resolve => setImmediate(resolve));
-      const returnedBeforeCommit = returned;
-      commit.resolve();
-      await handling;
-      expect(returnedBeforeCommit).toBe(false);
-      expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
-      expect(mockHydrateResumableRun).toHaveBeenCalledTimes(1);
-      expect(platform.sendMessage).toHaveBeenCalledWith(
-        'conv-1',
-        expect.stringContaining('Continuation requested')
-      );
-      expect(server.processes[0].toolResponses).toHaveLength(0);
-    }
-  );
-
-  test('a container run is resolved but not resumed from chat', async () => {
-    // Chat cannot rewire the container, so the executor would refuse the resume.
-    arrangeGatedChat({
-      metadata: { approval: { nodeId: 'gate-1', message: 'Apply?' }, isolation: 'container' },
-    });
-    const toolReplies: string[] = [];
-    agentCallsManageRun({ action: 'approve', runId: 'run-1', confirm: true }, toolReplies);
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'apply the changes', { actor: operator });
-
-    expect(mockResolveApprovalGate).toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(toolReplies[0]).toContain('archon workflow resume');
-    // The prompt must have warned the agent before it acted.
-    expect(lastPrompt()).toContain('isolation container');
-  });
-
   test('an unscoped conversation gets the gate but no instruction to resolve it', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(
       Promise.resolve(makeConversation({ codebase_id: null }))
@@ -1173,37 +883,5 @@ describe('paused approval gate routing', () => {
     expect(prompt).toContain('## Paused Approval Gate');
     expect(prompt).toContain('no project is attached');
     expect(prompt).not.toContain('resolve the gate as APPROVED');
-  });
-
-  test('manage_run without confirm previews the gate action and resolves nothing', async () => {
-    arrangeGatedChat();
-    const toolReplies: string[] = [];
-    agentCallsManageRun({ action: 'approve', runId: 'run-1' }, toolReplies);
-
-    await handleMessage(makePlatform(), 'conv-1', 'maybe approve it?', { actor: operator });
-
-    expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(toolReplies[0]).toContain('confirm');
-  });
-
-  test('a resolved gate whose workflow is gone reports the decision and stops', async () => {
-    arrangeGatedChat();
-    // Discovery finds nothing, so the continuation cannot locate the definition.
-    mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
-      Promise.resolve({ workflows: [], errors: [] })
-    );
-    const toolReplies: string[] = [];
-    agentCallsManageRun({ action: 'approve', runId: 'run-1', confirm: true }, toolReplies);
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'ship it', { actor: operator });
-
-    expect(mockResolveApprovalGate).toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('was not found')
-    );
   });
 });

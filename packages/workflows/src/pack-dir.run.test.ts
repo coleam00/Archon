@@ -39,14 +39,18 @@ afterEach(async () => {
 
 const packRoot = (pack: string): string => join(cwd, '.archon', 'workflows', pack);
 
-/** A packaged workflow plus a `.shared/doc.md` naming its pack, so a read proves which pack it reached. */
+/**
+ * A packaged workflow, in `group` when given, plus a `.shared/doc.md` naming its pack, so
+ * a read proves which pack it reached.
+ */
 async function writePackWorkflow(
   pack: string,
   name: string,
   yaml: string,
-  commands: Record<string, string> = {}
+  commands: Record<string, string> = {},
+  group?: string
 ): Promise<void> {
-  const dir = join(packRoot(pack), name);
+  const dir = join(packRoot(pack), ...(group === undefined ? [] : [group]), name);
   await mkdir(join(dir, 'commands'), { recursive: true });
   await writeFile(join(dir, `${name}.yaml`), yaml);
   for (const [command, body] of Object.entries(commands)) {
@@ -54,6 +58,10 @@ async function writePackWorkflow(
   }
   await mkdir(join(packRoot(pack), '.shared'), { recursive: true });
   await writeFile(join(packRoot(pack), '.shared', 'doc.md'), `doc of ${pack}`);
+  if (group !== undefined) {
+    await mkdir(join(packRoot(pack), '.pack'), { recursive: true });
+    await writeFile(join(packRoot(pack), '.pack', 'pack.yaml'), `groups: [${group}]\n`);
+  }
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {
@@ -98,6 +106,7 @@ function recordingDeps(
 }
 
 describe('$PACK_DIR', () => {
+  // Both workflows sit one group folder deep (#7302): $PACK_DIR is the pack, not the group.
   it("names the pack of the file that authored each node, in the run's source", async () => {
     await writePackWorkflow(
       'beta',
@@ -108,7 +117,9 @@ description: included from another pack
 nodes:
   - id: read
     bash: cat "$PACK_DIR/.shared/doc.md"
-`
+`,
+      {},
+      'steps'
     );
     await writePackWorkflow(
       'alpha',
@@ -133,7 +144,8 @@ nodes:
   - id: blk
     include: beta-block
 `,
-      { ask: 'Policy at $PACK_DIR/.shared/doc.md' }
+      { ask: 'Policy at $PACK_DIR/.shared/doc.md' },
+      'flows'
     );
 
     const store = new InMemoryStore();

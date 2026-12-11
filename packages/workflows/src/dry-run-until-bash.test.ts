@@ -168,34 +168,31 @@ ${ending}`,
     );
   });
 
-  test.each(['field', 'signal'] as const)(
-    'generated completion %s cannot bypass an enabled probe',
-    async channel => {
-      const cwd = temporaryDirectory();
-      const result = await dryRunWorkflow({
-        cwd,
-        execCode: true,
-        defaultStubs: true,
-        workflow: makeTestWorkflow({
-          name: 'generated-field',
-          nodes: [
-            {
-              id: 'review',
-              ...(channel === 'field' ? { output_format: verdictSchema } : {}),
-              loop: {
-                prompt: 'review',
-                max_iterations: 2,
-                ...(channel === 'field' ? { until_field: 'done' } : { until: 'DONE' }),
-                until_bash: 'touch probe',
-              },
+  test('a generated completion field cannot bypass an enabled probe', async () => {
+    const cwd = temporaryDirectory();
+    const result = await dryRunWorkflow({
+      cwd,
+      execCode: true,
+      defaultStubs: true,
+      workflow: makeTestWorkflow({
+        name: 'generated-field',
+        nodes: [
+          {
+            id: 'review',
+            output_format: verdictSchema,
+            loop: {
+              prompt: 'review',
+              max_iterations: 2,
+              until_field: 'done',
+              until_bash: 'touch probe',
             },
-          ],
-        }),
-      });
-      expect(result.outcome).toBe('failed');
-      expect(existsSync(join(cwd, 'probe'))).toBe(false);
-    }
-  );
+          },
+        ],
+      }),
+    });
+    expect(result.outcome).toBe('failed');
+    expect(existsSync(join(cwd, 'probe'))).toBe(false);
+  });
 
   test('configured environment preserves input and engine ownership', async () => {
     const cwd = temporaryDirectory();
@@ -431,34 +428,31 @@ ${ending}`,
     expect(existsSync(join(cwd, 'probe'))).toBe(true);
   });
 
-  test.each(['field', 'signal'] as const)(
-    'a satisfied %s channel short-circuits the probe',
-    async channel => {
-      const cwd = temporaryDirectory();
-      const result = await dryRunWorkflow({
-        cwd,
-        execCode: true,
-        workflow: makeTestWorkflow({
-          name: 'short-circuit',
-          nodes: [
-            {
-              id: 'review',
-              ...(channel === 'field' ? { output_format: verdictSchema } : {}),
-              loop: {
-                prompt: 'review',
-                max_iterations: 3,
-                until_bash: 'touch probe',
-                ...(channel === 'field' ? { until_field: 'done' } : { until: 'DONE' }),
-              },
+  test('a satisfied field channel short-circuits the probe', async () => {
+    const cwd = temporaryDirectory();
+    const result = await dryRunWorkflow({
+      cwd,
+      execCode: true,
+      workflow: makeTestWorkflow({
+        name: 'short-circuit',
+        nodes: [
+          {
+            id: 'review',
+            output_format: verdictSchema,
+            loop: {
+              prompt: 'review',
+              max_iterations: 3,
+              until_bash: 'touch probe',
+              until_field: 'done',
             },
-          ],
-        }),
-        stubs: { review: channel === 'field' ? { done: true, note: 'accepted' } : 'DONE' },
-      });
-      expect(result.outcome).toBe('completed');
-      expect(existsSync(join(cwd, 'probe'))).toBe(false);
-    }
-  );
+          },
+        ],
+      }),
+      stubs: { review: { done: true, note: 'accepted' } },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(existsSync(join(cwd, 'probe'))).toBe(false);
+  });
 
   test.each(
     process.platform === 'win32'

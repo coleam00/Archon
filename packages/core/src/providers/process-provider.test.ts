@@ -250,7 +250,7 @@ test('source descriptor mismatch without a run names restart advice', async () =
     () => collect(runtime.sendQuery('turn', tmpdir())),
     () => runtime.checkCredential({ env: {}, signal }),
     () => runtime.diagnose?.({ signal }),
-    () => runtime.listModels?.({ signal }),
+    () => runtime.listModels({ scope: 'install', env: {}, signal }),
     () => runtime.resolveCredentialModel?.({ cwd: tmpdir() }),
   ]) {
     await expect(operation()).rejects.toEqual(
@@ -444,8 +444,14 @@ test('information hooks round-trip through fresh processes and close them', asyn
     });
     const firstPid = Number(readFileSync(file, 'utf8'));
     expect(alive(firstPid)).toBe(false);
-    expect(await runtime.listModels?.({ signal: new AbortController().signal })).toEqual({
-      models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
+    expect(
+      await runtime.listModels({ scope: 'install', env: {}, signal: new AbortController().signal })
+    ).toEqual({
+      state: 'models',
+      models: [
+        { id: 'fixture/model', label: 'Fixture model', reasoningLevels: ['low', 'high'] },
+        { id: 'fixture/other', label: 'Other fixture model' },
+      ],
     });
     const secondPid = Number(readFileSync(file, 'utf8'));
     expect(secondPid).not.toBe(firstPid);
@@ -453,6 +459,26 @@ test('information hooks round-trip through fresh processes and close them', asyn
   } finally {
     await removeTempTree(directory);
   }
+});
+
+test("a user-scope listing starts the plugin with the user's env and sends their credentials", async () => {
+  expect(
+    await provider().listModels({
+      scope: 'user',
+      env: { USER_LIST_KEY: 'user-env-value' },
+      protectedEnvKeys: ['USER_LIST_KEY'],
+      userCredentialEnvKeys: ['USER_LIST_KEY'],
+      userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'user-key' }],
+      signal: new AbortController().signal,
+    })
+  ).toEqual({
+    state: 'models',
+    models: [
+      { id: 'openai/api_key', label: 'openai' },
+      // Read from the plugin's own process env: the value never crossed as request data.
+      { id: 'env/USER_LIST_KEY', label: 'user-env-value' },
+    ],
+  });
 });
 
 test('diagnostic hook errors withhold plugin prose and stderr', async () => {
@@ -494,7 +520,7 @@ test.each(['models', 'diagnose'] as const)(
     try {
       const pending =
         operation === 'models'
-          ? runtime.listModels?.({ signal: abort.signal })
+          ? runtime.listModels({ scope: 'install', env: {}, signal: abort.signal })
           : runtime.diagnose?.({ signal: abort.signal });
       for (let attempt = 0; attempt < 200 && !existsSync(file); attempt++) await Bun.sleep(10);
       expect(existsSync(file)).toBe(true);

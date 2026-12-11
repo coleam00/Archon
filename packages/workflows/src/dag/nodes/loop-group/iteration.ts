@@ -21,11 +21,7 @@ import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../s
 import { canSuspend, isGateNode } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import {
-  aggregateProviderFailure,
-  rootFailures,
-  stripCompletionTags,
-} from '../../../executor-shared';
+import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
@@ -125,14 +121,9 @@ export async function runLoopGroupIteration(
 
   // Carry prior-iteration snapshot forward for $LOOP_PREV.* on the next iteration.
   state.loopPrevOutputs = new Map(body.scopedNodeOutputs);
-  const iterationOutput = acceptIterationOutput(run, state, body);
-  const prevIterationOutput = iterationOutput.prevIterationOutput;
+  const prevIterationOutput = acceptIterationOutput(run, state, body);
 
-  const completion = await checkCompletion(run, i, {
-    body,
-    iterationOutput: iterationOutput.raw,
-    prevIterationOutput,
-  });
+  const completion = await checkCompletion(run, i, { body, prevIterationOutput });
   if (completion.kind === 'failed') return completion.failure;
   const completionChecks = completion.checks;
 
@@ -365,11 +356,21 @@ async function failedBody(
   });
   if (failedBodyOutputs.length === 0) return undefined;
   const failedBodyNodes = failedBodyOutputs.map(({ id, output }) => `'${id}': ${output.error}`);
+  const roots = rootFailures(run.bodyNodes, body.scopedNodeOutputs);
   const providerFailure = aggregateProviderFailure(
-    rootFailures(run.bodyNodes, body.scopedNodeOutputs).map(({ output }) => output.providerFailure),
+    roots.map(({ output }) => output.providerFailure),
     Date.now(),
     ctx.providerLimitDeadline
   );
+  // The provider of the failure the group forwards: a body node's binding, or what a nested
+  // group recorded. The aggregate is one of the roots' own failures, so it is found by identity.
+  const execution = roots.find(
+    ({ output }) => providerFailure !== undefined && output.providerFailure === providerFailure
+  )?.output.execution;
+  const lifecycle = execution?.lifecycle;
+  const failureProvider =
+    (lifecycle?.status === 'failed' ? lifecycle.failureProvider : undefined) ??
+    execution?.binding.provider;
   const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
@@ -382,6 +383,7 @@ async function failedBody(
     error: errorMsg,
     failureKind: 'child_failed',
     ...(providerFailure !== undefined ? { providerFailure } : {}),
+    ...(failureProvider !== undefined ? { failureProvider } : {}),
     ...run.progress.usage,
     loopIterations: i,
   };
@@ -455,16 +457,11 @@ async function ownedSuspensionPoint(
 }
 
 /**
- * Make this iteration's output the group's last output. Returns the raw output, which
- * signal detection reads, and the previous iteration's (cleaned) output, which the
- * until_bash env exposes as LOOP_PREV_OUTPUT (previous iteration, same semantics as
- * executeLoopNode; empty on the first iteration).
+ * Make this iteration's output the group's last output. Returns the previous iteration's
+ * output, which the until_bash env exposes as LOOP_PREV_OUTPUT (previous iteration, same
+ * semantics as executeLoopNode; empty on the first iteration).
  */
-function acceptIterationOutput(
-  run: LoopGroupRun,
-  state: LoopGroupState,
-  body: BodyRun
-): { raw: string; prevIterationOutput: string } {
+function acceptIterationOutput(run: LoopGroupRun, state: LoopGroupState, body: BodyRun): string {
   // DELIBERATELY NOT `returns:`-aware (#2470): a loop_group's per-iteration output is
   // the iteration's own result, not a caller contract — `returns:` selects a WORKFLOW's
   // result and only rebinds a child run's terminal output (see executeDagWorkflow). Leave
@@ -472,27 +469,22 @@ function acceptIterationOutput(
   const iterationResult = loopGroupIterationOutput(run.bodyNodes, body.scopedNodeOutputs);
   const iterationOutput = iterationResult?.output ?? '';
   const prevIterationOutput = state.lastOutput;
-  // Signal detection uses the raw output; the stored/returned output is stripped of
-  // completion-signal tags so the marker never leaks into $groupId.output (mirrors
-  // executeLoopNode's cleanOutput handling).
-  state.lastOutput = stripCompletionTags(iterationOutput, run.node.loop_group.until);
-  // The sink's structured payload rides along AS-IS (#2637): a JSON payload never
-  // contains the completion tag, so no stripping applies to it.
+  state.lastOutput = iterationOutput;
+  // The sink's structured payload rides along AS-IS (#2637).
   state.lastStructuredOutput =
     iterationResult !== undefined && 'structuredOutput' in iterationResult
       ? iterationResult.structuredOutput
       : undefined;
-  return { raw: iterationOutput, prevIterationOutput };
+  return prevIterationOutput;
 }
 
 /** The group's completion channels for one iteration; a cancelled until_bash fails the group. */
 function checkCompletion(
   run: LoopGroupRun,
   i: number,
-  iteration: { body: BodyRun; iterationOutput: string; prevIterationOutput: string }
+  iteration: { body: BodyRun; prevIterationOutput: string }
 ): Promise<CompletionResult<LoopGroupBodyResult>> {
   return checkLoopCompletion(run.node.loop_group, {
-    outputs: [iteration.iterationOutput],
     runUntilBash: script => iterationUntilBash(run, i, script, iteration),
   });
 }

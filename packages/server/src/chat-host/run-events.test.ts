@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { RunTriggers } from './run-triggers';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,11 +100,14 @@ test.each([false, true])(
       ['fixture-chat', make('fixture-chat', first)],
       ['other-chat', make('other-chat', second)],
     ]);
-    const unsubscribe = subscribeChatRunEvents(plugins, new Map());
+    // The inbound message that started the first run, as the chat host recorded it.
+    const triggers = new RunTriggers();
+    const unsubscribe = subscribeChatRunEvents(plugins, new Map(), triggers);
     try {
       const runs = await Promise.all(
         ['fixture-chat', 'other-chat', 'web'].map(platform => createRun(platform, background))
       );
+      triggers.record(runs[0]!.id, 'message-1');
       const emitter = getWorkflowEventEmitter();
       for (const [index, run] of runs.entries()) {
         emitter.registerRun(run.id, `thread-${['fixture-chat', 'other-chat', 'web'][index]}`);
@@ -146,7 +150,11 @@ test.each([false, true])(
       }
       expect(first.map(event => event.runId)).toEqual(Array(4).fill(runs[0]!.id));
       expect(second.map(event => event.runId)).toEqual(Array(4).fill(runs[1]!.id));
-      expect(first[0]).toMatchObject({ conversationId: 'thread-fixture-chat' });
+      expect(first[0]).toMatchObject({
+        conversationId: 'thread-fixture-chat',
+        triggerMessageId: 'message-1',
+      });
+      expect(second[0]).not.toHaveProperty('triggerMessageId');
       expect(first[2]).toMatchObject({ type: 'approval_pending' });
       expect(first[2]).not.toHaveProperty('authoredOutcome');
       expect(first[3]).toEqual({
@@ -212,7 +220,7 @@ test('a stalled plugin does not delay run events for another plugin', async () =
       }),
     ],
   ]);
-  const unsubscribe = subscribeChatRunEvents(plugins, new Map());
+  const unsubscribe = subscribeChatRunEvents(plugins, new Map(), new RunTriggers());
   try {
     const stalled = await createRun('fixture-chat');
     const healthy = await createRun('other-chat');
@@ -246,7 +254,11 @@ test('a cancelled run carries its cancellation reason to the plugin', async () =
   supervisor.runEvent = async event => {
     delivered.push(event);
   };
-  const unsubscribe = subscribeChatRunEvents(new Map([['fixture-chat', supervisor]]), new Map());
+  const unsubscribe = subscribeChatRunEvents(
+    new Map([['fixture-chat', supervisor]]),
+    new Map(),
+    new RunTriggers()
+  );
   try {
     const run = await createRun('fixture-chat');
     getWorkflowEventEmitter().emit({
@@ -325,7 +337,8 @@ test('a failed run keeps the kind of its own failure when routing lags behind a 
   const delivered: ChatRunEvent[] = [];
   const unsubscribe = subscribeChatRunEvents(
     new Map([['fixture-chat', collectingSupervisor(delivered)]]),
-    new Map()
+    new Map(),
+    new RunTriggers()
   );
   let release: () => void = () => {};
   const held = new Promise<void>(resolve => {
@@ -374,7 +387,11 @@ test('a failed node and its failed run carry the recorded failure kind to the pl
   supervisor.runEvent = async event => {
     delivered.push(event);
   };
-  const unsubscribe = subscribeChatRunEvents(new Map([['fixture-chat', supervisor]]), new Map());
+  const unsubscribe = subscribeChatRunEvents(
+    new Map([['fixture-chat', supervisor]]),
+    new Map(),
+    new RunTriggers()
+  );
   try {
     const run = await createRun('fixture-chat');
     await getDatabase().query(
@@ -436,7 +453,11 @@ test('a failed event for a run that has since completed carries no outcome', asy
   supervisor.runEvent = async event => {
     delivered.push(event);
   };
-  const unsubscribe = subscribeChatRunEvents(new Map([['fixture-chat', supervisor]]), new Map());
+  const unsubscribe = subscribeChatRunEvents(
+    new Map([['fixture-chat', supervisor]]),
+    new Map(),
+    new RunTriggers()
+  );
   try {
     const run = await createRun('fixture-chat');
     // The run was resumed in place and completed before the failed event was routed.
@@ -537,7 +558,8 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
     );
     const unsubscribe = subscribeChatRunEvents(
       new Map([[descriptor.id, supervisor]]),
-      identity === 'missing-platform' ? new Map() : new Map([[descriptor.id, platform]])
+      identity === 'missing-platform' ? new Map() : new Map([[descriptor.id, platform]]),
+      new RunTriggers()
     );
     try {
       const run = await createRun(descriptor.id);
@@ -569,8 +591,9 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
       await finished;
       const card = delivered.find(event => event.type === 'approval_pending');
       if (identity === 'matching') {
-        expect(card?.message).toContain('/archon-workflow approve child-full-id');
-        expect(card?.message).not.toContain('/workflow ');
+        // A run operation is a CLI command on every chat surface.
+        expect(card?.message).toContain('archon workflow approve child-full-id');
+        expect(card?.message).not.toContain('/archon-workflow');
       } else if (identity === 'missing-platform') {
         expect(card).toBeUndefined();
       } else {

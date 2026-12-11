@@ -1,26 +1,29 @@
 /**
  * A run of a workflow that declares `resource:` takes a slot on it before it is claimed,
  * however the run was started. A start waits here for its slot, and at its claim for its item
- * and its checkout (`waitForTurn`). While the install hold is set, a hand start waits for the
- * lift at whichever of the two comes first, and while the run limit is full, for a run to end.
+ * and its checkout (`waitForTurn`). While a hold keeps it, a hand start waits for the lift at
+ * whichever of the two comes first, and while the run limit is full, for a run to end.
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
 import { createLogger } from '@archon/paths';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import { checkoutInUseMessage, formatRunCommand } from './checkout-in-use-message';
+import {
+  checkoutInUseMessage,
+  formatRunCommand,
+  pausedRunActionLines,
+} from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { StartBlocker } from './resource-start-store';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   DEFAULT_RESOURCE_CAPACITY,
-  describeInstallHold,
-  type InstallHold,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
-import { InstallHeldError, RunLimitError } from './store/errors';
+import { StartHeldError, RunLimitError } from './store/errors';
+import { describeHolds, type Hold } from './schemas/hold';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -75,8 +78,13 @@ export async function checkoutHold(
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = formatRunCommand(platform, 'cancel', workflowRun.id);
+  // A paused holder ends only once it is answered, so the wait says how.
+  const answer =
+    holder?.status === 'paused'
+      ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
+      : ' ';
   return {
-    waiting: `this checkout, held by ${by}. The run starts when that run ends. To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
+    waiting: `this checkout, held by ${by}. The run starts when that run ends.${answer}To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
     refusal: `${
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
@@ -94,14 +102,15 @@ export async function checkoutHold(
   };
 }
 
-/** The hold of a start that the install hold keeps from admission. */
-export function installHold(hold: InstallHold): StartHold {
-  const by = describeInstallHold(hold);
+/** The hold of a start that holds (`keepingHolds`) keep from admission. */
+export function heldByHolds(holds: readonly Hold[]): StartHold {
+  const by = describeHolds(holds);
   return {
-    waiting: `the install hold (${by}). The run starts when the hold is lifted.`,
-    refusal: `New runs are held on this install (${by}); the start does not wait.`,
-    wait: { kind: 'install_hold' },
-    log: { installHoldSetAt: hold.setAt },
+    waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} lifted.`,
+    refusal: `The start is held by ${by}; it does not wait.`,
+    // Stored on the run row: a start only the install hold keeps records what older binaries read.
+    wait: { kind: holds.every(hold => hold.target.scope === 'install') ? 'install_hold' : 'hold' },
+    log: { holdIds: holds.map(hold => hold.id) },
   };
 }
 
@@ -318,7 +327,7 @@ export async function holdWorkflowResource(
         if (!blocker) return { done: undefined };
         lastHeld = await resourceHold(deps, platform, workflowRun, resource, blocker);
       } catch (error) {
-        if (error instanceof InstallHeldError) lastHeld = installHold(error.hold);
+        if (error instanceof StartHeldError) lastHeld = heldByHolds(error.holds);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
         else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
       }

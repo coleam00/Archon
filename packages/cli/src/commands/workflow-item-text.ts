@@ -3,11 +3,8 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import {
-  describeInstallHold,
-  type RunStartOrigin,
-  type StartCause,
-} from '@archon/workflows/schemas/resource-start';
+import type { RunStartOrigin, StartCause } from '@archon/workflows/schemas/resource-start';
+import { describeHolds } from '@archon/workflows/schemas/hold';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
   ItemAnswer,
@@ -24,6 +21,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
+import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
@@ -169,6 +167,12 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
       `            change: ${files} file${files === 1 ? '' : 's'}, +${added} -${removed} at ${commit.slice(0, 12)} from ${base.slice(0, 12)}`
     );
   }
+  return [...lines, ...runStandingLines(run)];
+}
+
+/** What holds a run, or what its end may have left undone: a pause, a wait, a lost hand-off. */
+function runStandingLines(run: ItemRun | WindowItemRun): string[] {
+  const lines: string[] = [];
   if (run.operatorPause) lines.push(`            ${describeOperatorPause(run.operatorPause)}`);
   if (run.awaitingExecution)
     lines.push(`            ${awaitingExecutionText(run.awaitingExecution)}`);
@@ -179,6 +183,8 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
         run.heldBehind
       )
     );
+  if (run.handOffIncomplete)
+    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
   return lines;
 }
 
@@ -229,7 +235,7 @@ function queuedLines(
 /** A start not yet prepared: kept by the install hold, or waiting for its host's drain. */
 function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: boolean): string[] {
   const head = `  receipt ${start.receiptId}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
-  if (held) return [`${head}, waits for the install hold`];
+  if (held) return [`${head}, waits for the holds above`];
   if (start.hostId === null)
     return [`${head}, names no host; archon trigger inspect ${start.receiptId} shows it`];
   return [
@@ -255,16 +261,16 @@ function preparingLines(start: ItemPreparingStart): string[] {
  */
 function startSectionLines(read: WindowItem, served: ReadonlySet<string>): string[] {
   const lines = ['', 'Waiting to start:'];
-  if (read.hold)
+  if (read.holds.length > 0)
     lines.push(
-      `  New runs are held on this install (${describeInstallHold(read.hold)}); nothing starts until archon hold lift.`
+      `  New starts on this item are held by ${describeHolds(read.holds)}; nothing starts until no hold keeps it (archon hold list).`
     );
   const full = fullRunLimit(read.runLimit);
   if (full)
     lines.push(
       `  The run limit is full (${describeRunLimit(full)}); nothing new starts until a run ends.`
     );
-  const held = read.hold !== null;
+  const held = read.holds.length > 0;
   for (const start of read.held) lines.push(...heldLines(start, served, held));
   for (const start of read.preparing) lines.push(...preparingLines(start));
   const unplaced = read.degraded.flatMap(report =>
@@ -421,6 +427,7 @@ function itemFactLines(read: WindowItem): string[] {
   if (read.landing !== null)
     lines.push(`Lands on: ${read.landing.branch} (${landingSourceText(read.landing)})`);
   if (read.priority !== null) lines.push(`Priority: ${prioritySourceText(read.priority)}`);
+  if (read.holds.length > 0) lines.push(`Held: new starts wait for ${describeHolds(read.holds)}`);
   for (const report of read.degraded)
     if (report.reason === 'landing_unresolved') lines.push(`Lands on: unknown. ${report.message}`);
   return lines;

@@ -1,6 +1,5 @@
 import type { ChatContext, ChatRunEvent, RunActionResult } from '@archon/chat-contract';
 import type { BlockButtonAction, ButtonAction } from '@slack/bolt';
-import { descriptor } from './descriptor';
 import {
   REACTION_FAILURE,
   REACTION_RUNNING,
@@ -38,6 +37,8 @@ interface RunState {
   nodes: Map<string, NodeSnapshot>;
   pendingEdit?: ReturnType<typeof setTimeout>;
   approvals: Map<string, ApprovalMessage>;
+  /** The message that started the run, which its reactions mark. */
+  trigger?: SlackMessageRef;
 }
 
 const STATUS_UPDATE_DEBOUNCE_MS = 500;
@@ -80,6 +81,10 @@ export class SlackWorkflowBridge {
     switch (event.type) {
       case 'workflow_started': {
         const [channel, threadTs] = splitConversationId(event.conversationId);
+        // A resumed run starts again without a trigger of its own and keeps the first one.
+        const trigger = event.triggerMessageId
+          ? { channel, ts: event.triggerMessageId }
+          : this.runs.get(event.runId)?.trigger;
         const state: RunState = {
           runId: event.runId,
           workflowName: event.workflowName,
@@ -90,9 +95,9 @@ export class SlackWorkflowBridge {
           status: 'running',
           nodes: new Map(),
           approvals: new Map(),
+          trigger,
         };
         this.runs.set(event.runId, state);
-        const trigger = this.adapter.getTriggeringMessage(event.conversationId);
         if (trigger) await this.addReactionSafe(trigger, REACTION_RUNNING);
         const { blocks, fallbackText } = buildStatusBlocks(this.snapshot(state));
         const result = await this.adapter.getApp().client.chat.postMessage({
@@ -131,7 +136,7 @@ export class SlackWorkflowBridge {
     clearTimeout(state.pendingEdit);
     state.pendingEdit = undefined;
     const closing = this.closeApprovals(state, event.status);
-    const trigger = this.adapter.getTriggeringMessage(state.conversationId);
+    const { trigger } = state;
     if (trigger) {
       await this.removeReactionSafe(trigger, REACTION_RUNNING);
       const execution = event.status === 'completed' ? REACTION_SUCCESS : REACTION_FAILURE;
@@ -152,7 +157,6 @@ export class SlackWorkflowBridge {
       failureKind: event.failureKind,
     });
     await closing;
-    this.adapter.clearTriggeringMessage(state.conversationId);
   }
 
   private async onApprovalPending(
@@ -432,7 +436,7 @@ export class SlackWorkflowBridge {
     let note = `Stopped the run's live owner process (pid ${String(result.pid)}), then cancelled the run.`;
     for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
     if (result.cascadeFailures > 0)
-      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`${descriptor.workflowCommand.prefix}status\`.`;
+      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`;
     if (result.blockedParentRunId)
       note += `\n:warning: Parent run \`${result.blockedParentRunId}\` was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`;
     await this.postActionNote(body, runId, note);

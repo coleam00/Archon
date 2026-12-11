@@ -6,7 +6,6 @@ import {
   isLoopGroupNode,
   isWaitNode,
   isWorkflowNode,
-  loopGroupOutputNodes,
 } from '../schemas';
 import { isOutputFormatEnforced } from '../schemas/node-ignored-fields';
 import { declaredFieldsFromSchema, outputFieldConstraints } from '../output-ref';
@@ -417,36 +416,6 @@ function nodeOutputFormatCompileError(node: DagNode): string | null {
     const compileError = compileOutputSchema(node.output_format);
     if (compileError !== null) {
       return `Node '${node.id}' declares an output_format that cannot be compiled: ${compileError}`;
-    }
-  }
-  return null;
-}
-
-/** A root `type` without "string" means the node's output is serialized JSON, never prose. */
-function outputSchemaExcludesStrings(schema: Record<string, unknown>): boolean {
-  const { type } = schema;
-  if (type === undefined) return false;
-  return Array.isArray(type) ? !type.includes('string') : type !== 'string';
-}
-
-export function validateLoopGroupProseCompletion(
-  nodes: readonly (DagNode | IncludeDirective)[]
-): string | null {
-  for (const node of nodes) {
-    if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
-    const bodyError = validateLoopGroupProseCompletion(node.loop_group.nodes);
-    if (bodyError) return bodyError;
-    if (node.loop_group.until === undefined || node.loop_group.until_bash !== undefined) continue;
-    // Any candidate can be the one an iteration's output is read from.
-    const outputNode = loopGroupOutputNodes(node.loop_group.nodes).find(
-      candidate =>
-        !isIncludeDirective(candidate) &&
-        isOutputFormatEnforced(candidate) &&
-        candidate.output_format !== undefined &&
-        outputSchemaExcludesStrings(candidate.output_format)
-    );
-    if (outputNode !== undefined) {
-      return `loop_group '${node.id}': node '${outputNode.id}', which the group's output is read from, declares a non-string output_format, so the prose until signal cannot be detected in serialized structured output. Use loop_group.until_bash to read that node's structured field instead`;
     }
   }
   return null;

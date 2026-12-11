@@ -20,7 +20,11 @@ import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { refusedStartLines, runAttentionLines } from '@archon/workflows/attention-text';
+import {
+  handOffIncompleteLines,
+  refusedStartLines,
+  runAttentionLines,
+} from '@archon/workflows/attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -212,8 +216,8 @@ export async function presentRunResult(
     console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
     await printRunUsage(host, run);
   } else if (result.success) {
-    // Surface workflow result to Web UI as a result card (mirrors the background dispatch
-    // result message in core's orchestrator/dispatch/background-run.ts).
+    // Surface workflow result to Web UI as a result card (as a chat-started run's result
+    // card does, in core's workflows/run-result-message.ts).
     // Paused workflows are handled in the branch above and intentionally do not get a result card.
     if ('summary' in result && result.summary) {
       await sendResultCard(
@@ -314,14 +318,23 @@ async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promi
 }
 
 /**
- * The run completed, but a start its end caused was refused: say so, from its stop. Here and
- * in `workflow get`, which `trigger fire` points to for a detached run.
+ * The run completed, but a start its end caused was refused, or a trigger file that may bind
+ * its end did not read: say so, from its stop. Here and in `workflow get`, which `trigger fire`
+ * points to for a detached run.
  */
 export function printRefusedStart(run: WorkflowRun | null): void {
-  const refused = run === null ? undefined : readItemStopped(run.metadata)?.refused;
-  if (refused === undefined) return;
-  console.log('  Next stage not started:');
-  for (const line of refusedStartLines(refused)) console.log(`    ${line}`);
+  const stopped = run === null ? undefined : readItemStopped(run.metadata);
+  if (stopped?.refused === undefined && stopped?.handOffIncomplete === undefined) return;
+  console.log(
+    stopped.refused === undefined
+      ? '  Next stage may not have started:'
+      : '  Next stage not started:'
+  );
+  for (const line of [
+    ...refusedStartLines(stopped.refused ?? []),
+    ...handOffIncompleteLines(stopped.handOffIncomplete ?? []),
+  ])
+    console.log(`    ${line}`);
 }
 
 async function presentDurableWait(

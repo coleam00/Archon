@@ -13,9 +13,8 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
-import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
+import { runResultMessage } from '@archon/core/workflows/run-result-message';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
-import type { WorkflowExecutionResult } from '@archon/workflows/schemas';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
@@ -164,34 +163,20 @@ async function followInParent(
   });
 }
 
-/** What the origin conversation is told when the resumed run settles; `undefined` says nothing. */
-function endMessage(
-  destination: WorkflowResumeDestination | undefined,
-  run: WorkflowRun,
-  result: WorkflowExecutionResult
-): string | undefined {
-  if ('paused' in result || (result.success && 'handedOff' in result)) return undefined;
-  if ('cancelledByNode' in result) return cancelledByNodeLabel(result.cancelledByNode);
-  if (!result.success) {
-    return result.workflowRunId === undefined
-      ? undefined
-      : `Workflow **${run.workflow_name}** failed: ${result.error}`;
-  }
-  if (result.summary) return result.summary;
-  // A run that executes in its origin conversation has already reported there.
-  return destination?.conversationId === destination?.resultConversationId
-    ? undefined
-    : `Workflow **${run.workflow_name}** finished.`;
-}
-
+/**
+ * Post the settled run's result card where its origin reads results. A success's card follows
+ * the one rule every chat result follows (`runResultMessage`).
+ */
 async function surfaceEnd(
   destination: WorkflowResumeDestination | undefined,
   run: WorkflowRun,
-  message: string | undefined
+  message: () => Promise<string | undefined> | string | undefined
 ): Promise<void> {
-  if (destination?.resultConversationId === undefined || message === undefined) return;
+  if (destination?.resultConversationId === undefined) return;
   try {
-    await destination.platform.sendMessage(destination.resultConversationId, message, {
+    const text = await message();
+    if (text === undefined) return;
+    await destination.platform.sendMessage(destination.resultConversationId, text, {
       category: 'workflow_result',
       segment: 'new',
       workflowResult: { workflowName: run.workflow_name, runId: run.id },
@@ -263,7 +248,9 @@ async function admitFromServer(
     void admission.settled
       .then(
         result =>
-          surfaceEnd(destination, resumableRun, endMessage(destination, resumableRun, result)),
+          surfaceEnd(destination, resumableRun, () =>
+            runResultMessage(host.deps.store, resumableRun.workflow_name, resumableRun.id, result)
+          ),
         (error: unknown) => {
           // A run whose terminal status could not be written is NOT an ordinary failure:
           // its row still reads `running`, and `listDueWorkflowContinuations` only selects
@@ -284,13 +271,11 @@ async function admitFromServer(
           );
           if (!destination) return;
           const get = spellWorkflowCommand(destination.platform, `get ${resumableRun.id}`);
-          return surfaceEnd(
-            destination,
-            resumableRun,
+          return surfaceEnd(destination, resumableRun, () =>
             unsaved
               ? `⚠️ Run \`${resumableRun.id.slice(0, 8)}\` of **${resumableRun.workflow_name}** finished, but its ` +
-                  'final status could not be saved. The run may still show as running — check it ' +
-                  `with \`${get}\` before starting another.`
+                'final status could not be saved. The run may still show as running — check it ' +
+                `with \`${get}\` before starting another.`
               : `Workflow **${resumableRun.workflow_name}** failed: ${error instanceof Error ? error.message : String(error)}`
           );
         }
@@ -306,18 +291,32 @@ async function admitFromServer(
   return admission;
 }
 
-/** The server owns cadence and overlap; independent hosts compete through the engine CAS. */
+export interface WorkflowContinuationSchedulerOptions {
+  /** Continue due runs on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
+  wake?: { host: WorkflowHost; resolveDestination?: WorkflowResumeDestinationResolver };
+  /** The server's other per-tick work, which runs whether or not this server wakes. */
+  onTick?: () => void;
+}
+
+/**
+ * The server owns the tick's cadence and overlap. The wake pass is one of the tick's jobs and
+ * optional; independent hosts that wake compete for a run through the engine CAS.
+ */
 export function startWorkflowContinuationScheduler(
-  host: WorkflowHost,
-  resolveDestination: WorkflowResumeDestinationResolver = async () => ({ kind: 'headless' }),
-  onTick?: () => void
+  options: WorkflowContinuationSchedulerOptions
 ): void {
   if (continuationScheduler !== undefined) return;
+  const { wake, onTick } = options;
   const tick = (): void => {
-    if (!scanInProgress) {
+    if (wake && !scanInProgress) {
       scanInProgress = true;
-      void wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
-        admitFromServer(host, run, resolveDestination, cursor)
+      void wakeDueWorkflowContinuations(wake.host.deps.store, new Date(), (run, cursor) =>
+        admitFromServer(
+          wake.host,
+          run,
+          wake.resolveDestination ?? (async () => ({ kind: 'headless' })),
+          cursor
+        )
       )
         .then(
           outcomes =>

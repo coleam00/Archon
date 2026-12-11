@@ -19,7 +19,14 @@ import {
 } from '@archon/workflows/store-conformance';
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { answerAttentionItem } from '../operations/attention-items';
-import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
+import {
+  ask,
+  deleteByAge,
+  itemDeps,
+  openRefs,
+  operator,
+  type Harness,
+} from './item-asks.conformance';
 
 /** Create a run of `workflow` on item `key`, as a step of it unless it `observes` it. */
 export async function createOnItem(
@@ -156,8 +163,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           [later]
         )
       ).rows[0]?.tie;
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(later);
+      await deleteByAge(harness, later);
       expect(await stopped()).toEqual([]);
       const stored = await harness.db.query<{ moved_on_tie: unknown }>(
         `SELECT i.moved_on_tie FROM remote_agent_items i
@@ -281,8 +287,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A later run moved the item on, and deleting it does not undo that.
       const failed = await failOnItem(harness, 'build', 'moved');
       const later = await completeOnItem(harness, 'plan', 'landed', undefined, 'moved');
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(later);
+      await deleteByAge(harness, later);
       expect(await reads(failed)).toEqual({ state: 'resting', stops: 0 });
     } finally {
       await harness.close();
@@ -409,8 +414,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(await stopped()).toEqual([`stopped:${stop}`]);
 
       // Deleting an observing run moved nothing on, so the stop stays listed.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(live);
+      await deleteByAge(harness, live);
       expect(await stopped()).toEqual([`stopped:${stop}`]);
     } finally {
       await harness.close();

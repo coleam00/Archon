@@ -629,6 +629,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
   set_by TEXT NOT NULL,
   set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
+ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
+-- One value per set of the install hold, so a lift or an allow can name the set it means; the
+-- row's id is always 'install', and set_at can repeat. NULL on a row an older binary wrote.
+ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS set_id TEXT;
 
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
@@ -792,6 +796,9 @@ ALTER TABLE remote_agent_items ADD COLUMN IF NOT EXISTS title TEXT;
 -- the project, writes the item and points the start request at it; the run takes the
 -- request's item at admission.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS item_key TEXT;
+-- The refused receipt this one retries (`archon trigger retry`): its refusal is replaced on
+-- the causing run's stop and leaves the refused-start listing. NULL for every other receipt.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt_id UUID;
 ALTER TABLE remote_agent_resource_start_requests
   ADD COLUMN IF NOT EXISTS item_id UUID REFERENCES remote_agent_items(id);
 ALTER TABLE remote_agent_workflow_runs
@@ -916,6 +923,43 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
 CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id)
 );
+
+-- A hold on one project or one item (`archon hold set --project|--item`): no new run starts in
+-- it, nor on an item `part_of` a held item, unless an allow excepts the hold. The install hold
+-- stays in remote_agent_install_hold, so an older binary still honours it; an older binary does
+-- not read these rows. One hold per project and per item.
+CREATE TABLE IF NOT EXISTS remote_agent_holds (
+  id UUID PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+  project_key TEXT NOT NULL,
+  item_id UUID REFERENCES remote_agent_items(id),
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT,
+  CHECK ((scope = 'item') = (item_id IS NOT NULL))
+);
+
+-- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
+-- project or item. It names the hold it excepts and ends with it: a scoped hold by id (the
+-- cascade), the install hold by the set_at of the hold it excepted, so an install hold set
+-- again is a different hold that the allow does not except.
+CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
+  id UUID PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+  project_key TEXT NOT NULL,
+  item_id UUID REFERENCES remote_agent_items(id),
+  excepts_hold_id UUID REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
+  excepts_install_at TIMESTAMP WITH TIME ZONE,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT,
+  CHECK ((scope = 'item') = (item_id IS NOT NULL)),
+  CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
+);
+-- The set_id of the install hold an allow excepts. An allow that has one matches by it; one an
+-- older binary wrote, or one against an install hold an older binary set, matches by
+-- excepts_install_at.
+ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
 
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
@@ -1085,6 +1129,12 @@ CREATE INDEX IF NOT EXISTS idx_item_ends_item_id
   ON remote_agent_item_ends(item_id);
 
 -- Item links
+-- One hold per project and per item (`remote_agent_holds`).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
+  ON remote_agent_holds(project_key) WHERE scope = 'project';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
+  ON remote_agent_holds(item_id) WHERE scope = 'item';
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_item_links_active
   ON remote_agent_item_links(from_item_id, to_item_id, kind) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_item_links_from_item_id

@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
-import { basename, extname, join, relative } from 'node:path';
+import { basename, extname, join, posix, relative } from 'node:path';
 import { z } from 'zod';
 import {
   formatPackagedResourceReference,
@@ -18,6 +18,7 @@ import {
   type PackWorkflowLocation,
   yamlCountError,
 } from '../workflow-discovery/pack-layout';
+import { liveFiles } from '../workflow-discovery/files';
 import { getRuntimeForExtension } from '../script-runtime';
 import { directoryPackFiles, scanPackLookup, packSchemaName } from '../pack-files';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
@@ -200,7 +201,7 @@ async function collectPack(workflowsRoot: string, pack: string, add: AddSource):
     throw new Error(`Indexed bundle pack "${pack}" directory not found: ${packRoot}`);
   const scope: PackScope = { workflowsRoot, pack, packRoot, add };
   await collectDeclaration(scope);
-  const listing = await readPackWorkflowFolders(packRoot, pack);
+  const listing = await readPackWorkflowFolders(liveFiles, packRoot, pack);
   if ('error' in listing) throw loadErrorToError(listing.error);
   const ownScripts = new Map<string, ReadonlySet<string>>();
   for (const entry of listing.folders) {
@@ -293,13 +294,14 @@ async function collectLookupFiles(
       continue;
     }
     if (!file.content.trim()) throw new Error(`Bundled command ${file.path} is empty.`);
-    const [workflow = '', , entry = ''] = file.packPath.split('/');
-    if (workflow === PACK_SHARED_DIRECTORY) {
+    if (file.packPath.startsWith(`${PACK_SHARED_DIRECTORY}/`)) {
       add({ ...base, kind: 'pack-file', pack, packPath: file.packPath });
       continue;
     }
-    const name = basename(entry, '.md');
-    validateName(name, entry);
+    // A workflow's own command, `<workflow folder>/commands/<name>.md`.
+    const workflow = posix.dirname(posix.dirname(file.packPath));
+    const name = posix.basename(file.packPath, '.md');
+    validateName(name, posix.basename(file.packPath));
     add({
       ...base,
       kind: 'command',

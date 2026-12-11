@@ -1,12 +1,16 @@
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
-import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
+import {
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_PORT_ENV,
+  ghTokenKeysForHost,
+} from '@archon/paths/github-token-env';
 import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
-import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
+import { removeArtifactFile } from './artifact-writes';
 import {
-  MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
+  LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   type WorkflowDeps,
   type WorkflowEnvironment,
 } from './deps';
@@ -183,7 +187,7 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * The GitHub App project a codebase's runs act for: a folder project by its storage slug, or
  * the `owner/repo` of a repository project's stored remote on the GitHub host, or null when
  * it has no remote there. Throws when the remote is on the host but names no `owner/repo`
- * (see {@link githubAppRepository}). Dispatch and the git credential endpoint both ask here,
+ * (see {@link githubAppRepository}). Dispatch and the git credential source both ask here,
  * so they agree on a run's project.
  */
 export function githubAppProject(
@@ -218,9 +222,9 @@ async function resolveAppInstallationForWorkflow(
 /**
  * Put the `gh` shim first on the run's PATH so each `gh` call gets a current
  * installation token instead of the dispatch-time one, which can expire
- * mid-run. The shim's only token source is the App-mode server's loopback
- * endpoint, so a process without ARCHON_PORT (a standalone CLI run) keeps the
- * dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
+ * mid-run. The shim's only token source is the loopback git credential source, so
+ * a process without one (`ARCHON_GIT_CREDENTIAL_PORT` unset, a standalone CLI run)
+ * keeps the dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
  * fixed PATH, and Archon does not override that provider setting. Windows keeps
  * it too: the shim is a POSIX script, and Windows env keys are case-insensitive,
  * so a PATH key here would sit beside the inherited `Path`.
@@ -229,12 +233,12 @@ function resolveGithubCliShimEnv(
   installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
-  const port = process.env.ARCHON_PORT;
+  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
   if (process.platform === 'win32' || !port) {
     getLog().warn(
       {
         remote: installation.remote,
-        reason: process.platform === 'win32' ? 'windows_unsupported' : 'archon_port_unset',
+        reason: process.platform === 'win32' ? 'windows_unsupported' : 'credential_source_unset',
       },
       'workflow.gh_token_refresh_unavailable'
     );
@@ -244,7 +248,7 @@ function resolveGithubCliShimEnv(
   const shimDir = installation.app.installCliShim();
   return {
     PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir,
-    ARCHON_PORT: port,
+    [GIT_CREDENTIAL_PORT_ENV]: port,
     ARCHON_GITHUB_APP_REPO: installation.repo,
     ARCHON_GITHUB_APP_URL: installation.github.webUrl,
   };
@@ -302,16 +306,12 @@ async function resolveUserGithubEnvForWorkflow(
 }
 
 /**
- * Remove file-delivered credentials left by an earlier invocation of this run.
- * A resume must not keep a readable credential after it has been disconnected
- * or after fresh credential resolution fails.
+ * Remove credential files an older build wrote into this run's artifacts dir. Delivery
+ * no longer writes any, but a run that build started can be resumed here, and its
+ * agents' shells must not find a readable grant.
  */
 export async function clearManagedProviderCredentialFiles(artifactsDir: string): Promise<void> {
-  await removeEach(managedCredentialPaths(artifactsDir));
-}
-
-function managedCredentialPaths(artifactsDir: string): string[] {
-  return MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS.map(path => join(artifactsDir, path));
+  await removeEach(LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS.map(path => join(artifactsDir, path)));
 }
 
 /** Remove every path even when one is refused, then throw the first failure. */
@@ -328,31 +328,26 @@ async function removeEach(paths: readonly string[]): Promise<void> {
 }
 
 /**
- * Resolve per-user AI-provider credential env (Phase 2) for a run, and write
- * any file-based deliveries (Pi's `auth.json`) under the run's artifacts
- * directory. Returns the env bag to merge LAST into
- * `config.envVars` so a connected user's keys win over file/db/bot-github
- * env, plus exact credential values for failure-path redaction. Returns empty
- * bags when no userId is present, the deps adapter is absent, or preflight
- * connected no vendor. Delivery and file-write failures stop execution rather
- * than falling back to ambient credentials.
+ * Resolve per-user AI-provider credentials (Phase 2) for a run's AI-node providers:
+ * what each provider's requests carry, and exact credential values for failure-path
+ * redaction. Nothing is written to disk. Returns an empty delivery when no userId is
+ * present, the deps adapter is absent, or preflight connected no vendor. Delivery
+ * failures stop execution rather than falling back to ambient credentials.
  */
-export async function resolveUserProviderEnvForWorkflow(
-  deps: Pick<WorkflowDeps, 'getUserProviderEnv'>,
+export async function resolveUserProviderCredentialsForWorkflow(
+  deps: Pick<WorkflowDeps, 'getUserProviderCredentials'>,
   userId: string | undefined,
-  artifactsDir: string,
   requirements: readonly RunCredentialRequirement[],
   connectedVendors: ReadonlySet<string>
-): Promise<{ env: Record<string, string>; protectedValues: string[] }> {
-  if (!userId || !deps.getUserProviderEnv) {
-    return { env: {}, protectedValues: [] };
-  }
+): Promise<UserProviderDelivery> {
+  if (!userId || !deps.getUserProviderCredentials) return NO_DELIVERY;
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.
   const vendors = [...connectedVendors];
-  if (vendors.length === 0) return { env: {}, protectedValues: [] };
-  let resolved: Awaited<ReturnType<NonNullable<WorkflowDeps['getUserProviderEnv']>>>;
+  if (vendors.length === 0) return NO_DELIVERY;
+  let resolved: UserProviderDelivery;
   try {
-    resolved = await deps.getUserProviderEnv(userId, artifactsDir, vendors, vendors);
+    const destinations = [...new Set(requirements.map(requirement => requirement.provider))];
+    resolved = await deps.getUserProviderCredentials(userId, destinations, vendors, vendors);
   } catch (error) {
     if (error instanceof StoredCredentialDeliveryError) {
       const requirement = requirements.find(r => r.vendor === error.vendor);
@@ -362,42 +357,35 @@ export async function resolveUserProviderEnvForWorkflow(
     throw new Error('Could not safely deliver required provider credentials');
   }
 
-  const { env, files, protectedValues } = resolved;
-  const written: string[] = [];
-  try {
-    for (const f of files) {
-      written.push(f.path);
-      await writeArtifactFile(f.path, f.contents, { mode: 0o600 });
-    }
-  } catch (error) {
-    // The error names paths, never contents; the thrown message carries neither.
-    getLog().error({ err: error as Error }, 'workflow.provider_credential_write_failed');
-    try {
-      await removeEach([...written.reverse(), ...managedCredentialPaths(artifactsDir)]);
-    } catch (cleanupError) {
-      getLog().error({ err: cleanupError as Error }, 'workflow.provider_credential_cleanup_failed');
-    }
-    throw new Error('Could not safely write provider credential files');
+  // Names only: env keys and vendors per provider, never a value.
+  const delivered = Object.entries(resolved.providers).map(([provider, delivery]) => ({
+    provider,
+    keys: Object.keys(delivery.env),
+    vendors: delivery.userCredentials.map(credential => credential.vendor),
+  }));
+  if (delivered.length > 0) {
+    getLog().debug({ userId, delivered }, 'workflow.user_provider_credentials_delivered');
   }
-
-  const envKeys = Object.keys(env);
-  if (envKeys.length > 0) {
-    getLog().debug({ userId, keys: envKeys }, 'workflow.user_provider_env_injected');
-  }
-  return { env, protectedValues };
+  return resolved;
 }
+
+type UserProviderDelivery = Awaited<
+  ReturnType<NonNullable<WorkflowDeps['getUserProviderCredentials']>>
+>;
+const NO_DELIVERY: UserProviderDelivery = { providers: {}, protectedValues: [] };
 
 /**
  * Layer the run's GitHub and per-user AI-provider credentials onto its prepared config.
  * The environment stays fixed for this execution; resumed segments resolve again through
  * the provider's refresh cache. Runs inside the run's failure boundary, after the
- * artifacts directory exists, because file-based deliveries (Pi's `auth.json`) live under
- * it. Files from an earlier invocation are cleared first, including the Codex `auth.json`
- * older builds wrote: a disconnected credential or failed refresh must not leave stale
- * secrets readable on resume.
+ * artifacts directory exists: credential files older builds wrote there (Pi's and Codex's
+ * `auth.json`) are cleared first, so a run resumed by this build leaves no stale secret
+ * readable.
  *
- * Provider env is merged LAST into `config.envVars`, so the originating user's keys win
- * over file/db/bot-github env; the no-key path leaves the config byte-for-byte unchanged.
+ * The user's provider credentials go to `config.providerCredentials`, never to
+ * `config.envVars`: each provider's AI-node requests carry its own delivery, laid over the
+ * run env so the originating user's keys win, and no shell, script or other provider sees
+ * it. The no-key path leaves the config byte-for-byte unchanged.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
  * `credential_check_inconclusive` event carrying the check's evidence.
@@ -421,16 +409,15 @@ export async function layerRunCredentials(
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
   }
 
-  const { env: userProviderEnv, protectedValues } = await withArtifactWrites(async () => {
+  const { providers, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
     const inconclusive = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
       execContext: dispatch.execution.execContext,
     });
-    const delivered = await resolveUserProviderEnvForWorkflow(
+    const delivered = await resolveUserProviderCredentialsForWorkflow(
       deps,
       executionUserId,
-      run.artifactsDir,
       prepared.requirements,
       prepared.connectedVendors
     );
@@ -438,11 +425,7 @@ export async function layerRunCredentials(
     for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
     return delivered;
   });
-  config.envVars = { ...config.envVars, ...userProviderEnv };
-  config.userCredentialEnvKeys = Object.keys(userProviderEnv);
-  for (const key of Object.keys(userProviderEnv)) {
-    protectedEnvKeys.add(key);
-  }
+  if (Object.keys(providers).length > 0) config.providerCredentials = providers;
   if (protectedEnvKeys.size > 0) {
     config.protectedEnvKeys = [...protectedEnvKeys];
   }
@@ -458,7 +441,7 @@ export async function layerRunCredentials(
 }
 
 /**
- * Give this execution of the run its own credential for Archon's git credential endpoint
+ * Give this execution of the run its own credential for Archon's git credential source
  * (see `run-git-credential-binding.ts`), replacing the engine's that the run's processes
  * would otherwise inherit. Each dispatch and resume mints a new one, so processes left
  * from an earlier attempt are refused. Only the hash is stored, in the run's metadata.

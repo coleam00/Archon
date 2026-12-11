@@ -14,7 +14,7 @@ const AMBIGUOUS_IDS_SHOWN = 5;
 /**
  * Resolve a run reference (a short id prefix or a full id) to one run in a project.
  * Every project-scoped lookup resolves here, so a reference names the same run, and a
- * miss reads the same, in chat, `manage_run`, a continuation and the CLI. `message` is
+ * miss reads the same in a continuation and the CLI. `message` is
  * the whole answer: callers carry it in their own error or result type and add no words.
  *
  * Lookups that are not project-scoped bypass this on purpose: an unrestricted

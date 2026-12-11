@@ -14,6 +14,7 @@ import {
 import {
   maintainedProviderPluginId,
   providerReceiptSchema,
+  pluginCompanionAsset,
   pluginReleaseAsset,
   type ProviderManifest,
 } from '@archon/plugin-manifest';
@@ -44,6 +45,11 @@ let oldMarker: string;
 let compiledBytes: Uint8Array;
 const artifacts = new Map<MaintainedProviderId, Uint8Array>();
 let acquisitions = 0;
+// Pi declares a companion file, served as one asset for every target. A test may serve
+// bytes other than the ones checksums.txt lists, or none.
+const COMPANION = 'photon_rs_bg.wasm';
+const COMPANION_BYTES = new Uint8Array([1, 2, 3]);
+let companionServed: Uint8Array | undefined = COMPANION_BYTES;
 const log = spyOn(console, 'log').mockImplementation(() => undefined);
 const error = spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -54,6 +60,7 @@ function manifest(provider: string): ProviderManifest {
     name: `provider-${provider}`,
     description: provider,
     executable: `archon-provider-${provider}`,
+    ...(provider === 'pi' ? { companions: [COMPANION] } : {}),
   };
 }
 function oldReceipt(provider: MaintainedProviderId) {
@@ -199,13 +206,16 @@ createInterface({ input: process.stdin }).on('line', line => {
       const prefix = `/coleam00/Archon/releases/download/${tag}/`;
       if (path.startsWith(prefix)) {
         acquisitions++;
-        const assets = MAINTAINED_PROVIDER_IDS.map(provider => ({
-          data: artifactFor(provider),
-          asset: pluginReleaseAsset(
-            `archon-provider-${provider}`,
-            `bun-${windows ? 'windows' : process.platform}-${process.arch}`
-          ),
-        }));
+        const assets = [
+          ...MAINTAINED_PROVIDER_IDS.map(provider => ({
+            data: artifactFor(provider),
+            asset: pluginReleaseAsset(
+              `archon-provider-${provider}`,
+              `bun-${windows ? 'windows' : process.platform}-${process.arch}`
+            ),
+          })),
+          { data: COMPANION_BYTES, asset: pluginCompanionAsset('archon-provider-pi', COMPANION) },
+        ];
         if (path === prefix + 'checksums.txt')
           return new Response(
             assets
@@ -213,6 +223,11 @@ createInterface({ input: process.stdin }).on('line', line => {
               .join('\n')
           );
         const artifact = assets.find(a => path === prefix + a.asset);
+        if (artifact?.data === COMPANION_BYTES) {
+          return companionServed
+            ? new Response(companionServed)
+            : new Response(null, { status: 404 });
+        }
         if (artifact) return new Response(artifact.data);
       }
       return new Response(null, { status: 404 });
@@ -221,6 +236,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   await fs.writeFile(config, JSON.stringify({ protocol: PROVIDER_PLUGIN_PROTOCOL }));
 }, testTimeout(60_000));
 afterEach(() => {
+  companionServed = COMPANION_BYTES;
   log.mockClear();
   error.mockClear();
 });
@@ -343,7 +359,7 @@ for (const kind of ['provider', 'forge', 'chat'] as const) {
               id: 'peer',
               displayName: 'Peer',
               version: '1',
-              capabilities: { defaultWorkflowDispatch: 'background' },
+              capabilities: {},
               policy: { workspaceRetention: 'age-based' },
             },
           },
@@ -541,6 +557,107 @@ integration(
     } finally {
       await fs.writeFile(config, JSON.stringify({ protocol: PROVIDER_PLUGIN_PROTOCOL }));
     }
+  },
+  testTimeout(15_000)
+);
+
+integration(
+  'provider add pi installs its companion beside the executable, and remove deletes both',
+  async () => {
+    const env = await environment([]);
+    expect(await providerCommand('add', ['pi'], env), error.mock.calls.flat().join('\n')).toBe(0);
+    await assertUpgraded(env, 'pi');
+    expect(new Uint8Array(await fs.readFile(join(env.pluginsDir, COMPANION)))).toEqual(
+      COMPANION_BYTES
+    );
+    const receipt = providerReceiptSchema.parse(
+      JSON.parse(
+        await fs.readFile(receiptPath(env.pluginsDir, maintainedProviderPluginId('pi')), 'utf8')
+      )
+    );
+    expect(receipt.files.map(file => file.path)).toEqual([
+      `archon-provider-pi${suffix}`,
+      COMPANION,
+    ]);
+    expect(receipt.files[1].sha256).toBe(
+      createHash('sha256').update(COMPANION_BYTES).digest('hex')
+    );
+
+    expect(await pluginCommand('remove', [maintainedProviderPluginId('pi')], env)).toBe(0);
+    expect(Object.keys(await snapshot(env))).toEqual([]);
+  },
+  testTimeout(15_000)
+);
+
+integration.each([
+  ['bytes that do not match checksums.txt', new Uint8Array([9])],
+  ['no asset', undefined],
+] as const)(
+  'provider add pi with a companion that has %s installs nothing',
+  async (_case, served) => {
+    const env = await environment([]);
+    await fs.mkdir(env.pluginsDir, { recursive: true });
+    companionServed = served;
+    expect(await providerCommand('add', ['pi'], env)).toBe(1);
+    expect(await snapshot(env)).toEqual({});
+  },
+  testTimeout(15_000)
+);
+
+integration.each([
+  ['not installed by archon plugin', undefined],
+  ['owned by another plugin', 'acme/other'],
+] as const)(
+  'provider add pi refuses a companion file %s',
+  async (_case, owner) => {
+    const env = await environment([]);
+    await fs.mkdir(env.pluginsDir, { recursive: true });
+    await fs.writeFile(join(env.pluginsDir, COMPANION), 'copied by hand');
+    if (owner) {
+      await writeReceipt(env, owner, {
+        schemaVersion: 1,
+        id: owner,
+        manifest: {
+          schemaVersion: 1,
+          kind: 'forge',
+          name: 'forge-other',
+          description: 'x',
+          executable: 'archon-forge-other',
+        },
+        tag: 'v1.0.0',
+        commit: 'a'.repeat(40),
+        installedAt: new Date(0).toISOString(),
+        files: [{ path: COMPANION, sha256: 'b'.repeat(64) }],
+      });
+    }
+    const before = await snapshot(env);
+    expect(await providerCommand('add', ['pi'], env)).toBe(1);
+    expect(error.mock.calls.flat().join('\n')).toContain(
+      owner ? `belongs to ${owner}` : 'was not installed by archon plugin'
+    );
+    expect(await snapshot(env)).toEqual(before);
+  },
+  testTimeout(15_000)
+);
+
+integration(
+  'upgrading an executable-only older-protocol Pi install refuses a hand-copied companion until it is moved aside',
+  async () => {
+    // The shape 0.18.0 wrote: protocol 4, no companion, the issue's workaround copied beside it.
+    const env = await environment(['pi']);
+    const self = oldReceipt('pi');
+    await writeReceipt(env, self.id, { ...self, descriptor: { ...self.descriptor, protocol: 4 } });
+    const handCopied = join(env.pluginsDir, COMPANION);
+    await fs.writeFile(handCopied, 'copied by hand');
+    const before = await snapshot(env);
+    expect(await providerCommand('add', ['pi'], env)).toBe(1);
+    expect(error.mock.calls.flat().join('\n')).toContain('was not installed by archon plugin');
+    expect(await snapshot(env)).toEqual(before);
+
+    await fs.rename(handCopied, join(env.projectDir, COMPANION));
+    expect(await providerCommand('add', ['pi'], env), error.mock.calls.flat().join('\n')).toBe(0);
+    await assertUpgraded(env, 'pi');
+    expect(new Uint8Array(await fs.readFile(handCopied))).toEqual(COMPANION_BYTES);
   },
   testTimeout(15_000)
 );

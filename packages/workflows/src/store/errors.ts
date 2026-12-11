@@ -1,5 +1,5 @@
 import type { ResourceBlocker } from '../resource-start-store';
-import { describeInstallHold, type InstallHold } from '../schemas/resource-start';
+import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { existsSync, statSync } from 'node:fs';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
@@ -122,14 +122,15 @@ export class ResumeCheckoutHeldError extends Error {
 }
 
 /**
- * The install hold is set, so admission admits no new run. Thrown by `admitPendingRun` and
- * by `claimPendingWorkflowRun` for a top-level run nothing admitted; nothing was written.
- * A hand start that gets it waits and asks again, or is refused under `--no-wait`.
+ * A hold keeps the start (`keepingHolds`), so admission does not admit it. Thrown by
+ * `admitPendingRun`, by `claimPendingWorkflowRun` for a top-level run nothing admitted, and by
+ * `resumeWorkflowRun` for a failed top-level run; nothing was written. A hand start that gets
+ * it waits and asks again, or is refused under `--no-wait`. `holds` is every hold keeping it.
  */
-export class InstallHeldError extends Error {
-  constructor(public readonly hold: InstallHold) {
-    super(`New runs are held on this install (${describeInstallHold(hold)}).`);
-    this.name = 'InstallHeldError';
+export class StartHeldError extends Error {
+  constructor(public readonly holds: readonly Hold[]) {
+    super(`The start is held by ${describeHolds(holds)}.`);
+    this.name = 'StartHeldError';
   }
 }
 
@@ -187,48 +188,6 @@ export class PendingClaimRefusedError extends Error {
     );
     this.name = 'PendingClaimRefusedError';
   }
-}
-
-/**
- * A store refused to delete a workflow run, and nothing was deleted. The message says why
- * (not found, not terminal, open asks or waits, sub-runs that have not ended) and what the
- * operator does first, so a caller reports it as given.
- */
-export class WorkflowRunDeleteRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'WorkflowRunDeleteRefusedError';
-  }
-}
-
-/**
- * The refusal for a run that a run which has not ended continues from
- * (`adopted_from_run_id`). An adopter reads the source's artifacts as `$ADOPTED_RUN_DIR`
- * until it ends, and deleting the source removes them. Both stores word it the same way.
- */
-export function liveAdoptersRefusal(
-  runId: string,
-  adopters: readonly { id: string; status: string }[]
-): WorkflowRunDeleteRefusedError {
-  const runs = adopters.map(run => `${run.id} (${run.status})`).join(', ');
-  return new WorkflowRunDeleteRefusedError(
-    `Cannot delete workflow run ${runId}: runs that continue from it have not ended: ${runs}. They read its artifacts. Wait for them to end, or cancel or abandon them, then delete it.`
-  );
-}
-
-/**
- * The refusal for a run whose sub-runs, at any depth, have not ended. Deleting the run would
- * cut their parent link, so each would count as a tree of its own under `concurrency.runs`.
- * Both stores word it the same way.
- */
-export function liveDescendantsRefusal(
-  runId: string,
-  live: readonly { id: string; status: string }[]
-): WorkflowRunDeleteRefusedError {
-  const runs = live.map(run => `${run.id} (${run.status})`).join(', ');
-  return new WorkflowRunDeleteRefusedError(
-    `Cannot delete workflow run ${runId}: its sub-runs have not ended: ${runs}. Cancel or abandon them (archon workflow cancel|abandon <run-id>), or wait for them to end, then delete it.`
-  );
 }
 
 /**
@@ -356,5 +315,20 @@ export function assertResumeCheckoutExists(
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     throw new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
+  }
+}
+
+/**
+ * A hold or allow write refused before anything was written, with the code a caller acts on:
+ * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
+ * or `not_held` (an allow on a scope no broader hold keeps).
+ */
+export class HoldRefusedError extends Error {
+  constructor(
+    readonly code: 'allowed' | 'held' | 'not_held',
+    message: string
+  ) {
+    super(message);
+    this.name = 'HoldRefusedError';
   }
 }

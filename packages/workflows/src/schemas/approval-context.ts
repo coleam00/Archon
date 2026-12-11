@@ -124,14 +124,14 @@ const approvalContextBaseSchema = z.object({
   resolved: z.enum(['approved', 'rejected']).nullable().optional(),
   /**
    * Audit facts of the answer that set `resolved`: the surface it arrived through
-   * (`cli`, `api`, `manage_run`, or a chat platform id) and when it was committed. Never
+   * (`cli`, `api`, `attention_tool`, or a chat platform id) and when it was committed. Never
    * who answered. Replaced with the rest of the context by the next pause.
    */
   answeredVia: recordSurfaceSchema.optional(),
   answeredAt: z.string().optional(),
   /**
-   * Interactive-loop only. True when the iteration this gate paused on emitted the
-   * completion signal (detectCompletionSignal / until_bash exit 0). Read at resume by
+   * Interactive-loop only. True when the iteration this gate paused on met a
+   * completion channel (until_bash exit 0, or until_field true). Read at resume by
    * executeLoopNode/executeLoopGroupNode: a signal-bearing gate approved WITHOUT feedback
    * finalizes the node from `signaledOutput` instead of re-running. Cleared by the next
    * fresh pause the same way `resolved` is — the whole approval object is replaced.
@@ -197,6 +197,13 @@ const approvalDecisionsSchema = z.union([
 ]);
 
 export const approvalContextSchema = approvalContextBaseSchema.and(approvalDecisionsSchema);
+
+/**
+ * Rejections an `on_reject` gate allows when it sets no `max_attempts`. A paused run
+ * stores no `onRejectMaxAttempts` in that case, so both the reject operation and the
+ * rework resume path read this, and changing it changes runs already paused.
+ */
+export const DEFAULT_ON_REJECT_MAX_ATTEMPTS = 3;
 export const expectedApprovalGateSchema = z.union([
   z.string().min(1),
   z.object({ nodeId: z.string().min(1), pauseId: z.string().min(1) }),

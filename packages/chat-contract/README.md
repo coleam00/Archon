@@ -58,6 +58,11 @@ terminal event carries the kind of the node it failed at. The value is a display
 read from the stored record, never derived from the error text; a plugin shows it as
 given, including kinds added after it was built.
 The host routes events only to the plugin owning the run's conversation.
+An inbound message may carry the platform's `messageId`; a run that message starts, by a
+typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
+can mark the message that started each run. A message that continues a run is not its
+trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
+run whose start event follows a host restart has none.
 
 `ChatAttentionNotice` goes to an install-level route the operator configured, not to
 a run's own conversation. `destination` is the route's opaque value. A `gate` notice
@@ -88,8 +93,10 @@ action result.
 The descriptor declares retention, streaming defaults and their environment key,
 an optional allowlist environment key, optional footer, run-event, attention-notice
 and stall-notice support, and
-`workflowCommand.prefix`. Hosts format workflow commands as `prefix + command`;
-the prefix's trailing space is significant.
+`workflowCommand.prefix`. Hosts spell the chat `/workflow` commands (`list`, `run <name>`)
+as `prefix + command`; the prefix's trailing space is significant. A run operation
+(cancel, resume, approve and the rest) keeps the CLI spelling `archon workflow <command>`,
+because chat has no command that operates runs.
 
 ## Splitting a reply
 

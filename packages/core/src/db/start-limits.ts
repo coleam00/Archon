@@ -212,7 +212,9 @@ export async function countStartLimits(
       bindingId,
       workflow: persisted.launch.workflowName,
     };
-    await recordRefusedStartStop(query, start.receiptId, { limit: stop });
+    await recordRefusedStartStop(query, start.receiptId, {
+      limit: { ...stop, receiptId: start.receiptId },
+    });
     return { refused: startLimitRefusal(standing, item.key), limit: stop };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit };

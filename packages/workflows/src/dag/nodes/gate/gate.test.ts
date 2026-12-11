@@ -41,6 +41,7 @@ describe('executeDagWorkflow -- approval node', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -50,6 +51,7 @@ describe('executeDagWorkflow -- approval node', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -162,7 +164,7 @@ describe('executeDagWorkflow -- approval node', () => {
         loop: {
           fresh_context: false,
           prompt: 'Refine.',
-          until: 'APPROVED',
+          until_bash: 'false',
           max_iterations: 3,
           interactive: true,
           gate_message: 'Review.',
@@ -175,7 +177,7 @@ describe('executeDagWorkflow -- approval node', () => {
         id: 'refine',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 3,
           interactive: true,
           gate_message: 'Review.',
@@ -789,6 +791,63 @@ describe('executeDagWorkflow -- approval node', () => {
     expect(store.cancelWorkflowRun.mock.calls.length).toBe(1);
   });
 
+  it.each([
+    [2, false],
+    [3, true],
+  ])(
+    'on_reject without max_attempts allows 3 rejections: count %i cancels=%p',
+    async (rejectionCount, cancels) => {
+      const store = createMockStore();
+      const workflowRun = makeWorkflowRun('reject-default-run', {
+        metadata: {
+          approval: {
+            type: 'approval',
+            nodeId: 'review',
+            message: 'Approve?',
+            onRejectPrompt: 'Fix: $REJECTION_REASON',
+          },
+          rejection_reason: 'Bad',
+          rejection_count: rejectionCount,
+        },
+      });
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          conversationId: 'conv-approval',
+          cwd: testDir,
+          workflow: {
+            name: 'approval-default-attempts',
+            nodes: [
+              {
+                id: 'review',
+                kind: 'gate',
+                message: 'Approve?',
+                decisions: [{ id: 'approve' }, { id: 'reject', rework: { prompt: 'Fix' } }],
+                captureResponse: false,
+                decisionsAuthored: false,
+              },
+            ],
+          },
+          workflowRun,
+        })
+      );
+
+      // Under the limit the rework prompt runs; at it the run is cancelled without one.
+      expect(mockSendQueryDag.mock.calls.length).toBe(cancels ? 0 : 1);
+      if (cancels) {
+        expect(store.cancelWorkflowRun).toHaveBeenCalledWith(workflowRun.id, {
+          step_name: 'review',
+          reason: 'max_attempts (3) exhausted',
+          cancel_reason: 'approval_rejected',
+        });
+      } else {
+        expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('approval message substitutes $nodeId.output.field references from upstream structured output', async () => {
     // Repro for: approval gates were rendering literal "$gather-context.output.repo_name"
     // instead of resolved values, breaking interactive workflows like atlas-onboard.
@@ -1014,7 +1073,7 @@ describe('executeDagWorkflow -- approval node', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Refine.',
-                  until: 'APPROVED',
+                  until_bash: 'false',
                   max_iterations: 3,
                   interactive: true,
                   gate_message: 'Review.',
@@ -1050,7 +1109,7 @@ describe('executeDagWorkflow -- approval node', () => {
                 id: 'refine',
                 kind: 'loop_group',
                 loop_group: {
-                  until: 'DONE',
+                  until_bash: 'false',
                   max_iterations: 3,
                   interactive: true,
                   gate_message: 'Review.',

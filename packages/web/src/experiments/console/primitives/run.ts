@@ -532,7 +532,14 @@ export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
   stop: Pick<
     StoppedItem,
-    'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed' | 'cancelled'
+    | 'stoppedIn'
+    | 'summary'
+    | 'checkout'
+    | 'limit'
+    | 'refused'
+    | 'handOffIncomplete'
+    | 'failed'
+    | 'cancelled'
   >;
 }
 
@@ -579,11 +586,21 @@ export function toAttentionEntries(
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
     if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, failed, cancelled } = item;
+      const { stoppedIn, summary, checkout, limit, refused, handOffIncomplete, failed, cancelled } =
+        item;
       return {
         ...entry,
         kind: item.kind,
-        stop: { stoppedIn, summary, checkout, limit, refused, failed, cancelled },
+        stop: {
+          stoppedIn,
+          summary,
+          checkout,
+          limit,
+          refused,
+          handOffIncomplete,
+          failed,
+          cancelled,
+        },
       };
     }
     if (item.kind === 'run_failed') {

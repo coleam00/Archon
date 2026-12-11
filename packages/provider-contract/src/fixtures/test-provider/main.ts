@@ -86,9 +86,33 @@ export function createProvider(stateFile?: string, log?: ProviderLogSink): TestP
         },
       ],
     }),
-    listModels: async () => ({
-      models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
-    }),
+    // `TEST_PROVIDER_CATALOG` in the env picks a non-`models` answer. The user scope lists
+    // one model per delivered credential, so a test sees what crossed the wire.
+    listModels: async ({ scope, env, userCredentials, userCredentialEnvKeys }) => {
+      const state = env.TEST_PROVIDER_CATALOG;
+      if (state === 'not_connected' || state === 'unsupported') return { state };
+      if (state === 'failed') return { state, reason: 'fixture lookup failed' };
+      if (scope === 'install')
+        return {
+          state: 'models',
+          models: [
+            { id: 'fixture/model', label: 'Fixture model', reasoningLevels: ['low', 'high'] },
+            { id: 'fixture/other', label: 'Other fixture model' },
+          ],
+        };
+      return {
+        state: 'models',
+        models: [
+          ...(userCredentials ?? []).map(credential => ({
+            id: `${credential.vendor}/${credential.kind}`,
+            label: credential.vendor,
+          })),
+          ...(userCredentialEnvKeys ?? []).flatMap(key =>
+            env[key] ? [{ id: `env/${key}`, label: key }] : []
+          ),
+        ],
+      };
+    },
     checkCredential: async () => ({ state: 'usable', source: 'native' }),
     async *sendQuery(prompt, _cwd, resume, options): ReturnType<TestProvider['sendQuery']> {
       if (prompt === 'parity') {

@@ -407,9 +407,12 @@ export function registerContinuationTests() {
         getStreamingMode: () => 'batch',
         getPlatformType: () => 'slack',
       };
-      startWorkflowContinuationScheduler(sqlHost.createSqlWorkflowHost(), run =>
-        workflowResumeTargetForRun(run, new Map([['slack', slack]]))
-      );
+      startWorkflowContinuationScheduler({
+        wake: {
+          host: sqlHost.createSqlWorkflowHost(),
+          resolveDestination: run => workflowResumeTargetForRun(run, new Map([['slack', slack]])),
+        },
+      });
       await execution;
       const [, platform, conversationId] = mockExecuteWorkflow.mock.calls[0] ?? [];
       expect(platform).toBe(slack);

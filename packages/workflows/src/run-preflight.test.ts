@@ -34,6 +34,7 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
   const checkCredential = mock<IAgentProvider['checkCredential']>(async () => status);
   const provider: IAgentProvider = {
     checkCredential,
+    listModels: async () => ({ state: 'unsupported' }),
     getType: () => 'claude',
     getCapabilities: () => ({
       backgroundWork: 'unobserved',
@@ -90,7 +91,7 @@ describe('run credential preflight', () => {
           model: 'openai/gpt',
           loop_group: {
             max_iterations: 2,
-            until: 'done',
+            until_bash: 'true',
             nodes: [
               { id: 'inner', prompt: 'c' },
               {
@@ -98,7 +99,7 @@ describe('run credential preflight', () => {
                 provider: 'claude',
                 loop_group: {
                   max_iterations: 2,
-                  until: 'done',
+                  until_bash: 'true',
                   nodes: [{ id: 'leaf', prompt: 'd' }],
                 },
               },
@@ -944,6 +945,8 @@ test.each([
 // node a `when:` may skip is checked too: the run checks every AI node before it spends.
 test.each([
   ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  ['a node provider that is not installed', { provider: 'retired' }, "Unknown provider: 'retired'"],
+  ['a tier whose provider is not installed', { model: 'large' }, "Unknown provider: 'retired'"],
   [
     'an unknown alias on a node a condition may skip',
     { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
@@ -951,7 +954,11 @@ test.each([
   ],
 ])('run and dry run refuse %s', async (_case, node, message) => {
   const { deps } = fixture();
-  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  const withAlias = {
+    ...config,
+    aliases: { '@gone': { provider: 'retired', model: 'm' } },
+    tiers: { large: { provider: 'retired', model: 'm' } },
+  };
   deps.loadConfig.mockResolvedValue(withAlias);
   const workflow = makeTestResolvedWorkflow({
     name: 'bindings',
@@ -973,6 +980,107 @@ test.each([
   expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
+// Admission refuses the provider a node runs on. A `provider:` no node runs on, or one a
+// node's model ref overrides (reported through `providerConflict`), does not block the run.
+test.each([
+  [
+    'declared on a bash-only workflow',
+    [makeTestWorkflow({ name: 'w', provider: 'retired', nodes: [{ id: 'sh', bash: 'true' }] })],
+    {},
+    [],
+  ],
+  [
+    'declared on a workflow whose AI nodes all override it',
+    [
+      makeTestWorkflow({
+        name: 'w',
+        provider: 'retired',
+        nodes: [
+          { id: 'sh', bash: 'true' },
+          { id: 'ai', prompt: 'p', provider: 'claude' },
+        ],
+      }),
+    ],
+    {},
+    ['claude'],
+  ],
+  [
+    'declared on an included bash-only block',
+    [
+      makeTestWorkflow({ name: 'child', provider: 'retired', nodes: [{ id: 'sh', bash: 'true' }] }),
+      makeTestWorkflow({ name: 'w', nodes: [{ id: 'reuse', include: 'child' }] }),
+    ],
+    {},
+    [],
+  ],
+  [
+    'on a node whose model tier resolves to another provider',
+    [
+      makeTestWorkflow({
+        name: 'w',
+        nodes: [{ id: 'ai', prompt: 'p', provider: 'retired', model: 'medium' }],
+      }),
+    ],
+    { tiers: { medium: { provider: 'claude', model: 'sonnet' } } },
+    ['claude'],
+  ],
+])('a provider: no node runs on does not block the run when %s', async (_, defs, extra, used) => {
+  const { deps } = fixture();
+  const runConfig = { ...config, ...extra };
+  deps.loadConfig.mockResolvedValue(runConfig);
+  const workflow = makeTestComposedWorkflow(defs, 'w');
+  const prepared = await prepareRunAiConfiguration(deps, workflow, '/project');
+  expect(prepared.requirements.map(requirement => requirement.provider)).toEqual(used);
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      runConfig,
+      buildBaseAiProfile({}, runConfig),
+      undefined
+    )
+  ).not.toThrow();
+});
+
+test('run and dry run refuse an included fan-out body on a provider that is not installed', async () => {
+  const { deps } = fixture();
+  deps.loadConfig.mockResolvedValue(config);
+  const workflow = makeTestComposedWorkflow(
+    [
+      makeTestWorkflow({
+        name: 'block',
+        nodes: [{ id: 'ai', prompt: 'p', provider: 'retired' }],
+      }),
+      makeTestWorkflow({
+        name: 'w',
+        nodes: [
+          { id: 'list', bash: 'echo \'["a"]\'' },
+          {
+            id: 'fan',
+            include: 'block',
+            depends_on: ['list'],
+            fan_out: { items: '$list.output', as: 'item' },
+          },
+        ],
+      }),
+    ],
+    'w'
+  );
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
+    "Unknown provider: 'retired'"
+  );
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      config,
+      buildBaseAiProfile({}, config),
+      undefined
+    )
+  ).toThrow("Unknown provider: 'retired'");
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
+});
+
 test('an unset default permits deterministic nodes and explicitly selected AI nodes', async () => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
@@ -983,7 +1091,7 @@ test('an unset default permits deterministic nodes and explicitly selected AI no
         id: 'group',
         loop_group: {
           max_iterations: 1,
-          until: 'done',
+          until_bash: 'true',
           nodes: [
             { id: 'shell', bash: 'true' },
             { id: 'ai', provider: 'codex', prompt: 'explicit' },

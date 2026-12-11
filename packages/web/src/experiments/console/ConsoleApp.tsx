@@ -5,7 +5,6 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { AddProjectDialog } from './components/AddProjectDialog';
 import { ProjectPalette } from './components/ProjectPalette';
 import { KeymapHelp } from './components/KeymapHelp';
-import { BuilderConnected } from './builder/BuilderConnected';
 import { RunsPage } from './routes/RunsPage';
 import { RunDetailPage } from './routes/RunDetailPage';
 import { BoardPage } from './routes/BoardPage';
@@ -123,8 +122,6 @@ export function ConsoleApp(): ReactElement {
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="metrics/details" element={<MetricsPage view="details" />} />
             <Route path="settings" element={<SettingsPage />} />
-            <Route path="builder" element={<BuilderConnected />} />
-            <Route path="builder/:name" element={<BuilderConnected />} />
             <Route path="r/:runId" element={<RunDetailPage />} />
             <Route path="factory" element={<FactoryHome />} />
             <Route path="factory/:pack" element={<Navigate to="how-it-works" replace />} />
