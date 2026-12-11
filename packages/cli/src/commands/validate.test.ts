@@ -1258,28 +1258,33 @@ describe('validateCommandsCommand script runtime lookup', () => {
   const originalArchonHome = process.env.ARCHON_HOME;
   let cwd: string;
   let bin: string;
+  let processBin: string;
   let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
   let writeSpy: ReturnType<typeof spyOn<typeof stdout, 'writeStdout'>>;
 
   beforeEach(async () => {
     cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-validate-commands-')));
     bin = join(cwd, 'bin');
+    processBin = join(cwd, 'process-bin');
     await mkdir(bin);
+    await mkdir(processBin);
     await mkdir(join(cwd, '.archon', 'scripts'), { recursive: true });
     await writeFile(join(cwd, '.archon', 'scripts', 'check.ts'), 'console.log("ok");\n');
-    // A scratch home keeps the operator's home scripts out; an empty process PATH means only
-    // the project `env:` can supply the runtime.
+    // A scratch home keeps the operator's home scripts out. The process PATH is a directory
+    // of its own, so a test can tell which PATH the lookup used.
     const scratchHome = join(cwd, 'home');
     await mkdir(scratchHome);
     process.env.ARCHON_HOME = scratchHome;
-    process.env.PATH = join(cwd, 'empty');
+    process.env.PATH = processBin;
     mockLoadRepoConfig.mockResolvedValue(null);
     mockLoadConfig.mockResolvedValue({
       assistant: 'claude',
       aliases: {},
       tiers: {},
       assistants: { claude: {} },
-      envVars: { PATH: bin },
+      // Relative, as a project may write it: it resolves against the run directory, which is
+      // not this process's working directory.
+      envVars: { PATH: 'bin' },
     });
     spyOn(console, 'log').mockImplementation(() => {});
     errorSpy = spyOn(console, 'error').mockImplementation(() => {});
@@ -1303,25 +1308,36 @@ describe('validateCommandsCommand script runtime lookup', () => {
     return check.issues;
   }
 
-  // Windows finds a command by its extension, not a mode bit.
+  async function writeBunStub(dir: string): Promise<void> {
+    await writeFile(join(dir, 'bun'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(dir, 'bun'), 0o755);
+  }
+
+  // Windows finds a command by its extension, not a mode bit, and resolves a relative PATH
+  // entry against this process's directory (see script-runtime.test.ts).
   test.skipIf(process.platform === 'win32')(
     "a runtime on the project env's PATH is found",
     async () => {
-      await writeFile(join(bin, 'bun'), '#!/bin/sh\nexit 0\n');
-      await chmod(join(bin, 'bun'), 0o755);
+      await writeBunStub(bin);
       expect(await checkScriptIssues()).toEqual([]);
+      // The project's merged config, read without creating a missing global config.
+      expect(mockLoadConfig).toHaveBeenCalledWith(cwd, { readOnly: true });
     }
   );
 
-  test("a runtime missing from the project env's PATH is warned about", async () => {
-    expect(await checkScriptIssues()).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        field: 'runtime',
-        message: "Runtime 'bun' is not available on PATH",
-      }),
-    ]);
-  });
+  test.skipIf(process.platform === 'win32')(
+    "a runtime only on the process PATH is warned about: the project env's PATH replaces it",
+    async () => {
+      await writeBunStub(processBin);
+      expect(await checkScriptIssues()).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          field: 'runtime',
+          message: "Runtime 'bun' is not available on PATH",
+        }),
+      ]);
+    }
+  );
 
   test.each([
     ['repo', mockLoadRepoConfig],

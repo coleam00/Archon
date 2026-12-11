@@ -69,18 +69,21 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 
 /**
- * Build ValidationConfig: command settings from the repo's .archon/config.yaml, and the
- * `env:` a run gets from the merged config. A malformed config falls back to defaults with
- * a warning rather than aborting validation.
+ * Build ValidationConfig: command settings from the repo's .archon/config.yaml and, with
+ * `withRunEnv`, the `env:` a run gets from the merged config, read without creating a missing
+ * global config. A malformed config falls back to defaults with a warning rather than
+ * aborting validation.
  */
-async function buildValidationConfig(cwd: string): Promise<ValidationConfig> {
+async function buildValidationConfig(cwd: string, withRunEnv = false): Promise<ValidationConfig> {
   try {
     const repoConfig = await loadRepoConfig(cwd);
-    const merged = await loadConfig(cwd);
+    const env = withRunEnv
+      ? workflowValidationConfig(await loadConfig(cwd, { readOnly: true })).env
+      : undefined;
     return {
       loadDefaultCommands: repoConfig?.defaults?.loadDefaultCommands,
       commandFolder: repoConfig?.commands?.folder,
-      env: workflowValidationConfig(merged).env,
+      env,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
@@ -725,7 +728,8 @@ export async function validateCommandsCommand(
   name?: string,
   jsonOutput?: boolean
 ): Promise<number> {
-  const config = await buildValidationConfig(cwd);
+  // Only the all-commands path validates scripts, so only it needs the run's env.
+  const config = await buildValidationConfig(cwd, name === undefined);
 
   if (name) {
     const result = await validateCommand(name, cwd, config);
