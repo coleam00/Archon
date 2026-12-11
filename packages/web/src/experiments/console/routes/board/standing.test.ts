@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../../skills/items';
-import { decisionReason, stageAt, stateChip } from './standing';
+import { itemStartWait } from '../../lib/start-wait';
+import { decisionReason, stageAt, startHolder, stateChip } from './standing';
 
 const STAGES = ['plan', 'build'].map(workflow => ({ name: `acme/flow:${workflow}`, workflow }));
 
@@ -169,13 +170,19 @@ test('a queued item reads as preparing only while nothing else of it waits to st
       queued: [],
       held: [],
       preparing: [{ receiptId: 'receipt' }],
+      questions: [],
+      holds: [],
       ...facts,
     }) as unknown as ItemRead;
   expect(stateChip(read({}))).toBe('preparing');
   expect(stateChip(read({ preparing: [] }))).toBe('queued');
   expect(stateChip(read({ queued: [{ requestId: 'q', movesItem: true }] }))).toBe('queued');
-  // An observer's queued start moves the item nowhere, so its step being prepared still shows.
-  expect(stateChip(read({ queued: [{ requestId: 'obs', movesItem: false }] }))).toBe('preparing');
+  // An observer's queued start moves the item nowhere, so its step being prepared still shows,
+  // and the card shows what that step waits for.
+  const beside = read({ queued: [{ requestId: 'obs', movesItem: false }] });
+  expect(stateChip(beside)).toBe('preparing');
+  expect(startHolder(beside)).not.toBeNull();
+  expect(startHolder(beside)).toEqual(itemStartWait(beside));
   expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending' }] }))).toBe('queued');
   // Its preparer is gone: the engine stands it stopped, and the card says why.
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
