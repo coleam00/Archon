@@ -638,6 +638,8 @@ Commands:
   home status                Show what the home holds per project and what the next retention pass frees
   home backup --to <dir>     Back up the database and the operator files to a new directory under <dir>, while the install runs
   home backups --from <dir>  List the backups in <dir>: when, by which install and version, and what each holds
+  home backup-schedule install|remove|status
+                             Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins

@@ -23,6 +23,23 @@ const LABEL_PREFIX = 'com.archon.trigger.';
  */
 export const SCHEDULE_KEY_ENV = 'ARCHON_SCHEDULE_KEY';
 
+// Read once: a job's process may ask for it more than once, as the wake job's route, its start
+// failure and its watch each do.
+let launch: { key: string | undefined } | undefined;
+
+/**
+ * The launch key this process was started with, taken out of its environment on the first
+ * read so nothing it starts, such as a workflow run, inherits it. Set again (even to '')
+ * before a later read, it is read again.
+ */
+export function scheduleLaunchKey(): string | undefined {
+  if (launch === undefined || SCHEDULE_KEY_ENV in process.env) {
+    launch = { key: process.env[SCHEDULE_KEY_ENV] || undefined };
+    delete process.env[SCHEDULE_KEY_ENV];
+  }
+  return launch.key;
+}
+
 export interface NativeScheduleConfig {
   id: string;
   programArguments: readonly [string, ...string[]];

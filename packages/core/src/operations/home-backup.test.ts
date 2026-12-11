@@ -20,8 +20,10 @@ import { getSqliteDbPath } from '../db/connection';
 import { getTriggersPath } from '../workflows/trigger-files';
 import { wakeLastPassPath, writeWakeLastPass } from '../workflows/wake-last-pass';
 import {
+  backupTargetRefusal,
   homeBackupManifestSchema,
   homeBackupOperationEntries,
+  pruneScheduledBackups,
   type BackupHomeResult,
   type HomeBackupDeps,
   type ListBackupsResult,
@@ -615,6 +617,111 @@ describe('listBackups', () => {
       ok: false,
       refusal: { code: 'destination_missing' },
     });
+  });
+});
+
+const STORE = '11111111-1111-4111-8111-111111111111';
+const OTHER_STORE = '22222222-2222-4222-8222-222222222222';
+const SCHEDULE = 'home-backup-test';
+
+/** A backup into `to` that `schedule` took of the home whose store id is `storeId`. */
+async function scheduledBackup(to: string, schedule: string, storeId: string): Promise<string> {
+  await writeFile(join(home, 'store-id'), `${storeId}\n`);
+  const outcome = await run({ to, schedule });
+  if (!outcome.ok) throw new Error(`backup refused: ${outcome.refusal.message}`);
+  return outcome.result.path;
+}
+
+describe('scheduled backups', () => {
+  test('a backup records the schedule that took it and the home store id, and lists both', async () => {
+    openStore().close();
+    const to = await scratch('dest');
+    const path = await scheduledBackup(to, SCHEDULE, STORE);
+    const manifest = homeBackupManifestSchema.parse(
+      JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'))
+    );
+    expect(manifest).toMatchObject({ schedule: SCHEDULE, install: { storeId: STORE } });
+    const byHand = await backedUp(to);
+    const outcome = await list(to);
+    if (!outcome.ok) throw new Error(outcome.refusal.message);
+    expect(outcome.result.backups.map(entry => [entry.schedule, entry.install.storeId])).toEqual([
+      [SCHEDULE, STORE],
+      [undefined, STORE],
+    ]);
+    expect(byHand.path).not.toBe(path);
+  });
+
+  test('retention removes only the oldest backups this schedule took of this store', async () => {
+    openStore().close();
+    const to = await scratch('dest');
+    const own: string[] = [];
+    for (let index = 0; index < 4; index++) own.push(await scheduledBackup(to, SCHEDULE, STORE));
+    const foreign = [
+      await scheduledBackup(to, 'home-backup-other', STORE),
+      // A home recreated at the same path keeps the schedule id but not the store id.
+      await scheduledBackup(to, SCHEDULE, OTHER_STORE),
+      (await backedUp(to)).path,
+    ];
+    await mkdir(join(to, 'archon-backup-unreadable'));
+    await writeFile(join(to, 'archon-backup-unreadable', 'manifest.json'), 'not json');
+    await mkdir(join(to, '.archon-backup-2026-12-11T09-00-00-000Z.partial'));
+    const elsewhere = await scratch('elsewhere');
+    await cp(own[0] ?? '', join(elsewhere, 'copy'), { recursive: true });
+    await symlink(join(elsewhere, 'copy'), join(to, 'archon-backup-linked'), 'junction');
+    const before = (await readdir(to)).sort();
+
+    const pruned = await pruneScheduledBackups({
+      from: to,
+      schedule: SCHEDULE,
+      storeId: STORE,
+      keep: 2,
+      written: own[3] ?? '',
+    });
+
+    expect(pruned).toEqual({
+      removed: [basename(own[0] ?? ''), basename(own[1] ?? '')],
+      failed: [],
+    });
+    expect((await readdir(to)).sort()).toEqual(
+      before.filter(name => name !== basename(own[0] ?? '') && name !== basename(own[1] ?? ''))
+    );
+    for (const path of [...foreign, own[2] ?? '', own[3] ?? ''])
+      expect(existsSync(path)).toBe(true);
+    expect(existsSync(join(elsewhere, 'copy', 'manifest.json'))).toBe(true);
+  });
+
+  test('retention keeps the backup it was given even when that is the oldest', async () => {
+    openStore().close();
+    const to = await scratch('dest');
+    const own: string[] = [];
+    for (let index = 0; index < 3; index++) own.push(await scheduledBackup(to, SCHEDULE, STORE));
+    const pruned = await pruneScheduledBackups({
+      from: to,
+      schedule: SCHEDULE,
+      storeId: STORE,
+      keep: 2,
+      written: own[0] ?? '',
+    });
+    expect(pruned.removed).toEqual([basename(own[1] ?? '')]);
+    expect(existsSync(own[0] ?? '')).toBe(true);
+    expect(existsSync(own[2] ?? '')).toBe(true);
+  });
+
+  test('backupTargetRefusal refuses what the operation refuses before it writes', () => {
+    const outside = join(tmpdir(), 'archon-backup-target');
+    expect(backupTargetRefusal('postgresql', { to: outside })).toMatchObject({
+      refusal: { code: 'store_not_copyable', store: 'postgresql' },
+    });
+    expect(backupTargetRefusal('files', { to: outside })).toMatchObject({
+      refusal: { code: 'store_not_copyable', store: 'files' },
+    });
+    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups') })).toMatchObject({
+      refusal: { code: 'destination_inside_home' },
+    });
+    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups'), 'inside-home': true })).toBe(
+      undefined
+    );
+    expect(backupTargetRefusal('sqlite', { to: outside })).toBe(undefined);
   });
 });
 

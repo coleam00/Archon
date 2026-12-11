@@ -169,7 +169,8 @@ tool:
   to a directory inside a copied entry is left out.
   Secret files keep owner-only permissions, and the backup directory is
   readable by you alone.
-- `manifest.json`: when the backup was taken, by which install and version,
+- `manifest.json`: when the backup was taken, by which install and version
+  (and by which schedule, for a scheduled backup),
   each file it wrote by path and size, what was left out and why, and any entry of the
   home the backup does not know (`unclassified`). It never holds a file's
   contents.
@@ -196,6 +197,29 @@ result and the manifest, so nothing is skipped silently.
 `archon update` takes its pre-upgrade backup the same way, into
 `<home>-backups` beside the home (`~/.archon-backups`) unless `--backup-dir`
 says otherwise.
+
+### Schedule backups
+
+A backup someone has to remember is usually old when it is needed. Install a
+schedule that takes one on an interval and keeps only the newest:
+
+```bash
+archon home backup-schedule install --to ~/archon-backups --keep 7   # daily, keeps 7
+archon home backup-schedule status                                    # its last result
+archon home backup-schedule remove
+```
+
+The operating system's scheduler (launchd, systemd or Task Scheduler) runs it,
+with no server needed. Each run takes a backup exactly as `archon home backup`
+does, with the same checks and refusals, and installing on PostgreSQL or the
+file store is refused for the same reasons. Only after the new backup checked
+does the run remove backups, and only the oldest ones this schedule took of
+this home beyond `--keep`, counting the new one. It never removes a backup you
+or `archon update` took, one another home or schedule took, or anything it
+cannot read; a failed backup removes nothing. `status` says when it last ran
+and what it wrote and removed, or why it failed. To change the destination,
+count or interval, remove it and install again.
+[`home backup-schedule`](/reference/cli/#home-backup-schedule) has the details.
 
 ## Update a pack and its bindings
 
