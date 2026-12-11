@@ -48,6 +48,7 @@ export function previousPath(executable: string): string {
 }
 
 export class ReleaseMove implements Move {
+  readonly unfinishedAtTarget = false;
   readonly subject: string;
   private readonly previous: string;
   private readonly staged: string;

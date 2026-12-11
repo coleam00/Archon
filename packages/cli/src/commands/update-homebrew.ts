@@ -71,6 +71,7 @@ const stableKeg = ({ versions, revision }: BrewFormula): string =>
   revision > 0 ? `${versions.stable}_${revision}` : versions.stable;
 
 export class HomebrewMove implements Move {
+  readonly unfinishedAtTarget = true;
   readonly subject: string;
   private readonly plugins: PluginSync;
 

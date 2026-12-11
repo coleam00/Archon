@@ -123,6 +123,13 @@ export interface Check extends Planned {
 }
 
 export interface Move {
+  /**
+   * Whether an install already at the target can still hold an unfinished update: brew can
+   * relink archon and then fail, so the next run finds it current with its recovery not run.
+   * When true, an install at the target under a hold is reported with that recovery, not as
+   * done. A checkout or a swapped binary is at the target only once its move passed.
+   */
+  readonly unfinishedAtTarget: boolean;
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
   /**

@@ -68,7 +68,10 @@ interface ReportBase {
     liftedByThisUpdate: boolean;
   };
   steps: Step[];
-  /** Set when the update stopped after the code changed; null otherwise. */
+  /**
+   * Set when the update stopped after the code changed, or when a Homebrew install is already
+   * at the target under a hold (an earlier update may be unfinished); null otherwise.
+   */
   recovery: Recovery | null;
   /** What the operator restarts by hand: the engine has no supported restart for these. */
   restart: Restart[];

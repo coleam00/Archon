@@ -1036,6 +1036,23 @@ describe('archon update on a quick-installer install', () => {
     untouched(dir, executable);
   });
 
+  it('reports a release it is already at as done under a hold someone else set, and leaves the hold', async () => {
+    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z' };
+    const { install, calls, executable, deps } = fakeRelease(
+      { latest: 'v0.19.0' },
+      { hold: theirs }
+    );
+    const report = await update(deps, executable);
+    expect(report).toMatchObject({
+      ok: true,
+      message: 'Already at v0.19.0; nothing to update.',
+      recovery: null,
+    });
+    expect(calls).not.toContain('currentHold');
+    expect(calls).not.toContain('liftIfSet');
+    expect(install.hold).toBe(theirs);
+  });
+
   it('refuses an older release in preflight', async () => {
     const { calls, dir, executable, deps } = fakeRelease();
     const report = await update(deps, executable, { ref: 'v0.18.0' });

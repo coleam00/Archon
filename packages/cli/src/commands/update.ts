@@ -275,9 +275,10 @@ class Update {
   }
 
   /**
-   * An install already at the target. Unheld, it is done. Held, an earlier update may have
-   * stopped after its code changed (brew relinked, then failed), and its recovery may not have
-   * run: the update cannot tell, so it reports the hold and prints that recovery, the move's
+   * An install already at the target. Unheld, or of a move that is at the target only once it
+   * passed (`Move.unfinishedAtTarget`; preflight reads no hold then), it is done. Held on
+   * Homebrew, an earlier update may have stopped after brew relinked and then failed, and its
+   * recovery may not have run: the update cannot tell, so it reports the hold and prints that recovery, the move's
    * own steps at the target, every check and the wake job's status, before the lift. It
    * changes nothing and leaves the hold as it is.
    */
@@ -345,7 +346,7 @@ class Update {
     await move.resolve();
     if (report.from === report.target) {
       this.steps.record('preflight', 'done', move.describe().join('; '));
-      report.hold.before = await deps.currentHold();
+      if (move.unfinishedAtTarget) report.hold.before = await deps.currentHold();
       return true;
     }
     if (deps.store.kind === 'postgresql' && !flags.databaseBackedUp && !flags.dryRun)

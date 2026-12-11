@@ -21,6 +21,7 @@ interface Target {
 }
 
 export class CheckoutMove implements Move {
+  readonly unfinishedAtTarget = false;
   readonly subject = 'The checkout';
   private target: Target | undefined;
 
