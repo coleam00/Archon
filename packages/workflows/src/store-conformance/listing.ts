@@ -88,6 +88,26 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect((await listed())?.active_nodes).toEqual([]);
     });
 
+    test('a resume cache reset removes a node from the listed active nodes', async () => {
+      const run = await running(store);
+      for (const reset of ['node_always_run_reset', 'node_prior_cache_invalidated'] as const) {
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: 'node_started',
+          step_name: reset,
+          data: {},
+        });
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: reset,
+          step_name: reset,
+          data: {},
+        });
+      }
+      const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      expect(listedRun?.active_nodes).toEqual([]);
+    });
+
     test('run tree orders children and caps nearest-first ancestry', async () => {
       const root = await create(store);
       const first = await create(store, { parent_run_id: root.id });
