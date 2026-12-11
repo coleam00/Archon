@@ -150,18 +150,17 @@ describe('home-paths', () => {
 
   describe('agentArchonHomeEnv', () => {
     test("blanks ARCHON_HOME and carries the install's resolved home", () => {
-      expect(agentArchonHomeEnv({ ARCHON_HOME: '/custom' })).toEqual({
-        ARCHON_HOME: '',
-        ARCHON_INSTALL_HOME: '/custom',
-      });
+      const home = join(tmpdir(), 'custom-home');
+      const handoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: home };
+      expect(agentArchonHomeEnv({ ARCHON_HOME: home })).toEqual(handoff);
+      // A nested engine running on the carrier carries the same home on.
+      expect(agentArchonHomeEnv(handoff)).toEqual(handoff);
+    });
+
+    test('resolves a relative home against the engine cwd', () => {
       expect(agentArchonHomeEnv({ ARCHON_HOME: 'rel' }).ARCHON_INSTALL_HOME).toBe(
         join(process.cwd(), 'rel')
       );
-      // A nested engine running on the carrier carries the same home on.
-      expect(agentArchonHomeEnv({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/custom' })).toEqual({
-        ARCHON_HOME: '',
-        ARCHON_INSTALL_HOME: '/custom',
-      });
     });
   });
 

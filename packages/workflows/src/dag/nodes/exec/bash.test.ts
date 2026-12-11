@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
-import { delimiter, join } from 'path';
+import { delimiter, join, resolve } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
@@ -803,6 +803,38 @@ describe('executeDagWorkflow -- env var injection', () => {
     expect(shell?.data?.node_output).toBe(process.env.ARCHON_HOME);
   });
 
+  // A foreground run started from an agent's shell: the engine has ARCHON_HOME blank and
+  // the install's home in ARCHON_INSTALL_HOME. Its bash node still gets the home.
+  it("gives a bash node the install's ARCHON_HOME when the engine runs on the carrier", async () => {
+    const home = process.env.ARCHON_HOME ?? '';
+    const mockDeps = createMockDeps();
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = home;
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-nested-home-test',
+            nodes: [
+              { id: 'shell', kind: 'exec', runtime: 'sh', script: 'printf %s "$ARCHON_HOME"' },
+            ],
+          },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+    } finally {
+      process.env.ARCHON_HOME = home;
+      process.env.ARCHON_INSTALL_HOME = '';
+    }
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe(home);
+  });
+
   describe('run identity', () => {
     const cliCommand = JSON.stringify(['/opt/archon/bin/archon']);
     let savedCliCommand: string | undefined;
@@ -822,7 +854,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       WORKFLOW_ID: 'project-run',
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
-      ARCHON_HOME: '/project-home',
+      ARCHON_HOME: resolve('/project-home'),
     };
 
     async function runIdentityEnv(
@@ -881,7 +913,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(env.ARCHON_HOME).toBe('');
-      expect(env.ARCHON_INSTALL_HOME).toBe('/project-home');
+      expect(env.ARCHON_INSTALL_HOME).toBe(shadowingEnv.ARCHON_HOME);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 

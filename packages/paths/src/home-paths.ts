@@ -121,12 +121,13 @@ export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
  * only overlays the provider's env, and a Bun child's `.env` would restore a deleted key.
  * Resolved, so a relative home keeps its meaning in the agent's cwd.
  */
-export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): {
-  ARCHON_HOME: string;
-  ARCHON_INSTALL_HOME: string;
-} {
+export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): AgentHomeEnv {
   return { ARCHON_HOME: '', ARCHON_INSTALL_HOME: resolve(getArchonHome(env)) };
 }
+
+/** The keys {@link agentArchonHomeEnv} sets. */
+export const AGENT_HOME_ENV_KEYS = ['ARCHON_HOME', 'ARCHON_INSTALL_HOME'] as const;
+export type AgentHomeEnv = Record<(typeof AGENT_HOME_ENV_KEYS)[number], string>;
 
 /**
  * Get the workspaces directory (where repos are cloned)

@@ -1,5 +1,6 @@
 import type { ExecutionContext } from '@archon/provider-contract';
-import type { agentArchonHomeEnv } from '@archon/paths/archon-paths';
+import { resolve } from 'node:path';
+import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
@@ -106,7 +107,7 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
   cliEnv: Record<string, string>,
-  homeEnv: ReturnType<typeof agentArchonHomeEnv>
+  homeEnv: AgentHomeEnv
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
@@ -121,9 +122,13 @@ export function buildAiNodeEnvironment(
  * The engine-owned keys through which a node's process reaches the engine that runs the
  * run: `ARCHON_CLI_COMMAND`, and on the host a search path whose first entry is an
  * `archon` shim running that same argv (see `archonCliShimPath`), so `archon` typed in an
- * agent or bash shell cannot resolve to another install later on PATH (#6525). Spread
- * after the configured project env, so a project value shadows neither. `baseEnv` is the
- * env the node already lays over the process env; its search path follows the shim.
+ * agent or bash shell cannot resolve to another install later on PATH (#6525), and
+ * `ARCHON_HOME` as the engine resolves it, so a bash or script node gets the install's home
+ * even when the engine was started from an agent's shell, where ARCHON_HOME is blank and
+ * the home is carried in ARCHON_INSTALL_HOME. An AI node lays `agentArchonHomeEnv` over
+ * this. Spread after the configured project env, so a project value shadows none of them.
+ * `baseEnv` is the env the node already lays over the process env; its search path
+ * follows the shim, and its home is the one resolved.
  *
  * A container gets an empty command and no search path: the host executable is not
  * assumed to exist there.
@@ -136,6 +141,7 @@ export function hostCliEnvironment(
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
+    ARCHON_HOME: resolve(getArchonHome({ ...process.env, ...baseEnv })),
     ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }
