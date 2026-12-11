@@ -693,7 +693,7 @@ for (const [cause, setup] of [
 
 test('child card and refused approve preserve host-rendered guidance', async () => {
   await started();
-  const message = 'Review the child: `archon workflow approve child-full-id`';
+  const message = 'Review the child: `archon workflow attention child-full-id`';
   await plugin.onRunEvent({
     type: 'approval_pending',
     runId: 'run',
@@ -704,10 +704,10 @@ test('child card and refused approve preserve host-rendered guidance', async () 
   });
   const card = slack.posts.at(-1);
   expect(card && 'text' in card ? card.text : undefined).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   expect(JSON.stringify(card && 'blocks' in card ? card.blocks : undefined)).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   const updates = slack.updates.length;
   runAction.mockResolvedValue({ status: 'refused', message });
@@ -717,7 +717,7 @@ test('child card and refused approve preserve host-rendered guidance', async () 
   );
   const note = slack.posts.at(-1);
   expect(note && 'text' in note ? note.text : undefined).toContain(
-    'archon workflow approve child-full-id'
+    'archon workflow attention child-full-id'
   );
   expect(note && 'text' in note ? note.text : undefined).not.toContain('Could not record');
   expect(slack.updates).toHaveLength(updates);
