@@ -405,10 +405,10 @@ applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
 # Apply hands what it creates to the Archon user ($4, "uid:gid"; empty unless the
-# engine runs on Linux, see ContainerBackend.applyChanges) only where container root's writes
-# would otherwise not be that user's: the uid map ($5, /proc/self/uid_map) maps 0
-# to 0, so ids here are the daemon host's, AND the live root does not show as
-# uid 0. A rootless or userns-remapped daemon fails the first test, and Docker
+# engine runs on Linux, see ContainerBackend.applyChanges) only where container
+# root's writes would otherwise not be that user's: the uid map ($5,
+# /proc/self/uid_map) maps 0 to 0, so ids here are the daemon host's, AND the live
+# root does not show as uid 0. A rootless or userns-remapped daemon fails the first test, and Docker
 # Desktop for Linux, which shows the host user as uid 0 on its shares, fails the
 # second: there root's writes already land as the host user, and a host uid here
 # would name a subordinate user instead.
