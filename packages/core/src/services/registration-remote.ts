@@ -1,6 +1,6 @@
 import { existsSync, type Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
 import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
@@ -147,16 +147,13 @@ export async function assertSavedCheckoutRemote(
 }
 
 /**
- * True only when a registered checkout is confirmed removed: the path is missing while its
- * parent directory is readable. A missing parent may be an unmounted volume or a moved
- * ancestor with the checkout intact behind it, and any other inspection failure
- * (permissions, ENOTDIR) proves nothing, so both answer false: such a checkout is treated
- * as live.
+ * True when a registered checkout cannot be found at its path (ENOENT). A deleted checkout
+ * and one on a volume that is not mounted look the same, so the refusal it leads to names
+ * both. Any other inspection failure (permissions, ENOTDIR) answers false: such a checkout
+ * is treated as live.
  */
-export async function isConfirmedRemoved(path: string): Promise<boolean> {
-  const inspect = (target: string) => inspectPath(target).catch(() => undefined);
-  if ((await inspect(path)) !== null) return false;
-  return (await inspect(dirname(path)))?.isDirectory() === true;
+export async function isCheckoutMissing(path: string): Promise<boolean> {
+  return (await inspectPath(path).catch(() => undefined)) === null;
 }
 
 /** Null only when the path is confirmed absent; any other inspection failure throws. */
@@ -308,22 +305,24 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
 }
 
 /**
- * The refusal of a checkout whose remote `owner` already holds, with the way out. `removed`
- * is {@link isConfirmedRemoved} for the owner's checkout. A removed owner is often a linked
- * worktree an older version stored, but it may be another project that shares one of this
- * checkout's remotes (a fork's upstream), so its refusal names both repairs. Both are
- * slash commands on the SQL store; restoring the checkout is the repair the file store has.
+ * The refusal of a checkout whose remote `owner` already holds, with the way out. `missing`
+ * is {@link isCheckoutMissing} for the owner's checkout. A missing owner may be on a volume
+ * that is not mounted, a linked worktree an older version stored, or another project that
+ * shares one of this checkout's remotes (a fork's upstream), so its refusal names every
+ * repair. The two commands are slash commands on the SQL store; restoring the checkout is
+ * the repair the file store has.
  */
 export function remoteOwnedError(
   owner: Codebase,
   registeredPath: string,
-  removed: boolean
+  missing: boolean
 ): ProjectRegistrationError {
   const name = quoteCommandArg(owner.name);
-  if (removed) {
+  if (missing) {
     return new ProjectRegistrationError(
       // Each command stands on its own line so it pastes without sentence punctuation.
-      `Project "${owner.name}" is registered at ${owner.default_cwd}, which no longer exists.\n` +
+      `Project "${owner.name}" is registered at ${owner.default_cwd}, which cannot be found.\n` +
+        'If it is on a volume that is not mounted, mount it and retry.\n' +
         'If this checkout is that project moved, run:\n' +
         `  /update-project ${name} ${quoteCommandArg(registeredPath)}\n` +
         'If it is a different project (for example the upstream of a fork), remove the ' +

@@ -9,7 +9,7 @@ import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
-  isConfirmedRemoved,
+  isCheckoutMissing,
   resolveSavedCheckout,
 } from './registration-remote';
 
@@ -204,19 +204,22 @@ test.each([
   expect(identity).not.toContain('synthetic-secret');
 });
 
-test('a checkout counts as removed only when it is missing from a readable parent', async () => {
+test('a checkout is missing only when its path is not found', async () => {
   const { root, source } = await fixture();
-  expect(await isConfirmedRemoved(source)).toBe(false);
-  expect(await isConfirmedRemoved(join(root, 'removed'))).toBe(true);
+  expect(await isCheckoutMissing(source)).toBe(false);
+  expect(await isCheckoutMissing(join(root, 'removed'))).toBe(true);
 
-  // An intact checkout behind a missing ancestor, as on an unmounted volume.
-  const volume = join(root, 'volume');
-  const checkout = join(volume, 'repo');
+  // An unmounted volume, whether its mount point stays as an empty directory or goes:
+  // indistinguishable from a deletion, so missing too, and the refusal says to mount it.
+  const mountPoint = join(root, 'volume');
+  const checkout = join(mountPoint, 'repo');
   await mkdir(checkout, { recursive: true });
-  await rename(volume, join(root, 'unmounted'));
-  expect(await isConfirmedRemoved(checkout)).toBe(false);
+  await rename(mountPoint, join(root, 'unmounted'));
+  expect(await isCheckoutMissing(checkout)).toBe(true);
+  await mkdir(mountPoint);
+  expect(await isCheckoutMissing(checkout)).toBe(true);
 
-  // An inspection failure other than ENOENT (here ENOTDIR) is not proof of removal.
+  // An inspection failure other than ENOENT (here ENOTDIR) is not missing.
   await writeFile(join(root, 'file'), '');
-  expect(await isConfirmedRemoved(join(root, 'file', 'repo'))).toBe(false);
+  expect(await isCheckoutMissing(join(root, 'file', 'repo'))).toBe(false);
 });

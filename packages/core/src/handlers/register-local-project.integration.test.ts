@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -378,13 +378,23 @@ describe('registerLocalProject from linked worktrees', () => {
     });
   }
 
-  test('a live clone owning only an unselected remote still registers separately', async () => {
+  test('a clone owning only an unselected remote refuses while it cannot be found, and registers separately once found', async () => {
     const { root, codebases } = await setup();
     const { repo } = await forkWorktrees(root);
-    const clone = await repository(join(root, 'fork-clone'));
+    const volume = join(root, 'volume');
+    const clone = await repository(join(volume, 'fork-clone'));
     git(clone, 'remote', 'add', 'origin', fork);
     await codebaseId(codebases, clone);
 
+    // Its volume unmounted, the mount point left behind empty.
+    await rename(volume, join(root, 'offline'));
+    await mkdir(volume);
+    const refusal = registerLocalProject(codebases, { path: repo });
+    await expect(refusal).rejects.toThrow('mount it and retry');
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([clone]);
+
+    await rm(volume, { recursive: true });
+    await rename(join(root, 'offline'), volume);
     const registered = await registerLocalProject(codebases, { path: repo });
     expect(registered.status === 'registered' && registered.result).toMatchObject({
       alreadyExisted: false,
@@ -393,7 +403,7 @@ describe('registerLocalProject from linked worktrees', () => {
   });
 });
 
-/** The refusal for a row whose checkout is gone: both ways out, and no live-clone story. */
+/** The refusal for a row whose checkout cannot be found: every way out, and no live-clone story. */
 async function expectRemovedRowRefusal(
   refusal: Promise<unknown>,
   name: string,
@@ -418,7 +428,8 @@ async function expectRemovedRowRefusal(
     { command: 'remove-project', args: [name] },
   ]);
   expect(message).toContain('restore a checkout of that project');
-  expect(message).toContain('no longer exists');
+  expect(message).toContain('cannot be found');
+  expect(message).toContain('mount it and retry');
   expect(message).not.toContain('a different clone');
   expect(message).not.toContain('git worktree add');
 }
