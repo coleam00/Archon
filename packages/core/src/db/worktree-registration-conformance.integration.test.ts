@@ -38,11 +38,10 @@ mock.module('./connection', () => ({
 }));
 const sql = await import('./isolation-environments');
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'DATABASE_URL', 'GITHUB_APP_ID'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'DATABASE_URL'].map(key => [key, process.env[key]])
 );
 process.env.ARCHON_HOME = root;
 process.env.DATABASE_URL = '';
-process.env.GITHUB_APP_ID = '';
 const fileRoot = join(root, 'store');
 const file = (await createFileWorkflowHost(fileRoot)).records.isolation;
 afterAll(async () => {

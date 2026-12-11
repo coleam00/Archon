@@ -2,6 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  GH_DOTCOM_TOKEN_KEYS,
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GITHUB_APP_CREDENTIAL_KEYS,
+} from '@archon/paths/github-token-env';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 
@@ -125,6 +130,45 @@ describe('a bun test process never observes the operator webhook sources', () =>
       const report = stdout.split('\n').find(line => line.includes('webhookSources'));
       expect(report).toBeDefined();
       expect(JSON.parse(report ?? '{}')).toEqual({ webhookSources: '' });
+    },
+    testTimeout(30_000)
+  );
+});
+
+describe('a bun test process never inherits the operator GitHub credentials', () => {
+  it(
+    'starts with every GitHub App and PAT key blank, whatever the shell exports',
+    async () => {
+      // CI exports no GitHub credentials, so only this test fails when the preload stops
+      // blanking them.
+      const keys = [
+        ...GITHUB_APP_CREDENTIAL_KEYS,
+        ...GH_DOTCOM_TOKEN_KEYS,
+        ...GH_ENTERPRISE_TOKEN_KEYS,
+      ];
+      const child = Bun.spawn(
+        bunTestCommand([join(import.meta.dir, 'fixtures', 'github-credentials.fixture.ts')]),
+        {
+          cwd: join(repoRoot, 'packages', 'cli'),
+          env: bunTestEnv({
+            ...process.env,
+            ...Object.fromEntries(keys.map(key => [key, 'operator-value'])),
+          }),
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      const report = stdout.split('\n').find(line => line.includes('githubCredentials'));
+      expect(report).toBeDefined();
+      expect(JSON.parse(report ?? '{}')).toEqual({
+        githubCredentials: Object.fromEntries(keys.map(key => [key, ''])),
+      });
     },
     testTimeout(30_000)
   );
