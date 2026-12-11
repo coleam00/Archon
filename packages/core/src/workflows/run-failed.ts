@@ -17,7 +17,7 @@ import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workfl
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { readsItemAnswers } from '@archon/workflows/schemas/binding-input-source';
-import { itemAnswers } from './item-answers';
+import { readItemAnswers } from './item-answers';
 import {
   bindingProjectKey,
   bindingReceipt,
@@ -63,7 +63,7 @@ export function createRunFailedStarts(
         result: undefined,
         itemKey: item.key,
         ...(Object.values(inputs ?? {}).some(readsItemAnswers)
-          ? { itemAnswers: itemAnswers(await dependencies.listItemAsks(item.id)) }
+          ? { itemAnswers: await dependencies.readItemAnswers(item.id) }
           : {}),
       });
       receipts.push(
@@ -118,7 +118,7 @@ export async function rebuildRunFailedStart(
     result: undefined,
     itemKey: item.key,
     ...(Object.values(inputs ?? {}).some(readsItemAnswers)
-      ? { itemAnswers: itemAnswers(await reads.store.listItemAsks(item.id)) }
+      ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
