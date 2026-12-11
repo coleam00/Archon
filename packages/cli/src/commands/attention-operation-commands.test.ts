@@ -60,6 +60,28 @@ test.each([
   }
 });
 
+// The form `workflow signal` had before it took a ref: refused before anything runs.
+test.each([
+  [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd']],
+  [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd', '--event', 'ready']],
+  [['workflow', 'signal', '--ref', 'r', '--event', 'ready']],
+  [['workflow', 'signal', '--ref', 'r', '--occurrence', 'p1']],
+  [['workflow', 'signal', '--ref', 'r', '--resume-at', '2026-12-11T10:00:00.000Z']],
+  [['workflow', 'signal', '--ref', 'r', '--data', '{}']],
+])('%p is refused, and no signal runs', async argv => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-signal-commands-')));
+  const run = spyOn(operatorOperations['wait-signal'], 'run');
+  try {
+    const { status } = await captureCli([...argv, '--json', '--cwd', home], {
+      ARCHON_HOME: home,
+    });
+    expect(status).toBe(1);
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    run.mockRestore();
+  }
+});
+
 test('an input the schema refuses is input_invalid before the caller is resolved', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const file = join(home, 'answer.json');

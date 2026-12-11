@@ -681,7 +681,7 @@ Commands:
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
+  workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it
   workflow cancel <run-id> | --item <key>
                              Stop a running workflow (stops an owning process first), or a queued one before it starts
                              With --item: the item's pending or running run; refuses when several are
@@ -788,7 +788,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
-                             (attention --ref, answer --ref, withdraw), which read a ref across the install
+                             (attention --ref, answer --ref, withdraw, signal), which read a ref across the install
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.

@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
+import { eventWaitConformance } from './event-wait-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import {
@@ -59,6 +60,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  eventWaitConformance,
   capacityConformance,
   homeBackupConformance,
 ];

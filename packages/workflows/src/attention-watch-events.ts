@@ -9,7 +9,7 @@ import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
   attentionAnswererSchema,
-  attentionOccurrence,
+  waitOccurrence,
   displayedRunOutcome,
   gateOccurrence,
   isApprovalContext,
@@ -57,7 +57,7 @@ export function rowResolution(run: WorkflowRun, occurrence: string | null): Answ
   if (
     isWorkflowWaitContext(wait) &&
     wait.kind === 'attention' &&
-    attentionOccurrence(wait) === occurrence &&
+    waitOccurrence(wait) === occurrence &&
     wait.answer !== undefined
   )
     return {

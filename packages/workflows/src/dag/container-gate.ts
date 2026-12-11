@@ -18,7 +18,7 @@ import {
   type OverlayChangeSummary,
 } from '../container-context';
 import {
-  attentionOccurrence,
+  waitOccurrence,
   readWorkflowWaitContext,
   type WorkflowAttentionWaitContext,
 } from '../schemas/workflow-run';
@@ -491,7 +491,7 @@ async function raiseWriteBackWait(
         conversationId,
         runId,
         WRITEBACK_GATE_NODE_ID,
-        attentionOccurrence(wait),
+        waitOccurrence(wait),
         WRITEBACK_GATE_NODE_ID,
         attentionNotification(platform, runId, wait)
       );

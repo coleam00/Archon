@@ -2330,11 +2330,12 @@ on `code`, never on `message`:
 | --- | --- |
 | `unknown_ref` | Nothing has the ref |
 | `not_permitted` | The caller may not act for the run behind the item: only whoever started it, or an admin, may answer or withdraw it. Anyone reads it |
-| `run_deleted` | The run that left the ask was deleted, so nobody may answer or withdraw it |
+| `run_deleted` | The run that left the ask was deleted, so nobody may answer or withdraw it; for a [signal](#workflow-signal), the wait's run was deleted while the signal was written |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
 | `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
+| `not_event_wait` | Only an event wait takes a [signal](#workflow-signal); the ref names another pause or item |
 | `already_answered` | The ask was answered differently; that answer stands |
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
@@ -2777,16 +2778,16 @@ The job runs at load and at login, and records an absolute executable (the link 
 
 ### `workflow signal`
 
-Signal an exact event wait occurrence and attempt its execution immediately:
+Signal the event wait a ref names:
 
 ```bash
-archon workflow signal <full-run-id> --event checks.complete \
-  --occurrence '<metadata.wait.pauseId>' --data '{"conclusion":"success"}' --json
+archon workflow signal --ref '<ref>' --json
+echo '{"ref":"<ref>","data":{"conclusion":"success"}}' | archon workflow signal --data-file - --json
 ```
 
-Use the event name and `metadata.wait.pauseId` from the run's current state. The full persistent run ID is required; this command does not resolve a short prefix against the invocation directory. `--data` accepts any JSON value and is validated before mutation. Duplicate, expired, mismatched, and non-event signals are rejected without resuming. `--resume-at <ISO timestamp>` remains accepted for compatibility and is required when `--occurrence` is omitted. Without an occurrence, a stale signal cannot be distinguished from a later wait with the same event and deadline. When both selectors are supplied, both must match. Persisted waits without a `pauseId` can still be signaled with `--resume-at`.
+A run paused at an event wait shows its ref: `event_wait_ref` in `workflow get --json` and `workflow status --json`, and a `signal it with:` line in their text and in the run's pause output. The ref names the run and the wait's occurrence, so it cannot signal a later wait of the same run. Event data, any JSON value, goes in the `--data-file` input as `data`; the wait's node reads it as its `payload`. `--as <name>` declares who signals, and `--chat-project-id` is refused, as for [answering by ref](#answering-by-ref).
 
-The result reports `signaled` separately from admission and settlement. If the signal succeeds but execution is refused or fails, it remains durable, the command returns 1, and a later `workflow wake` can retry after the problem is resolved. When the run's own `cancel:` node ends the run, the command returns 0, and with `--json` its outcome carries `cancelledByNode` as in `workflow wake`. A concurrent resume winner after a successful signal is a normal outcome.
+The command records the signal, then tries to continue the run at once in its own process, as [`workflow wake`](#workflow-wake) continues a due wait. With `--json` the result is `{ ok: true, ref, action: "signal", runId, event, continuation }`, where `continuation` is that attempt's outcome in the shape of one of `workflow wake`'s `outcomes` (`not-accepted` when the owner or another waker already continued the run). The signal stands whatever the attempt reports, so the command exits 0: a refused or failed attempt leaves the run to its owner, a running `archon serve` or a later `workflow wake`. A refusal exits 2 with its code, as for [answering by ref](#answering-by-ref): `unknown_ref` (including a run deleted before the signal: nothing is left to tell it from a ref never issued), `not_permitted`, `run_deleted` (the run was deleted while the signal was written), `item_closed` (the wait was already signaled, expired, or the run is no longer paused), `item_moved` (with `movedTo`, the ref of the wait its run is at now), `not_event_wait` (the ref names a pause or an item that is not an event wait) and `input_invalid`.
 
 ### `workflow cleanup`
 

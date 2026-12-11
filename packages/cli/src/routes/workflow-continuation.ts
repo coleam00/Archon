@@ -1,32 +1,31 @@
 /**
- * The route for `archon workflow wake|signal`, which runs before the project gate: wake
- * passes over the whole install, and a signal names its run.
+ * The route for `archon workflow wake`, which runs before the project gate: wake passes over
+ * the whole install.
  */
 import { type CliRouteContext } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 
-/** `workflow wake|signal`. */
-export async function runWorkflowContinuation(
-  { positionals, values, forgeTrustedEnv }: CliRouteContext,
-  subcommand: 'wake' | 'signal'
-): Promise<number> {
+/** `workflow wake`. */
+export async function runWorkflowContinuation({
+  positionals,
+  values,
+  forgeTrustedEnv,
+}: CliRouteContext): Promise<number> {
   // `workflow wake schedule` installs an OS timer and never opens the store or a provider.
-  const wakeSchedule = subcommand === 'wake' && positionals[2] === 'schedule';
+  const wakeSchedule = positionals[2] === 'schedule';
   const { workflowContinuationCommand, workflowWakeScheduleCommand } = await loadRoute(
     () => import('../commands/workflow-continuations'),
     wakeSchedule ? { providers: false } : { database: await usesDatabaseStore() }
   );
   if (wakeSchedule) return await workflowWakeScheduleCommand(positionals.slice(2), values);
   // Registered here, not in the command, because it lasts until the process exits.
-  const fatal =
-    subcommand === 'wake' && values.watch === true ? await watchExitRecord() : undefined;
+  const fatal = values.watch === true ? await watchExitRecord() : undefined;
   try {
     const { createCliWorkflowHost } = await import('../utils/workflow-host');
     const host = await createCliWorkflowHost({ forgeTrustedEnv });
-    // Loaded only when wake asks for it, so `signal` never loads the source plugins.
+    // Loaded only when wake asks for it.
     return await workflowContinuationCommand(
       host,
-      subcommand,
       positionals.slice(2),
       values,
       async () =>

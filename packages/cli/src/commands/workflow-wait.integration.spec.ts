@@ -24,7 +24,7 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { workflowAbandonCommand, workflowCancelCommand } from './workflow-control';
-import { workflowContinuationCommand } from './workflow-continuations';
+import { operatorOperationCommand } from './operator-operations';
 import { detachedRunLogPath } from './workflow-detach';
 import {
   workflowWaitContextSchema,
@@ -604,10 +604,9 @@ describe('archon workflow wait against a detached run', () => {
 
   /**
    * #3312: with no `archon serve` anywhere, the process that owns a run enforces its own
-   * durable wait. A signal reaches the owner sleeping in another process two ways: only
-   * recorded in the store, which the owner must notice itself, and through
-   * `workflow signal`, which admits the run while the owner still sleeps. Either way the
-   * run completes once and the owner exits cleanly. The waiter attached to the recorded
+   * durable wait. A signal reaches the owner sleeping in another process two ways: recorded
+   * in the store directly, and through the operator's `workflow signal --ref`; the owner
+   * notices either itself. Either way the run completes once and the owner exits cleanly. The waiter attached to the recorded
    * run at its pause must return at the run's terminal, not at the wait. The two runs
    * use separate homes and park concurrently; only the in-process deliveries are serial.
    */
@@ -667,10 +666,13 @@ describe('archon workflow wait against a detached run', () => {
 
     await control(sent.fixture, async host => {
       expect(
-        await workflowContinuationCommand(host, 'signal', [sent.runId], {
-          event: sent.wait.event,
-          occurrence: sent.wait.pauseId,
-        })
+        await operatorOperationCommand(
+          host,
+          'wait-signal',
+          { ref: `${sent.runId}:${sent.wait.pauseId}` },
+          true,
+          process.env
+        )
       ).toBe(0);
     });
 

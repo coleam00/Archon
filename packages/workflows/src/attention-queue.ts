@@ -37,6 +37,9 @@ import { limitFailureProvider } from './node-record-reader';
 import { heldRun, toAttentionQueueItems, type AttentionQueueItemSources } from './run-queue-items';
 import { runIdOfRef, runItemRef } from './schemas/run-item-ref';
 
+export { eventWaitRef, signalWaitCommand } from './run-queue-items';
+export { runIdOfRef } from './schemas/run-item-ref';
+
 export {
   fanOutPositionSchema,
   attentionQueueContextSchema,
@@ -431,8 +434,16 @@ async function readRunQueueItems(
   source: AttentionQueueSource,
   runId: string
 ): Promise<RunAttentionQueueItem[] | undefined> {
+  return (await readRunAndItems(source, runId))?.items;
+}
+
+/** The run `runId` names and its items; undefined when there is no such run. */
+async function readRunAndItems(
+  source: AttentionQueueSource,
+  runId: string
+): Promise<{ run: WorkflowRun; items: RunAttentionQueueItem[] } | undefined> {
   const run = await source.store.getWorkflowRun(runId);
-  return run === null ? undefined : runQueueItems(source, run);
+  return run === null ? undefined : { run, items: await runQueueItems(source, run) };
 }
 
 /**
@@ -452,11 +463,18 @@ export async function readAttentionQueueItem(
  * item where that one was (`moved`: the pause it named is over and its run holds another),
  * no open item (`none`), or nothing this install knows (`unknown`).
  */
-export type AttentionItemRefRead =
+export type AttentionItemRefRead = (
   | { kind: 'found'; item: AttentionQueueItem }
   | { kind: 'moved'; item: AttentionQueueItem }
   | { kind: 'none' }
-  | { kind: 'unknown' };
+  | { kind: 'unknown' }
+) & {
+  /**
+   * The run a run item's ref names, as read, when it exists. A pause the queue does not
+   * list, such as a healthy event wait, is read from it.
+   */
+  run?: WorkflowRun;
+};
 
 /** Read the item `ref` names: an item no run holds, or else the item of the run it names. */
 export async function readAttentionQueueItemByRef(
@@ -470,11 +488,12 @@ export async function readAttentionQueueItemByRef(
   // An ask, a set of waits or a stop that closed is no longer an item: its ref names nothing open.
   if (isItemWithoutRunRef(ref)) return { kind: 'none' };
   const runId = runIdOfRef(ref);
-  if (runId === '') return { kind: 'unknown' };
-  const items = await readRunQueueItems(source, runId);
-  if (items === undefined) return { kind: 'unknown' };
+  if (runId === undefined) return { kind: 'unknown' };
+  const read = await readRunAndItems(source, runId);
+  if (read === undefined) return { kind: 'unknown' };
+  const { run, items } = read;
   const named = items.find(item => item.ref === ref);
-  if (named !== undefined) return { kind: 'found', item: named };
+  if (named !== undefined) return { kind: 'found', item: named, run };
   const [other] = items;
-  return other === undefined ? { kind: 'none' } : { kind: 'moved', item: other };
+  return other === undefined ? { kind: 'none', run } : { kind: 'moved', item: other, run };
 }

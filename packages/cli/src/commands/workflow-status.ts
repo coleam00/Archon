@@ -4,6 +4,7 @@
  */
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -84,9 +85,14 @@ async function verboseStatusRuns(
   return runs.map((run, i) => {
     const runEvents = fetchedPerRun[i]?.events ?? [];
     return rawEvents
-      ? { ...run, attention: runAttention(run), events: runEvents }
-      : { ...run, attention: runAttention(run), nodes: buildNodeSummaries(runEvents) };
+      ? { ...run, ...waitFields(run), events: runEvents }
+      : { ...run, ...waitFields(run), nodes: buildNodeSummaries(runEvents) };
   });
+}
+
+/** What a run waits for: its attention, and the ref of the event wait it is paused at. */
+function waitFields(run: DashboardWorkflowRun) {
+  return { attention: runAttention(run), event_wait_ref: eventWaitRef(run) ?? null };
 }
 
 /** The JSON view: each run with its notice and owner, and what the listing was asked for. */
@@ -110,7 +116,7 @@ export async function writeStatusJson(
     await writeJsonLine({
       runs: runs.map(run => ({
         ...run,
-        attention: runAttention(run),
+        ...waitFields(run),
         notice: notices.get(run.id) ?? null,
         owner: owners.get(run.id) ?? null,
       })),

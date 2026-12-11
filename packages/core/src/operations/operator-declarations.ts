@@ -103,6 +103,30 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  'wait-signal': {
+    name: 'wait-signal',
+    cli: {
+      command: ['workflow', 'signal'],
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
+        },
+      },
+      usage:
+        'Usage: archon workflow signal --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/waits/signal',
+      summary: 'Signal the event wait a ref names, with optional event data',
+      names: { input: 'SignalEventWaitBody', result: 'SignalEventWaitResponse' },
+      failure: 'Failed to signal the event wait',
+    },
+  },
   capacityList: {
     name: 'capacityList',
     cli: {

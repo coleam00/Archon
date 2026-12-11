@@ -177,7 +177,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
   'workflow run': WORKFLOW_RUN_FLAGS,
   'workflow runs': [CHAT, 'all', 'status', 'limit', 'open', 'item', 'item-of', 'throughput'],
-  'workflow signal': ['event', 'occurrence', 'resume-at', 'data'],
   'workflow status': [CHAT, 'events', 'all', 'lost'],
   'workflow test': [],
   'workflow title': [...ITEM_TARGET, 'text'],

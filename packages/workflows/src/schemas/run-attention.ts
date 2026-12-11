@@ -11,7 +11,7 @@ import {
 } from './approval-context';
 import { readChildBlock } from './child-block';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
-import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
+import { waitOccurrence, gateOccurrence } from './pause-occurrence';
 import { isContainerRun, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
 import { runItemRef } from './run-item-ref';
@@ -353,7 +353,7 @@ export function openAttention(
   runId: string,
   wait: WorkflowAttentionWaitContext
 ): Extract<RunAttention, { kind: 'attention' }> {
-  const occurrence = attentionOccurrence(wait);
+  const occurrence = waitOccurrence(wait);
   return {
     kind: 'attention',
     runId,

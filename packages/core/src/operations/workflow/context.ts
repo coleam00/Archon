@@ -39,7 +39,6 @@ export interface WorkflowOperationsDeps {
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
-    | 'signalWorkflowWait'
     | 'getCodebase'
   >;
   hostStore: { isolation: IIsolationStore };

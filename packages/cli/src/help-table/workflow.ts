@@ -200,20 +200,9 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'signal',
-      spec: 'workflow signal <full-run-id>',
-      description: 'Signal and wake an event wait; use --occurrence for an exact match',
-      scopedFlags: [
-        { spec: '--event <name>', description: 'Required event name' },
-        { spec: '--occurrence <id>', description: 'Exact occurrence from metadata.wait.pauseId' },
-        {
-          spec: '--resume-at <ISO timestamp>',
-          description: 'Legacy deadline selector; cannot distinguish equal-deadline occurrences',
-        },
-        { spec: '--data <JSON>', description: 'Optional signal payload' },
-        { spec: '--json', description: 'Report signal and execution separately' },
-      ],
+      spec: 'workflow signal --ref <ref>',
+      description: 'Signal the event wait a ref names, as workflow get and status show it',
     },
-
     {
       command: 'workflow',
       subcommand: 'cancel',
