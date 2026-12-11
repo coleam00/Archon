@@ -383,6 +383,22 @@ export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[numbe
   },
 };
 
+/**
+ * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
+ * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ */
+export function flagsIn(spec: string): string[] {
+  return (
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version')
+  );
+}
+
 /** The name a flag's spec declares: `--quiet, -q` is `quiet`. */
 export function flagNameOf(spec: string): string {
   return spec.slice(2).split(/[ ,<]/)[0] ?? spec;

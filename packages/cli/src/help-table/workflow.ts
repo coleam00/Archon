@@ -254,8 +254,9 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'answer',
-      spec: 'workflow answer --ref <ref>',
-      description: 'Answer a paused gate or attention wait, or an ask, by its ref',
+      spec: 'workflow answer --ref <ref> | <run-id>',
+      description:
+        'Answer a paused gate or attention wait, or an ask, by its ref;\nor an attention wait by its run (with --occurrence)',
       // The ref mode's flags are the operation's, from its declaration.
       scopedFlags: [
         {

@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
-import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
+import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
-import { flagNameOf, orderedFlags } from './help-table/options';
+import { flagNameOf, flagsIn, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -77,16 +77,6 @@ it('advertises only flags the strict parser accepts', () => {
 });
 
 describe('help shows only flags the command accepts', () => {
-  /** Every whole `--name` token a help spec shows, such as `from` and `from-branch` in `--from, --from-branch <name>`. */
-  const flagsIn = (spec: string): string[] =>
-    spec
-      .split(/\s+/)
-      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
-      .filter(piece => piece.startsWith('--'))
-      .map(piece => piece.slice(2).split('=')[0] ?? '')
-      // `--` alone separates positionals; `--version` is answered before the parse.
-      .filter(name => name !== '' && name !== 'version');
-
   /**
    * The argv positionals a help spec advertises: the literal words it starts with, each
    * `a|b` or `<a|b>` alternative its own invocation, after `base` when the spec is relative
@@ -138,26 +128,67 @@ describe('help shows only flags the command accepts', () => {
     }
   });
 
-  it("an operation's help lists exactly the flags its mode accepts, and its command's overview lists them too", () => {
-    const globals: readonly string[] = GLOBAL_FLAGS;
-    const shownIn = (options: string): string[] =>
-      options
-        .split('\n')
-        .filter(line => line.startsWith('  --'))
-        .map(line => flagNameOf(line.trim()))
-        .sort();
+  const globals: readonly string[] = GLOBAL_FLAGS;
+  /** The non-global flags each Options block of `archon <argv> --help` shows, by its title. */
+  const optionBlocks = (
+    argv: readonly string[],
+    values: Record<string, unknown> = {}
+  ): Map<string, string[]> =>
+    new Map(
+      helpOptionGroups(argv, values).map(({ title, flags }) => [
+        title,
+        flags
+          .flatMap(({ spec }) => flagsIn(spec))
+          .filter(flag => !globals.includes(flag))
+          .sort(),
+      ])
+    );
+  const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
+    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
+
+  it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
     for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
       const argv = [...cli.command];
       // The flag that selects the operation, or `--data-file`, which selects every operation.
       const selector = { [cli.selectedBy ?? 'data-file']: 'x' };
-      const operation = modeOf(argv, selector);
-      expect(operation?.kind, argv.join(' ')).toBe('operation');
-      const accepted = [...(operation?.flags ?? [])].filter(flag => !globals.includes(flag)).sort();
-      // Selected, it shows no flag of the command's other modes.
-      expect(shownIn(scopedHelpOptions(argv, selector)), argv.join(' ')).toEqual(accepted);
-      // The overview shows every mode of the command, this operation's flags among them.
-      const overview = shownIn(scopedHelpOptions(argv));
-      for (const flag of accepted) expect(overview, argv.join(' ')).toContain(flag);
+      expect(modeOf(argv, selector)?.kind, argv.join(' ')).toBe('operation');
+      const accepted = acceptedOf(argv, selector).sort();
+      expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
+      // Bare, each mode is its own block: the command mode first, then the operation.
+      const overview = optionBlocks(argv);
+      if (cli.selectedBy === undefined) expect([...overview.values()]).toEqual([accepted]);
+      else {
+        expect(overview.get(`Options with --${cli.selectedBy} or --data-file:`)).toEqual(accepted);
+        const commandMode = acceptedOf(argv, {});
+        for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
+      }
+    }
+  });
+
+  it('help with a mode selected, by a flag or a positional, shows only flags that mode accepts', () => {
+    for (const entry of helpEntries) {
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      const shown = new Set([...optionBlocks(base).values()].flat());
+      const selectors: [string[], Record<string, unknown>][] = [
+        [[...base, 'scratch'], {}],
+        ...[...shown].map((flag): [string[], Record<string, unknown>] => [base, { [flag]: 'x' }]),
+      ];
+      for (const [argv, values] of selectors) {
+        if (modeOf(argv, values) === undefined || rejectFlags(argv, values) !== undefined) continue;
+        const accepted = acceptedOf(argv, values);
+        for (const flag of [...optionBlocks(argv, values).values()].flat())
+          expect(accepted, `${argv.join(' ')} ${JSON.stringify(values)}`).toContain(flag);
+      }
+    }
+  });
+
+  it('the help printed after a refusal does not offer the refused flag again', () => {
+    for (const [argv, values, refused] of [
+      [['workflow', 'attention'], { watch: true, as: 'x' }, 'as'],
+      [['workflow', 'answer'], { ref: 'x', occurrence: 'y' }, 'occurrence'],
+    ] as const) {
+      expect(rejectFlags(argv, values)).toContain(`--${refused} does not apply`);
+      expect([...optionBlocks(argv, values).values()].flat()).not.toContain(refused);
     }
   });
 
@@ -655,7 +686,9 @@ Commands:
   workflow respond <run-id> <decision> [text]
                              Resolve a paused gate with any of its declared decisions
                              ('approve'/'reject' are sugar for the dedicated commands)
-  workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
+  workflow answer --ref <ref> | <run-id>
+                             Answer a paused gate or attention wait, or an ask, by its ref;
+                             or an attention wait by its run (with --occurrence)
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
   workflow reset-sessions <workflow-name>
