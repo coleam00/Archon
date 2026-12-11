@@ -45,6 +45,8 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
     resumed: z.boolean(),
     /** True when the answer was a gate rejection that ended the run. */
     cancelled: z.boolean().optional(),
+    /** What that cancellation could not clean up, when anything. */
+    cleanupWarnings: z.array(z.string()).optional(),
     waitingForCapacity,
     refusal,
   }),

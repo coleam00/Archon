@@ -13,6 +13,7 @@ import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/conne
 import * as userDb from '@archon/core/db/users';
 import { createWorkflowRun, getWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import * as sqlHost from '@archon/core/workflows/sql-host';
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { descriptor } from './fixtures/descriptor';
@@ -315,6 +316,30 @@ test('a gate rejection that ends the run is answered and cancelled, not resumed'
   });
   expect((await getWorkflowRun(paused.id))?.status).toBe('cancelled');
   expect(resume).not.toHaveBeenCalled();
+});
+
+test('a gate rejection whose cleanup fails reports what was left', async () => {
+  const paused = await run(true);
+  const operations = sqlHost.createSqlWorkflowOperations();
+  const respond = operations.respondToWorkflow;
+  operations.respondToWorkflow = async (...args) => ({
+    ...(await respond(...args)),
+    cleanupWarnings: ['container archon-1 was not removed'],
+  });
+  const factory = spyOn(sqlHost, 'createSqlWorkflowOperations').mockReturnValue(operations);
+  try {
+    expect(await answer(gateRef(paused.id), ['reject'])).toEqual({
+      status: 'done',
+      result: {
+        kind: 'answered',
+        resumed: false,
+        cancelled: true,
+        cleanupWarnings: ['container archon-1 was not removed'],
+      },
+    });
+  } finally {
+    factory.mockRestore();
+  }
 });
 
 async function waiting(wait: Record<string, unknown>) {

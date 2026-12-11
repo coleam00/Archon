@@ -8646,6 +8646,7 @@ export interface components {
           continues: boolean;
           cancelled: boolean;
           resumeCommand?: string;
+          cleanupWarnings?: string[];
         };
     AnswerAttentionItemBody: {
       ref: string;

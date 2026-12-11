@@ -2169,7 +2169,8 @@ text is available as `$<gate-id>.output.text` for authored decisions, or as
 authored decisions or `on_reject` cancels the run; with `on_reject`, it stages rework, with the
 text as `$REJECTION_REASON`, until the attempt limit is reached, when it cancels the run. A
 reject that cancels a managed container run reclaims its container once no executor can still
-run in it; if that fails, the run stays cancelled and the text prints a warning.
+run in it; if that fails, the run stays cancelled, the text prints a warning, and `--json`
+carries it in `cleanupWarnings`.
 At an attention wait, `--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
 `message`. `--text` is free text recorded with the answer. An undeclared option, the wrong
 number of options, or an option on a `message` wait is refused and the run stays paused.

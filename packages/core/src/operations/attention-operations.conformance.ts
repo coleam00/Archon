@@ -412,6 +412,26 @@ export function runAttentionConformance(
       );
     });
 
+    test('a gate reject whose cleanup fails is cancelled and reports what was left', async () => {
+      const runId = await runningRun('ship');
+      const ref = await pauseAtGate(runId, 'first');
+      const operations = host.deps.operations;
+      const respond = operations.respondToWorkflow;
+      // The cancellation's cleanup is the host's; this one reports a leftover it could not remove.
+      operations.respondToWorkflow = async (...args) => ({
+        ...(await respond(...args)),
+        cleanupWarnings: ['container archon-1 was not removed'],
+      });
+      try {
+        expect(await call('answer', { ref, choose: ['reject'] })).toMatchObject({
+          ok: true,
+          result: { cancelled: true, cleanupWarnings: ['container archon-1 was not removed'] },
+        });
+      } finally {
+        operations.respondToWorkflow = respond;
+      }
+    });
+
     test('a gate whose run ends while it is answered is closed', async () => {
       const runId = await runningRun('ship');
       const ref = await pauseAtGate(runId, 'first');

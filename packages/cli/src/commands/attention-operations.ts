@@ -84,7 +84,8 @@ export const ATTENTION_OPERATION_COMMANDS: {
         : result.resumeCommand !== undefined
           ? ` Continue it with ${result.resumeCommand}.`
           : ' The run continues on its own while an Archon server is running.';
-      return `Answered ${result.ref} (run ${result.runId}).${after}`;
+      const warnings = (result.cleanupWarnings ?? []).map(warning => `\nWarning: ${warning}`);
+      return `Answered ${result.ref} (run ${result.runId}).${after}${warnings.join('')}`;
     },
   },
   withdraw: {

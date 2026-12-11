@@ -420,6 +420,7 @@ test('answer and resume notes say whether the run continued, and why not', () =>
     { kind: 'answered', resumed: true },
     { kind: 'answered', resumed: false },
     { kind: 'answered', resumed: false, cancelled: true },
+    { kind: 'answered', resumed: false, cancelled: true, cleanupWarnings: ['container left'] },
     {
       kind: 'answered',
       resumed: false,
@@ -437,6 +438,7 @@ test('answer and resume notes say whether the run continued, and why not', () =>
     'workflow resumed',
     expect.stringContaining('recorded — resume was not accepted'),
     'cancelled',
+    'cancelled — warning: container left',
     expect.stringContaining('recorded — waiting for capacity'),
     expect.stringContaining('resume was not accepted'),
     "not resumed: Item 'issue-7' is held by run holder.",

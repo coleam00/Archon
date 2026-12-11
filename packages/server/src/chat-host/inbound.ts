@@ -180,7 +180,17 @@ export function registerChatInbound(
     if (result.answered === 'ask')
       return { status: 'done', result: { kind: 'answered', resumed: false } };
     if (result.cancelled)
-      return { status: 'done', result: { kind: 'answered', resumed: false, cancelled: true } };
+      return {
+        status: 'done',
+        result: {
+          kind: 'answered',
+          resumed: false,
+          cancelled: true,
+          ...(result.cleanupWarnings !== undefined
+            ? { cleanupWarnings: result.cleanupWarnings }
+            : {}),
+        },
+      };
     return {
       status: 'done',
       result: { kind: 'answered', ...continued(await continueRun(result.runId, actor, 'answer')) },

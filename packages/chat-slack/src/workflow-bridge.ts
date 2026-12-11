@@ -545,7 +545,10 @@ function notResumedNote(
 export function resolutionNote(result: RunActionResult): string | undefined {
   switch (result.kind) {
     case 'answered':
-      if (result.cancelled === true) return 'cancelled';
+      if (result.cancelled === true)
+        return ['cancelled', ...(result.cleanupWarnings ?? []).map(w => `warning: ${w}`)].join(
+          ' — '
+        );
       return result.resumed ? 'workflow resumed' : notResumedNote(result, true);
     case 'resumed':
       return result.resumed ? 'workflow resumed' : notResumedNote(result, false);

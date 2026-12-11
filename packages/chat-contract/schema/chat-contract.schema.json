@@ -1197,6 +1197,12 @@
             "cancelled": {
               "type": "boolean"
             },
+            "cleanupWarnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "waitingForCapacity": {
               "type": "boolean",
               "const": true
