@@ -16,7 +16,6 @@ import {
 } from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
-import { collapseWorkflowScope } from './include/workflow-scope';
 import { readComposedFanOutBody } from './compiled-command';
 import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
@@ -67,19 +66,16 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Validate a workflow's external resource references (Level 3).
  *
  * Checks that command files, MCP configs, and skill directories actually exist.
- * Call this AFTER parseWorkflow() has passed (Levels 1-2 are prerequisites).
+ * Takes a workflow as discovery returns it: parsed (Levels 1-2), its own scope collapsed
+ * onto its nodes and its includes expanded, which is the graph the run executes.
  */
 export async function validateWorkflowResources(
-  authored: ValidatedWorkflow,
+  workflow: ValidatedWorkflow,
   cwd: string,
   providers: ProviderRegistry,
   config?: ValidationConfig,
   defaultProvider?: string
 ): Promise<ValidationIssue[]> {
-  // Judge the graph the run executes: discovery collapses every workflow's own scope onto
-  // its nodes before a run starts, so a draft is collapsed the same way here. A
-  // discovered workflow is already collapsed, and collapsing it again changes nothing.
-  const workflow = collapseWorkflowScope(authored);
   const issues: ValidationIssue[] = [];
   const sourceRoot = config?.sourceRoot ?? cwd;
   const availableCommands = await discoverAvailableCommands(sourceRoot, config);
@@ -95,7 +91,7 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
-    // The collapse moved every other workflow-level option onto the nodes.
+    // Discovery's scope collapse moved every other workflow-level option onto the nodes.
     workflowOptions: { webSearchMode: workflow.webSearchMode },
     budget: workflow.budget,
     issues,
@@ -105,12 +101,8 @@ export async function validateWorkflowResources(
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {
-    // Include directives carry no resources to check — the target workflow is resolved
-    // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
-    // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
-    // their commands/mcp/skills normally. POST /api/workflows/validate runs this pass on
-    // a single parsed file, so it does reach an unexpanded include: its target's
-    // resources are checked when that target is validated itself.
+    // Discovery has expanded every include (include-expander.ts); the node schema still
+    // admits a directive, and this narrows it away. A directive has no resources of its own.
     if (isIncludeDirective(node)) continue;
     await validateNodeResources(
       validation,
