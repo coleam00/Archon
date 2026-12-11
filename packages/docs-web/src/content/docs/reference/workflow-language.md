@@ -3369,7 +3369,7 @@ bindings:
     inputs:
       number: { input: number }       # one of the ended run's inputs; run-ended bindings only
       findings: { result: /findings } # a JSON Pointer into the ended run's result
-      decided: { item: answers }      # every answer on the item; not with linked
+      decided: { item: answers }      # every answer and standing ruling on the item; not with linked
   order-after-split:
     workflow: order
     resource: order
@@ -3394,7 +3394,7 @@ bindings:
       checkout: asking-run            # optional: continue on the asking run's branch
     inputs:
       decisions: { answers: true }    # the settled answers; asks-settled bindings only
-      decided: { item: answers }      # every answer on the item, these included
+      decided: { item: answers }      # every answer and standing ruling on the item, these included
       number: { input: number }       # one of the asking run's inputs
 ```
 
@@ -3427,15 +3427,15 @@ string `key`, as
 does; a named item that holds no such link is refused on the ended run's item. A
 `{ entry: <JSON Pointer> }` input reads from the started item's own entry of that list, so each
 start gets its own value, and is refused unless `linked.items` is set. A `{ item: key }` input,
-run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every answer given on the item,
-as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
+run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every answer given on the item and every ruling recorded
+on it that stands, in time order, as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
 
 An `asks_settled:` binding is an
 [asks-settled trigger file](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered):
 it starts its workflow on an item when the asks a run of `asks_settled.workflow`, a workflow of
 this pack, left on that item are settled as `asks_settled.settled` says. `{ answers: true }`
 passes the settled answers, `{ item: answers }` every answer given on the item, this set's
-included, and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
+included, with its standing rulings ([an entry of each](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered)), and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
 and result, as `on.asksSettled.inputs` does. `asks_settled.checkout:
 asking-run` starts it in the checkout the asking run left, as
 [`on.asksSettled.checkout`](/guides/workflow-triggers/#work-in-the-checkout-the-asking-run-left)
@@ -3447,6 +3447,21 @@ refuses the whole set, writing nothing, when the asking workflow does not declar
 or an input read from it, the started workflow does not declare an input mapped to it, or two
 files would both start when one option is chosen. With `checkout` on either form, `isolation`
 must be left out: the engine picks the start's checkout.
+
+In `{ item: answers }`, on any binding that maps it, an ask entry is the `{ answers: true }`
+entry plus `workflowName` and has no `kind`; a ruling entry is the ruling as
+`archon workflow runs --item <key> --json` lists it, with `kind: "ruling"`. A withdrawn ruling is
+left out, and an entry this binary cannot read refuses the start rather than being dropped:
+
+```json
+[
+  { "question": "Keep the flag?", "closedAs": "answered", "answer": { "decision": "keep", "text": "" },
+    "option": { "id": "keep", "does": "Keep it." }, "by": null, "via": "cli",
+    "at": "2026-12-11T09:05:00.000Z", "workflowName": "plan" },
+  { "kind": "ruling", "id": "3f6c2a1e-…", "text": "This change does not land without a permission check.",
+    "at": "2026-12-11T09:12:00.000Z", "via": "cli", "by": null, "fromRun": null, "withdrawn": null }
+]
+```
 
 `limit: { starts: <n>, reset_on: <workflow> }`, on any binding, caps how many times it starts
 its workflow on one item, as
@@ -3468,7 +3483,7 @@ matches, and a wait that names a subject only for an event about it. Without `it
 wait whose `subject` is the event's matches, on whichever item it is. A check names no single
 subject and maps no `item:`; it meets only a wait whose `subject` is `null`.
 `{ input: <name> }` reads an input of the run that left the met wait, which `wake.workflow` must
-declare, and `{ item: answers }` the item's answers. There is no `{ result }` mapping: a wake
+declare, and `{ item: answers }` the item's answers and standing rulings. There is no `{ result }` mapping: a wake
 start does not read the waiting run's returned value. `wake.checkout: waiting-run` starts the
 stage in the checkout that run recorded when it completed, and takes no `isolation`; a run
 records it only when its own pack declares such a binding on it for a wait it leaves. See
