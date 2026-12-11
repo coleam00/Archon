@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
-import { commandLines, shellCommand, tail } from './update-move';
-import type { SourceReport } from './update-report';
+import { tail } from './update-move';
+import type { Command, SourceReport } from './update-report';
 
 /** The dependency install, with the Bun that runs this update, in the checkout. */
 const INSTALL = [process.execPath, 'install', '--frozen-lockfile'];
@@ -63,8 +63,8 @@ export class CheckoutMove implements Move {
       );
   }
 
-  command(args: string[], cwd?: string): string {
-    return shellCommand(this.deps.archon(...args), process.platform, cwd);
+  command(args: string[], cwd?: string): Command {
+    return { argv: this.deps.archon(...args), ...(cwd === undefined ? {} : { cwd }) };
   }
 
   async ready(): Promise<void> {
@@ -247,13 +247,17 @@ export class CheckoutMove implements Move {
     ];
   }
 
-  handSteps(): string[] {
-    return this.steps.passed('install') ? [] : [shellCommand(INSTALL, process.platform)];
+  handSteps(): Command[] {
+    return this.steps.passed('install') ? [] : [{ argv: INSTALL, cwd: this.checkout }];
   }
 
-  stoppedAfterChange(remaining: string[], holdNote: string): string {
-    // The checkout moved: finish the update by hand before anything reopens starts.
-    return ` The checkout is at ${this.report.target?.slice(0, 12)}, but the update did not finish. Fix the failure, then run in the checkout:${commandLines(remaining)}${holdNote.trimStart()}`;
+  subjectAfterChange(): string {
+    return `The checkout is at ${this.report.target?.slice(0, 12)}, but the update did not finish.`;
+  }
+
+  /** A checkout keeps no way back: its previous commit is in git, for the operator to choose. */
+  back(): null {
+    return null;
   }
 
   updated(): string {

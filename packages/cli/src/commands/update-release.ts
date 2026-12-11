@@ -6,9 +6,13 @@
  *
  * The download, its verification and a `version` run of the staged file happen before the
  * hold, so a failure there leaves the install, its database and the executable as they were.
- * Nothing runs a byte that did not match `checksums.txt`, and nothing skips that check.
+ * The `version` run gets a scratch `ARCHON_HOME`: a compiled archon records its executable
+ * in its home's `install.json` as it starts, and the live one must not name a file that may
+ * never be swapped in. Nothing runs a byte that did not match `checksums.txt`, and nothing
+ * skips that check.
  */
-import { access, chmod, constants, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, constants, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   FIRST_PARTY_PLUGIN_REPO,
@@ -23,15 +27,15 @@ import { downloadVerifiedAsset } from '../utils/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
 import {
   errorText,
-  commandLines,
-  shellCommand,
+  powershellString,
+  showOperation,
   tail,
   type Check,
   type Move,
   type Planned,
   type Steps,
 } from './update-move';
-import type { ReleaseReport } from './update-report';
+import type { Command, ReleaseReport } from './update-report';
 import { swapExecutable } from './update-swap';
 
 /** The quick-installer install the update moves. */
@@ -50,11 +54,8 @@ export function previousPath(executable: string): string {
   return join(dirname(executable), `${basename(executable, ext)}.previous${ext}`);
 }
 
-/** A command the plugins step runs on the new binary, and how a person would type it. */
-interface PluginCommand {
-  args: string[];
-  text: string;
-}
+/** A command the plugins step runs on the executable, in the directory the update ran from. */
+type PluginCommand = Command & { cwd: string };
 
 /**
  * The installed plugins the update brings to the new version: the maintained providers it
@@ -113,8 +114,7 @@ export class ReleaseMove implements Move {
     private readonly flags: Pick<UpdateFlags, 'ref'>,
     private readonly deps: UpdateDeps,
     private readonly steps: Steps,
-    private readonly report: ReleaseReport,
-    private readonly platform: NodeJS.Platform = process.platform
+    private readonly report: ReleaseReport
   ) {
     const { executable } = install;
     this.subject = `archon at ${executable}`;
@@ -122,8 +122,8 @@ export class ReleaseMove implements Move {
     this.staged = join(dirname(executable), `.archon-update-${process.pid}${extname(executable)}`);
   }
 
-  command(args: string[], cwd?: string): string {
-    return shellCommand(this.deps.archon(...args), this.platform, cwd);
+  command(args: string[], cwd?: string): Command {
+    return { argv: this.deps.archon(...args), ...(cwd === undefined ? {} : { cwd }) };
   }
 
   private get tag(): string {
@@ -140,12 +140,56 @@ export class ReleaseMove implements Move {
     try {
       await access(dir, constants.W_OK);
     } catch {
-      // Never sudo: root's ARCHON_HOME is another install.
+      // archon update never elevates: root's ARCHON_HOME is another install, so only the
+      // installer, which elevates just the file move, can update this one.
       this.steps.fail(
         'preflight',
-        `this user cannot write ${dir}, where archon is installed: install archon into a folder you own (the installer's INSTALL_DIR), then run the update from there`
+        `this user cannot write ${dir}, where archon is installed, and archon update does not elevate. Update it with the installer at ${this.tag}, which asks for sudo itself:\n\n${showOperation(this.installerUpdate())}\n`
       );
     }
+  }
+
+  /**
+   * The installer at the target release, into this executable's directory, with the providers
+   * this install has, then the first-party plugin updates the installer does not make. The
+   * installer reads `VERSION`, `INSTALL_DIR` and `ARCHON_PROVIDERS` (comma-separated) from
+   * its environment, on both platforms.
+   */
+  private installerUpdate(): Command[] {
+    const dir = dirname(this.install.executable);
+    const { providers } = this.installed;
+    const installer: Command =
+      process.platform === 'win32'
+        ? {
+            argv: [
+              'powershell',
+              '-NoProfile',
+              '-Command',
+              [
+                `$env:VERSION = ${powershellString(this.tag)}`,
+                `$env:INSTALL_DIR = ${powershellString(dir)}`,
+                ...(providers.length > 0
+                  ? [`$env:ARCHON_PROVIDERS = ${powershellString(providers.join(','))}`]
+                  : []),
+                'irm https://archon.diy/install.ps1 | iex',
+              ].join('; '),
+            ],
+          }
+        : {
+            argv: [
+              'env',
+              `VERSION=${this.tag}`,
+              `INSTALL_DIR=${dir}`,
+              ...(providers.length > 0 ? [`ARCHON_PROVIDERS=${providers.join(',')}`] : []),
+              // pipefail: a download that fails fails the step, not just the shell after it.
+              'bash',
+              '-o',
+              'pipefail',
+              '-c',
+              'curl -fsSL https://archon.diy/install | bash',
+            ],
+          };
+    return [installer, ...this.pluginUpdates(this.tag)];
   }
 
   async resolve(): Promise<void> {
@@ -174,19 +218,32 @@ export class ReleaseMove implements Move {
     report.target = version;
   }
 
-  /** What the plugins step runs on the new binary. */
-  private commands(tag: string): PluginCommand[] {
-    const { providers, plugins } = this.installed;
-    const commands = plugins.map(id => ({
-      args: ['plugin', 'update', `${id}@${tag}`],
-      text: this.command(['plugin', 'update', `${id}@${tag}`]),
+  /** The first-party plugin updates to `tag`, as the plugins step runs them. */
+  private pluginUpdates(tag: string): PluginCommand[] {
+    const cwd = this.install.invokedFrom;
+    return this.installed.plugins.map(id => ({
+      argv: this.deps.archon('plugin', 'update', `${id}@${tag}`),
+      cwd,
     }));
-    if (providers.length > 0)
-      commands.unshift({
-        args: ['provider', 'add', ...providers],
-        text: this.command(['provider', 'add', ...providers]),
-      });
-    return commands;
+  }
+
+  /**
+   * What the plugins step runs on the executable to bring the plugins to `tag`: the providers,
+   * then the other first-party plugins. One list serves the step, its retry and the way back.
+   */
+  private pluginCommands(tag: string): PluginCommand[] {
+    const { providers } = this.installed;
+    return [
+      ...(providers.length > 0
+        ? [
+            {
+              argv: this.deps.archon('provider', 'add', ...providers),
+              cwd: this.install.invokedFrom,
+            },
+          ]
+        : []),
+      ...this.pluginUpdates(tag),
+    ];
   }
 
   describe(): string[] {
@@ -212,7 +269,7 @@ export class ReleaseMove implements Move {
   }
 
   planned(): { prepare: Planned[]; apply: Planned[] } {
-    const commands = this.commands(this.tag);
+    const commands = this.pluginCommands(this.tag);
     return {
       prepare: [
         {
@@ -229,7 +286,7 @@ export class ReleaseMove implements Move {
           name: 'plugins',
           summary:
             commands.length > 0
-              ? commands.map(command => command.text).join('; ')
+              ? showOperation(commands)
               : 'no provider or first-party plugin installed',
         },
       ],
@@ -248,7 +305,13 @@ export class ReleaseMove implements Move {
     // The mode `writeFile` sets is masked by the umask.
     await chmod(staged, 0o755);
     // Verified bytes only. A binary this machine cannot run (no AVX2, say) stops here.
-    const probe = await deps.exec([staged, 'version'], dirname(staged));
+    const scratchHome = await mkdtemp(join(tmpdir(), 'archon-update-probe-'));
+    let probe: Awaited<ReturnType<UpdateDeps['exec']>>;
+    try {
+      probe = await deps.exec([staged, 'version'], dirname(staged), { ARCHON_HOME: scratchHome });
+    } finally {
+      await rm(scratchHome, { recursive: true, force: true });
+    }
     if (probe.code !== 0)
       steps.fail(
         'download',
@@ -278,21 +341,22 @@ export class ReleaseMove implements Move {
       'done',
       `${install.executable} is now ${tag}; v${install.version} is kept at ${previous}`
     );
-    const commands = this.commands(tag);
+    const commands = this.pluginCommands(tag);
     if (commands.length === 0) {
       steps.record('plugins', 'skipped', 'no provider or first-party plugin installed');
       return deps.now();
     }
-    const failed: string[] = [];
+    const failed: PluginCommand[] = [];
     const output: string[] = [];
     for (const command of commands) {
-      const result = await deps.exec(deps.archon(...command.args), install.invokedFrom);
+      const result = await deps.exec(command.argv, command.cwd);
       if (result.code === 0) continue;
-      failed.push(command.text);
+      failed.push(command);
       output.push(tail(result));
     }
-    if (failed.length > 0) steps.fail('plugins', `run: ${failed.join('; ')}`, output.join('\n'));
-    steps.record('plugins', 'done', commands.map(command => command.text).join('; '));
+    if (failed.length > 0)
+      steps.fail('plugins', `failed: ${showOperation(failed)}`, output.join('\n'));
+    steps.record('plugins', 'done', showOperation(commands));
     return deps.now();
   }
 
@@ -300,21 +364,35 @@ export class ReleaseMove implements Move {
     return [];
   }
 
-  handSteps(): string[] {
-    return this.steps.passed('plugins') ? [] : this.commands(this.tag).map(command => command.text);
+  handSteps(): Command[] {
+    return this.steps.passed('plugins') ? [] : this.pluginCommands(this.tag);
   }
 
-  stoppedAfterChange(remaining: string[], holdNote: string): string {
-    const { install, previous, platform } = this;
-    const moveBack =
-      platform === 'win32'
-        ? shellCommand(
-            ['Move-Item', '-LiteralPath', previous, '-Destination', install.executable, '-Force'],
-            platform
-          )
-        : shellCommand(['mv', previous, install.executable], platform);
-    const back = [moveBack, ...this.commands(`v${install.version}`).map(command => command.text)];
-    return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run in ${install.invokedFrom}:${commandLines(remaining)}${holdNote.trimStart()}${holdNote ? ' ' : ''}To go back to v${install.version} instead, stop the archon processes that run it, then run:${commandLines(back)}`;
+  subjectAfterChange(): string {
+    return `archon at ${this.install.executable} is now ${this.tag}, but the update did not finish.`;
+  }
+
+  /** The old binary back in place, then the plugins at its version, stopping if either fails. */
+  back(): { to: string; steps: Command[] } {
+    const { install, previous } = this;
+    const to = `v${install.version}`;
+    const restore: Command =
+      process.platform === 'win32'
+        ? {
+            argv: [
+              'Move-Item',
+              '-LiteralPath',
+              previous,
+              '-Destination',
+              install.executable,
+              '-Force',
+              '-ErrorAction',
+              'Stop',
+            ],
+            kind: 'cmdlet',
+          }
+        : { argv: ['mv', '-f', previous, install.executable] };
+    return { to, steps: [restore, ...this.pluginCommands(to)] };
   }
 
   updated(): string {

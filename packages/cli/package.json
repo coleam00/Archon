@@ -276,7 +276,8 @@
     ],
     [
       "src/commands/update.test.ts",
-      "src/commands/update-swap.test.ts"
+      "src/commands/update-swap.test.ts",
+      "src/commands/update-move.test.ts"
     ]
   ]
 }

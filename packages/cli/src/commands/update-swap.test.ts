@@ -29,8 +29,8 @@ function scratch() {
 /** The executable path holds the old or the new binary, still executable. */
 function runnable(executable: string): void {
   expect([OLD, NEW]).toContain(readFileSync(executable, 'utf8'));
-  // Windows has no exec bit.
-  if (process.platform !== 'win32') expect(statSync(executable).mode & 0o111).toBe(0o111);
+  // Windows has no exec bit. The owner's bit is the one every umask leaves.
+  if (process.platform !== 'win32') expect(statSync(executable).mode & 0o100).toBe(0o100);
 }
 
 /**

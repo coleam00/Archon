@@ -50,8 +50,14 @@ import {
   type UpdateDeps,
   type UpdateFlags,
 } from './update';
-import { shellCommand } from './update-move';
-import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
+import { showOperation } from './update-move';
+import {
+  refusal,
+  type Command,
+  type InstallHold,
+  type UpdateReport,
+  type UpdateResult,
+} from './update-report';
 import { backupSqlite, readServices } from './update-deps';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
 import {
@@ -65,6 +71,20 @@ import { listLiveRuns } from './workflow-held-starts';
 
 const track = trackTempRoots();
 const tempDir = (): string => track(mkdtempSync(join(tmpdir(), 'archon-update-')));
+/**
+ * The block of commands the report's message prints after `lead` (a blank line on each side),
+ * as an operator would copy it.
+ */
+function printedBlock(message: string, lead: string): string {
+  const start = message.indexOf(`${lead}\n\n`);
+  if (start < 0) throw new Error(`no "${lead}" block in: ${message}`);
+  const text = message.slice(start + lead.length + 2);
+  const end = text.indexOf('\n\n');
+  return end < 0 ? text : text.slice(0, end);
+}
+
+/** One command, as the report shows it inline on this platform. */
+const shown = (...argv: string[]): string => showOperation([{ argv }]);
 
 const FROM = 'a'.repeat(40);
 const UPSTREAM = 'b'.repeat(40);
@@ -433,7 +453,7 @@ describe('archon update on a source install', () => {
     const report = await update(deps, { waitMinutes: 2 });
     expect(report.ok).toBe(false);
     expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
-    expect(report.message).toContain('`bun cli hold lift`');
+    expect(report.message).toContain(`\`${shown('bun', 'cli', 'hold', 'lift')}\``);
     expect(install.hold?.setBy).toBe('updater');
     expect(ran.some(command => /cancel|abandon|merge --ff-only/.test(command))).toBe(false);
   });
@@ -448,8 +468,14 @@ describe('archon update on a source install', () => {
     expect(install.hold?.setBy).toBe('updater');
     expect(stepOf(report, 'doctor')?.status).toBe('failed');
     // The checkout moved: what is left to run is named before the lift, not the lift alone.
-    expect(report.message).toContain('run in the checkout:\n  bun cli doctor\n');
-    expect(report.message).toContain('`bun cli hold lift`');
+    expect(report.recovery).toEqual({
+      retry: [{ argv: ['bun', 'cli', 'doctor'], cwd: CHECKOUT }],
+      back: null,
+    });
+    expect(report.message).toContain(
+      `Fix the failure, then run:\n\n${showOperation(report.recovery?.retry ?? [])}\n\n`
+    );
+    expect(report.message).toContain(`\`${shown('bun', 'cli', 'hold', 'lift')}\``);
   });
 
   it('keeps its hold when a pack source does not validate', async () => {
@@ -471,25 +497,29 @@ describe('archon update on a source install', () => {
       argv[1] === 'install' ? { code: 1, stdout: '', stderr: 'lockfile' } : exec(argv, cwd, env);
     const report = await update(deps);
     expect(report.steps.at(-1)).toMatchObject({ name: 'install', status: 'failed' });
-    // Each retry is the argv the check ran (Bun and the checkout's CLI), in the directory it
-    // ran in when that is not the checkout.
-    const validate = ['bun', 'cli', 'validate', 'workflows', '--workflow-source', '/packs/factory'];
-    const bunInstall = shellCommand(
-      [process.execPath, 'install', '--frozen-lockfile'],
-      process.platform
-    );
-    expect(report.message).toContain(
-      [
-        bunInstall,
-        'bun cli doctor',
-        'bun cli trigger check --json',
-        'bun cli validate workflows --json',
-        shellCommand([...validate, '--json'], process.platform, '/projects/site'),
-        'bun cli workflow wake schedule status',
-      ]
-        .map(command => `\n  ${command}`)
-        .join('')
-    );
+    // Each retry is the argv the step ran (Bun and the checkout's CLI) in the directory it ran
+    // in, so the text does not depend on where it is pasted.
+    const cli = (...args: string[]): Command => ({ argv: ['bun', 'cli', ...args], cwd: CHECKOUT });
+    expect(report.recovery?.retry).toEqual([
+      { argv: [process.execPath, 'install', '--frozen-lockfile'], cwd: CHECKOUT },
+      cli('doctor'),
+      cli('trigger', 'check', '--json'),
+      cli('validate', 'workflows', '--json'),
+      {
+        argv: [
+          'bun',
+          'cli',
+          'validate',
+          'workflows',
+          '--workflow-source',
+          '/packs/factory',
+          '--json',
+        ],
+        cwd: '/projects/site',
+      },
+      cli('workflow', 'wake', 'schedule', 'status'),
+    ]);
+    expect(report.message).toContain(showOperation(report.recovery?.retry ?? []));
     expect(install.hold?.setBy).toBe('updater');
   });
 
@@ -515,7 +545,7 @@ describe('archon update on a source install', () => {
     expect(report.steps.at(-1)).toMatchObject({ name: 'backup', status: 'failed' });
     expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
     // The checkout did not move: lift, then run the update again.
-    expect(report.message).toContain('`bun cli hold lift`');
+    expect(report.message).toContain(`\`${shown('bun', 'cli', 'hold', 'lift')}\``);
     expect(report.message).toContain('run `bun cli update` again');
     expect(install.hold?.setBy).toBe('updater');
   });
@@ -590,9 +620,12 @@ describe('archon update on a source install', () => {
     expect(stepOf(report, 'wake-definition')?.status).toBe('failed');
     expect(stepOf(report, 'wake-restart')?.status).toBe('skipped');
     expect(install.hold?.setBy).toBe('updater');
-    expect(report.message).toContain('\n  bun cli workflow wake schedule install --interval 60\n');
+    expect(report.recovery?.retry).toContainEqual({
+      argv: ['bun', 'cli', 'workflow', 'wake', 'schedule', 'install', '--interval', '60'],
+      cwd: CHECKOUT,
+    });
     expect(report.message).toContain(
-      "Lift the hold only once `bun cli workflow wake schedule status` says the job's own watch passed a wake on this archon."
+      `Lift the hold only once \`${shown('bun', 'cli', 'workflow', 'wake', 'schedule', 'status')}\` says the job's own watch passed a wake on this archon.`
     );
   });
 
@@ -706,9 +739,6 @@ describe('archon update on a quick-installer install', () => {
     [ASSET]: payload,
     'checksums.txt': `${digest(listed)}  ${ASSET}\n`,
   });
-  /** A path as the report tells an operator to run it, in this platform's shell. */
-  const run = (path: string) => shellCommand([path], process.platform);
-
   const receipt = (id: string, kind: 'provider' | 'forge', name: string) => ({
     schemaVersion: 1,
     id,
@@ -921,6 +951,31 @@ describe('archon update on a quick-installer install', () => {
     untouched(dir, executable);
   });
 
+  it('runs the verified binary against a scratch home, so the live install.json stays as it was', async () => {
+    const { dir, executable, deps } = fakeRelease({}, { live: [1] });
+    // Where this process's home would be: a compiled archon records its executable there.
+    const live = tempDir();
+    const manifest = join(live, 'install.json');
+    writeFileSync(manifest, '{"executable":"/the/live/archon"}');
+    const exec = deps.exec;
+    let probeHome: string | undefined;
+    deps.exec = async (argv, cwd, env) => {
+      if (argv[0]?.startsWith(join(dir, '.archon-update-'))) {
+        probeHome = env?.ARCHON_HOME;
+        writeFileSync(join(probeHome ?? live, 'install.json'), `{"executable":"${argv[0]}"}`);
+      }
+      return exec(argv, cwd, env);
+    };
+    // The drain never ends, so the update stops before the swap and discards the staged file.
+    const report = await update(deps, executable, { waitMinutes: 0 });
+    expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
+    expect(probeHome).toBeString();
+    expect(probeHome).not.toBe(live);
+    expect(existsSync(probeHome ?? live)).toBe(false);
+    expect(readFileSync(manifest, 'utf8')).toBe('{"executable":"/the/live/archon"}');
+    untouched(dir, executable);
+  });
+
   it('changes nothing when the verified binary does not run here', async () => {
     const { calls, dir, executable, deps } = fakeRelease({ probe: 132 });
     const report = await update(deps, executable);
@@ -972,7 +1027,13 @@ describe('archon update on a quick-installer install', () => {
       ['lift', 'planned'],
     ]);
     expect(stepOf(report, 'plugins')?.summary).toBe(
-      `${run(executable)} provider add claude codex; ${run(executable)} plugin update coleam00/Archon/plugins/forge-github@v0.20.0`
+      showOperation([
+        { argv: [executable, 'provider', 'add', 'claude', 'codex'], cwd: '/projects/site' },
+        {
+          argv: [executable, 'plugin', 'update', 'coleam00/Archon/plugins/forge-github@v0.20.0'],
+          cwd: '/projects/site',
+        },
+      ])
     );
     expect(report.target).toBe('0.20.0');
     expect(fetched).toEqual([]);
@@ -981,7 +1042,7 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'refuses a directory this user cannot write before reading the release',
+    'refuses a directory this user cannot write before holding anything, naming the installer at the release',
     async () => {
       const { calls, dir, executable, fetched, deps } = fakeRelease();
       chmodSync(dir, 0o555);
@@ -994,6 +1055,35 @@ describe('archon update on a quick-installer install', () => {
             summary: expect.stringContaining(`this user cannot write ${dir}`),
           }),
         ]);
+        // The installer at the release, into this directory, with this install's providers,
+        // then the plugin update the installer does not make. archon update never elevates.
+        expect(report.steps[0]?.summary).toContain(
+          showOperation([
+            {
+              argv: [
+                'env',
+                'VERSION=v0.20.0',
+                `INSTALL_DIR=${dir}`,
+                'ARCHON_PROVIDERS=claude,codex',
+                'bash',
+                '-o',
+                'pipefail',
+                '-c',
+                'curl -fsSL https://archon.diy/install | bash',
+              ],
+            },
+            {
+              argv: [
+                executable,
+                'plugin',
+                'update',
+                'coleam00/Archon/plugins/forge-github@v0.20.0',
+              ],
+              cwd: '/projects/site',
+            },
+          ])
+        );
+        expect(report.hold.setByThisUpdate).toBeNull();
         expect(fetched).toEqual([]);
         expect(calls).not.toContain('openForWrites');
       } finally {
@@ -1003,7 +1093,7 @@ describe('archon update on a quick-installer install', () => {
     }
   );
 
-  it('keeps its hold after the swap when a check fails, and says how to go back', async () => {
+  it('keeps its hold after the swap when a check fails, and says how to go back as one operation', async () => {
     const { install, calls, dir, executable, deps } = fakeRelease(
       {},
       { failing: new Set(['doctor']) }
@@ -1016,39 +1106,77 @@ describe('archon update on a quick-installer install', () => {
     expect(install.hold?.setBy).toBe('updater');
     expect(readFileSync(executable, 'utf8')).toBe(NEW);
     const previous = join(dir, 'archon.previous');
-    const exe = run(executable);
-    expect(report.message).toContain(`run in /projects/site:\n  ${exe} doctor\n`);
-    expect(report.message).toContain(`${exe} hold lift`);
-    expect(report.message).toContain(
-      shellCommand(
+    const cli = (...args: string[]): Command => ({
+      argv: [executable, ...args],
+      cwd: '/projects/site',
+    });
+    // The way back is the plugins step's own argv and directory, at the old version.
+    expect(report.recovery).toEqual({
+      retry: [cli('doctor')],
+      back: [
         process.platform === 'win32'
-          ? ['Move-Item', '-LiteralPath', previous, '-Destination', executable, '-Force']
-          : ['mv', previous, executable],
-        process.platform
-      )
+          ? {
+              argv: [
+                'Move-Item',
+                '-LiteralPath',
+                previous,
+                '-Destination',
+                executable,
+                '-Force',
+                '-ErrorAction',
+                'Stop',
+              ],
+              kind: 'cmdlet',
+            }
+          : { argv: ['mv', '-f', previous, executable] },
+        cli('provider', 'add', 'claude', 'codex'),
+        cli('plugin', 'update', 'coleam00/Archon/plugins/forge-github@v0.19.0'),
+      ],
+    });
+    expect(printedBlock(report.message, 'Fix the failure, then run:')).toBe(
+      showOperation(report.recovery?.retry ?? [])
     );
-    expect(report.message).toContain(`${exe} provider add claude codex`);
-    expect(report.message).toContain(
-      `${exe} plugin update coleam00/Archon/plugins/forge-github@v0.19.0`
+    expect(report.message).toContain(`\`${shown(executable, 'hold', 'lift')}\``);
+    const back = printedBlock(
+      report.message,
+      'To go back to v0.19.0 instead, stop the archon processes that run it, then run:'
     );
+    expect(back).toBe(showOperation(report.recovery?.back ?? []));
     expect(report.message).not.toMatch(/(^|\s)archon (doctor|hold|provider|plugin)/);
+
+    // Pasted with the old binary gone, the restore fails and nothing after it runs.
+    if (process.platform === 'win32') return;
+    const log = join(dir, 'ran.log');
+    rmSync(previous);
+    writeFileSync(executable, `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 });
+    const pasted = spawnSync('/bin/sh', ['-c', back], { encoding: 'utf8' });
+    expect(pasted.status).not.toBe(0);
+    expect(existsSync(log)).toBe(false);
   });
 
-  it('keeps its hold when a plugin does not update, and names the command', async () => {
+  it('keeps its hold when a plugin does not update, and names the commands left', async () => {
     const { install, calls, executable, deps } = fakeRelease({
       failing: ['archon provider add claude codex'],
     });
     const report = await update(deps, executable);
-    const exe = run(executable);
+    const cli = (...args: string[]): Command => ({
+      argv: [executable, ...args],
+      cwd: '/projects/site',
+    });
     expect(report.steps.at(-1)).toMatchObject({
       name: 'plugins',
       status: 'failed',
-      summary: `run: ${exe} provider add claude codex`,
+      summary: `failed: ${showOperation([cli('provider', 'add', 'claude', 'codex')])}`,
     });
     expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
-    expect(report.message).toContain(
-      `Fix the failure, then run in /projects/site:\n  ${exe} provider add claude codex\n  ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0\n  ${exe} doctor\n`
+    expect(report.recovery?.retry.slice(0, 3)).toEqual([
+      cli('provider', 'add', 'claude', 'codex'),
+      cli('plugin', 'update', 'coleam00/Archon/plugins/forge-github@v0.20.0'),
+      cli('doctor'),
+    ]);
+    expect(printedBlock(report.message, 'Fix the failure, then run:')).toBe(
+      showOperation(report.recovery?.retry ?? [])
     );
   });
 
@@ -1067,7 +1195,10 @@ describe('archon update on a quick-installer install', () => {
       }),
     ]);
     expect(report.steps[0]?.summary).toContain(
-      `install it from this archon with ${executable} workflow wake schedule remove, then ${executable} workflow wake schedule install`
+      `install it from this archon with:\n\n${showOperation([
+        { argv: [executable, 'workflow', 'wake', 'schedule', 'remove'] },
+        { argv: [executable, 'workflow', 'wake', 'schedule', 'install'] },
+      ])}\n\n`
     );
     expect(calls).not.toContain('openForWrites');
     untouched(dir, executable);
@@ -1091,13 +1222,10 @@ describe('archon update on a quick-installer install', () => {
       };
       const report = await update(deps, executable);
       if (!checked) throw new Error('the pack was not validated');
-      // The retry as the report prints it: one of the commands it lists one per line.
-      const retry = report.message
-        .split('\n')
-        .find(line => line.includes('--workflow-source'))
-        ?.trim();
-      if (retry === undefined)
-        throw new Error(`no retry of the pack's check in: ${report.message}`);
+      // The retry as the report prints it, which is the operation it carries.
+      const retry = printedBlock(report.message, 'Fix the failure, then run:');
+      expect(retry).toBe(showOperation(report.recovery?.retry ?? []));
+      expect(report.recovery?.retry).toEqual([{ argv: checked.argv, cwd: checked.cwd }]);
       // Pasted into sh, the retry runs the same argv in the same directory. The stub at the
       // executable's path prints them; an empty PATH keeps any other archon from answering.
       writeFileSync(executable, '#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$@"\n', { mode: 0o755 });
@@ -1205,19 +1333,6 @@ describe('archon update on a quick-installer install', () => {
       expect(JSON.parse(stdout)).toEqual(refusal('homebrew'));
       expect(connected).toBe(false);
     });
-  });
-});
-
-describe('shellCommand', () => {
-  it('quotes each word for sh or PowerShell and names the directory to run in', () => {
-    expect(shellCommand(['archon', 'doctor'], 'linux')).toBe('archon doctor');
-    expect(shellCommand(['/opt/my archon/archon', 'validate', "it's"], 'linux', '/p q')).toBe(
-      "(cd '/p q' && '/opt/my archon/archon' validate 'it'\\''s')"
-    );
-    expect(shellCommand(['C:\\Program Files\\archon.exe', 'doctor'], 'win32', "C:\\it's [1]")).toBe(
-      "Push-Location -LiteralPath 'C:\\it''s [1]' -ErrorAction Stop; try { & 'C:\\Program Files\\archon.exe' doctor } finally { Pop-Location }"
-    );
-    expect(shellCommand(['archon', "it's"], 'win32')).toBe("archon 'it''s'");
   });
 });
 

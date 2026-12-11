@@ -14,6 +14,28 @@ export interface Step {
   output?: string;
 }
 
+/**
+ * A command the report tells an operator to run: the argv the update runs it with, and the
+ * directory it runs in. `cmdlet` marks a PowerShell cmdlet step (the rollback's `Move-Item`),
+ * which runs without the call operator and fails without an exit code.
+ */
+export interface Command {
+  argv: string[];
+  cwd?: string;
+  kind?: 'cmdlet';
+}
+
+/**
+ * What is left to do once the code changed and the update stopped: `retry` finishes the
+ * update, `back` returns to the code before it, or null when the install kind keeps no way
+ * back. Each is one ordered operation that stops at its first failure, and the message shows
+ * exactly these.
+ */
+export interface Recovery {
+  retry: Command[];
+  back: Command[] | null;
+}
+
 export interface InstallHold {
   setBy: string;
   setAt: string;
@@ -44,6 +66,8 @@ interface ReportBase {
     liftedByThisUpdate: boolean;
   };
   steps: Step[];
+  /** Set when the update stopped after the code changed; null otherwise. */
+  recovery: Recovery | null;
   /** What the operator restarts by hand: the engine has no supported restart for these. */
   restart: Restart[];
   message: string;

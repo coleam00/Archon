@@ -283,13 +283,14 @@ archon version
 
 - This works from the first release that ships it: the binary you run does the
   update. To reach that release, run the installer one last time (below).
-- The update writes the new binary into the folder the old one is in. If that
-  folder needs `sudo`, such as `/usr/local/bin`, it refuses: reinstall with the
-  installer's `INSTALL_DIR` set to a folder you own, then use `archon update`.
-- It does not go back to an older release. To go back after an update, stop the
-  archon processes, move `archon.previous` back over `archon`, and reinstall the
-  providers at the old version with `archon provider add`. When an update stops
-  after the swap, its report prints these commands.
+- The update writes the new binary into the folder the old one is in, and it
+  never elevates. If that folder needs `sudo`, such as `/usr/local/bin`, it
+  refuses before holding anything and prints the installer command at the
+  target release for that folder, with your providers; the installer asks for
+  `sudo` itself.
+- It does not go back to an older release. When an update stops after the swap,
+  its report prints one block that goes back to the old binary and the plugins
+  at its version, and stops at the first command that fails.
 - The swap gives the old binary a second name, `archon.previous`, then moves the
   new one into place with one rename. If the update is interrupted, `archon`
   is still the old binary or the new one, never missing. The folder must allow

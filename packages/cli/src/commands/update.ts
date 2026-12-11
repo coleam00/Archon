@@ -25,11 +25,20 @@ import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wak
 import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { CheckoutMove } from './update-checkout';
-import { errorText, StepFailure, Steps, tail, type Check, type Move } from './update-move';
+import {
+  errorText,
+  showOperation,
+  StepFailure,
+  Steps,
+  tail,
+  type Check,
+  type Move,
+} from './update-move';
 import { ReleaseMove } from './update-release';
 import {
   refusal,
   renderResult,
+  type Command,
   type InstallHold,
   type RefusedKind,
   type ReleaseReport,
@@ -164,6 +173,7 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     targetRef: flags.ref ?? null,
     hold: { before: null, setByThisUpdate: null, liftedByThisUpdate: false },
     steps: [],
+    recovery: null,
     restart: [],
     message: '',
   };
@@ -238,20 +248,30 @@ class Update {
     const { hold, steps } = this.report;
     const mine = hold.setByThisUpdate !== null && !hold.liftedByThisUpdate;
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
-    const lift = this.move.command(['hold', 'lift']);
+    const { move } = this;
+    const lift = showOperation([move.command(['hold', 'lift'])]);
     let next = kept;
-    if (this.steps.passed(this.move.changeStep)) {
-      // The code changed: finish the update by hand before anything reopens starts.
+    if (this.steps.passed(move.changeStep)) {
+      // The code changed: finish the update by hand before anything reopens starts. The text
+      // shows exactly the operations the report carries, one block each.
+      const retry = this.remaining();
+      const back = move.back();
+      this.report.recovery = { retry, back: back?.steps ?? null };
       const wakePass =
         this.wake.installed && !this.steps.passed('wake-restart')
-          ? ` Lift the hold only once \`${this.move.command(WAKE_STATUS)}\` says the job's own watch passed a wake on this archon.`
+          ? ` Lift the hold only once \`${showOperation([move.command(WAKE_STATUS)])}\` says the job's own watch passed a wake on this archon.`
           : '';
-      next = this.move.stoppedAfterChange(
-        this.remaining(),
-        `${wakePass}${mine ? ` Once each passes, lift the hold this update set with \`${lift}\`.` : kept}`
-      );
+      const holdNote = `${wakePass}${mine ? ` Once each passes, lift the hold this update set with \`${lift}\`.` : kept}`;
+      next = [
+        ` ${move.subjectAfterChange()}`,
+        retry.length > 0 ? ` Fix the failure, then run:\n\n${showOperation(retry)}\n\n` : ' ',
+        holdNote.trimStart(),
+        back
+          ? `\n\nTo go back to ${back.to} instead, stop the archon processes that run it, then run:\n\n${showOperation(back.steps)}`
+          : '',
+      ].join('');
     } else if (mine)
-      next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${lift}\`, then run \`${this.move.command(['update'])}\` again.`;
+      next = ` ${move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${lift}\`, then run \`${showOperation([move.command(['update'])])}\` again.`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
@@ -279,14 +299,14 @@ class Update {
     if (this.wake.installed && !this.wake.registered)
       this.steps.fail(
         'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${move.command(['workflow', 'wake', 'schedule', 'install'])}, or remove it, then run the update again`
+        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${showOperation([move.command(['workflow', 'wake', 'schedule', 'install'])])}, or remove it, then run the update again`
       );
     // The job belongs to the home, so another copy of archon sharing it can own it; its
     // restart would not run the code this update installs.
     if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with ${move.command(['workflow', 'wake', 'schedule', 'remove'])}, then ${move.command(['workflow', 'wake', 'schedule', 'install'])}, then run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with:\n\n${showOperation([move.command(['workflow', 'wake', 'schedule', 'remove']), move.command(['workflow', 'wake', 'schedule', 'install'])])}\n\nthen run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -471,20 +491,19 @@ class Update {
    * own steps, each check that did not pass, and the wake job's pass. Lifting the hold before
    * these pass would reopen starts on code nobody checked.
    */
-  private remaining(): string[] {
-    const { steps } = this;
+  private remaining(): Command[] {
+    const { steps, move, cwd } = this;
     const upgrade = this.wakeDefinitionArgs();
     return [
-      ...this.move.handSteps(),
-      // Rendered from the argv and directory each check ran with, so the retry is that check.
+      ...move.handSteps(),
+      // The argv and directory each check ran with, so the retry is that check, wherever it
+      // is pasted.
       ...this.checkList()
         .filter(check => !steps.passed(check.name, check.summary))
-        .map(check =>
-          this.move.command(check.args, check.cwd === this.cwd ? undefined : check.cwd)
-        ),
-      ...(upgrade && !steps.passed('wake-definition') ? [this.move.command(upgrade)] : []),
+        .map(check => move.command(check.args, check.cwd)),
+      ...(upgrade && !steps.passed('wake-definition') ? [move.command(upgrade, cwd)] : []),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [this.move.command(WAKE_STATUS)]
+        ? [move.command(WAKE_STATUS, cwd)]
         : []),
     ];
   }
@@ -549,7 +568,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check ${this.move.command(WAKE_STATUS)}`
+          `${seen} within ${flags.restartSeconds}s; check ${showOperation([this.move.command(WAKE_STATUS)])}`
         );
         return;
       }

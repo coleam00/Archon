@@ -4,9 +4,12 @@
  * lives in `Update`; a `Move` is the part that differs: how the install's code is read,
  * prepared and replaced. A source checkout fast-forwards (`CheckoutMove`); a quick-installer
  * binary is swapped for a verified release (`ReleaseMove`).
+ *
+ * A move hands the update structured `Command`s, the argv and directory it runs; the update
+ * shows every command an operator is told to run through `showOperation`, the one renderer.
  */
 import type { CommandResult } from './update';
-import type { Step, StepStatus } from './update-report';
+import type { Command, Step, StepStatus } from './update-report';
 
 /** Thrown to end the update at a step; the report records it. */
 export class StepFailure extends Error {}
@@ -47,40 +50,70 @@ export function tail(result: CommandResult): string {
 export const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** A word as the platform's shell reads it: PowerShell on Windows, sh elsewhere. */
+/** A PowerShell string literal: single quotes, in which only `'` needs escaping. */
+export function powershellString(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`;
+}
+
+/**
+ * A word as the platform's shell reads it: PowerShell on Windows, sh elsewhere. PowerShell
+ * reads a comma as an array and a leading `@` as splatting, so fewer words stay bare there.
+ */
 function shellWord(word: string, platform: NodeJS.Platform): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
-  return platform === 'win32'
-    ? `'${word.replaceAll("'", "''")}'`
-    : `'${word.replaceAll("'", `'\\''`)}'`;
+  if (platform === 'win32')
+    return /^[A-Za-z0-9_+=:./-][A-Za-z0-9_@+=:./-]*$/.test(word) ? word : powershellString(word);
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/** A command as PowerShell runs it: a cmdlet as is, anything else through the call operator. */
+function powershellCommand({ argv, kind }: Command): string {
+  const words = argv.map(word => shellWord(word, 'win32')).join(' ');
+  return kind === 'cmdlet' ? words : `& ${words}`;
 }
 
 /**
- * One command line from the argv a step runs, for an operator to paste: each word quoted
- * for the platform's shell, run in `cwd` when one is given. The update renders every
- * command it tells an operator to run through this, from the same argv it executes.
+ * One step of a PowerShell block. A cmdlet's error stops the block under
+ * `$ErrorActionPreference = 'Stop'`; a native command only sets `$LASTEXITCODE`, so the step
+ * throws when it is not 0.
  */
-export function shellCommand(argv: string[], platform: NodeJS.Platform, cwd?: string): string {
-  const [program = '', ...args] = argv.map(word => shellWord(word, platform));
-  // PowerShell runs a quoted program only through its call operator.
-  const run = [
-    platform === 'win32' && program !== argv[0] ? `& ${program}` : program,
-    ...args,
-  ].join(' ');
-  if (cwd === undefined) return run;
-  // A directory that cannot be entered stops the command before it runs: `-ErrorAction Stop`
-  // ends the PowerShell line, so `Pop-Location` runs only after a push that succeeded.
-  return platform === 'win32'
-    ? `Push-Location -LiteralPath ${shellWord(cwd, platform)} -ErrorAction Stop; try { ${run} } finally { Pop-Location }`
-    : `(cd ${shellWord(cwd, platform)} && ${run})`;
+function powershellStep(step: Command): string {
+  const run =
+    step.kind === 'cmdlet'
+      ? powershellCommand(step)
+      : `${powershellCommand(step)}; if ($LASTEXITCODE -ne 0) { throw (${powershellString(`${step.argv[0] ?? ''} exited `)} + $LASTEXITCODE) }`;
+  return step.cwd === undefined
+    ? run
+    : `Push-Location -LiteralPath ${shellWord(step.cwd, 'win32')}; try { ${run} } finally { Pop-Location }`;
 }
 
 /**
- * Commands for an operator to paste, one per line: a command's own `;` (PowerShell's
- * `Push-Location`) or a path's `.` never runs into the prose around it.
+ * The one way the update shows commands to an operator: an ordered operation, as text that
+ * runs every step in order and stops at the first that fails. sh joins the steps with `&&`,
+ * which stops a pasted chain, with the failing step's status, without closing an interactive
+ * shell as `set -e` would. PowerShell 5.1 has no `&&`, so it gets a script block that stops
+ * on a cmdlet's error and on a native command's nonzero exit. One step in the current
+ * directory needs no stopping: it shows as the bare command, as prose quotes it.
  */
-export function commandLines(commands: readonly string[]): string {
-  return `${commands.map(command => `\n  ${command}`).join('')}\n`;
+export function showOperation(
+  operation: readonly Command[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform !== 'win32')
+    return operation
+      .map(({ argv, cwd }) => {
+        const run = argv.map(word => shellWord(word, platform)).join(' ');
+        return cwd === undefined ? run : `(cd ${shellWord(cwd, platform)} && ${run})`;
+      })
+      .join(' &&\n  ');
+  const [only] = operation;
+  if (operation.length === 1 && only !== undefined && only.cwd === undefined)
+    return powershellCommand(only);
+  return [
+    '& {',
+    "  $ErrorActionPreference = 'Stop'",
+    ...operation.map(step => `  ${powershellStep(step)}`),
+    '}',
+  ].join('\n');
 }
 
 /** A step the dry run plans, or a check, with the command it runs and where. */
@@ -100,12 +133,11 @@ export interface Move {
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
   /**
-   * A command of the CLI being updated, as the report tells an operator to run it: the argv
-   * the update runs it with (`UpdateDeps.archon`: Bun and the checkout's `cli.ts`, or the
-   * executable's own path), quoted for the platform's shell. `cwd` is named when the command
-   * must run somewhere else than where the update ran.
+   * A command of the CLI being updated, with the argv the update runs it with
+   * (`UpdateDeps.archon`: Bun and the checkout's `cli.ts`, or the executable's own path), in
+   * `cwd` when given. `showOperation` is what shows it to an operator.
    */
-  command(args: string[], cwd?: string): string;
+  command(args: string[], cwd?: string): Command;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
   inspect(): Promise<void>;
   /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */
@@ -122,10 +154,12 @@ export interface Move {
   apply(): Promise<Date>;
   /** Checks of the move's own, after doctor and the trigger check. */
   checks(): Check[];
-  /** The move's own steps that did not pass, as an operator runs them by hand. */
-  handSteps(): string[];
-  /** The stop message once the code changed: where it is, and what is left to run. */
-  stoppedAfterChange(remaining: string[], holdNote: string): string;
+  /** The move's own steps that did not pass, as the update ran them. */
+  handSteps(): Command[];
+  /** Once the code changed and the update stopped: where the install is now, as a sentence. */
+  subjectAfterChange(): string;
+  /** How to return to the code before the change, and what it is; null when there is no way back. */
+  back(): { to: string; steps: Command[] } | null;
   /** The message of an update that passed every step. */
   updated(): string;
   /** Remove what `prepare` left; runs however the update ends. */
