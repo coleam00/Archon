@@ -235,6 +235,31 @@ export const operatorDeclarations = {
       failure: 'Failed to list the backups',
     },
   },
+  restore: {
+    name: 'restore',
+    cli: {
+      command: ['home', 'restore'],
+      input: {
+        backup: {
+          kind: 'string',
+          value: '<path>',
+          description: 'The absolute path of a backup `archon home backups` lists',
+        },
+      },
+      usage:
+        'Usage: archon home restore --backup <absolute path> [--json]\n' +
+        '       archon home restore --data-file <path|-> [--json]',
+    },
+    // A server holds the store open, so over HTTP restore always refuses and names the server.
+    // The route exists so an HTTP caller gets that typed refusal, not a missing route.
+    http: {
+      method: 'post',
+      path: '/api/home/restore',
+      summary: 'Restore the install from a backup (refused while a server holds the store)',
+      names: { input: 'RestoreHomeBody', result: 'RestoreHomeResponse' },
+      failure: 'Failed to restore the install',
+    },
+  },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
 
 export type OperatorDeclarations = typeof operatorDeclarations;

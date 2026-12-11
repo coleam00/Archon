@@ -1665,6 +1665,21 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
+  it('a refused home restore opens no store: an empty home stays without one', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-home-restore-cli-'));
+    try {
+      const refused = await jsonError(
+        ['home', 'restore', '--backup', join(home, 'archon-backup-missing'), '--json'],
+        { ARCHON_HOME: home, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' }
+      );
+      expect(refused.status).toBe(2);
+      expect(refused.envelope()).toMatchObject({ ok: false, refusal: { code: 'backup_missing' } });
+      expect(existsSync(join(home, 'archon.db'))).toBe(false);
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+
   it('home status reads a SQLite home while another connection holds a write transaction', async () => {
     const home = mkdtempSync(join(tmpdir(), 'archon-home-status-busy-'));
     try {

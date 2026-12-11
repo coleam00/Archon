@@ -39,6 +39,15 @@ const REFUSAL_STATUS = {
   destination_inside_home: 400,
   destination_missing: 404,
   config_refused: 409,
+  backup_missing: 404,
+  backup_unreadable: 400,
+  backup_incomplete: 409,
+  server_running: 409,
+  waker_may_run: 409,
+  install_held: 409,
+  runs_live: 409,
+  store_in_use: 409,
+  store_unreadable: 409,
 };
 
 /**

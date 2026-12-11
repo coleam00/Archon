@@ -2654,7 +2654,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up the install or list its backups */
+        /** @description Only the operator or an admin may back up, list or restore the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2725,7 +2725,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up the install or list its backups */
+        /** @description Only the operator or an admin may back up, list or restore the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -9036,6 +9036,61 @@ export interface components {
           code: 'copy_failed';
           message: string;
           verdict?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_unreadable';
+          message: string;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_incomplete';
+          message: string;
+          missing: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'server_running';
+          message: string;
+          pid: number;
+          port: number;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waker_may_run';
+          message: string;
+          /** @enum {string} */
+          record: 'store' | 'job' | 'once' | 'watch' | 'unreadable';
+          path?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'install_held';
+          message: string;
+          setBy: string;
+          setAt: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'runs_live';
+          message: string;
+          runs: {
+            runId: string;
+            /** @enum {string} */
+            state: 'live' | 'waiting';
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_unreadable';
+          message: string;
+          reason: string;
         }
       | {
           /** @enum {string} */

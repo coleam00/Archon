@@ -908,6 +908,9 @@ operator or an admin may call them, since a backup copies the install's secrets.
 `store_absent` and `copy_failed` (`verdict` holds what `quick_check` found, when it ran); 404 for
 `destination_missing`; 400 for `destination_inside_home` and `input_invalid` (a relative path among them).
 
+Restoring a backup (`archon home restore`) has no route: it replaces the store the server holds
+open, so it runs from the CLI with the server stopped.
+
 ---
 
 ## System

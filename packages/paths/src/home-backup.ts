@@ -50,7 +50,10 @@ export const HOME_ENTRIES = {
   'web-dist': { backup: 'skip', reason: 'downloaded web builds' },
   bin: { backup: 'skip', reason: 'installed binaries' },
   vendor: { backup: 'skip', reason: 'placed binaries' },
-  plugins: { backup: 'skip', reason: 'installed plugins, reinstalled with archon plugin install' },
+  plugins: {
+    backup: 'skip',
+    reason: 'installed plugins and packs, added again with archon plugin add',
+  },
   artifacts: { backup: 'skip', reason: 'web UI uploads, ephemeral' },
   'server.json': { backup: 'skip', reason: 'the live server record, rewritten by the server' },
   'server-records': { backup: 'skip', reason: 'live server records, rewritten by each server' },
@@ -59,6 +62,10 @@ export const HOME_ENTRIES = {
   'telemetry-id': { backup: 'skip', reason: 'telemetry state' },
   'tier-notice.json': { backup: 'skip', reason: 'notice state' },
   'update-check.json': { backup: 'skip', reason: 'update check cache' },
+  restores: {
+    backup: 'skip',
+    reason: 'what a restore replaced, kept for the operator to inspect or delete',
+  },
 } as const satisfies Readonly<Record<string, HomeEntry>>;
 
 /** Families of entries named with a suffix; each is skipped like a listed entry. */
