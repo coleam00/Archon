@@ -12,6 +12,7 @@ import {
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { isMissingPathError } from '@archon/paths/missing-path';
+import { readIndexHiding } from './branch';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
@@ -324,13 +325,19 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
 }
 
 /**
- * Remove a git worktree
- * Throws if uncommitted changes exist (git's natural guardrail)
+ * Remove a git worktree without force. Throws if it holds uncommitted changes: Git refuses
+ * the ones its status sees, and this refuses a present file flagged skip-worktree or
+ * assume-unchanged, whose edits Git's status and `worktree remove` both miss.
  */
 export async function removeWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
+  if ((await readIndexHiding(worktreePath)).flaggedFile) {
+    throw new Error(
+      `Worktree ${worktreePath} has a file flagged skip-worktree or assume-unchanged, whose edits Git cannot see; inspect it before removing the worktree`
+    );
+  }
   await execFileAsync('git', ['-C', repoPath, 'worktree', 'remove', worktreePath], {
     timeout: 30000,
   });

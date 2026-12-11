@@ -55,9 +55,6 @@ const WORKFLOW_RUN_FLAGS = [
 /** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
 const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
 
-/** A gate answer's flags. Run flags are refused first, with what the run keeps instead. */
-const GATE_ANSWER = [CHAT, 'detach', 'occurrence', 'as'] as const satisfies Flags;
-
 /**
  * The non-global flags each command path reads, besides the operations' (`acceptedFlagsServing`).
  * A path is the words after `archon`; the longest declared prefix of argv's first four
@@ -145,9 +142,6 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   version: [],
   workflow: [],
   'workflow abandon': [CHAT, 'item', 'all-runs'],
-  // The gate mode of `answer`; its ref mode is the operator operation's.
-  'workflow answer': [CHAT, 'occurrence', 'choose', 'recommended', 'text', 'as'],
-  'workflow approve': [...GATE_ANSWER, 'comment'],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,
@@ -178,9 +172,7 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow notice': ['label'],
   'workflow pause': [CHAT, 'as'],
   'workflow priority': [...ITEM_TARGET, 'clear'],
-  'workflow reject': [...GATE_ANSWER, 'reason'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
-  'workflow respond': [...GATE_ANSWER, 'recommended', 'text'],
   'workflow result': [CHAT, 'project-of'],
   'workflow resume': [CHAT, 'detach'],
   'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
@@ -228,6 +220,15 @@ export function acceptedFlagsServing(
 
 /** The flags each command path of the CLI as it ships reads. */
 export const ACCEPTED_FLAGS: AcceptedFlagTable = acceptedFlagsServing(operatorDeclarations);
+
+/** The `workflow` subcommands a table declares: every one the CLI dispatches, sorted. */
+export function workflowSubcommands(accepted: AcceptedFlagTable = ACCEPTED_FLAGS): string[] {
+  const names = Object.keys(accepted).flatMap(path => {
+    const [command, subcommand] = path.split(' ');
+    return command === 'workflow' && subcommand !== undefined ? [subcommand] : [];
+  });
+  return [...new Set(names)].sort();
+}
 
 /** A declared command path and every flag it accepts, global flags included. */
 export interface AcceptedFlags {

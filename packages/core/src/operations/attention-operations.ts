@@ -327,6 +327,8 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     continues: z.boolean(),
     cancelled: z.boolean(),
     resumeCommand: z.string().optional(),
+    /** What the cancellation of a rejected gate could not clean up, when anything. */
+    cleanupWarnings: z.array(z.string()).optional(),
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -386,6 +388,9 @@ async function answerOutcome(
           runId: result.item.run.id,
           continues: result.continues,
           cancelled: result.cancelled,
+          ...(result.cleanupWarnings !== undefined
+            ? { cleanupWarnings: result.cleanupWarnings }
+            : {}),
           ...(result.continues || result.cancelled
             ? {}
             : {

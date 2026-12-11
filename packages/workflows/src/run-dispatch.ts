@@ -296,7 +296,7 @@ async function refuseContainerResumeWithoutBackend(
   if (preCreatedRun && isContainerRun(preCreatedRun) && !container) {
     const msg =
       `Run '${preCreatedRun.id}' executed inside an isolation container. Resume it from the ` +
-      'CLI in the same project (`archon workflow approve/reject/resume <id>`), where the ' +
+      'CLI in the same project (`archon workflow resume <id>`), where the ' +
       'container is rediscovered — chat/web resume cannot rewire it.';
     getLog().warn({ workflowRunId: preCreatedRun.id }, 'workflow.container_resume_without_backend');
     await safeSendMessage(platform, conversationId, `⚠️ ${msg}`);

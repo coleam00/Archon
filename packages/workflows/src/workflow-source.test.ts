@@ -356,10 +356,9 @@ describe('the bundled scope is hoisted out of the per-capture path', () => {
    * The bundled bytes are read once per process and written into every capture from
    * memory, which is only safe while a later capture still sees an edit to the trees they
    * were read from. In a source build those trees are the checkout's own
-   * `.archon/workflows` and `.archon/commands`, and a running Archon writes there itself:
-   * `PUT`/`DELETE /api/workflows/:name` land under `<cwd>/.archon/workflows`, which for a
-   * maintainer running Archon from source IS the checkout. Serving a memoized catalogue
-   * there would be a wrong answer, not a slow one.
+   * `.archon/workflows` and `.archon/commands`, which a maintainer running Archon from
+   * source edits while it runs. Serving a memoized catalogue there would be a wrong answer,
+   * not a slow one.
    *
    * The mocked bundled root is this file's shared empty tree, so the file this writes into
    * it is removed again before the test returns.

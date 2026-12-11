@@ -51,7 +51,6 @@ import {
   type Resolution,
   closedWithoutRun,
 } from './attention-watch-events';
-import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
   LIVE_WORKFLOW_STATUSES,
   attentionAnsweringRunSchema,
@@ -66,8 +65,6 @@ import {
   type IWorkflowStore,
   type WorkflowEventCursor,
 } from './store';
-import { type NodeFailureKind } from './schemas/node-execution';
-import { firstFailedNodeEvent, recordedFailureKind } from './terminal-record';
 import { workflowNoticeDataSchema } from './workflow-notice';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -621,28 +618,6 @@ export async function watchAttentionQueue(
     }
   };
 
-  // Only the events before the delivered terminal event count, so a replayed line keeps
-  // its cause after the run resumed and failed again. A read failure fails the delivery,
-  // which the follower retries.
-  const failureCause = async (
-    event: WorkflowEventRow,
-    node: string | null
-  ): Promise<{ node: string; errorClass: NodeFailureKind | null } | null> => {
-    if (node === null) return null;
-    const runId = event.workflow_run_id;
-    const rows =
-      (await store.listEventsForRuns([runId], ['node_failed', 'workflow_failed'])).get(runId) ?? [];
-    const end = rows.findIndex(row => row.id === event.id);
-    const failed = firstFailedNodeEvent(
-      { first_failed_node: node },
-      end === -1 ? rows : rows.slice(0, end)
-    );
-    return {
-      node,
-      errorClass: failed === undefined ? null : (recordedFailureKind(failed) ?? null),
-    };
-  };
-
   const emitUnmatched = async (
     { cursor, event }: WorkflowRunDelivery,
     view: RunView | null
@@ -674,13 +649,18 @@ export async function watchAttentionQueue(
     const { event } = delivery;
     const status = terminalRunStatusForEventType(event.event_type);
     if (status !== undefined) {
-      const { outcome, firstFailedNode, reason } = terminalFacts(event, status);
+      // The cause is the record's on this event, so a replayed line keeps its cause after the
+      // run resumed and failed again.
+      const { outcome, firstFailedNode, firstFailedKind, reason } = terminalFacts(event, status);
       await emit({
         type: 'terminal',
         ...lifecycleFields(delivery, view),
         status,
         outcome,
-        cause: status === 'failed' ? await failureCause(event, firstFailedNode) : null,
+        cause:
+          status === 'failed' && firstFailedNode !== null
+            ? { node: firstFailedNode, errorClass: firstFailedKind }
+            : null,
         ...(reason.length > 0 ? { reason } : {}),
       });
     }

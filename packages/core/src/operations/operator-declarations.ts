@@ -39,7 +39,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['workflow', 'answer'],
       input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
-      selectedBy: 'ref',
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',

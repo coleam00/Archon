@@ -63,6 +63,35 @@ describe('Test Suite aggregate outcome', () => {
     expect(GATED.has('changes')).toBe(false);
   });
 
+  // An `if` the checker cannot read leaves its job ungated, so a typo shows here by name.
+  test('the static checks come first, the Linux tests second, and the push-only jobs last', () => {
+    const { jobs } = Bun.YAML.parse(WORKFLOW) as { jobs: Record<string, { needs: string[] }> };
+    const ungated = jobs['test-suite'].needs.filter(job => !GATED.has(job));
+    expect(ungated).toEqual(['changes', 'static']);
+    const pushOnly = (job: string): boolean =>
+      GATED.get(job)?.every(output => PUSH_ONLY_OUTPUTS.includes(output)) === true;
+    const linuxTests = [...GATED.keys()].filter(job => !pushOnly(job));
+    for (const job of GATED.keys())
+      expect({ job, needs: jobs[job].needs }).toEqual({
+        job,
+        needs: pushOnly(job) ? ['changes', 'static', ...linuxTests] : ['changes', 'static'],
+      });
+  });
+
+  test('a job an earlier failure kept from running is told apart from the failure', () => {
+    const results = {
+      ...allSuccess,
+      static: 'failure',
+      test: 'skipped',
+      'docker-build': 'skipped',
+    };
+    expect(testSuiteFailures(needs('true', results), GATED).sort()).toEqual([
+      'docker-build did not run: a job before it failed',
+      'static finished with failure',
+      'test did not run: a job before it failed',
+    ]);
+  });
+
   test('passes when every job succeeds', () => {
     expect(testSuiteFailures(needs('true', allSuccess), GATED)).toEqual([]);
   });
@@ -216,23 +245,11 @@ describe('CI wiring', () => {
     expect(record(jobs.static).if).toBe('${{ !github.event.pull_request.draft }}');
   });
 
-  test('the test shards run only when their change decision selects them', () => {
-    expect(record(jobs.test).needs).toBe('changes');
-    expect(record(jobs.test).if).toBe("needs.changes.outputs.run-workspace-tests == 'true'");
-    expect(record(jobs['test-scripts']).needs).toBe('changes');
-    expect(record(jobs['test-scripts']).if).toBe("needs.changes.outputs.run-tests == 'true'");
-    // A run that selects neither pack check takes no runner for the pack job.
-    expect(record(jobs['test-pack']).if).toBe(
-      "needs.changes.outputs.run-pack-tests == 'true' || needs.changes.outputs.run-pack-fixtures == 'true'"
-    );
-  });
-
   // An undeclared or misspelled output reads as empty, and a step gated on it skips while the
   // job, and so the aggregate, stays green.
   // A pull request leaves these to the push unless its change selects them. An ungated job on
   // another OS would put its queue time back on every pull request.
   test('every job off Linux, and both builds, run only on a push-only decision', () => {
-    const gate = (id: string): unknown => record(jobs[id]).if;
     const offLinux = Object.keys(jobs).filter(id => {
       const job = record(jobs[id]);
       const os = record(record(job.strategy ?? {}).matrix ?? {}).os ?? job['runs-on'];
@@ -246,20 +263,12 @@ describe('CI wiring', () => {
       'test-windows',
       'windows-set',
     ]);
-    for (const id of ['file-store-primitives-macos', 'windows-set']) {
-      expect({ id, if: gate(id) }).toEqual({
-        id,
-        if: "needs.changes.outputs.run-full-matrix == 'true'",
-      });
-    }
-    for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows']) {
-      expect({ id, if: gate(id) }).toEqual({
-        id,
-        if: "needs.changes.outputs.run-windows-full-suite == 'true'",
-      });
-    }
-    expect(gate('serve-binary')).toBe("needs.changes.outputs.run-serve-binary == 'true'");
-    expect(gate('docker-build')).toBe("needs.changes.outputs.run-docker-build == 'true'");
+    for (const id of ['file-store-primitives-macos', 'windows-set'])
+      expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-full-matrix'] });
+    for (const id of ['test-pack-windows', 'test-scripts-windows', 'test-windows'])
+      expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
+    expect(GATED.get('serve-binary')).toEqual(['run-serve-binary']);
+    expect(GATED.get('docker-build')).toEqual(['run-docker-build']);
   });
 
   test.each([

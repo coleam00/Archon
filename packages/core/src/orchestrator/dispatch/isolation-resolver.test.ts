@@ -19,11 +19,11 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const mockUpdateConversation = mock(() => Promise.resolve());
+const mockBindConversationCheckout = mock(() => Promise.resolve(true));
 const realConversations = await import('../../db/conversations');
 mock.module('../../db/conversations', () => ({
   ...realConversations,
-  updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
 }));
 
 const mockUpdateIsolationStatus = mock(() => Promise.resolve());
@@ -140,7 +140,7 @@ describe('validateAndResolveIsolation', () => {
 
   beforeEach(() => {
     platform = new MockPlatformAdapter();
-    mockUpdateConversation.mockClear();
+    mockBindConversationCheckout.mockClear();
     mockResolve.mockClear();
     mockReleaseUnlinked.mockClear();
     mockUpdateIsolationStatus.mockClear();
@@ -157,7 +157,7 @@ describe('validateAndResolveIsolation', () => {
       const resolution = resolvedIsolation(method);
       mockResolve.mockResolvedValueOnce(resolution);
       const linkError = new Error('conversation update failed');
-      mockUpdateConversation.mockRejectedValueOnce(linkError);
+      mockBindConversationCheckout.mockRejectedValueOnce(linkError);
 
       await expect(
         validateAndResolveIsolation(makeConversation(), makeCodebase(), platform, 'conv-1')
@@ -167,6 +167,30 @@ describe('validateAndResolveIsolation', () => {
       expect(mockReleaseUnlinked).toHaveBeenCalledWith(resolution);
     });
   }
+
+  test('a stale reference the thread no longer holds for this project is not reported cleared', async () => {
+    mockResolve
+      .mockResolvedValueOnce({ status: 'stale_cleaned', previousEnvId: 'gone-env' })
+      .mockResolvedValueOnce(resolvedIsolation(createdMethod()));
+    // The thread was switched to another project, so the guarded clear applied nothing.
+    mockBindConversationCheckout.mockResolvedValueOnce(false);
+
+    const result = await validateAndResolveIsolation(
+      makeConversation({ isolation_env_id: 'gone-env' }),
+      makeCodebase(),
+      platform,
+      'conv-1'
+    );
+
+    expect(mockBindConversationCheckout).toHaveBeenNthCalledWith(1, 'conv-1', 'cb-1', {
+      isolation_env_id: null,
+    });
+    const notices = platform.sendMessage.mock.calls.map(([, text]) => text);
+    expect(notices.some(text => text.includes('stale'))).toBe(true);
+    expect(notices.some(text => text.includes('cleared'))).toBe(false);
+    // The run still gets a workspace of its own.
+    expect(result.status).toBe('new');
+  });
 
   test('linked_issue_reuse triggers reuse message', async () => {
     const conversation = makeConversation();

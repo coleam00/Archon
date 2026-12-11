@@ -48,6 +48,7 @@ const codebases = await import('../db/codebases');
 const { createCodebase, createManagedCodebase, findCodebaseByRepoUrl, getCodebase, listCodebases } =
   codebases;
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
+const { deleteProject } = await import('../operations/project-delete');
 const { getWorktreeBase, toRepoPath } = await import('@archon/git');
 
 const trackTempRoot = trackTempRoots();
@@ -405,8 +406,9 @@ describe('project storage collisions', () => {
         repository_url: bundle,
       });
       expect((await store.findCodebaseByRepoUrl(pathToFileURL(alias).href))?.id).toBe(owner.id);
+      // A managed row's source was never cloned here, so either refusal wording names it.
       await expect(registerInStore(store, secondPath)).rejects.toThrow(
-        `already registered at ${owner.default_cwd}`
+        `registered at ${owner.default_cwd}`
       );
       await expect(
         insert({
@@ -1227,6 +1229,23 @@ describe('project storage collisions', () => {
     await createCodebase({ name: 'Legacy API', default_cwd: first });
     await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
     expect(await listCodebases()).toHaveLength(1);
+  });
+
+  test('removing a row whose checkout is gone, as its refusal offers, lets registration proceed', async () => {
+    const root = await makeHome();
+    const repo = await gitCheckout(join(root, 'repo'), 'https://github.com/acme/api.git');
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'fork', 'https://github.com/acme/fork.git']);
+    const gone = await createCodebase({
+      name: 'acme/fork',
+      repository_url: 'https://github.com/acme/fork.git',
+      default_cwd: join(root, 'removed-worktree'),
+    });
+    await expect(registerRepository(repo)).rejects.toThrow('/remove-project "acme/fork"');
+
+    await deleteProject(gone);
+    const registered = await registerRepository(repo);
+    expect(registered).toMatchObject({ alreadyExisted: false, defaultCwd: repo });
+    expect((await listCodebases()).map(row => row.default_cwd)).toEqual([repo]);
   });
 
   test('legacy URL rewriting is resolved by Git before comparing remotes', async () => {

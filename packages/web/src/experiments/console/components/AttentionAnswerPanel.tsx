@@ -31,8 +31,8 @@ function textPlaceholder(fields: AnswerFields): string {
 }
 
 /**
- * Answer a paused attention wait in its declared form. The answer names the occurrence it
- * was read at, so the server refuses it if the run has moved on.
+ * Answer a paused attention wait in its declared form, by the ref it was read with, so
+ * the server refuses it if the run has moved on.
  */
 export function AttentionAnswerPanel({
   run,
@@ -43,7 +43,7 @@ export function AttentionAnswerPanel({
 }): ReactElement | null {
   if (isLegacyAttention(attention)) return null;
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
-    await skill.answerRun(run.id, attention.occurrence, choose, text);
+    await skill.answerAttentionItem(attention.ref, choose, text);
     invalidate('runs');
     invalidate(K.run(run.id));
   };

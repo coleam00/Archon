@@ -22,7 +22,6 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import * as commands from './workflow';
 import { captureWorkflowCommand } from '../test-support/command';
 import { runWorkflowRun } from '../routes/workflow-run';
@@ -49,13 +48,12 @@ nodes:
 
 const NOTE = `it's $HOME and "quoted"`;
 
-// A run started from inside a node, a trigger host or with forge credentials resolves
-// differently; the restart must be judged as an operator's plain invocation.
+// A run started from inside a node or a trigger host resolves differently; the restart
+// must be judged as an operator's plain invocation.
 const OPERATOR_ENV = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
   ARCHON_TRIGGER_HOST: '',
-  ...Object.fromEntries([...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])),
 };
 
 interface Row {

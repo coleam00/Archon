@@ -38,8 +38,15 @@ import {
   type IWorkflowPlatform,
   type WorkflowDeps,
 } from '@archon/workflows/deps';
-import { unknownOutcomeStopMessage } from '@archon/workflows/unknown-outcome';
-import type { ResumeRequestCursor, WorkflowResumeCursor } from '@archon/workflows/store';
+import {
+  OUTCOME_UNKNOWN_STOP_METADATA,
+  unknownOutcomeStopMessage,
+} from '@archon/workflows/unknown-outcome';
+import type {
+  LiveUnknownOutcome,
+  ResumeRequestCursor,
+  WorkflowResumeCursor,
+} from '@archon/workflows/store';
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
@@ -402,7 +409,7 @@ async function endsWithoutRetry(
     return true;
   }
   if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
-    return stopOnUnknownOutcome(store, run, admission.refusal.nodes);
+    return stopOnUnknownOutcome(store, run, admission.refusal.outcomes);
   return false;
 }
 
@@ -423,24 +430,27 @@ function checkoutGone(admission: ContinuationAdmission): boolean {
  * failing the run (a crash, a kill, a full disk). No automatic claim continues it, so a wake
  * would otherwise defer it forever. A paused run is failed with stop reason `outcome_unknown`,
  * as its pass would have, and only while it still carries that pass's claim, so a run someone
- * claimed since is left alone. A failed run (an older binary's scheduled resume) has its
- * schedule dropped. Attention lists the run either way. False when the write failed, so the
+ * claimed since is left alone. A failed run with a scheduled resume has its schedule dropped
+ * and gets stop reason `outcome_unknown` (`OUTCOME_UNKNOWN_STOP_METADATA`), since its pass
+ * recorded another. Attention lists the run either way. False when the write failed, so the
  * pass defers the run and the next wake tries again.
  */
 async function stopOnUnknownOutcome(
   store: Pick<ContinuationStore, 'failWorkflowRun' | 'updateWorkflowRun'>,
   run: WorkflowRun,
-  nodes: readonly string[]
+  outcomes: readonly LiveUnknownOutcome[]
 ): Promise<boolean> {
-  log.warn({ runId: run.id, nodes }, 'workflow_continuation_outcome_unknown');
+  log.warn({ runId: run.id, outcomes }, 'workflow_continuation_outcome_unknown');
   try {
     if (run.status === 'failed') {
-      await store.updateWorkflowRun(run.id, { metadata: { scheduled_resume: null } });
+      await store.updateWorkflowRun(run.id, {
+        metadata: { scheduled_resume: null, ...OUTCOME_UNKNOWN_STOP_METADATA },
+      });
       return true;
     }
     await store.failWorkflowRun(
       run.id,
-      unknownOutcomeStopMessage(CLI_WORKFLOW_SURFACE, run.workflow_name, run.id, nodes),
+      unknownOutcomeStopMessage(CLI_WORKFLOW_SURFACE, run.workflow_name, run.id, outcomes),
       {
         exitReason: 'outcome_unknown',
         expectedExecutionClaim: executionClaim(run.metadata),

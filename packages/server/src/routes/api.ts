@@ -57,12 +57,11 @@ import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
-import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './api.workflows';
+import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
@@ -102,13 +101,9 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  host: {
-    observing?: readonly ObservingSource[];
-    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-    wakes?: boolean;
-  } = {}
+  host: { observing?: readonly ObservingSource[] } = {}
 ): ApiRoutes {
-  const { observing = [], wakes = true } = host;
+  const { observing = [] } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -179,7 +174,6 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());
@@ -230,7 +224,6 @@ export function registerApiRoutes(
         workflowSource === undefined ? {} : { workflowSource }
       ),
   });
-  registerWorkflowDefinitionRoutes(app);
   registerArtifactRoutes(app);
   registerConfigRoutes(app);
   registerProviderRoutes(app);
