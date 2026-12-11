@@ -481,19 +481,16 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       expect(await settledEvents(harness, runId)).toEqual([{ answered: 0, withdrawn: 2 }]);
       expect(
         await answerAttentionItem(deps, one ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({
-        kind: 'none',
-      });
+      ).toEqual({ kind: 'none', closedAs: 'withdrawn' });
 
       const mixed = await completeWithAsks(harness, [ask('A?'), ask('B?')], { item: 'issue-2' });
       const [a, b] = await openRefs(harness);
       await answerAttentionItem(deps, a ?? '', { choose: ['drop'] }, operator, 'cli');
       await withdrawAttentionItem(deps, b ?? '', operator, 'cli');
       expect(await settledEvents(harness, mixed)).toEqual([{ answered: 1, withdrawn: 1 }]);
-      // A run-held ref is answered, never withdrawn.
-      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({
-        kind: 'not_an_ask',
-      });
+      // Withdrawing reads any other ref: the completed run holds nothing open. A paused
+      // gate's `not_withdrawable` is the attention operations' conformance suite's.
+      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({ kind: 'none' });
     } finally {
       await harness.close();
     }

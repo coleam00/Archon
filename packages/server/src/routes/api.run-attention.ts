@@ -6,33 +6,21 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as workflowDb from '@archon/core/db/workflows';
-import {
-  attentionQueueSource,
-  resolveAttentionProject,
-} from '@archon/core/operations/attention-queue';
+import { resolveAttentionProject } from '@archon/core/operations/attention-queue';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import {
-  answerAttentionItem,
-  answerPermission,
-  settledWithNothingStarted,
-  withdrawAttentionItem,
-  type AttentionItemAnswerResult,
+  answerRefusalReason,
+  mayAnswer,
+  type AttentionItemDeps,
 } from '@archon/core/operations/attention-items';
 import {
-  AttentionAnswerInvalidError,
   StaleGateAnswerError,
   assertLabelable,
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
-import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
-import {
-  listAttentionQueue,
-  readAttentionQueueItem,
-  heldRunOf,
-  isHeldByRun,
-} from '@archon/workflows/attention-queue';
+import { listAttentionQueue, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
   selectAttentionQueue,
@@ -55,11 +43,7 @@ import {
 } from './api-route-kit';
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
-  answerAttentionItemBodySchema,
-  attentionItemActionResponseSchema,
   attentionQueueCountsResponseSchema,
-  withdrawAttentionItemBodySchema,
-  attentionQueueItemResponseSchema,
   attentionQueueQuerySchema,
   attentionStreamLineResponseSchema,
   attentionStreamQuerySchema,
@@ -85,22 +69,7 @@ const getRunsNeedingAttentionRoute = createRoute({
     },
     400: jsonError('Bad request'),
     500: jsonError('Server error'),
-  },
-});
-
-const getRunAttentionItemRoute = createRoute({
-  method: 'get',
-  path: '/api/runs/{runId}/attention',
-  tags: ['Workflows'],
-  summary: 'Read the attention queue item a run stands for',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: attentionQueueItemResponseSchema } },
-      description: 'The item, or null when the run needs no one now',
-    },
-    404: jsonError('Not found'),
-    500: jsonError('Server error'),
+    503: jsonError('The caller could not be looked up'),
   },
 });
 
@@ -122,48 +91,6 @@ const labelRunAttentionRoute = createRoute({
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
     409: jsonError('The write names an occurrence the run is no longer paused at'),
-    500: jsonError('Server error'),
-  },
-});
-
-const answerAttentionItemRoute = createRoute({
-  method: 'post',
-  path: '/api/attention/answer',
-  tags: ['Workflows'],
-  summary: 'Answer an attention queue item by its ref',
-  request: {
-    body: { content: { 'application/json': { schema: answerAttentionItemBodySchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: attentionItemActionResponseSchema } },
-      description: 'Answered, or the item already had this answer',
-    },
-    400: jsonError('Bad request: the answer does not fit the item'),
-    404: jsonError('Nothing the caller may answer has this ref'),
-    409: jsonError('The item is closed, moved, takes no answer, or was answered differently'),
-    500: jsonError('Server error'),
-  },
-});
-
-const withdrawAttentionItemRoute = createRoute({
-  method: 'post',
-  path: '/api/attention/withdraw',
-  tags: ['Workflows'],
-  summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
-  request: {
-    body: { content: { 'application/json': { schema: withdrawAttentionItemBodySchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: attentionItemActionResponseSchema } },
-      description: 'Withdrawn, or already withdrawn',
-    },
-    400: jsonError(
-      'The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be'
-    ),
-    404: jsonError('Nothing the caller may withdraw has this ref'),
-    409: jsonError('The ask was already answered or replaced, or the waits met or replaced'),
     500: jsonError('Server error'),
   },
 });
@@ -312,78 +239,19 @@ export function registerAttentionStreamRoute(
   });
 }
 
-type AttentionItemReply =
-  | { body: z.infer<typeof attentionItemActionResponseSchema> }
-  | { status: 400 | 404 | 409; error: string };
-
-/** `settled`, and `nothingStarted` when the settlement started no binding. */
-function settlement(result: Parameters<typeof settledWithNothingStarted>[0]): {
-  settled: boolean;
-  nothingStarted?: true;
-} {
-  return settledWithNothingStarted(result)
-    ? { settled: true, nothingStarted: true }
-    : { settled: result.settled };
-}
-
-/** The HTTP reply to an answer by ref. */
-function answerReply(ref: string, result: AttentionItemAnswerResult): AttentionItemReply {
-  const base = { ref, action: 'answer' as const };
-  switch (result.kind) {
-    case 'ask_answered':
-      return { body: { ...base, unchanged: false, ...settlement(result) } };
-    case 'unchanged':
-      return { body: { ...base, unchanged: true } };
-    case 'answered':
-      return {
-        body: {
-          ...base,
-          unchanged: false,
-          runId: result.item.run.id,
-          continues: result.continues,
-          cancelled: result.cancelled,
-        },
-      };
-    case 'unknown':
-      return { status: 404, error: `Nothing you may answer has ref '${ref}'` };
-    case 'none':
-      return { status: 409, error: `Item '${ref}' is no longer open` };
-    case 'moved':
-      return {
-        status: 409,
-        error: `Item '${ref}' is over; its run now holds '${result.item.ref}'`,
-      };
-    case 'takes_no_answer':
-      return { status: 409, error: `Item '${ref}' takes no answer` };
-    case 'refused':
-      return result.reason === 'already_answered'
-        ? { status: 409, error: `Item '${ref}' was already answered differently` }
-        : { status: 400, error: result.reason };
-  }
-}
-
-/** The status a refused answer maps to, or undefined for a failure of the server's own. */
-function answerRefusal(error: unknown): { status: 400 | 404 | 409; error: string } | undefined {
-  if (error instanceof RunActionForbiddenError) return { status: 404, error: error.message };
-  if (error instanceof StaleGateAnswerError) return { status: 409, error: error.message };
-  if (error instanceof AttentionAnswerInvalidError) return { status: 400, error: error.message };
-  return undefined;
-}
-
+/**
+ * The attention queue's list, per-run read and label routes. `attention` is the queue and
+ * answer rule the attention operations use, so a listed item's `answerRefusals` say what an
+ * answer through them would.
+ */
 export function registerRunAttentionRoutes(
   app: OpenAPIHono,
-  operations: Pick<
-    WorkflowOperations,
-    'assertRunActionAllowed' | 'labelAttentionWait' | 'answerWorkflow' | 'respondToWorkflow'
-  >
+  attention: AttentionItemDeps,
+  operations: Pick<WorkflowOperations, 'assertRunActionAllowed' | 'labelAttentionWait'>
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
   const { assertRunActionAllowed, labelAttentionWait } = operations;
-  const attentionQueue = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
-  const answerDeps = { queue: attentionQueue, operations };
+  const attentionQueue = attention.queue;
 
   // GET /api/runs/attention - The attention queue. A server has no working directory, so
   // without `project` the scope is the whole install.
@@ -422,8 +290,9 @@ export function registerRunAttentionRoutes(
       const actor = await resolveRunActor(c);
       const answerRefusals: Record<string, string> = {};
       for (const item of selected) {
-        const permission = await answerPermission(answerDeps, item, actor);
-        if (permission.kind === 'refused') answerRefusals[item.ref] = permission.reason;
+        // The rule every answer meets: a kind that takes no answer, then the run's permission.
+        const reason = answerRefusalReason(await mayAnswer(attention, item, actor));
+        if (reason !== undefined) answerRefusals[item.ref] = reason;
       }
       // The CLI's own text for a stall and what no run holds, so every surface says the same thing.
       const lines: Record<string, string[]> = {};
@@ -439,75 +308,10 @@ export function registerRunAttentionRoutes(
         ...reports,
       });
     } catch (error) {
+      // `answerRefusals` needs the caller; one who cannot be looked up is a 503, not a 500.
+      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
       getLog().error({ err: error }, 'list_runs_needing_attention_failed');
       return apiError(c, 500, 'Failed to list runs needing attention');
-    }
-  });
-
-  // POST /api/attention/answer - Answer the item a ref names, through the one answer
-  // operation every surface uses. An ask a completed run left has no run to name.
-  registerOpenApiRoute(answerAttentionItemRoute, async c => {
-    const body = getValidatedBody(c, answerAttentionItemBodySchema);
-    try {
-      const actor = await resolveRunActor(c);
-      const text = body.text === undefined ? {} : { text: body.text };
-      const answer =
-        body.recommended === true
-          ? { recommended: true as const, ...text }
-          : { choose: body.choose ?? [], ...text };
-      const reply = answerReply(
-        body.ref,
-        await answerAttentionItem(answerDeps, body.ref, answer, actor, 'api')
-      );
-      return 'body' in reply ? c.json(reply.body, 200) : apiError(c, reply.status, reply.error);
-    } catch (error) {
-      const refusal = answerRefusal(error);
-      if (refusal !== undefined) return apiError(c, refusal.status, refusal.error);
-      getLog().error({ err: error }, 'api.attention_answer_failed');
-      return apiError(c, 500, 'Failed to answer the attention item');
-    }
-  });
-
-  // POST /api/attention/withdraw - Withdraw an ask or the open waits a completed run left.
-  registerOpenApiRoute(withdrawAttentionItemRoute, async c => {
-    const body = getValidatedBody(c, withdrawAttentionItemBodySchema);
-    try {
-      const actor = await resolveRunActor(c);
-      const result = await withdrawAttentionItem(answerDeps, body.ref, actor, 'api');
-      const base = { ref: body.ref, action: 'withdraw' as const };
-      switch (result.kind) {
-        case 'withdrawn':
-          return c.json({ ...base, unchanged: false, ...settlement(result) }, 200);
-        case 'unchanged':
-          return c.json({ ...base, unchanged: true }, 200);
-        case 'unknown':
-          return apiError(c, 404, `Nothing you may withdraw has ref '${body.ref}'`);
-        case 'not_an_ask':
-          return apiError(
-            c,
-            400,
-            `Item '${body.ref}' cannot be withdrawn: only an ask, or the open waits, a completed run left can be`
-          );
-        case 'refused':
-          return apiError(c, 409, `Item '${body.ref}' was already ${result.closedAs}`);
-      }
-    } catch (error) {
-      getLog().error({ err: error }, 'api.attention_withdraw_failed');
-      return apiError(c, 500, 'Failed to withdraw the attention item');
-    }
-  });
-
-  // GET /api/runs/:runId/attention - The item a run stands for; a parent blocked on
-  // sub-runs resolves to its child's item.
-  registerOpenApiRoute(getRunAttentionItemRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const item = await readAttentionQueueItem(attentionQueue, runId);
-      if (item === undefined) return apiError(c, 404, 'Workflow run not found');
-      return c.json({ item });
-    } catch (error) {
-      getLog().error({ err: error, runId }, 'api.run_attention_item_failed');
-      return apiError(c, 500, 'Failed to read the attention queue item');
     }
   });
 

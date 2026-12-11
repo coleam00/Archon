@@ -8,7 +8,9 @@ import type {
 import { heldRunOf } from '@archon/workflows/attention-queue';
 import { projectRef } from '@archon/workflows/project-ref';
 import { askQueueItem } from '@archon/workflows/queue-items-without-run';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -92,13 +94,20 @@ function harness(
   codebaseId: string | null = null,
   actor: RunActor = operator,
   itemsWithoutRun: AttentionQueueItemWithoutRun[] = [],
-  asks: StoredItemAsk[] = []
+  asks: StoredItemAsk[] = [],
+  /** A start the settling answer writes, and how it reads back. */
+  start?: { accepted: SourceReceiptAcceptance; inspected: StartReceiptInspection }
 ) {
   const byId = new Map(runs.map(run => [run.id, run]));
   const answerItemAsk = mock<IWorkflowStore['answerItemAsk']>(async input => {
     const stored = asks.find(candidate => candidate.id === input.askId);
     if (stored === undefined) return { kind: 'not_found' };
-    return { kind: 'closed', ask: stored, settled: true, startReceipts: [] };
+    return {
+      kind: 'closed',
+      ask: stored,
+      settled: true,
+      startReceipts: start === undefined ? [] : [start.accepted],
+    };
   });
   const queue: AttentionToolContext['queue'] = {
     store: {
@@ -110,6 +119,7 @@ function harness(
       getItemPriority: async () => null,
       listEventsForRuns: async () => new Map(),
       getItemAsk: async id => asks.find(candidate => candidate.id === id) ?? null,
+      getStartReceipt: async () => start?.inspected ?? null,
       answerItemAsk,
       withdrawItemAsk: async () => {
         throw new Error('not used');
@@ -195,13 +205,13 @@ describe('attention tool', () => {
       kind: 'user',
       userId: 'user-1',
     });
-    for (const hidden of [
-      await denied.tool.handler({ action: 'list' }),
-      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' }),
-    ]) {
-      expect(hidden).not.toContain('find / -name zod');
-      expect(hidden).not.toContain('end-turn run-stalled');
-    }
+    // The list offers only what the user may answer; the item itself reads for anyone, and a
+    // stall takes no answer whoever asks.
+    const listedToThem = await denied.tool.handler({ action: 'list' });
+    expect(listedToThem).not.toContain('find / -name zod');
+    expect(
+      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' })
+    ).toContain('takes no answer');
     expect(denied.answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -260,18 +270,20 @@ describe('attention tool', () => {
 
     expect(listed(out).map(item => heldRunOf(item)?.id)).toEqual(['run-web']);
     expect(out).not.toContain('run-api');
-    expect(out).toContain('1 more item(s) in every project are not listed');
+    expect(out).toContain(
+      '1 more item(s) in every project are not listed: their run is one only the user who started it'
+    );
   });
 
-  test('a user who may not answer an item learns nothing about it from its reference', async () => {
+  test("a user who may not answer for an item's run is refused, and records nothing", async () => {
     const theirs = { ...apiAsk, user_id: 'user-2' };
     const { tool, answerWorkflow } = harness([theirs], null, { kind: 'user', userId: 'user-1' });
-    for (const item of ['run-api:pause-api', 'run-api:guessed', 'run-api']) {
-      const out = await tool.handler({ action: 'answer', item, choose: '["merge"]' });
-      expect(out).toContain(`nothing matches item '${item}'`);
-      expect(out).not.toContain('Merge this pull request?');
-      expect(out).not.toContain('pause-api:');
-    }
+    const out = await tool.handler({
+      action: 'answer',
+      item: 'run-api:pause-api',
+      choose: '["merge"]',
+    });
+    expect(out).toContain("You may not act on item 'run-api:pause-api'");
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -378,7 +390,7 @@ describe('attention tool', () => {
     const out = await tool.handler({ action: 'list' });
 
     expect(listed(out).map(item => item.ref)).toEqual(['run-web:pause-web']);
-    expect(out).toContain('1 more item(s) in every project are not listed');
+    expect(out).toContain('1 more item(s) in every project are not listed: no run holds them');
     expect(out).not.toContain('Ship the fix?');
     expect(
       await tool.handler({ action: 'answer', item: 'ask:1', choose: '["approve"]' })
@@ -473,19 +485,20 @@ describe('attention tool', () => {
       wakeWith,
     });
     const answered = await tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' });
+    // The refusal reads the item whole, as every read does; only the list narrows it.
     expect(answered).toContain('archon workflow wake schedule install');
-    expect(answered).not.toContain('run-api');
     expect(answerWorkflow).not.toHaveBeenCalled();
     expect(respondToWorkflow).not.toHaveBeenCalled();
 
-    // Someone with no due run of their own is not shown the item at all.
+    // Someone with no due run of their own is not offered the item in the list; by its ref
+    // it still reads, and takes no answer.
     const other = harness([theirs], null, { kind: 'user', userId: 'user-1' }, [
       { ...noWaker, continuations: noWaker.continuations.slice(1) },
     ]);
     expect(await other.tool.handler({ action: 'list' })).not.toContain('no-waker');
     expect(
       await other.tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' })
-    ).toContain("nothing matches item 'no-waker'");
+    ).toContain('It takes no answer');
   });
 
   // An ask a completed run left is held to that run's rule: its starter, or an admin.
@@ -542,7 +555,90 @@ describe('attention tool', () => {
     expect(out).not.toContain('Keep the flag?');
     expect(
       await theirs.tool.handler({ action: 'answer', item: 'ask:a1', choose: '["keep"]' })
-    ).toContain("nothing matches item 'ask:a1'");
+    ).toContain("You may not act on item 'ask:a1'");
     expect(theirs.answerItemAsk).not.toHaveBeenCalled();
+  });
+
+  test('an answer that settles its set says which stage it started is not prepared yet', async () => {
+    const left = { ...webAsk, id: 'run-left', status: 'completed' as const, metadata: {} };
+    const stored: StoredItemAsk = {
+      id: 'a1',
+      itemId: 'item-1',
+      runId: 'run-left',
+      workflowName: 'plan',
+      position: 0,
+      ask: {
+        question: 'Keep the flag?',
+        context: 'Two readings.',
+        options: [
+          { id: 'keep', does: 'Keep it.', cost: 'One more flag.' },
+          { id: 'drop', does: 'Drop it.', cost: 'Old configs break.' },
+        ],
+        recommendation: { option: 'keep', why: 'Nothing needs it gone.' },
+        artifacts: [],
+      },
+      openedAt: '2026-06-03T10:00:00.000Z',
+      closed: null,
+    };
+    const item = await askQueueItem(
+      {
+        getItem: async () => null,
+        getItemPriority: async () => null,
+        getWorkflowRun: async () => left,
+        getCodebase: async () => WEB,
+      },
+      stored
+    );
+    const launch = {
+      cwd: '/projects/web',
+      workflowName: 'build',
+      inputs: {},
+      isolation: { kind: 'default' as const },
+    };
+    const receipt = {
+      id: 'receipt-1',
+      sourceInstanceId: 'build-after-answers',
+      deliveryId: 'run-left',
+      contentDigest: 'digest',
+      receivedAt: '2026-06-03T11:00:00.000Z',
+      occurredAt: null,
+      sourceActor: null,
+    };
+    const binding = {
+      bindingId: 'build',
+      bindingRevision: null,
+      hostId: 'factory-host',
+      runAsUserId: 'factory-operator',
+      resource: 'build',
+      overlap: 'queue' as const,
+      launch,
+    };
+    const accepted: SourceReceiptAcceptance = { outcome: 'matched', bindings: [binding], receipt };
+    const inspected: StartReceiptInspection = {
+      ...receipt,
+      itemKey: 'issue-1',
+      retries: null,
+      outcome: 'matched',
+      reason: null,
+      bindings: [
+        {
+          receiptId: 'receipt-1',
+          bindingId: 'build',
+          bindingRevision: null,
+          hostId: 'factory-host',
+          status: 'pending',
+          ownerId: null,
+          error: null,
+          forgeRefusal: null,
+          intent: binding,
+          requestStatus: null,
+          disposition: null,
+        },
+      ],
+    };
+    const { tool } = harness([left], null, operator, [item], [stored], { accepted, inspected });
+    const out = await tool.handler({ action: 'answer', item: 'ask:a1', recommended: true });
+    expect(out).toContain('the set is settled');
+    expect(out).toContain('The bound stage build waits for host factory-host to prepare it');
   });
 });

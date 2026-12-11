@@ -17,8 +17,10 @@ import {
   runWorkflowResume,
   runWorkflowRuns,
   runWorkflowWait,
+  runUnknownWorkflowSubcommand,
   type WorkflowRoute,
 } from '../routes/workflow';
+import { attentionOperationOf, runAttentionOperation } from '../routes/attention-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
@@ -26,11 +28,18 @@ import { type CommandOutput, captureCommand, captureStreams } from './command';
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
 export type CliRoute = (ctx: CliRouteContext) => Promise<number>;
 
-/** A gated `workflow` subcommand's route: the shared preparation, then the subcommand. */
+/**
+ * A gated `workflow` subcommand's route: the shared preparation, then, as the CLI's dispatch
+ * does, the attention operation its flags select, else the subcommand.
+ */
 export function workflowRoute(run: (route: WorkflowRoute) => Promise<number>): CliRoute {
   return async ctx => {
     const route = await prepareWorkflowRoute(ctx);
-    return typeof route === 'number' ? route : await run(route);
+    if (typeof route === 'number') return route;
+    const operation = attentionOperationOf(route.subcommand, route.values);
+    return operation === undefined
+      ? await run(route)
+      : await runAttentionOperation(route, operation);
   };
 }
 
@@ -48,6 +57,8 @@ export const route = {
   resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
   answer: workflowRoute(runWorkflowAnswer),
+  // Dispatch selects the withdraw operation from the table before the subcommand runs.
+  withdraw: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),

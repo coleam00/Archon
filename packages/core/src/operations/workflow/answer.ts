@@ -31,7 +31,7 @@ export type AttentionAnswerRequest =
 
 /**
  * An answer that does not fit the form of the wait or ask it answers: the caller's
- * mistake, refused before anything is recorded. Paused waits and item asks share it.
+ * mistake, refused before anything is recorded. Paused waits, gates and item asks share it.
  */
 export class AttentionAnswerInvalidError extends Error {
   constructor(message: string) {

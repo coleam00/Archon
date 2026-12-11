@@ -89,10 +89,15 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'attention',
-      spec: 'workflow attention [<run-id>|ask:<id>]',
+      spec: 'workflow attention [<run-id>]',
       description:
-        'List, count or stream the attention queue, or read the item one run or ask stands for\n(defaults to the current project)',
+        'List, count or stream the attention queue, or read the item one run stands for\n(defaults to the current project)',
       scopedFlags: [
+        {
+          spec: '--ref <ref>',
+          description:
+            'Read the open item the queue lists under that ref; refused (exit 2) once it closed or moved',
+        },
         { spec: '--project <id|name|key>', description: 'Scope to another project' },
         { spec: '--all', description: 'The whole install' },
         { spec: '--label <k=v>', description: 'Exact label match; repeat to require several' },
@@ -273,9 +278,20 @@ export const workflowHelp: HelpGroup = {
             'In place of --ref, for an attention wait only: its run and the occurrence workflow wait --json reports',
         },
         {
-          spec: '--withdraw <ref>',
-          description: 'Withdraw an ask a completed run left; it closes unanswered',
+          spec: '--data-file <path|->',
+          description:
+            'With no other answer flag: the answer as JSON { ref, choose?, recommended?, text? },\nfrom a file or stdin, so its text needs no shell quoting',
         },
+      ],
+    },
+    {
+      command: 'workflow',
+      subcommand: 'withdraw',
+      spec: 'workflow withdraw --ref <ref>',
+      description:
+        'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
+      scopedFlags: [
+        { spec: '--data-file <path|->', description: 'Instead of --ref: { ref } as JSON' },
       ],
     },
     {

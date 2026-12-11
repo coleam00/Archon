@@ -61,8 +61,9 @@ const dataFlags: HelpEntry['scopedFlags'] = [
     description: 'Structured request without operationId or op',
   },
   {
-    spec: '--data-file <path>',
-    description: 'Read that request from a file, keeping authored content out of argv',
+    spec: '--data-file <path|->',
+    description:
+      'Read that request from a file, or stdin for -, keeping authored content out of argv',
   },
 ];
 

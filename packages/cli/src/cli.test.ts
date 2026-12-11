@@ -52,6 +52,7 @@ import {
 } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
+import { ATTENTION_COMMAND_ROUTES } from './routes/attention-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
 import * as setupModule from './commands/setup';
@@ -659,6 +660,8 @@ describe('workflow answer flag rejection and command discovery', () => {
       ts.forEachChild(node, child => visit(child, inWorkflow));
     };
     visit(source);
+    // The attention operations are dispatched from their own table, ahead of the switch.
+    for (const route of Object.values(ATTENTION_COMMAND_ROUTES)) routes.add(route.argv[1]);
     expect(routes.size).toBeGreaterThan(0);
     expect(available?.sort()).toEqual([...routes].sort());
   });

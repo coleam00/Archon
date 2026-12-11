@@ -112,8 +112,7 @@ function refItemLines(item: Ask): string[] {
     `answer: ${command(`answer --ref ${item.ref} --choose <option> [--text <text>]`)}` +
       (item.other === true ? " ('other' needs text)" : '')
   );
-  if (item.askedIn !== undefined)
-    lines.push(`withdraw: ${command(`answer --withdraw ${item.ref}`)}`);
+  if (item.askedIn !== undefined) lines.push(`withdraw: ${command(`withdraw --ref ${item.ref}`)}`);
   return lines;
 }
 
@@ -122,7 +121,7 @@ function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wai
   return [
     `waits for ${item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${item.deadline}`,
     `left by run ${item.waitingIn.runId} (${item.waitingIn.workflow}), which completed; nothing is held while it waits`,
-    `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`answer --withdraw ${item.ref}`)}`,
+    `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`withdraw --ref ${item.ref}`)}`,
   ];
 }
 

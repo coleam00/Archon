@@ -8,7 +8,7 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions } from './args';
-import { orderedFlags } from './help-table/options';
+import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -67,7 +67,7 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
 
 it('advertises only flags the strict parser accepts', () => {
   for (const { spec } of orderedFlags) {
-    const name = spec.slice(2).split(/[ ,<]/)[0];
+    const name = flagNameOf(spec);
     expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
   }
 });
@@ -532,8 +532,7 @@ Commands:
   workflow wait <run-id> | --item <key>
                              Block until the run ends or needs attention
                              With --item: until any live run on the item does; names the run
-  workflow attention [<run-id>|ask:<id>]
-                             List, count or stream the attention queue, or read the item one run or ask stands for
+  workflow attention [<run-id>] List, count or stream the attention queue, or read the item one run stands for
                              (defaults to the current project)
   workflow attention label <run-id> --occurrence <id>
                              Set or remove labels on the attention wait a run is paused at
@@ -553,6 +552,8 @@ Commands:
                              Resolve a paused gate with any of its declared decisions
                              ('approve'/'reject' are sugar for the dedicated commands)
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
+  workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
+                             it closes unanswered
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
   workflow rule --item <key> -- <text>
@@ -648,7 +649,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
+                             (attention --ref, answer --ref, withdraw), which read a ref across the install
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.

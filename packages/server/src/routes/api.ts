@@ -55,6 +55,7 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
+import { registerAttentionOperationRoutes } from './api.attention-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
@@ -162,7 +163,14 @@ export function registerApiRoutes(
 
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  registerRunAttentionRoutes(app, operations);
+  // One queue for the attention routes and the forge routes' delivered-run reads.
+  const queueSource = attentionQueueSource(
+    createWorkflowStore(),
+    createWorkflowHostStore().isolation
+  );
+  const attentionItems = { queue: queueSource, operations };
+  registerRunAttentionRoutes(app, attentionItems, operations);
+  registerAttentionOperationRoutes(app, attentionItems);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>
@@ -187,10 +195,6 @@ export function registerApiRoutes(
     plugins: () => (forgePlugins ??= forgePluginsOnce(process.env))(),
     env: process.env,
   };
-  const queueSource = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
   registerForgeRoutes(app, {
     remote: async id => {
       const codebase = await codebaseDb.getCodebase(id);
