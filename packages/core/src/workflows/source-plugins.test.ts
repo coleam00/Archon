@@ -306,6 +306,8 @@ async function observingFixture(
     revision?: string;
     prNumber?: number;
     prChecks?: boolean;
+    /** Read this branch's head instead of a commit or pull request. */
+    branch?: string;
     failed?: unknown[];
     failOnce?: boolean;
     catchReads?: boolean;
@@ -329,7 +331,8 @@ async function observingFixture(
   observe: async ({ waits, forge }) => {
     const once = async () => {
       const pr = { remote: waits[0].remote, number: config.prNumber };
-      if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
+      if (config.branch) await forge.branchChecks({ remote: waits[0].remote, branch: config.branch });
+      else if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
       else if (config.prNumber) await forge.prReviews(pr);
       else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
     };
@@ -400,10 +403,18 @@ function waitStore(waits: Partial<StoredItemWait>[], itemKey = 'pr-7'): ItemWait
 }
 
 function forgeReader() {
-  const reads: ({ remote: string; revision: string } | { remote: string; number: number })[] = [];
+  const reads: (
+    | { remote: string; revision: string }
+    | { remote: string; branch: string }
+    | { remote: string; number: number }
+  )[] = [];
   return {
     reads,
     commitChecks: async (input: { remote: string; revision: string }) => {
+      reads.push(input);
+      return {} as never;
+    },
+    branchChecks: async (input: { remote: string; branch: string }) => {
       reads.push(input);
       return {} as never;
     },
@@ -554,6 +565,26 @@ describe('observing open item waits', () => {
       expect(otherCommit.report?.error).not.toContain('synthetic-secret');
     }
   );
+
+  test("a branch's head is read only when an open wait is about that branch", async () => {
+    const observeBranch = async (branch: string, about: StoredItemWait['about']) => {
+      const configPath = await observingFixture({ acceptances: [], branch });
+      const sources = await loadWebhookSourcePlugins(configPath, deps());
+      const forge = forgeReader();
+      const observer = createItemWaitObserver({ sources, store: waitStore([{ about }]), forge });
+      const [report] = (await observer?.pass(new Date())) ?? [];
+      return { report, reads: forge.reads };
+    };
+    expect(await observeBranch('dev', { branch: 'dev' })).toMatchObject({
+      report: { reads: 1 },
+      reads: [{ remote: REMOTE, branch: 'dev' }],
+    });
+    const other = await observeBranch('main', { branch: 'dev' });
+    expect(other.reads).toEqual([]);
+    expect(other.report?.error).toContain("No open wait is about branch 'main'");
+    // A wait whose text is `dev` is about that value, not the branch.
+    expect((await observeBranch('dev', 'dev')).reads).toEqual([]);
+  });
 
   test('a read the source could not make fails the pass, and what it did read is still admitted', async () => {
     const configPath = await observingFixture({

@@ -4423,67 +4423,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/validate': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Validate a workflow definition without saving */
-    post: {
-      parameters: {
-        query: {
-          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
-          cwd: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['ValidateWorkflowBody'];
-        };
-      };
-      responses: {
-        /** @description Validation result */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ValidateWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowBadRequest'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/workflows/{name}': {
     parameters: {
       query?: never;
@@ -8470,7 +8409,13 @@ export interface components {
       };
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
       }[];
       /** Format: date-time */
       deadline: string;
@@ -9528,7 +9473,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         subject: {
           /**
            * @description 'pr' for a pull request, 'issue' for an issue.
@@ -10343,7 +10294,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         subject: {
           /**
            * @description 'pr' for a pull request, 'issue' for an issue.
@@ -12112,7 +12069,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         workflow: string;
         /** Format: date-time */
         deadline: string;
@@ -13010,24 +12973,6 @@ export interface components {
         reason: string;
         fix: string;
       }[];
-    };
-    ValidateWorkflowResponse: {
-      valid: boolean;
-      errors?: string[];
-      issues?: components['schemas']['WorkflowValidationIssue'][];
-    };
-    WorkflowValidationIssue: {
-      /** @enum {string} */
-      level: 'error' | 'warning';
-      nodeId?: string;
-      field: string;
-      message: string;
-      hint?: string;
-    };
-    ValidateWorkflowBody: {
-      definition: {
-        [key: string]: unknown;
-      };
     };
     GetWorkflowResponse: {
       workflow: components['schemas']['WorkflowDefinition'];

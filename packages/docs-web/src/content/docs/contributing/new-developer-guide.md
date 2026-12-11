@@ -144,10 +144,9 @@ Deterministic commands that don't involve AI:
 │ SLASH COMMANDS                                                  │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│ /clone https://github.com/user/repo    Clone a repository      │
+│ /register-project <name> <path>         Register a project      │
+│ /setproject <name>                      Bind this conversation  │
 │ /status                                 Show current state      │
-│ /repos                                  List available repos    │
-│ /setcwd /path/to/dir                   Change working dir      │
 │ /reset                                  Clear AI session        │
 │ /help                                   Show all commands       │
 │                                                                 │

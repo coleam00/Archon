@@ -34,6 +34,7 @@ import {
   assertSavedCheckoutRemote,
   findRemoteOwner,
   effectiveRegistrationUrl,
+  isCheckoutMissing,
   registrationRemotes,
   remoteOwnedError,
 } from '../services/registration-remote';
@@ -651,20 +652,24 @@ async function unclaimedRegistrationRemote(
   registeredPath: string
 ): Promise<string | null> {
   const { selected, names } = await registrationRemotes(registeredPath);
-  // With several remotes and none selected, the checkout registers without a
-  // URL, as before remote selection existed. It is refused when another project
-  // already owns one of its remotes, but it owns none of them itself, so a
-  // later clone of one still registers separately.
-  for (const remote of selected ? [] : names) {
+  // Another project's row owning one of this checkout's remotes refuses registration when
+  // that remote is the selected one; when none is selected, as the checkout then registers
+  // without a URL and owns none of them; or when the row's checkout cannot be found.
+  // assertCheckoutRemote takes any remote as proof of ownership, and after
+  // `git worktree remove` Git keeps no other link to a row an older version stored at a
+  // linked worktree. A live clone owning only an unselected remote registers separately.
+  let selectedUrl: string | null = null;
+  for (const remote of selected ? [selected, ...names.filter(n => n !== selected)] : names) {
     const url = await effectiveRegistrationUrl(registeredPath, remote);
+    if (remote === selected) selectedUrl = url;
     const owner = url && (await findRegisteredRemote(codebases, url));
-    if (owner) throw remoteOwnedError(owner, registeredPath);
+    if (!owner) continue;
+    const missing = await isCheckoutMissing(owner.default_cwd);
+    if (remote === selected || !selected || missing) {
+      throw remoteOwnedError(owner, registeredPath, missing);
+    }
   }
-  if (!selected) return null;
-  const remoteUrl = await effectiveRegistrationUrl(registeredPath, selected);
-  const registeredRemote = remoteUrl ? await findRegisteredRemote(codebases, remoteUrl) : null;
-  if (registeredRemote) throw remoteOwnedError(registeredRemote, registeredPath);
-  return remoteUrl;
+  return selectedUrl;
 }
 
 /** `owner/repo` from the remote URL, else the checkout's directory name. */

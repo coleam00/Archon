@@ -24,6 +24,11 @@ import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import {
+  type ItemWaitAbout,
+  waitAboutColumns,
+  waitAboutText,
+} from '@archon/workflows/schemas/item-wait';
+import {
   type ObservedItemWait,
   type ObservedLabelRead,
   type ObservedOpenedIssueRead,
@@ -332,7 +337,7 @@ export async function loadWebhookSourceEntries(
         failures: [
           ...observation.failed.map(
             ({ wait, reason }) =>
-              `wait '${wait.event}' about '${wait.about}' on item '${wait.itemKey}': ${reason}`
+              `wait '${wait.event}' about '${waitAboutText(wait.about)}' on item '${wait.itemKey}': ${reason}`
           ),
           ...observation.labelFailures.map(
             ({ bindingId, label, number, reason }) =>
@@ -405,9 +410,10 @@ export interface ObservedSourceReport {
   /** The opened-issue reads the source declares: one binding and repository each. */
   openedIssues: number;
   /**
-   * The forge reads the source made: a commit's checks, a pull request's reviews or checks, a
-   * label's open items, when a label was added to one issue, or a repository's opened issues,
-   * each. An add answered from what this process remembers of an unchanged issue is not a read.
+   * The forge reads the source made: a commit's checks, a branch head's checks, a pull
+   * request's reviews or checks, a label's open items, when a label was added to one issue, or a
+   * repository's opened issues, each. An add answered from what this process remembers of an
+   * unchanged issue is not a read.
    */
   reads: number;
   /** Receipts first recorded by this pass; a replay of an earlier pass is not one. */
@@ -518,6 +524,7 @@ export function createItemWaitObserver(input: {
         about: wait.about,
         subject: wait.subject,
         itemKey: item.key,
+        runId: wait.runId,
         remote: await remoteOf(wait.runId),
       };
       // Partition by deadline: deadlineAt <= now means overdue
@@ -549,8 +556,13 @@ export function createItemWaitObserver(input: {
     // wait in that repository names it as its subject, or, for a wait that names none, when
     // its number ends the key of the wait's item. How the number is read from the key is the
     // binding's own mapping, which only the plugin knows; any prefix-and-number mapping
-    // leaves the number at the end, so this holds for each.
-    const commits = new Set(waits.map(wait => JSON.stringify([wait.remote, wait.about])));
+    // leaves the number at the end, so this holds for each. A commit is named by a wait about
+    // that value, and a branch's head only by a wait about that branch.
+    const abouts = new Set(
+      waits.map(wait => JSON.stringify([wait.remote, waitAboutColumns(wait.about)]))
+    );
+    const namesAbout = (remote: string, about: ItemWaitAbout): boolean =>
+      abouts.has(JSON.stringify([remote, waitAboutColumns(about)]));
     const namesPullRequest = (remote: string, number: number): boolean =>
       waits.some(
         wait =>
@@ -591,9 +603,16 @@ export function createItemWaitObserver(input: {
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
         const key = JSON.stringify(['commit', request.remote, request.revision]);
-        if (!commits.has(JSON.stringify([request.remote, request.revision])))
+        if (!namesAbout(request.remote, request.revision))
           throw unnamed(`names commit '${request.revision}'`, request.remote);
         return call(key, () => forge.commitChecks(request));
+      },
+      branchChecks: async request => {
+        if (!namesAbout(request.remote, { branch: request.branch }))
+          throw unnamed(`is about branch '${request.branch}'`, request.remote);
+        return call(JSON.stringify(['branch', request.remote, request.branch]), () =>
+          forge.branchChecks(request)
+        );
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);
@@ -606,8 +625,7 @@ export function createItemWaitObserver(input: {
         const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
         if (!namesPullRequest(remote, number))
           throw unnamed(`is on pull request ${String(number)}`, remote);
-        if (!commits.has(JSON.stringify([remote, revision])))
-          throw unnamed(`names commit '${revision}'`, remote);
+        if (!namesAbout(remote, revision)) throw unnamed(`names commit '${revision}'`, remote);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {

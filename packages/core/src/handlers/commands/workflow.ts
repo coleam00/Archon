@@ -34,14 +34,19 @@ export interface WorkflowSubcommand {
   /** The arguments after the verb, e.g. `<name> [message]`; absent when it takes none. */
   readonly args?: string;
   readonly summary: string;
-  readonly handler: (input: WorkflowCommand) => Promise<CommandResult> | CommandResult;
+  /** Receives its own entry, so its usage reply reads the same `args`. */
+  readonly handler: (
+    input: WorkflowCommand,
+    subcommand: WorkflowSubcommand
+  ) => Promise<CommandResult> | CommandResult;
 }
 
 /**
- * The `/workflow` subcommands. Dispatch, the usage reply and `/help` all read
- * this table, so a verb added here is routed and advertised at once. They read
- * and start workflows and manage this conversation's workflow sessions; a verb
- * that operates a run belongs to the CLI (see `./removed`).
+ * The `/workflow` subcommands. Dispatch, the usage reply, each verb's own usage
+ * reply and `/help` all read this table, so a verb added here is routed and
+ * advertised at once. They read and start workflows and manage this
+ * conversation's workflow sessions; a verb that operates a run belongs to the
+ * CLI (see `./removed`).
  */
 export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
   {
@@ -74,6 +79,11 @@ export function usageOf(subcommand: WorkflowSubcommand, verb = subcommand.name):
   return subcommand.args ? `${verb} ${subcommand.args}` : verb;
 }
 
+/** The one-line usage reply for a subcommand typed without its required arguments. */
+function usageLine(surface: WorkflowCommandSurface, subcommand: WorkflowSubcommand): string {
+  return `Usage: ${spellWorkflowChatCommand(surface, usageOf(subcommand))}`;
+}
+
 /**
  * The top-level chat command these subcommands belong to. A surface may spell it
  * its own way (Slack's `/archon-workflow`), through `spellWorkflowChatCommand`.
@@ -101,7 +111,7 @@ export async function handleWorkflowCommand(
   const subcommand = WORKFLOW_SUBCOMMANDS.find(
     s => s.name === verb || (verb !== undefined && s.aliases?.includes(verb))
   );
-  if (subcommand) return subcommand.handler(input);
+  if (subcommand) return subcommand.handler(input, subcommand);
   const removed = findRemoved(REMOVED_WORKFLOW_SUBCOMMANDS, verb);
   return removed
     ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed)
@@ -186,9 +196,11 @@ async function reloadWorkflows(conversation: Conversation): Promise<CommandResul
   }
 }
 
-function runWorkflow(input: WorkflowCommand): Promise<CommandResult> | CommandResult {
+function runWorkflow(
+  input: WorkflowCommand,
+  subcommand: WorkflowSubcommand
+): Promise<CommandResult> | CommandResult {
   const { conversation, args, surface } = input;
-  const cmd = (command: string): string => spellWorkflowChatCommand(surface, command);
   // Directly invoke a workflow by name (bypasses AI router)
   const workflowName = args[1];
   const restArgs = args.slice(2);
@@ -198,21 +210,24 @@ function runWorkflow(input: WorkflowCommand): Promise<CommandResult> | CommandRe
   if (!workflowName) {
     return {
       success: false,
-      message: `Usage: ${cmd('run <name> [args]')}\n\nUse ${cmd('list')} to see available workflows.`,
+      message: `${usageLine(surface, subcommand)}\n\nUse ${spellWorkflowChatCommand(surface, 'list')} to see available workflows.`,
     };
   }
 
   return startWorkflow(conversation, workflowName, workflowArgs, force, surface);
 }
 
-async function resetWorkflowSessions(input: WorkflowCommand): Promise<CommandResult> {
+async function resetWorkflowSessions(
+  input: WorkflowCommand,
+  subcommand: WorkflowSubcommand
+): Promise<CommandResult> {
   const { operations, conversation, args, surface } = input;
   const workflowName = args[1];
   const nodeId = args[2];
   if (!workflowName) {
     return {
       success: false,
-      message: `Usage: ${spellWorkflowChatCommand(surface, 'reset-sessions <workflow-name> [<node-id>]')}\n\nClears persisted AI session memory for this workflow in this conversation.`,
+      message: `${usageLine(surface, subcommand)}\n\nClears persisted AI session memory for this workflow in this conversation.`,
     };
   }
   try {

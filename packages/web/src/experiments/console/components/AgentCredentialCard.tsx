@@ -62,8 +62,8 @@ function ambientSource(vendor: string): string {
  *   the rest, ambient chains as status-only rows at the bottom;
  * - dynamic agents: no rows; the agent resolves its credentials at runtime.
  *
- * `connectEnabled` is false when per-user keys are unavailable
- * (no TOKEN_ENCRYPTION_KEY) — cards stay visible as status display, but every
+ * `connectEnabled` is false when the caller has no signed-in identity (`enabled: false`
+ * from GET /api/auth/providers) — cards stay visible as status display, but every
  * connect/disconnect/login affordance hides.
  */
 export function AgentCredentialCard({
