@@ -77,20 +77,45 @@ describe('parseWorkflow', () => {
     ]);
   });
 
+  // A runnable node keeps no removed key: `bash:` beside `approval:` must not load as exec.
   it.each([
+    ['approval', '    approval:\n      message: Ship it?\n'],
+    ['interactive', '    interactive: true\n'],
+  ])('refuses %s on a node that also runs bash', (key, extra) => {
+    expectRejected(withNodes(`  - id: review\n    bash: echo hi\n${extra}`), [
+      "Node 'review'",
+      key,
+      'was removed in 0.20',
+      "'wait: { attention: <message>, form: approval }'",
+    ]);
+  });
+
+  const loopBodies = [
     ['loop', '    loop:\n      prompt: Work\n      until_bash: "true"\n      max_iterations: 2\n'],
     [
       'loop_group',
       '    loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: work\n          prompt: Work\n',
     ],
-  ])('refuses %s.interactive, naming a loop_group that ends in an attention wait', (_, body) => {
-    expectRejected(withNodes(`  - id: iterate\n${body}      interactive: true\n`), [
-      "Node 'iterate'",
-      'interactive',
-      'was removed in 0.20',
-      "'wait: { attention: <message>, form: approval }'",
-    ]);
-  });
+  ] as const;
+  it.each(
+    loopBodies.flatMap(([owner, body]) =>
+      [
+        ['interactive', 'true'],
+        ['gate_message', 'Feedback?'],
+        ['signal_completes', 'true'],
+      ].map(([field, value]) => [owner, field, body, value] as const)
+    )
+  )(
+    'refuses %s.%s, naming a loop_group that ends in an attention wait',
+    (_, field, body, value) => {
+      expectRejected(withNodes(`  - id: iterate\n${body}      ${field}: ${value}\n`), [
+        "Node 'iterate'",
+        field,
+        'was removed in 0.20',
+        "'wait: { attention: <message>, form: approval }'",
+      ]);
+    }
+  );
 
   // The loader and the HTTP routes share `isValidWorkflowName`: a name the routes refuse does not load.
   it.each(['v1..2', '.hidden', 'a/b/c', 'a\\b'])('refuses the unaddressable name %s', name => {

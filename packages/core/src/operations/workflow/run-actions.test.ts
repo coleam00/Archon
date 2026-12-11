@@ -132,6 +132,45 @@ describe('resumeWorkflow', () => {
     expect(run.id).toBe('run-1');
   });
 
+  // Attention offers these runs only abandon; resume reads the same rule and agrees.
+  test.each([
+    ['an old approval gate', { approval: { nodeId: 'review', message: 'ok?', type: 'approval' } }],
+    [
+      'an event wait without a pause id',
+      {
+        wait: {
+          owner: 'node',
+          nodeId: 'checks',
+          kind: 'event',
+          event: 'checks.complete',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          resumeAt: '2026-01-02T00:00:00.000Z',
+        },
+      },
+    ],
+    [
+      'a message wait without a pause id',
+      {
+        wait: {
+          owner: 'node',
+          nodeId: 'ask',
+          kind: 'attention',
+          form: 'message',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          message: 'Anything?',
+        },
+      },
+    ],
+  ])('refuses a run an older version paused at %s, naming abandon', async (_, metadata) => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ metadata }));
+
+    const refused = resumeWorkflow('run-1', operator);
+    await expect(refused).rejects.toBeInstanceOf(ResumeRefusedError);
+    await expect(refused).rejects.toThrow(
+      /^Run run-1 cannot be resumed: paused by an older version .*Abandon it with: archon workflow abandon run-1$/
+    );
+  });
+
   test('throws on non-resumable status', async () => {
     mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'completed' }));
 

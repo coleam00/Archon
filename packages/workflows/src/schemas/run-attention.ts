@@ -307,7 +307,9 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
     case 'attention':
       if (wait.pauseId === undefined) return waitWithoutPauseId(run.id, wait);
       // Answered: it waits on the machine to continue it, not on an answer.
-      return wait.answer === undefined ? openAttention(run.id, { ...wait, pauseId: wait.pauseId }) : null;
+      return wait.answer === undefined
+        ? openAttention(run.id, { ...wait, pauseId: wait.pauseId })
+        : null;
     case 'event':
       return wait.pauseId === undefined ? waitWithoutPauseId(run.id, wait) : null;
     // A time wait continues on its deadline, with or without a pause id; a children wait
@@ -333,6 +335,26 @@ function removedPauseAttention(run: RunAttentionInput): RunAttention {
         'paused by an older version at an approval gate, which 0.20 removed'
       )
     : unreadableAttention(run.id, 'malformed_gate', 'paused with no durable wait recorded');
+}
+
+/**
+ * The paused run's removed pause, when an older version recorded one this build does not
+ * interpret: the unreadable attention `pausedAttention` gives it. Such a run takes only
+ * `abandon`; attention text and the resume route both read it here, so they agree.
+ */
+export function removedPause(
+  run: RunAttentionInput
+): Extract<RunAttention, { kind: 'unreadable' }> | undefined {
+  if (run.status !== 'paused') return undefined;
+  const attention = pausedAttention(run);
+  return attention?.kind === 'unreadable' && isRemovedPauseReason(attention.reason)
+    ? attention
+    : undefined;
+}
+
+/** Whether an unreadable reason names a pause shape this build removed. */
+export function isRemovedPauseReason(reason: RunAttentionUnreadableReason): boolean {
+  return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
 }
 
 /** An event or attention wait an older version recorded before pauses had an identity. */

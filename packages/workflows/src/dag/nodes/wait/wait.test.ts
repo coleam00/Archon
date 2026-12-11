@@ -300,41 +300,6 @@ describe('executeDagWorkflow -- durable wait node', () => {
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('completes a wait paused before answers existed on a bare resume, with empty text', async () => {
-    const store = createMockStore();
-    const persisted: WorkflowWaitContext = {
-      owner: 'node',
-      nodeId: 'rerun-ci',
-      kind: 'attention',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      message: 'Re-run CI, then resume.',
-    };
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-attention-resume',
-        cwd: testDir,
-        workflow: {
-          name: 'attention-resume-test',
-          nodes: [{ id: 'rerun-ci', kind: 'wait', wait: { attention: 'unused on resume' } }],
-        },
-        workflowRun: makeWorkflowRun('attention-resume', { metadata: { wait: persisted } }),
-      })
-    );
-
-    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
-    expect(store.clearWorkflowWaitContext).toHaveBeenCalledWith(
-      'attention-resume',
-      persisted,
-      expect.objectContaining({
-        stepName: 'rerun-ci',
-        result: expect.objectContaining({ status: 'satisfied' }),
-        answer: { text: '' },
-      })
-    );
-  });
-
   it("persists the reserved option of a select wait declared with 'other: true'", async () => {
     const store = createMockStore();
     const platform = createMockPlatform();

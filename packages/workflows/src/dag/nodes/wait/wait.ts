@@ -81,9 +81,6 @@ function resumableWaitContext(
         raw.bodyWaitId === node.id &&
         raw.iteration === loopOwner.iteration;
   if (!owned) return { persisted: undefined };
-  // An attention wait an older version recorded without a pause identity cannot be
-  // answered by ref, so an operator's resume asks it again with one.
-  if (raw.kind === 'attention' && raw.pauseId === undefined) return { persisted: undefined };
   const discarded = staleAnswer(ctx, node, raw, render);
   return discarded === undefined ? { persisted: raw } : { persisted: undefined, discarded };
 }
@@ -299,8 +296,7 @@ function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean 
   if (context.kind === 'event' && context.signaledAt !== undefined) return true;
   if (context.kind !== 'attention') return pass.now.getTime() >= Date.parse(context.resumeAt);
   // An answered attention wait completes with its answer. A bare `resume` completes only a
-  // message-form wait, with empty text, which keeps waits paused before answers existed
-  // continuable; any other form pauses again until it is answered.
+  // message-form wait, with empty text; any other form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&
     (context.answer !== undefined || attentionForm(context) === 'message')

@@ -25,6 +25,7 @@ import {
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import {
+  isRemovedPauseReason,
   runAttention,
   type RunAttention,
   type RunAttentionInput,
@@ -505,20 +506,13 @@ export function unreadableRunLines(
 ): string[] {
   const cmd = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
   const abandon = `Abandon: ${cmd(`abandon ${attention.runId}`)}`;
-  switch (attention.reason) {
-    case 'removed_approval_gate':
-    case 'wait_without_pause_id':
-      return [
-        `Needs the operator: ${attention.detail}; this version cannot continue it.`,
-        abandon,
-      ];
-    default:
-      return [
-        `Needs a look: ${attention.detail}`,
-        `Resume: ${cmd(`resume ${attention.runId}`)}`,
-        abandon,
-      ];
-  }
+  if (isRemovedPauseReason(attention.reason))
+    return [`Needs the operator: ${attention.detail}; this version cannot continue it.`, abandon];
+  return [
+    `Needs a look: ${attention.detail}`,
+    `Resume: ${cmd(`resume ${attention.runId}`)}`,
+    abandon,
+  ];
 }
 
 /** An item `isHeldByRun` turned away: no run holds it. */

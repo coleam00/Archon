@@ -564,7 +564,7 @@ const INTERACTIVE_LOOP_REPLACEMENT =
   "write a 'loop_group' whose body ends in a 'wait: { attention: <message>, form: approval }' " +
   "node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' " +
   "checks the answer at '$<id>.output'. Where a reject should end the run, add a 'cancel:' " +
-  "node with when: \"$<id>.output.decision == 'reject'\".";
+  'node with when: "$<id>.output.decision == \'reject\'".';
 
 /**
  * Removed fields, each with what replaces it. They are refused here, on the raw node,
@@ -577,11 +577,13 @@ const REMOVED_NODE_FIELDS: readonly {
   message: string;
 }[] = [
   { path: ['approval'], message: `was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}` },
-  { path: ['loop', 'interactive'], message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}` },
-  {
-    path: ['loop_group', 'interactive'],
-    message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
-  },
+  { path: ['interactive'], message: `was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}` },
+  ...(['loop', 'loop_group'] as const).flatMap(owner =>
+    (['interactive', 'gate_message', 'signal_completes'] as const).map(field => ({
+      path: [owner, field] as const,
+      message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
+    }))
+  ),
   {
     path: ['loop', 'until'],
     message:
