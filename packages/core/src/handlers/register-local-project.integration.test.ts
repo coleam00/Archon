@@ -12,6 +12,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
+import { quoteCommandArg } from '../utils/command-args';
 
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
@@ -231,7 +232,9 @@ describe('registerLocalProject from linked worktrees', () => {
     // Once it is gone the row is left as stored, and the refusal names the primary checkout.
     git(repo, 'worktree', 'remove', wt1);
     const refusal = registerLocalProject(codebases, { path: wt2 });
-    await expect(refusal).rejects.toThrow(`/update-project "repro/origin" "${repo}"`);
+    await expect(refusal).rejects.toThrow(
+      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
+    );
     await expect(refusal).rejects.not.toThrow(wt2);
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
@@ -327,7 +330,7 @@ describe('registerLocalProject from linked worktrees', () => {
     git(repo, 'worktree', 'remove', wt1);
 
     await expect(registerLocalProject(codebases, { path: wt2 })).rejects.toThrow(
-      `/update-project "repro/origin" "${repo}"`
+      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
     );
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
