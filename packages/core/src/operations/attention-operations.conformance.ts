@@ -12,7 +12,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { askItemRef } from '@archon/workflows/attention-item-refs';
+import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -412,6 +412,19 @@ export function runAttentionConformance(
         operations.assertRunActionAllowed = allowed;
       }
       expect(await call('get', { ref })).toMatchObject({ ok: true });
+    });
+
+    test('an ask whose run was deleted reads, and is refused an answer or a withdrawal', async () => {
+      const ref = await openAsk();
+      const ask = await host.store.getItemAsk(askIdOfRef(ref) ?? '');
+      // Deleting a run that left open asks is refused, so the row goes directly.
+      const { getDatabase } = await import('../db/connection');
+      await getDatabase().query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [
+        ask?.runId,
+      ]);
+      expect(await call('get', { ref })).toMatchObject({ ok: true });
+      expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('run_deleted'));
+      expect(await call('withdraw', { ref })).toEqual(refused('run_deleted'));
     });
 
     test('a ref that names nothing is unknown to every operation', async () => {

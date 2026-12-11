@@ -180,7 +180,7 @@ async function listItems(ctx: AttentionToolContext, project: string): Promise<st
     );
   if (withheld.nothing_holds > 0)
     lines.push(
-      `${String(withheld.nothing_holds)} more item(s) in ${where} are not listed: no run holds them (a start that never became a run, or an ask whose run was deleted), so nobody answers them here. \`archon workflow attention\` shows them.`
+      `${String(withheld.nothing_holds)} more item(s) in ${where} are not listed: no run holds them (a start that never became a run, the install's unread trigger files, or an ask whose run was deleted), so nobody answers them here. \`archon workflow attention\` shows them.`
     );
   // A row that cannot be read has no readable owner, so it is counted and never identified.
   if (degraded.length > 0)

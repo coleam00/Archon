@@ -162,8 +162,8 @@ async function answerPermission(
   actor: RunActor
 ): Promise<AnswerPermission> {
   const runId = isHeldByRun(item) ? item.run.id : leftByRun(item)?.runId;
-  // An ask whose run is gone no longer names it.
-  if (runId === undefined) return { kind: item.kind === 'attention' ? 'run_deleted' : 'no_run' };
+  // An ask always records the run that left it; a deleted one is `runPermission`'s to say.
+  if (runId === undefined) return { kind: 'no_run' };
   return runPermission(deps, runId, actor);
 }
 

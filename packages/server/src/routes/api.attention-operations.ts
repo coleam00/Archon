@@ -135,7 +135,10 @@ function registerOperation<Input, Result, Code extends AttentionRefusalCode>(
       },
       ...refused,
       500: jsonError('Server error'),
-      503: jsonError('The caller could not be looked up'),
+      // Only an operation that checks the caller's permission needs to look them up.
+      ...((operation.refusals as readonly string[]).includes('not_permitted')
+        ? { 503: jsonError('The caller could not be looked up') }
+        : {}),
     },
   });
   const refuse = (c: Context, refusal: AttentionRefusal): Response =>

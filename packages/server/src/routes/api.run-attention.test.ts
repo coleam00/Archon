@@ -144,6 +144,9 @@ describe('the attention queue over HTTP', () => {
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
       'archon workflow end-turn run-stalled'
     );
+    // The list's refusal comes from the one "may answer" rule: a stall takes no answer, for
+    // anyone, before any run's permission is asked.
+    expect(body.answerRefusals[body.items[0]?.ref ?? '']).toBe('This item takes no answer.');
 
     // A process that died mid-call leaves the stall: only its `owner_lost` item shows the run.
     mockListAttentionQueueRows.mockImplementationOnce(async () => [
