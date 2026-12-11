@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -232,9 +233,7 @@ describe('registerLocalProject from linked worktrees', () => {
     // Once it is gone the row is left as stored, and the refusal names the primary checkout.
     git(repo, 'worktree', 'remove', wt1);
     const refusal = registerLocalProject(codebases, { path: wt2 });
-    await expect(refusal).rejects.toThrow(
-      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
-    );
+    await expectRemovedRowRefusal(refusal, 'repro/origin', repo);
     await expect(refusal).rejects.not.toThrow(wt2);
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
@@ -329,9 +328,83 @@ describe('registerLocalProject from linked worktrees', () => {
     });
     git(repo, 'worktree', 'remove', wt1);
 
-    await expect(registerLocalProject(codebases, { path: wt2 })).rejects.toThrow(
-      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
+    await expectRemovedRowRefusal(
+      registerLocalProject(codebases, { path: wt2 }),
+      'repro/origin',
+      repo
     );
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
+
+  /** A primary on `origin` with a sibling worktree that selected `fork`, as wt1. */
+  async function forkWorktrees(root: string): Promise<{ repo: string; wt1: string; wt2: string }> {
+    const { repo, wt1, wt2 } = await worktrees(root);
+    git(repo, 'remote', 'add', 'fork', fork);
+    await mkdir(join(wt1, '.archon'));
+    await writeFile(join(wt1, '.archon', 'config.yaml'), 'worktree:\n  remote: fork\n');
+    return { repo, wt1, wt2 };
+  }
+  const fork = 'https://github.com/repro/fork.git';
+
+  for (const [removal, remove] of [
+    [
+      'git worktree remove',
+      (repo: string, wt: string) => git(repo, 'worktree', 'remove', '--force', wt),
+    ],
+    ['rm -rf without a prune', (_repo: string, wt: string) => rmSync(wt, { recursive: true })],
+  ] as const) {
+    test(`a removed worktree row on another remote than the primary names the primary (${removal})`, async () => {
+      const { root, codebases } = await setup();
+      const { repo, wt1, wt2 } = await forkWorktrees(root);
+      await codebases.createCodebase({
+        name: 'repro/fork',
+        repository_url: fork,
+        default_cwd: wt1,
+        kind: 'repo',
+      });
+      remove(repo, wt1);
+
+      await expectRemovedRowRefusal(
+        registerLocalProject(codebases, { path: wt2 }),
+        'repro/fork',
+        repo
+      );
+      expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+    });
+  }
+
+  test('a live clone owning only an unselected remote still registers separately', async () => {
+    const { root, codebases } = await setup();
+    const { repo } = await forkWorktrees(root);
+    const clone = await repository(join(root, 'fork-clone'));
+    git(clone, 'remote', 'add', 'origin', fork);
+    await codebaseId(codebases, clone);
+
+    const registered = await registerLocalProject(codebases, { path: repo });
+    expect(registered.status === 'registered' && registered.result).toMatchObject({
+      alreadyExisted: false,
+      defaultCwd: repo,
+    });
+  });
 });
+
+/** The refusal for a row whose checkout is gone: both ways out, and no live-clone story. */
+async function expectRemovedRowRefusal(
+  refusal: Promise<unknown>,
+  name: string,
+  primary: string
+): Promise<void> {
+  const error = await refusal.then(
+    () => {
+      throw new Error('registration was not refused');
+    },
+    (error: unknown) => error
+  );
+  expect(error).toBeInstanceOf(ProjectRegistrationError);
+  const message = (error as Error).message;
+  expect(message).toContain(`/update-project ${quoteCommandArg(name)} ${quoteCommandArg(primary)}`);
+  expect(message).toContain(`/remove-project ${quoteCommandArg(name)}`);
+  expect(message).toContain('no longer exists');
+  expect(message).not.toContain('a different clone');
+  expect(message).not.toContain('git worktree add');
+}

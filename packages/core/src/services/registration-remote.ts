@@ -31,13 +31,12 @@ export async function registrationRemotes(path: string): Promise<{
     );
   });
   const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
-  if (selected) return { selected, names: [] };
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
   const names = stdout
     .split(/\r?\n/)
     .map(name => name.trim())
     .filter(Boolean);
-  return { selected: null, names };
+  return { selected: selected ?? null, names };
 }
 
 export async function effectiveRegistrationUrl(
@@ -145,6 +144,14 @@ export async function assertSavedCheckoutRemote(
   if (!target) return;
   if (isManagedSource && (await readdir(checkout)).length === 0) return;
   await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+}
+
+/**
+ * True only when the path is confirmed absent. A path that cannot be inspected for another
+ * reason (permissions, an unmounted volume) is not proof it is gone, so it answers false.
+ */
+export async function isConfirmedAbsent(path: string): Promise<boolean> {
+  return (await inspectPath(path).catch(() => undefined)) === null;
 }
 
 /** Null only when the path is confirmed absent; any other inspection failure throws. */
@@ -295,17 +302,32 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
   return owners[0] ?? null;
 }
 
-/** The refusal of a checkout whose remote `owner` already holds, with the way out. */
-export function remoteOwnedError(
+/**
+ * The refusal of a checkout whose remote `owner` already holds, with the way out. An owner
+ * whose checkout is confirmed gone is often a linked worktree an older version stored, but
+ * it may be another project that shares one of this checkout's remotes (a fork's upstream),
+ * so its refusal names both repairs. A path that cannot be read is not gone.
+ */
+export async function remoteOwnedError(
   owner: Codebase,
   registeredPath: string
-): ProjectRegistrationError {
+): Promise<ProjectRegistrationError> {
+  const name = quoteCommandArg(owner.name);
+  if (await isConfirmedAbsent(owner.default_cwd)) {
+    return new ProjectRegistrationError(
+      `Project "${owner.name}" is registered at ${owner.default_cwd}, which no longer exists. ` +
+        `If this checkout is that project moved, run /update-project ${name} ` +
+        `${quoteCommandArg(registeredPath)}. If it is a different project (for example the ` +
+        `upstream of a fork), remove the registration with /remove-project ${name} and ` +
+        'register again.'
+    );
+  }
   return new ProjectRegistrationError(
     `Project "${owner.name}" is already registered at ${owner.default_cwd}, ` +
       `a different clone of the same remote than ${registeredPath}. Two clones of one remote ` +
       'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
       `from ${owner.default_cwd}, or run workflows with --branch). If this checkout ` +
-      `replaces the registered one, run /update-project ${quoteCommandArg(owner.name)} ` +
+      `replaces the registered one, run /update-project ${name} ` +
       quoteCommandArg(registeredPath)
   );
 }
