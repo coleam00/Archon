@@ -64,7 +64,7 @@ const attentionOperation = (name: keyof typeof ATTENTION_COMMAND_ROUTES): Flags 
 
 /**
  * The non-global flags each command path reads. A path is the words after `archon`; the
- * longest declared prefix of argv's first three positionals is the one that applies, and it
+ * longest declared prefix of argv's first four positionals is the one that applies, and it
  * lists every flag it reads: nothing is inherited from a shorter path.
  */
 export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
@@ -80,8 +80,9 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   home: [],
   isolation: [],
   'isolation cleanup': ['merged', 'include-closed'],
-  // Only install reads it; remove and status take no flag of their own.
-  'isolation cleanup schedule': ['interval'],
+  // remove and status take no flag of their own; only install reads --interval.
+  'isolation cleanup schedule': [],
+  'isolation cleanup schedule install': ['interval'],
   metrics: ['since', 'until', 'subject', 'compare', 'by-model', 'by-dimension', 'project'],
   pack: [],
   'pack bindings': [
@@ -206,8 +207,9 @@ export const ACCEPTED_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow wait': [CHAT, 'item', 'timeout'],
   // The installed wake job runs `workflow wake --watch --json --sources <file>`.
   'workflow wake': ['watch', 'sources'],
-  // Only install reads it; remove and status take no flag of their own.
-  'workflow wake schedule': ['interval'],
+  // remove and status take no flag of their own; only install reads --interval.
+  'workflow wake schedule': [],
+  'workflow wake schedule install': ['interval'],
   'workflow withdraw': [CHAT, ...attentionOperation('withdraw')],
 };
 
@@ -222,7 +224,7 @@ export interface AcceptedFlags {
  * undefined when the command itself is undeclared: that is refused as an unknown command.
  */
 export function acceptedFlagsFor(positionals: readonly string[]): AcceptedFlags | undefined {
-  for (let depth = Math.min(positionals.length, 3); depth > 0; depth--) {
+  for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
     const path = positionals.slice(0, depth).join(' ');
     const flags = Object.hasOwn(ACCEPTED_FLAGS, path) ? ACCEPTED_FLAGS[path] : undefined;
     if (flags !== undefined) return { path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };

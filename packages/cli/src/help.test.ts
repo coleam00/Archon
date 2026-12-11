@@ -97,14 +97,15 @@ describe('help shows only flags the command accepts', () => {
     }
   });
 
-  it("every entry's command is declared, and accepts the flags its scoped help lists", () => {
+  it("every entry's command is declared, and accepts each flag its synopsis and scoped help show", () => {
     for (const entry of helpEntries) {
       const path = pathOf(entry);
       expect(acceptedFlagsFor(path.split(' ')), path).toBeDefined();
-      for (const { spec } of entry.scopedFlags ?? []) {
-        if (!spec.startsWith('--')) continue;
-        expect(accepts(path, flagNameOf(spec)), `${path} ${spec}`).toBe(true);
-      }
+      const specs = [entry.spec, ...(entry.scopedFlags ?? []).map(flag => flag.spec)];
+      // `--version` anywhere in argv is answered before the parse (`isVersionRequest`).
+      for (const spec of specs)
+        for (const [, name = ''] of spec.matchAll(/--([a-z][a-z-]*)/g))
+          if (name !== 'version') expect(accepts(path, name), `${path}: ${spec}`).toBe(true);
     }
   });
 });

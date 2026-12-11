@@ -46,6 +46,7 @@ import { sealWorkflowRunConfig } from '@archon/core/config';
 import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
+import { renderHelpFor } from './help';
 import { ATTENTION_COMMAND_ROUTES } from './routes/attention-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
@@ -902,6 +903,43 @@ describe('flags a command does not read (#7443)', () => {
 
   it('leaves an unknown command to its own refusal', () => {
     expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
+  });
+
+  it.each(['workflow wake schedule', 'isolation cleanup schedule'])(
+    'accepts --interval on %s install only',
+    async schedule => {
+      const path = schedule.split(' ');
+      expect(rejectFlags([...path, 'install'], { interval: '60' })).toBeUndefined();
+      for (const operation of ['status', 'remove'])
+        expect(rejectFlags([...path, operation], { interval: '60' })).toContain('--interval');
+      // Refused before the command reads the OS scheduler.
+      const root = mkdtempSync(join(tmpdir(), 'archon-schedule-interval-'));
+      try {
+        const result = await captureCli([...path, 'status', '--interval', '60', '--json'], {
+          ARCHON_HOME: root,
+        });
+        expect(result.status).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
+      } finally {
+        await removeTempTree(root);
+      }
+    }
+  );
+
+  it('prints the command usage after a refusal that names the flag and the one meant', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-stray-flag-usage-'));
+    try {
+      const argv = ['workflow', 'run', 'wf'];
+      const result = await captureCli([...argv, '--inputs', 'f.json', '--cwd', root], {
+        ARCHON_HOME: root,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--inputs');
+      expect(result.stderr).toContain('--input or --input-file');
+      expect(result.stdout).toContain(renderHelpFor(argv));
+    } finally {
+      await removeTempTree(root);
+    }
   });
 
   it('refuses workflow run --inputs before the store or a provider is touched', async () => {
