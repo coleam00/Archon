@@ -140,14 +140,16 @@ function render(
   } = {}
 ): string {
   const days = path.match(/window=(\d+)d/)?.[1] ?? '7';
-  set(K.metrics('all', `${days}d`), data.report ?? report());
-  if (data.calibrations !== 'loading') set(K.metrics('all', '365d'), data.calibrations ?? report());
-  set(K.metricViews('all'), data.views ?? VIEWS);
+  const scope = path.match(/^\/console\/p\/([^/]+)/)?.[1] ?? 'all';
+  set(K.metrics(scope, `${days}d`), data.report ?? report());
+  if (data.calibrations !== 'loading') set(K.metrics(scope, '365d'), data.calibrations ?? report());
+  set(K.metricViews(scope), data.views ?? VIEWS);
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/console/metrics" element={<MetricsPage />} />
         <Route path="/console/metrics/details" element={<MetricsPage view="details" />} />
+        <Route path="/console/p/:projectId/metrics" element={<MetricsPage />} />
       </Routes>
     </MemoryRouter>
   );
@@ -169,6 +171,11 @@ describe('overview', () => {
     expect(html).toContain('≥ $0.13');
     expect(html).toContain('aria-current="true"');
     expect(html).toContain('href="/console/metrics/details?window=30d"');
+  });
+
+  test("a project's Details link stays on that project's metrics and window", () => {
+    const html = render('/console/p/p1/metrics?window=30d');
+    expect(html).toContain('href="/console/p/p1/metrics/details?window=30d"');
   });
 
   test('the cards render before the calibration loads; Details waits for it', () => {

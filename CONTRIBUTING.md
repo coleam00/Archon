@@ -159,6 +159,11 @@ script they import, or the two scripts that decide and judge the run.
 `EVERY_JOB_INPUTS` and `PUSH_ONLY_MODES` in `scripts/should-run-test-suite.ts` are the
 authoritative lists.
 
+On a pull request the jobs run in stages: `static`, then the Linux tests, then Windows, macOS,
+Docker, the built binaries and the scheduled-only files. A stage starts only when nothing before
+it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
+schedule and a dispatch run every stage whatever failed.
+
 To run every job on a branch before it merges, for example when a change touches path
 handling, process spawning or anything else that differs on Windows or macOS, dispatch the
 workflow on the branch: `gh workflow run test.yml --ref <branch>`. The results appear in the

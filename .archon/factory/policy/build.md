@@ -8,4 +8,6 @@ Anything that runs Archon itself (the CLI, a server, a test that opens a databas
 
 - A generated file is changed through its generator, never by hand: the API types, the node-execution reference, the capability matrix and the other pages a `generate:*` script in the root `package.json` writes. After touching a generator, its source, or such a file, run the matching `check:*` script and say that it passed. CI refuses a stale generated file.
 
+- Before every push, commit, then run `git fetch origin dev && bun run check:ratchet --base origin/dev`. It takes under a second and fails when a function or file you touched grew past its ceiling. Bring it back by making the code simpler; do not split a function only to pass. It is part of `check:changed`, which you do not run here, so nothing else tells you before CI does.
+
 - Run focused tests while you build: the test files for what you changed, through `bun run test <path>` from the package. Do not run a whole package's suite, several packages' suites, or `bun run check:changed` on the machine the factory runs on, even where the project's documents suggest it: other runs share it, and CI on the pull request is the full check. Say in your report which tests you ran and that CI is the full check. Ruled 2026-11-25, after builders running whole suites of four packages at once took the machine past its memory.

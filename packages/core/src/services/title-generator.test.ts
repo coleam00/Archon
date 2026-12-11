@@ -17,6 +17,9 @@ const mockUpdateConversationTitle = mock(() => Promise.resolve()) as Mock<
 >;
 
 mock.module('../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   updateConversationTitle: mockUpdateConversationTitle,
 }));
 

@@ -3,7 +3,12 @@
  * tone, the run it stands at, and why it needs a decision. Shared by the board's card and its
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
-import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
+import {
+  itemStartWait,
+  pendingStep,
+  refusedStartWords,
+  type StartWait,
+} from '../../lib/start-wait';
 import { stopReason } from '../../lib/stop-reason';
 import type { ItemRead } from '../../skills/items';
 
@@ -38,15 +43,17 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
 
 /**
  * The chip of the item's own state: the engine's standing, but Preparing for a queued item whose
- * only start is being prepared, so waits for nothing but that.
+ * only start is being prepared, so waits for nothing but that. A queued start that does not move
+ * the item (an observer's, `movesItem`) does not count, as standing does not count it; nor does a
+ * pending run that observes the item (`pendingStep`).
  */
 export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
   const { state } = read.standing;
   if (state !== 'queued' || read.preparing.length === 0) return state;
   const waits =
-    read.queued.length > 0 ||
+    read.queued.some(start => start.movesItem) ||
     read.held.length > 0 ||
-    read.runs.some(run => run.status === 'pending');
+    pendingStep(read) !== undefined;
   return waits ? state : 'preparing';
 }
 

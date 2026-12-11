@@ -4,6 +4,7 @@ import { getLogLevel, setLogLevel } from '@archon/paths';
 import { type CapturedOutput, captureOutput, type OutputChannel } from '@archon/paths/test-utils';
 import { applyEnvLogLevel, resetLogLevelOverride } from '@archon/paths/logger';
 import type { CliEnv } from '../run-cli';
+import type { CliOperations } from '../routes/operator-operations';
 
 /**
  * Runs a command in this process the way `cli.ts` would and captures what it printed:
@@ -65,12 +66,14 @@ async function runCaptured(
  * back to info, as in the CLI), not at captureCommand's debug. Route-loader registers
  * providers once per process, which is once per invocation for the real CLI; here it is
  * made once per invocation, against the invocation's own home, and the registry is
- * cleared afterwards.
+ * cleared afterwards. `operations` is the table the CLI serves; a test of an entry the
+ * operator table does not hold hands it its own.
  */
 export async function captureCli(
   argv: string[],
   env: NodeJS.ProcessEnv = {},
-  cliEnv: Partial<CliEnv> = {}
+  cliEnv: Partial<CliEnv> = {},
+  operations?: CliOperations
 ): ReturnType<typeof captureCommand> {
   const { runCli } = await import('../run-cli');
   const routeLoader = await import('../routes/route-loader');
@@ -88,10 +91,14 @@ export async function captureCli(
       resetLogLevelOverride();
       applyEnvLogLevel();
       const snapshot = { ...process.env };
-      return await runCli(argv, {
-        inheritedEnv: cliEnv.inheritedEnv ?? snapshot,
-        forgeTrustedEnv: cliEnv.forgeTrustedEnv ?? snapshot,
-      });
+      return await runCli(
+        argv,
+        {
+          inheritedEnv: cliEnv.inheritedEnv ?? snapshot,
+          forgeTrustedEnv: cliEnv.forgeTrustedEnv ?? snapshot,
+        },
+        operations
+      );
     });
     // A warning printed before the command's own output reads first, as the CLI shows it.
     const stdout = captured.text(STDOUT_CHANNELS);

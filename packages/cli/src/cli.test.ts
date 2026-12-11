@@ -47,7 +47,7 @@ import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './d
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
-import { ATTENTION_COMMAND_ROUTES } from './routes/attention-operations';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
 import * as setupModule from './commands/setup';
@@ -538,7 +538,6 @@ describe('workflow answer flag rejection and command discovery', () => {
   const invoke = (args: string[]) =>
     captureCli(['workflow', ...args, '--cwd', repoRoot], {
       ARCHON_HOME: home,
-      GITHUB_APP_ID: '',
       TOKEN_ENCRYPTION_KEY: '',
     });
 
@@ -655,8 +654,9 @@ describe('workflow answer flag rejection and command discovery', () => {
       ts.forEachChild(node, child => visit(child, inWorkflow));
     };
     visit(source);
-    // The attention operations are dispatched from their own table, ahead of the switch.
-    for (const route of Object.values(ATTENTION_COMMAND_ROUTES)) routes.add(route.argv[1]);
+    // The operator operations are dispatched from their table, ahead of the switch.
+    for (const { cli } of Object.values(operatorOperations))
+      if (cli.command[0] === 'workflow') routes.add(cli.command[1]);
     expect(routes.size).toBeGreaterThan(0);
     expect(available?.sort()).toEqual([...routes].sort());
   });

@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { boardPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
+import { projectPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
 import { detailFixture } from './run.test-fixtures';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -16,14 +16,19 @@ function raw(
 }
 
 describe('runDetailPath', () => {
-  test('uses the projectless route for unassigned runs', () => {
-    expect(runDetailPath({ id: 'run-1', projectId: null })).toBe('/console/r/run-1');
+  test('uses the projectless route for unassigned runs, encoding the run id', () => {
+    expect(runDetailPath({ id: 'r 1', projectId: null })).toBe('/console/r/r%201');
+  });
+
+  test('nests a project run under its project, encoding both ids', () => {
+    expect(runDetailPath({ id: 'r 1', projectId: 'a/b' })).toBe('/console/p/a%2Fb/r/r%201');
   });
 });
 
-test('boardPath builds the board link and encodes the project id', () => {
-  expect(boardPath('project-1')).toBe('/console/p/project-1/board');
-  expect(boardPath('a/b')).toBe('/console/p/a%2Fb/board');
+test('projectPath builds the project root and its views, encoding the project id', () => {
+  expect(projectPath('project-1')).toBe('/console/p/project-1');
+  expect(projectPath('project-1', 'board')).toBe('/console/p/project-1/board');
+  expect(projectPath('a/b', 'board')).toBe('/console/p/a%2Fb/board');
 });
 
 describe('toRun — provenance', () => {

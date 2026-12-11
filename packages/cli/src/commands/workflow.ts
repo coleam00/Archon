@@ -43,7 +43,7 @@ type ChangeModule = typeof import('./workflow-change');
 type TitleModule = typeof import('./workflow-title');
 type PriorityModule = typeof import('./workflow-priority');
 type LinkModule = typeof import('./workflow-link');
-type AttentionOperationsModule = typeof import('./attention-operations');
+type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
 export async function workflowRunCommand(
@@ -171,10 +171,10 @@ export async function workflowLinkCommand(
 ): ReturnType<LinkModule['workflowLinkCommand']> {
   return (await import('./workflow-link')).workflowLinkCommand(...args);
 }
-export async function attentionOperationCommand(
-  ...args: Parameters<AttentionOperationsModule['attentionOperationCommand']>
-): ReturnType<AttentionOperationsModule['attentionOperationCommand']> {
-  return (await import('./attention-operations')).attentionOperationCommand(...args);
+export async function operatorOperationCommand(
+  ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
+): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
+  return (await import('./operator-operations')).operatorOperationCommand(...args);
 }
 export async function workflowAbandonCommand(
   ...args: Parameters<ControlModule['workflowAbandonCommand']>

@@ -27,7 +27,7 @@ const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'DATABASE_URL', 'GITHUB_APP_ID'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'DATABASE_URL'].map(key => [key, process.env[key]])
 );
 afterEach(() => {
   for (const [key, value] of Object.entries(prior)) {
@@ -35,12 +35,11 @@ afterEach(() => {
     else process.env[key] = value;
   }
 });
-/** A fresh ARCHON_HOME with no database or GitHub App, so the host stays file-backed. */
+/** A fresh ARCHON_HOME with no database, so the host stays file-backed. */
 async function fileHome(prefix: string): Promise<string> {
   const home = roots(await mkdtemp(join(tmpdir(), prefix)));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
   return home;
 }
 test('file isolation records conform to the isolation store row', () => {
@@ -201,7 +200,6 @@ test.each(['failed', 'paused'] as const)(
     const home = roots(await mkdtemp(join(tmpdir(), 'file-host-resume-')));
     process.env.ARCHON_HOME = home;
     process.env.DATABASE_URL = '';
-    process.env.GITHUB_APP_ID = '';
     const host = await createFileWorkflowHost(join(home, 'store'));
     const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
     const env = await host.records.isolation.create({

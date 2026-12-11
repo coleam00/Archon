@@ -234,6 +234,7 @@ describe('trigger durable execution', () => {
         blockedBy: null,
         heldBehind: expect.objectContaining({ runId: first, workflow: 'item-proof' }),
         waitsForRunLimit: false,
+        movesItem: true,
       },
     ]);
     // Every receipt shows the item it named; the follow-up inherited the first's.

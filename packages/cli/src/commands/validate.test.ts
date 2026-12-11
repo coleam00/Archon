@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowDisplay } from '@archon/workflows/schemas/display';
@@ -1250,4 +1250,111 @@ describe('validateCommandsCommand output', () => {
   function mockedLogLines(): unknown[] {
     return logSpy.mock.calls.map(args => args[0]);
   }
+});
+
+describe('validateCommandsCommand script runtime lookup', () => {
+  const trackTempRoot = trackTempRoots();
+  const originalPath = process.env.PATH;
+  const originalArchonHome = process.env.ARCHON_HOME;
+  let cwd: string;
+  let bin: string;
+  let processBin: string;
+  let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
+  let writeSpy: ReturnType<typeof spyOn<typeof stdout, 'writeStdout'>>;
+
+  beforeEach(async () => {
+    cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-validate-commands-')));
+    bin = join(cwd, 'bin');
+    processBin = join(cwd, 'process-bin');
+    await mkdir(bin);
+    await mkdir(processBin);
+    await mkdir(join(cwd, '.archon', 'scripts'), { recursive: true });
+    await writeFile(join(cwd, '.archon', 'scripts', 'check.ts'), 'console.log("ok");\n');
+    // A scratch home keeps the operator's home scripts out. The process PATH is a directory
+    // of its own, so a test can tell which PATH the lookup used.
+    const scratchHome = join(cwd, 'home');
+    await mkdir(scratchHome);
+    process.env.ARCHON_HOME = scratchHome;
+    process.env.PATH = processBin;
+    mockLoadRepoConfig.mockResolvedValue(null);
+    mockLoadConfig.mockResolvedValue({
+      assistant: 'claude',
+      aliases: {},
+      tiers: {},
+      assistants: { claude: {} },
+      // Relative, as a project may write it: it resolves against the run directory, which is
+      // not this process's working directory.
+      envVars: { PATH: 'bin' },
+    });
+    spyOn(console, 'log').mockImplementation(() => {});
+    errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    writeSpy = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalArchonHome;
+    mock.restore();
+  });
+
+  async function checkScriptIssues(name?: string): Promise<validator.ValidationIssue[]> {
+    expect(await validateCommandsCommand(cwd, name, true)).toBe(0);
+    const output = JSON.parse(String(writeSpy.mock.calls[0]?.[0]));
+    const check = output.scripts.find(
+      (s: validator.ScriptValidationResult) => s.scriptName === 'check'
+    );
+    expect(check).toBeDefined();
+    return check.issues;
+  }
+
+  async function writeBunStub(dir: string): Promise<void> {
+    await writeFile(join(dir, 'bun'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(dir, 'bun'), 0o755);
+  }
+
+  // Windows finds a command by its extension, not a mode bit, and resolves a relative PATH
+  // entry against this process's directory (see script-runtime.test.ts).
+  // An empty name, as a wrapper may forward it, validates all commands and scripts too.
+  test.skipIf(process.platform === 'win32').each([undefined, ''])(
+    "a runtime on the project env's PATH is found (name %p)",
+    async name => {
+      await writeBunStub(bin);
+      expect(await checkScriptIssues(name)).toEqual([]);
+      // The project's merged config, read without creating a missing global config.
+      expect(mockLoadConfig).toHaveBeenCalledWith(cwd, { readOnly: true });
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    "a runtime only on the process PATH is warned about: the project env's PATH replaces it",
+    async () => {
+      await writeBunStub(processBin);
+      expect(await checkScriptIssues()).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          field: 'runtime',
+          message: "Runtime 'bun' is not available on PATH",
+        }),
+      ]);
+    }
+  );
+
+  test.each([
+    ['repo', mockLoadRepoConfig],
+    ['merged', mockLoadConfig],
+  ] as const)(
+    'a malformed %s config falls back to defaults and still validates',
+    async (_, load) => {
+      load.mockRejectedValue(new Error('bad yaml'));
+      // The fallback drops the project env, so the runtime is looked up on the process PATH alone.
+      expect((await checkScriptIssues()).map(i => i.field)).toEqual(['runtime']);
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Warning: failed to load .archon/config.yaml: bad yaml'
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Validation will proceed with defaults (your config settings will not apply)'
+      );
+    }
+  );
 });

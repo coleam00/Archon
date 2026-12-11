@@ -60,8 +60,7 @@ export async function isolationListCommand(): Promise<void> {
   const { codebases, totalEnvironments, ghostsReconciled } = await listEnvironments();
 
   if (codebases.length === 0) {
-    console.log('No codebases registered.');
-    console.log('Use /clone or --branch to create worktrees.');
+    console.log('No active worktree environments.');
     return;
   }
 

@@ -967,6 +967,20 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     expect(mockAnswerItemAsk.mock.calls.length).toBe(calls);
   });
 
+  test('a signed-in member who did not start the run is refused an answer, and nothing is recorded', async () => {
+    withAsk(open);
+    const calls = mockAnswerItemAsk.mock.calls.length;
+    setSessionUserId('member');
+    try {
+      const refused = await post('/api/attention/answer', { ref: 'ask:a1', choose: ['keep'] });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    } finally {
+      setSessionUserId(undefined);
+    }
+    expect(mockAnswerItemAsk.mock.calls.length).toBe(calls);
+  });
+
   // A paused gate's 409 `not_withdrawable` is the conformance suite's, over a real store.
   test('a withdrawal is 200, and an unknown ref is 404', async () => {
     withAsk(open);
