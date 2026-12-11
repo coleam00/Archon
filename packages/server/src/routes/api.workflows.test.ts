@@ -534,6 +534,23 @@ test('a request without a usable definition body is refused with 400', async () 
   }
 });
 
+// The builder's by-name routes are removed: a workflow is read, written and deleted as a file.
+test('no route reads, saves or deletes a workflow by name, served or published', async () => {
+  const app = makeApp();
+  for (const init of [
+    undefined,
+    sendJson('PUT', { definition: { name: 'some-name' } }),
+    { method: 'DELETE' },
+  ]) {
+    expect((await app.request(`/api/workflows/some-name${inDefault}`, init)).status).toBe(404);
+  }
+  const doc = (await (await app.request('/api/openapi.json')).json()) as {
+    paths: Record<string, unknown>;
+  };
+  expect(doc.paths['/api/workflows']).toBeDefined();
+  expect(doc.paths['/api/workflows/{name}']).toBeUndefined();
+});
+
 function gitRepo(dir: string): void {
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
   git('init', '-q');
