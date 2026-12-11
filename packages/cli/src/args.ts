@@ -243,8 +243,9 @@ export function cliArgOptionsServing(
 ): CliArgOptions {
   const options: CliArgOptions = { ...commandArgOptions };
   for (const operation of Object.values(declarations)) {
-    for (const [key, kind] of Object.entries(operation.cli.input)) {
-      if (kind === undefined) continue;
+    for (const [key, input] of Object.entries(operation.cli.input)) {
+      if (input === undefined) continue;
+      const { kind } = input;
       const flag = flagOf(key);
       const option = FLAG_OPTIONS[kind];
       const declared = options[flag];

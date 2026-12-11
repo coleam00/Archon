@@ -1,16 +1,16 @@
 /**
- * The flags each command reads: the one declaration the dispatch guard checks argv against
- * (`rejectUndeclaredFlag`), so a flag another command reads is refused before anything starts
- * instead of being parsed and dropped. The parser accepts every flag of every command
- * (`cliArgOptions`); this is what narrows it per command.
+ * The flags each command mode reads: the one decision the dispatch guard checks argv against
+ * (`modeOf`, read by `rejectUndeclaredFlag`), so a flag another mode reads is refused before
+ * anything starts instead of being parsed and dropped. The parser accepts every flag of every
+ * command (`cliArgOptions`); this is what narrows it per mode.
  *
  * Pure: no I/O and no command code, so dispatch stays light.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import type { OperationDeclaration } from '@archon/core/operations/operation';
+import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { type CliFlag, GLOBAL_FLAGS, flagOf } from './args';
-import { OPERATION_FLAGS } from './routes/operator-operations';
+import { type Declarations, OPERATION_FLAGS, operationOf } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -56,10 +56,8 @@ const WORKFLOW_RUN_FLAGS = [
 const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
 
 /**
- * The non-global flags each command path reads, besides the operations' (`acceptedFlagsServing`).
- * A path is the words after `archon`; the longest declared prefix of argv's first four
- * positionals is the one that applies, and it lists every flag it reads: nothing is inherited
- * from a shorter path.
+ * The non-global flags each command mode reads, by path: the words after `archon`. An operator
+ * operation's flags are its declaration's (`operationFlags`), not listed here.
  */
 const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ai: ['scope', 'effort'],
@@ -192,66 +190,92 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow wake schedule install': ['interval'],
 };
 
-/** Flags by command path. */
-export type AcceptedFlagTable = Readonly<Record<string, readonly string[]>>;
-
 /**
- * The flags each command path reads, for a CLI that serves these operations: the commands'
- * own, and on each operation's path its declared input flags and the operation flags. An
- * operation accepts the chat project scope so that it refuses it itself, saying why. A path
- * that is both a command mode and an operation reads the flags of both.
+ * Command modes a flag selects within a path, each with every flag it reads. `attention
+ * --watch` streams the queue, so it reads the scope flags but no list shape (`--sort`,
+ * `--count-by`) and no window (`--since`): the stream starts now.
  */
-export function acceptedFlagsServing(
-  declarations: Readonly<Record<string, OperationDeclaration>>
-): AcceptedFlagTable {
-  const accepted: Record<string, readonly string[]> = { ...COMMAND_FLAGS };
-  for (const { cli } of Object.values(declarations)) {
-    const path = cli.command.join(' ');
-    accepted[path] = [
-      ...new Set([
-        ...(accepted[path] ?? []),
-        CHAT,
-        ...Object.keys(cli.input).map(flagOf),
-        ...OPERATION_FLAGS,
-      ]),
-    ];
-  }
-  return accepted;
+const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>> = {
+  'workflow attention': {
+    selectedBy: 'watch',
+    flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after'],
+  },
+};
+
+/** The flags one operation reads besides the global flags: its input flags and the operation flags. */
+export function operationFlags(cli: CliAddress): readonly string[] {
+  return [...Object.keys(cli.input).map(flagOf), ...OPERATION_FLAGS];
 }
 
-/** The flags each command path of the CLI as it ships reads. */
-export const ACCEPTED_FLAGS: AcceptedFlagTable = acceptedFlagsServing(operatorDeclarations);
-
-/** The `workflow` subcommands a table declares: every one the CLI dispatches, sorted. */
-export function workflowSubcommands(accepted: AcceptedFlagTable = ACCEPTED_FLAGS): string[] {
-  const names = Object.keys(accepted).flatMap(path => {
+/** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
+export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {
+  const paths = [
+    ...Object.keys(COMMAND_FLAGS),
+    ...Object.values(declarations).map(({ cli }) => cli.command.join(' ')),
+  ];
+  const names = paths.flatMap(path => {
     const [command, subcommand] = path.split(' ');
     return command === 'workflow' && subcommand !== undefined ? [subcommand] : [];
   });
   return [...new Set(names)].sort();
 }
 
-/** A declared command path and every flag it accepts, global flags included. */
-export interface AcceptedFlags {
-  path: string;
-  flags: ReadonlySet<string>;
-}
+/**
+ * The mode an invocation runs, with every flag it accepts, global flags included: a command
+ * mode by its path, or an operator operation by its CLI address.
+ */
+export type CommandMode =
+  | { kind: 'command'; path: string; flags: ReadonlySet<string> }
+  | { kind: 'operation'; path: string; cli: CliAddress; flags: ReadonlySet<string> };
 
 /**
- * The accepted flags of the longest declared path argv's positionals begin with, or
- * undefined when the command itself is undeclared: that is refused as an unknown command.
+ * The mode `archon <positionals>` with these flags runs: the one decision of which flags an
+ * invocation accepts, which the dispatch guard enforces and the help test checks help
+ * against. The operation argv selects, chosen as dispatch chooses it (`operationOf`), or else
+ * the command mode of the longest declared path argv's first four positionals begin with, or
+ * the mode a flag selects within it (`FLAG_MODES`); a path lists every flag it reads, and
+ * inherits none from a shorter path. Undefined when the
+ * command itself is undeclared: that is refused as an unknown command.
  */
-export function acceptedFlagsFor(
+export function modeOf(
   positionals: readonly string[],
-  accepted: AcceptedFlagTable = ACCEPTED_FLAGS
-): AcceptedFlags | undefined {
+  values: Readonly<Record<string, unknown>>,
+  declarations: Declarations = operatorDeclarations
+): CommandMode | undefined {
+  const operation = operationOf(declarations, positionals[0], positionals[1], values);
+  if (operation !== undefined) {
+    const { cli } = declarations[operation];
+    const flags = new Set([...GLOBAL_FLAGS, ...operationFlags(cli)]);
+    return { kind: 'operation', path: cli.command.join(' '), cli, flags };
+  }
   for (let depth = Math.min(positionals.length, 4); depth > 0; depth--) {
     const path = positionals.slice(0, depth).join(' ');
-    const flags = Object.hasOwn(accepted, path) ? accepted[path] : undefined;
-    if (flags !== undefined) return { path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };
+    const flags = Object.hasOwn(COMMAND_FLAGS, path) ? COMMAND_FLAGS[path] : undefined;
+    if (flags === undefined) continue;
+    const flagMode = Object.hasOwn(FLAG_MODES, path) ? FLAG_MODES[path] : undefined;
+    if (flagMode !== undefined && values[flagMode.selectedBy] !== undefined)
+      return {
+        kind: 'command',
+        path: `${path} --${flagMode.selectedBy}`,
+        flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
+      };
+    return { kind: 'command', path, flags: new Set([...GLOBAL_FLAGS, ...flags]) };
   }
   return undefined;
 }
+
+/**
+ * The flags some mode of each command path reads, for help: one help entry serves every mode
+ * of its path, so it may show any flag one of them reads, and each row says which.
+ */
+export const ACCEPTED_FLAGS: Readonly<Record<string, readonly string[]>> = (() => {
+  const accepted: Record<string, readonly string[]> = { ...COMMAND_FLAGS };
+  for (const { cli } of Object.values(operatorDeclarations)) {
+    const path = cli.command.join(' ');
+    accepted[path] = [...new Set([...(accepted[path] ?? []), ...operationFlags(cli)])];
+  }
+  return accepted;
+})();
 
 /**
  * The flags an operator who typed one probably meant, offered when the path accepts them.
