@@ -10,7 +10,8 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
-import * as userDb from '@archon/core/db/users';
+import { getUserById } from '@archon/core/db/users';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -24,6 +25,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
+import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -179,8 +181,9 @@ export function registerApiRoutes(
     drainQueuedStarts,
     capacity: {
       store: createWorkflowStore(),
-      roleOf: async (userId: string) => (await userDb.getUserById(userId))?.role,
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
     },
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.

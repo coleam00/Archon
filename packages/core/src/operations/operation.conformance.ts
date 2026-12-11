@@ -16,6 +16,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -59,6 +60,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   capacityConformance,
+  homeBackupConformance,
 ];
 
 /** The operations of `table` called directly: the surface every other one translates. */
@@ -139,6 +141,8 @@ export function runOperatorConformance(
           },
         })
       );
+      // A backup copies the App key file the env names; the scratch install names none.
+      process.env.GITHUB_APP_PRIVATE_KEY_PATH = '';
       // Loaded only now, so the database they open is the scratch home's.
       const { attentionQueueSource } = await import('./attention-queue');
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
@@ -152,6 +156,8 @@ export function runOperatorConformance(
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
+      // One second apart, so two backups into one directory never share a name.
+      let tick = 0;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
@@ -167,6 +173,12 @@ export function runOperatorConformance(
         capacity: {
           store,
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
+        install: {
+          engineVersion: 'conformance',
+          storeKind: async () => 'sqlite',
+          getUserRole: async () => undefined,
+          now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
       };
       const connected = await connect({ home, deps, store });

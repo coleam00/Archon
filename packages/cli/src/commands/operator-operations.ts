@@ -7,6 +7,7 @@
  */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
@@ -32,6 +33,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -201,6 +203,15 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
   };
 }
 
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -217,6 +228,7 @@ export async function operatorOperationCommand(
       store: host.deps.store,
       roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
     },
+    ...(await cliInstallDeps()),
     store: host.deps.store,
   };
   return runOperationCommand(
