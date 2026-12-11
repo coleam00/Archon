@@ -73,13 +73,8 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import {
-  describeUnknownOutcomes,
-  type DagUsageEventRow,
-  type IWorkflowStore,
-  type LiveUnknownOutcome,
-  type WorkflowStoreKind,
-} from './store';
+import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
+import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
 /** The store reads an ask's queue item needs. */
@@ -335,9 +330,8 @@ async function runCodebase(
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
  * A launch failure's error can carry setup output and local paths, and attention reaches
- * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error.
- *
- * A run that failed with stop reason `outcome_unknown` also names its live unknown outcomes
+ * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
