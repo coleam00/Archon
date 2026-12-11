@@ -71,10 +71,12 @@ export function unknownOutcomes(
   const completions = new Map<string, number[]>();
   for (const [index, event] of events.entries()) {
     // Only node records order a failure against its join: an audit event on the same step
-    // (a session note, say) is not one, whatever events the caller passes.
+    // (a session note, say) is not one, whatever events the caller passes. An unreadable row
+    // is a node's latest record, but only a readable completion is evidence of a join.
     if (!event.step_name || !NODE_STATE_TYPES.has(event.event_type)) continue;
     lastRecord.set(event.step_name, index);
-    if (event.event_type === 'node_completed')
+    const read = reads[index];
+    if (read?.readable && read.record?.eventType === 'node_completed')
       completions.set(event.step_name, [...(completions.get(event.step_name) ?? []), index]);
   }
   // A scope's join occurrence is its fan-out node's completion in the scope's loop round.
@@ -87,12 +89,9 @@ export function unknownOutcomes(
     );
   };
   const { nodes, unreadable } = foldRunNodeStates(run, reads);
+  // The fold makes a node whose latest row is unreadable a failure of this kind too.
   return nodes
-    .filter(
-      node =>
-        unreadable.has(node.node_id) ||
-        (node.state === 'failed' && node.failure_kind === 'outcome_unknown')
-    )
+    .filter(node => node.state === 'failed' && node.failure_kind === 'outcome_unknown')
     .map(node => {
       const at = lastRecord.get(node.node_id) ?? Number.POSITIVE_INFINITY;
       const invocation = invocationOf(at);

@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
+import { composeFanOutScopeSegment } from './fan-out-identity';
 import { liveUnknownOutcomes, unknownOutcomes } from './unknown-outcome';
 
 const metadata = {
@@ -53,6 +54,29 @@ describe('unknownOutcomes over an unreadable node row', () => {
       expect(liveUnknownOutcomes(run, [row('node_failed', data), completed])).toEqual([]);
     });
   }
+
+  // Only a readable completion of the fan-out is evidence that its join absorbed an instance's
+  // failure: an unreadable one, even superseded by a readable start, proves nothing.
+  it('an unreadable fan-out completion does not absorb an instance failure', () => {
+    const scope = composeFanOutScopeSegment('fan', []);
+    const write = `${scope}__abc__write`;
+    const instanceFailure = row(
+      'node_failed',
+      JSON.stringify({
+        ...metadata,
+        invocation: { ...metadata.invocation, fanOutPath: [{ scope, identity: 'abc' }] },
+        error: 'timed out',
+        failure_kind: 'outcome_unknown',
+      }),
+      write
+    );
+    const fanStart = row('node_started', JSON.stringify({ ...metadata }), 'fan');
+    expect(
+      liveUnknownOutcomes(run, [instanceFailure, row('node_completed', '{', 'fan'), fanStart])
+    ).toEqual([{ path: write, recordUnreadable: false }]);
+    const joined = row('node_completed', JSON.stringify({ ...metadata, node_output: '' }), 'fan');
+    expect(liveUnknownOutcomes(run, [instanceFailure, joined, fanStart])).toEqual([]);
+  });
 
   it('a recorded unknown outcome names its record as read', () => {
     expect(liveUnknownOutcomes(run, [unknownFailure])).toEqual([

@@ -222,6 +222,7 @@ describe('resumeWorkflow', () => {
     const [entry] = await runFailedItems({
       listRunFailures: async () => [run],
       listEventsForRuns: async () => new Map(),
+      listUsageHistories: async () => new Map(),
       getItem: async () => null,
       getItemPriority: async () => null,
       getCodebase: async () => null,

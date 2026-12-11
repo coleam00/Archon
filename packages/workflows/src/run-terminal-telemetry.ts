@@ -1,7 +1,7 @@
 import { captureWorkflowTerminal, createLogger, isTelemetryDisabled } from '@archon/paths';
 import type { WorkflowTerminalProperties } from '@archon/paths';
 import type { DagResumeSnapshot } from './store';
-import { readNodeRecordData } from './node-record-reader';
+import { decodeEventData, readNodeRecordData } from './node-record-reader';
 import { nodeDescriptorSchema } from './schemas/node-execution';
 import { runCancelReasonSchema, runExitReasonSchema } from './schemas/run-terminal-reason';
 import { terminalStatusSchema } from './schemas/terminal-record';
@@ -12,7 +12,7 @@ import {
   type WorkflowRun,
 } from './schemas/workflow-run';
 import { nodeTypeName } from './node-type-name';
-import { firstFailedNodeEvent, getTerminalRecord, recordedFailureKind } from './terminal-record';
+import { firstFailedNodeEvent, firstFailedNodeState, getTerminalRecord } from './terminal-record';
 
 /**
  * The event types {@link buildRunTerminalTelemetry} reads, so a caller can load only
@@ -116,10 +116,15 @@ function failedNodeTelemetry(
   events: readonly RunTelemetryEvent[]
 ) {
   const firstFailed = firstFailedNodeEvent(record, events);
-  const failedData = firstFailed ? readNodeRecordData(firstFailed.data) : {};
-  const failedNode = nodeDescriptorSchema.safeParse(failedData.node);
+  // The kind is the terminal record's, which a row that cannot be read gives too (an unknown
+  // outcome, `readNodeRow`); such a row names no node type.
+  const decoded = firstFailed === undefined ? undefined : decodeEventData(firstFailed.data);
+  const failedNode = nodeDescriptorSchema.safeParse(
+    decoded?.readable ? decoded.data.node : undefined
+  );
+  const failureKind = record === null ? undefined : firstFailedNodeState(record)?.failure_kind;
   return {
-    ...(firstFailed ? { errorClass: recordedFailureKind(firstFailed) ?? 'unknown' } : {}),
+    ...(firstFailed ? { errorClass: failureKind ?? 'unknown' } : {}),
     ...(failedNode.success ? { failedNodeType: nodeTypeName(failedNode.data) } : {}),
   };
 }

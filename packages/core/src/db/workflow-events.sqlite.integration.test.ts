@@ -605,10 +605,19 @@ test.each([
       "SELECT * FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'workflow_completed'",
       [runId]
     );
-    expect(getTerminalRecord('completed', terminal.rows)?.nodes).toContainEqual({
-      node_id: 'build',
-      state: 'completed',
-    });
+    const nodes = getTerminalRecord('completed', terminal.rows)?.nodes;
+    expect(nodes).toContainEqual({ node_id: 'build', state: 'completed' });
+    // The terminal record says what the claim said: the node's outcome is unknown.
+    if (eventType !== 'node_deferred_usage') {
+      expect(nodes).toContainEqual(
+        expect.objectContaining({
+          node_id: 'review',
+          state: 'failed',
+          failure_kind: 'outcome_unknown',
+        })
+      );
+      expect(terminalReports).toEqual([expect.objectContaining({ errorClass: 'outcome_unknown' })]);
+    }
 
     expect(logCalls).toContainEqual([
       'warn',

@@ -77,6 +77,46 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     });
   };
 
+  // Its pass failed it as an ordinary failure, and the node row it left cannot be read now.
+  // Attention reads the outcome from the rows, not from that stop reason, whether the run is
+  // on no item (a run failure) or a step on one (its stop), and says a resume runs it again.
+  withHarness(
+    'a failed run whose latest node record cannot be read is listed with that unknown outcome',
+    async harness => {
+      const { store } = harness;
+      const offItem = await createOffItem(harness, 'publish');
+      const onItem = await createOnItem(harness, 'release');
+      for (const runId of [offItem, onItem]) {
+        await store.claimPendingWorkflowRun(runId);
+        // Node metadata without its required fields: the record fails its check.
+        await store.persistWorkflowEvent({
+          workflow_run_id: runId,
+          event_type: 'node_failed',
+          step_name: 'write',
+          data: { node: { id: 'write' } },
+        });
+        await store.failWorkflowRun(runId, 'boom', { exitReason: 'node_error' });
+      }
+      const failed = {
+        error:
+          "the outcome of node 'write' is unknown because its stored record could not be read. " +
+          "Resuming runs node 'write' again.",
+        outcomeUnknown: ['write'],
+      };
+      const items = await listed(harness);
+      const runFailure = items.find(item => item.kind === 'run_failed');
+      expect(runFailure).toMatchObject({ failedIn: { runId: offItem }, failed });
+      expect(items.find(item => item.kind === 'stopped')).toMatchObject({
+        stoppedIn: { runId: onItem },
+        failed,
+      });
+      if (runFailure?.kind !== 'run_failed') throw new Error('the run is not listed');
+      expect(runFailedLines(runFailure).join('\n')).toContain(
+        `check what it did, then resume it with archon workflow resume ${offItem}`
+      );
+    }
+  );
+
   withHarness('a failed observing run is listed and takes no answer', async harness => {
     const deps = itemDeps(harness);
     const failed = await observe(harness);

@@ -269,8 +269,7 @@ async function readOpenInstanceUsage(
     row.step_name === instance.scopeName &&
     (row.event_type === 'node_completed' || row.event_type === 'node_failed');
   // Only a terminal whose record reads closes a segment: an unreadable one owns no usage, so
-  // the spend before it stays open, and the fold below marks the row unreadable (cost partial)
-  // or refuses it when it is JSON that fails its record check.
+  // the spend before it stays open, and the fold below marks the row unreadable (cost partial).
   let lastTerminal = rows.length - 1;
   while (
     lastTerminal >= 0 &&

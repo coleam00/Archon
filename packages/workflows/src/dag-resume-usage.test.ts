@@ -474,19 +474,24 @@ describe('a failed attempt followed by a scheduled retry', () => {
     expect(snapshot.unresolvedNodeStarts.size).toBe(0);
   });
 
-  it('folds a node row whose data is not JSON by its type', async () => {
-    const snapshot = await foldDagResumeSnapshot(
-      [
-        { step_name: 'agent', event_type: 'node_completed', data: { node_output: 'ok' } },
-        { step_name: 'agent', event_type: 'node_failed', data: '{not json' },
-      ],
-      'run'
-    );
-    expect(snapshot.completedNodeOutputs.size).toBe(0);
-    expect(snapshot.failedNodes.get('agent')).toEqual({
-      error: 'the node failed in an earlier pass',
-    });
-  });
+  // A start that cannot be read is not a start still running: a composed fan-out refuses to
+  // replay an instance with an unresolved start, which would block the resume by hand that the
+  // unknown outcome asks for.
+  it.each(['node_completed', 'node_started'])(
+    'folds a %s row whose data is not JSON as an unknown outcome',
+    async eventType => {
+      const snapshot = await foldDagResumeSnapshot(
+        [
+          { step_name: 'agent', event_type: 'node_completed', data: { node_output: 'ok' } },
+          { step_name: 'agent', event_type: eventType, data: '{not json' },
+        ],
+        'run'
+      );
+      expect(snapshot.completedNodeOutputs.size).toBe(0);
+      expect(snapshot.unresolvedNodeStarts.size).toBe(0);
+      expect(snapshot.failedNodes.get('agent')).toMatchObject({ failureKind: 'outcome_unknown' });
+    }
+  );
 });
 
 describe('rows the resume fold does not own', () => {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { modelCallUsageSchema } from '@archon/provider-contract';
-import { NODE_STATE_EVENT_TYPES, type NodeStateEventType } from './store';
+import { NODE_STATE_EVENT_TYPES } from './store';
 import {
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
@@ -188,11 +188,11 @@ export type NodeRowFailure = 'not_json' | 'not_record' | 'invalid';
 /**
  * A node-state row read by {@link readNodeRow}. A readable row carries its record, or none when
  * it is not a node record at all (no step name, or another event type). An unreadable row says
- * only where it was and its type.
+ * only which node it was for.
  */
 export type NodeRowRead =
   | { readable: true; record: ReadNodeRecordEvent | undefined }
-  | { readable: false; path: string; eventType: NodeStateEventType; failure: NodeRowFailure };
+  | { readable: false; path: string; failure: NodeRowFailure };
 
 /**
  * Warn that a stored row's data could not be read. It carries the error's name and the data's
@@ -217,17 +217,21 @@ export function warnUnreadableEventData(entry: {
 }
 
 /**
- * Read one node-state row: the one place that decides whether its data holds a record. Every
- * fold of a run's node rows (the terminal record and run views, the unknown-outcome rule, the
- * resume snapshot and usage) reads through it, so one row means the same thing to each.
+ * Read one node-state row: the one place that decides whether its data holds a record, for
+ * every fold that decides a node's state or outcome: the terminal record and run views, the
+ * unknown-outcome rule, the resume snapshot and usage. One row means the same thing to each.
+ * (A reader that only looks one record up, such as a skip's cause or a loop's previous
+ * iteration, reads it with `readNodeRecordEvent` and keeps its own handling of a row that does
+ * not read.)
  *
  * Data that is not JSON, that decodes to something other than a record, or whose record fails
  * its check is unreadable, and all three get one policy. Each says only the row's type, so none
  * can show what the node did: the engine does not know whether the node's side effect happened.
- * A node whose latest row is unreadable is therefore an unknown outcome (`unknownOutcomes`):
- * nothing continues the run by itself, and an operator's resume by hand runs the node again.
- * An unreadable row a later readable one supersedes only marks cost partial. Telling the three
- * apart would need a reason a corrupt record differs from a corrupt document; there is none.
+ * A node whose latest row is unreadable is therefore a failure of kind `outcome_unknown` in the
+ * terminal fold, whatever the row's type: nothing continues the run by itself
+ * (`unknownOutcomes`), and an operator's resume by hand runs the node again. An unreadable row
+ * a later readable one supersedes only marks cost partial. Telling the three apart would need a
+ * reason a corrupt record differs from a corrupt document; there is none.
  *
  * Warns once each time it reads an unreadable row ({@link warnUnreadableEventData}); a reader
  * that folds a row twice passes the read on rather than reading it again.
@@ -256,7 +260,7 @@ export function readNodeRow(
     errorName = decoded.error.name;
   }
   warnUnreadableEventData({ errorName, runId, stepName: path, data: row.data });
-  return { readable: false, path, eventType, failure };
+  return { readable: false, path, failure };
 }
 
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {

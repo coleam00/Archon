@@ -62,7 +62,6 @@ describe('readNodeRow', () => {
       expect(readNodeRow('run-1', row(data))).toEqual({
         readable: false,
         path: 'build',
-        eventType: 'node_failed',
         failure,
       });
       expect(warnings.slice(before)).toEqual([

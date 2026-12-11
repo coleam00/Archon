@@ -31,7 +31,7 @@ import {
   type NodeRowRead,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
-import { nodeStateOfEvent, type NodeStateEventType } from './store';
+import { describeUnknownOutcomes, nodeStateOfEvent } from './store';
 import {
   nodeOutcomesListingSchema,
   type NodeOutcome,
@@ -137,8 +137,7 @@ function foldNodeRows(
       folded.nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
   const lastExecutionKey = new Map<string, string>();
   for (const [index, read] of reads.entries()) {
-    if (!read.readable)
-      foldUnreadableRecord(folded, read.path, keyOf(read.path, []), read.eventType);
+    if (!read.readable) foldUnreadableRecord(folded, read.path, keyOf(read.path, []), index);
     else if (read.record)
       foldNodeRecord(folded, read.record, recordKey(read.record, keyOf, lastExecutionKey), index);
   }
@@ -168,20 +167,27 @@ function recordKey(
 }
 
 /**
- * A node row whose data cannot be read says only its type: it sets the state and no detail,
- * and marks the key unreadable until a readable row supersedes it.
+ * A node row whose data cannot be read (`readNodeRow`) cannot say what the node did, so the node
+ * folds as a failure whose outcome is unknown, whatever the row's type: never as completed, and
+ * never as a start still running. The key stays unreadable until a readable row supersedes it.
  */
 function foldUnreadableRecord(
   { nodes, outputs, failedOutputs, failureOrder, unreadable }: Omit<NodeEventFold, 'graph'>,
   nodeId: string,
   key: string,
-  eventType: NodeStateEventType
+  index: number
 ): void {
   unreadable.add(key);
-  nodes.set(key, { node_id: nodeId, state: nodeStateOfEvent(eventType) });
+  const { cause, rerun } = describeUnknownOutcomes([{ path: nodeId, recordUnreadable: true }]);
+  nodes.set(key, {
+    node_id: nodeId,
+    state: 'failed',
+    error: `${cause}.${rerun}`,
+    failure_kind: 'outcome_unknown',
+  });
   outputs.delete(key);
   failedOutputs.delete(key);
-  failureOrder.delete(key);
+  failureOrder.set(key, index);
 }
 
 function foldTiming(
