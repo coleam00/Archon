@@ -723,7 +723,7 @@ describe('settled', () => {
     gate = held.promise;
     answer = 'new';
     invalidate(key); // the refresh: `old` stays cached while it runs
-    const value = settled(key, () => Promise.resolve('unused'));
+    const value = settled(key);
     held.resolve();
     expect(await value).toEqual({ data: 'new', error: undefined });
     unsubscribe();
@@ -740,15 +740,13 @@ describe('settled', () => {
     await flush();
     fail = true;
     invalidate(key);
-    const view = await settled(key, () => Promise.resolve('unused'));
+    const view = await settled(key);
     expect(view.data).toBe('old');
     expect(view.error?.message).toBe('down');
     unsubscribe();
   });
 
-  test('loads a key nothing has cached', async () => {
-    expect((await settled('test:settled-cold', () => Promise.resolve('loaded'))).data).toBe(
-      'loaded'
-    );
+  test('starts no load for a key nothing has loaded', async () => {
+    expect(await settled('test:settled-cold')).toEqual({ data: undefined, error: undefined });
   });
 });

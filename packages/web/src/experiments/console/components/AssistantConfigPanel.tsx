@@ -144,7 +144,8 @@ export function AssistantConfigPanel(): ReactElement {
           'install',
           codexEffort,
           form.models.codex ?? '',
-          form.modelReasoningEffort
+          form.modelReasoningEffort,
+          false
         ));
       const saved = savable ? form : { ...form, modelReasoningEffort: '' };
       await skill.updateAssistantConfig(skill.buildAssistantUpdate(saved, stored));

@@ -103,19 +103,15 @@ export function reload(key: string, loader: () => Promise<unknown>): Promise<voi
 }
 
 /**
- * The key's value and error once no load for it is pending. A load in flight (a refresh keeps the
- * old value on screen meanwhile) is waited for, and a key with nothing cached is loaded through
- * `loader`. Like `useEntity`, it reports the last value beside the latest error. Never rejects.
+ * The key's value and error once no load for it is pending: a load in flight (a refresh keeps the
+ * old value on screen meanwhile) is waited for. It starts no load, so a key nothing has loaded
+ * reports neither. Like `useEntity`, it reports the last value beside the latest error.
  */
-export async function settled<T>(
-  key: string,
-  loader: () => Promise<T>
-): Promise<Pick<EntityView<T>, 'data' | 'error'>> {
+export async function settled<T>(key: string): Promise<Pick<EntityView<T>, 'data' | 'error'>> {
   // A settling load can start the revalidation it owes, so wait until none is in flight.
   for (let pending = inflight.get(key); pending !== undefined; pending = inflight.get(key)) {
     await pending;
   }
-  if (!cache.has(key)) await reload(key, loader);
   return { data: cache.get(key) as T | undefined, error: errors.get(key) };
 }
 

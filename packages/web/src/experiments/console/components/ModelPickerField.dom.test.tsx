@@ -371,17 +371,13 @@ test('after a Refresh fails, the picker and the save agree about an effort', asy
   });
 });
 
-test('an alias moved to another provider is saved without a level that provider’s model lacks', async () => {
+test('an alias moved to another provider, with no field opened, is saved without its effort and no lookup', async () => {
   config.aliases = { '@fast': { provider: 'claude', model: 'shared', effort: 'max' } };
-  catalogs['codex:install'] = {
-    state: 'models',
-    models: [{ id: 'shared', label: 'Shared', reasoningLevels: ['low'] }],
-  };
   const container = await open(<AliasesPanel />);
-  // No field is opened: the save looks the new provider's listing up itself.
+  // No field is opened, so nothing confirmed `max` on codex: the save drops it and looks nothing up.
   await choose(container, 'select[aria-label="Provider"]', 'codex');
   await click(container, 'Save changes');
-  expect(listings()).toEqual(['/api/providers/codex/models?scope=install']);
+  expect(listings()).toEqual([]);
   expect(patches[0]?.body).toEqual({
     aliases: { '@fast': { provider: 'codex', model: 'shared' } },
   });

@@ -3,6 +3,7 @@ import * as skill from '../skills';
 import type {
   ConfigResponse,
   ProviderInfo,
+  ProviderModelCatalog,
   SettingsScope,
   TierEntry,
   UpdatedUserAiPrefs,
@@ -103,24 +104,24 @@ export function changedEntries(
 
 /**
  * Whether `effort` may be saved with `model`: it is blank, or one of the levels the provider's
- * listing for `scope` reports for that model. The check uses the listing as it settles: a lookup
- * still in flight (a refresh, a field just opened) is waited for, and one no field has loaded (a
- * provider switch) is made. Only a lookup that settles without levels for the model (no
- * connection, unsupported, failed) keeps the effort on the provider's ladder.
+ * listing for `scope` reports for that model. A save makes no lookup of its own: it reads the
+ * listing a field opened, waiting for a lookup still in flight (a refresh, a field just opened).
+ * A lookup that settles without levels for the model (no connection, unsupported, failed) keeps
+ * the effort on the provider's ladder. With no listing opened at all, the effort is kept unless
+ * the row was moved to this provider (`movedHere`): that pairing was never checked.
  */
 export async function effortSavable(
   providerId: string,
   scope: SettingsScope,
   ladder: readonly EffortOption[] | null,
   model: string,
-  effort: string
+  effort: string,
+  movedHere: boolean
 ): Promise<boolean> {
   if (effort === '') return true;
-  const lookup = await settled(K.providerModels(providerId, scope), () =>
-    skill.listProviderModels(providerId, scope)
-  );
-  const catalog = constrainingCatalog(lookup);
-  return effortOffered(effort, effortOptionsForModel(ladder, catalog, model));
+  const lookup = await settled<ProviderModelCatalog>(K.providerModels(providerId, scope));
+  if (lookup.data === undefined && lookup.error === undefined) return !movedHere;
+  return effortOffered(effort, effortOptionsForModel(ladder, constrainingCatalog(lookup), model));
 }
 
 /**
@@ -138,7 +139,8 @@ export async function entriesToSave(
     if (entry === null) continue;
     const ladder = effortOptionsForAgent(entry.provider, providers);
     const { provider, model, effort = '' } = entry;
-    if (!(await effortSavable(provider, scope, ladder, model, effort))) {
+    const movedHere = stored?.[name]?.provider.trim() !== provider;
+    if (!(await effortSavable(provider, scope, ladder, model, effort, movedHere))) {
       entries[name] = { provider, model };
     }
   }
