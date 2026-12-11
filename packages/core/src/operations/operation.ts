@@ -80,22 +80,24 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, or a repeatable string
- * that fills an array.
+ * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
+ * that fills an array, or a whole number written as text.
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings';
+export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer';
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
     ? 'string'
-    : V extends readonly string[]
-      ? 'strings'
-      : never;
+    : V extends number
+      ? 'integer'
+      : V extends readonly string[]
+        ? 'strings'
+        : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
-type FlaggedInput = Record<string, string | boolean | readonly string[]>;
+type FlaggedInput = Record<string, string | boolean | number | readonly string[]>;
 
 /** How the CLI reaches an operation. */
 export interface CliAddress<Input = FlaggedInput> {

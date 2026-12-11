@@ -70,6 +70,37 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  capacityList: {
+    name: 'capacityList',
+    cli: {
+      command: ['capacity', 'list'],
+      input: { resource: 'string' },
+      usage: 'Usage: archon capacity list [--resource <name>] [--json]',
+    },
+    http: {
+      method: 'get',
+      path: '/api/capacity',
+      summary: "List each resource's limit, where it comes from, its holders and its queue",
+      names: { input: 'ListCapacityQuery', result: 'ListCapacityResponse' },
+      failure: 'Failed to list capacity',
+    },
+  },
+  capacitySet: {
+    name: 'capacitySet',
+    cli: {
+      command: ['capacity', 'set'],
+      input: { resource: 'string', limit: 'integer' },
+      usage:
+        'Usage: archon capacity set --resource <name> --limit <n> | --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/capacity/set',
+      summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
+      names: { input: 'SetCapacityBody', result: 'SetCapacityResponse' },
+      failure: 'Failed to set capacity',
+    },
+  },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
 
 export type OperatorDeclarations = typeof operatorDeclarations;

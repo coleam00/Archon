@@ -18,12 +18,19 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
 const log = createLogger('resource-start-hosting');
 
+/** How the pass that covered a drain request ended: `error` when it failed (it is logged too). */
+export interface ResourceStartDrainOutcome {
+  hostId: string;
+  error?: unknown;
+}
+
 export interface ServerResourceStartHost {
   /**
    * Run a host pass, or schedule one more if a pass is in flight. Resolves when the
-   * pass that covers this request ends; admitted runs keep executing afterwards.
+   * pass that covers this request ends, with how it ended; admitted runs keep executing
+   * afterwards.
    */
-  requestDrain(): Promise<void>;
+  requestDrain(): Promise<ResourceStartDrainOutcome>;
 }
 
 export function createServerResourceStartHost(
@@ -77,22 +84,28 @@ export function createServerResourceStartHost(
     return { pid: process.pid };
   };
 
-  let running: Promise<void> | undefined;
+  let running: Promise<ResourceStartDrainOutcome> | undefined;
   let again = false;
-  const pass = async (): Promise<void> => {
+  // A request made during a pass is covered by the pass after it, so the last pass's
+  // outcome is every waiting request's.
+  const pass = async (): Promise<ResourceStartDrainOutcome> => {
+    let outcome: ResourceStartDrainOutcome;
     do {
       again = false;
+      outcome = { hostId };
       try {
         await drainResourceStartHost({ ...host, hostId, startAdmitted });
       } catch (error) {
         log.error({ err: error as Error, hostId }, 'resource_start.drain_failed');
+        outcome = { hostId, error };
       }
     } while (again);
     running = undefined;
+    return outcome;
   };
 
   return {
-    requestDrain(): Promise<void> {
+    requestDrain(): Promise<ResourceStartDrainOutcome> {
       if (running) {
         again = true;
         return running;

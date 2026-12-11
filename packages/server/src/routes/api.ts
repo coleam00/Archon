@@ -10,7 +10,8 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { listSlotOccupancy } from '@archon/core/db/resource-slots';
+import { listResourceSlots } from '@archon/core/db/resource-starts';
+import * as userDb from '@archon/core/db/users';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -56,6 +57,7 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
+import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
@@ -106,9 +108,18 @@ export function registerApiRoutes(
     observing?: readonly ObservingSource[];
     /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
     wakes?: boolean;
+    /**
+     * Drain this server's resource-start host, for `capacity set`. Without one (a server
+     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     */
+    drainStarts?: () => Promise<CapacityDrain>;
   } = {}
 ): ApiRoutes {
-  const { observing = [], wakes = true } = host;
+  const {
+    observing = [],
+    wakes = true,
+    drainStarts = async () => ({ hostIds: [], failures: [] }),
+  } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -170,7 +181,14 @@ export function registerApiRoutes(
   );
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems, operations);
-  registerOperatorOperationRoutes(app, attentionItems);
+  registerOperatorOperationRoutes(app, {
+    ...attentionItems,
+    capacity: {
+      store: createWorkflowStore(),
+      drainStarts,
+      roleOf: async userId => (await userDb.getUserById(userId))?.role,
+    },
+  });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>
@@ -214,7 +232,7 @@ export function registerApiRoutes(
     loadConfig,
     providers: providerRegistry,
     triggersDirectory: getTriggersPath,
-    slotOccupancy: listSlotOccupancy,
+    listResourceSlots,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).

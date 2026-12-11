@@ -53,6 +53,8 @@ import {
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
+import type { CapacityDrain } from '@archon/core/operations/capacity-operations';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -246,7 +248,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     adapters,
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
-    requestResourceStartDrain: resourceStarts.requestDrain,
+    drainResourceStarts: resourceStarts.drain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
     wakes,
@@ -495,6 +497,8 @@ async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
+  /** Drain this server's host and say how it went: what a capacity change waits on. */
+  drain: () => Promise<CapacityDrain>;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -516,6 +520,13 @@ async function createResourceStarts(): Promise<{
   const triggerHost = defaultTriggerHost();
   const host = createServerResourceStartHost(triggerHost.hostId, workflowHost);
   const requestDrain = (): void => void host.requestDrain();
+  const drain = async (): Promise<CapacityDrain> => {
+    const { hostId, error } = await host.requestDrain();
+    if (error === undefined) return { hostIds: [hostId], failures: [] };
+    // The failures behind it are in the log; the operator reads the drain's own reason.
+    const reason = error instanceof Error ? error.message : String(error);
+    return { hostIds: [hostId], failures: [{ hostId, error: redactCredentialText(reason) }] };
+  };
   const observer =
     webhookSources &&
     createItemWaitObserver({
@@ -536,7 +547,7 @@ async function createResourceStarts(): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, triggerHost, requestDrain, observeWaits };
+  return { webhookSources, triggerHost, requestDrain, drain, observeWaits };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

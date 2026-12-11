@@ -3,7 +3,16 @@ import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
-import { DIRECT_START_HOST_ID, preparedBindingStart } from '@archon/workflows/resource-start-store';
+import {
+  DIRECT_START_HOST_ID,
+  admissionCapacity,
+  compareCodeUnits,
+  preparedBindingStart,
+} from '@archon/workflows/resource-start-store';
+import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
+import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-name';
+import { loadResourceCapacities } from '../config/concurrency-config';
+import { sqlInList } from './sql-in-list';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
@@ -39,7 +48,8 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
-  admissionCapacity,
+  configuredAdmissionCapacity,
+  liveResourceSlotHolders,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
@@ -223,7 +233,7 @@ export async function admitPendingRun(input: {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = await admissionCapacity(input.resource, input.capacity);
+    const capacity = await configuredAdmissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -428,6 +438,69 @@ export function storedWorkflowName(launch: unknown): string | null {
     return null;
   }
 }
+
+/**
+ * Every resource slot, or the named ones that exist, as admission reads them
+ * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and its queued
+ * starts in drain order. Read outside a transaction, so it takes no writer lock and releases
+ * nothing; a holder whose run ended is skipped, not removed.
+ */
+export async function listResourceSlots({
+  resources,
+}: {
+  resources?: readonly string[];
+} = {}): Promise<ResourceSlotInspection[]> {
+  if (resources?.length === 0) return [];
+  const db = getDatabase();
+  const read: Query = (sql, params) => db.query(sql, params);
+  const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
+  const named =
+    resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
+  const slots = await db.query<{ resource_key: string; capacity: number | string }>(
+    `SELECT resource_key, capacity FROM remote_agent_resource_slots
+      WHERE resource_key NOT LIKE $1${named}`,
+    params
+  );
+  const installed = await loadResourceCapacities();
+  const inspected: ResourceSlotInspection[] = [];
+  for (const slot of [...slots.rows].sort((a, b) =>
+    compareCodeUnits(a.resource_key, b.resource_key)
+  )) {
+    const resource = slot.resource_key;
+    const holderIds = (await liveResourceSlotHolders(read, resource, { readOnly: true }))
+      .filter(holder => holder.kind === 'run')
+      .map(holder => holder.id);
+    const names = new Map<string, string>();
+    if (holderIds.length > 0) {
+      const runParams: unknown[] = [];
+      const runs = await db.query<{ id: string; workflow_name: string }>(
+        `SELECT id, workflow_name FROM remote_agent_workflow_runs
+          WHERE id IN (${sqlInList(runParams, holderIds)})`,
+        runParams
+      );
+      for (const run of runs.rows) names.set(String(run.id), run.workflow_name);
+    }
+    const queued = await db.query<{ id: string; host_id: string; launch: unknown }>(
+      `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+       SELECT r.id, r.host_id, r.launch FROM remote_agent_resource_start_requests r
+        WHERE r.resource_key = $1 AND r.status = 'queued'
+        ORDER BY ${queueOrderSql('r')}`,
+      [resource]
+    );
+    inspected.push({
+      resource,
+      ...admissionCapacity(installed.get(resource), Number(slot.capacity)),
+      holders: holderIds.map(runId => ({ runId, workflowName: names.get(runId) ?? null })),
+      queued: queued.rows.map(row => ({
+        requestId: String(row.id),
+        hostId: row.host_id,
+        workflowName: storedWorkflowName(row.launch),
+      })),
+    });
+  }
+  return inspected;
+}
+
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,

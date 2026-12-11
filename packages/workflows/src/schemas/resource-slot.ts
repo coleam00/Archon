@@ -1,0 +1,25 @@
+import { z } from 'zod';
+
+/**
+ * Where the limit admission applies to a resource comes from: the install config's
+ * `concurrency.resources.<resource>`, or the capacity the slot recorded from its last start's
+ * declaration, which is the default (1) when that start named none.
+ */
+export const resourceCapacitySourceSchema = z.enum(['install_config', 'declared']);
+export type ResourceCapacitySource = z.infer<typeof resourceCapacitySourceSchema>;
+
+/**
+ * A resource slot as admission sees it: the limit it applies and where that limit comes
+ * from, the live runs holding a slot (oldest first), and the starts queued on it in the order
+ * a drain admits them. `hostId` names the host whose drain admits a queued start.
+ */
+export const resourceSlotInspectionSchema = z.object({
+  resource: z.string(),
+  limit: z.number().int(),
+  source: resourceCapacitySourceSchema,
+  holders: z.array(z.object({ runId: z.string(), workflowName: z.string().nullable() })),
+  queued: z.array(
+    z.object({ requestId: z.string(), hostId: z.string(), workflowName: z.string().nullable() })
+  ),
+});
+export type ResourceSlotInspection = z.infer<typeof resourceSlotInspectionSchema>;

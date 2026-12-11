@@ -49,16 +49,15 @@ import {
 } from './run-ended';
 import { runEndedBindingCheck } from './run-ended-checks';
 import type { RunFailedBinding } from './trigger-files';
+import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
     /**
-     * The recorded capacity and the runs holding a slot of each resource named. A reader
-     * without it reports no limit and nothing held.
+     * The slots of the resources named, as admission reads them. A reader without it reports
+     * no limit and nothing held.
      */
-    slotOccupancy?: (
-      resources: readonly string[]
-    ) => Promise<ReadonlyMap<string, { capacity: number; held: number }>>;
+    listResourceSlots?: IResourceStartStore['listResourceSlots'];
     /**
      * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
      * result while the files discovery reads are unchanged; without it every read discovers.
@@ -72,15 +71,21 @@ async function packCapacity(
   deps: GraphDeps
 ): Promise<PackGraph['capacity']> {
   const resources = [...new Set(installed.map(arrow => arrow.resource))];
-  const slots = (await deps.slotOccupancy?.(resources)) ?? new Map<string, never>();
+  const slots = new Map(
+    resources.length === 0
+      ? []
+      : ((await deps.listResourceSlots?.({ resources })) ?? []).map(slot => [slot.resource, slot])
+  );
   return resources.map(resource => {
     const arrows = installed.filter(arrow => arrow.resource === resource);
+    const slot = slots.get(resource);
     return {
       resource,
       stages: [...new Set(arrows.map(arrow => arrow.launchWorkflow))],
       declared: arrows.find(arrow => arrow.capacity !== null)?.capacity ?? null,
-      limit: slots.get(resource)?.capacity ?? null,
-      held: slots.get(resource)?.held ?? 0,
+      limit: slot?.limit ?? null,
+      limitSource: slot?.source ?? null,
+      held: slot?.holders.length ?? 0,
     };
   });
 }

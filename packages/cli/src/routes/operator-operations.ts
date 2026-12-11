@@ -35,7 +35,13 @@ export interface CliOperations<T extends Declarations = Declarations> {
 export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
   declarations: operatorDeclarations,
   run: (route, name) =>
-    route.commands.operatorOperationCommand(route.host, name, route.values, route.json),
+    route.commands.operatorOperationCommand(
+      route.host,
+      name,
+      route.values,
+      route.json,
+      route.forgeTrustedEnv
+    ),
 };
 
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */

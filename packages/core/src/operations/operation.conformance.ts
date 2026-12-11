@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
+import { capacityConformance } from './capacity-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -45,12 +46,19 @@ export interface ConformanceInstall {
  */
 export interface ConformanceHost extends ConformanceInstall {
   home: string;
+  /** The one host the install's capacity drain drains (`deps.capacity.drainStarts`). */
+  hostId: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
 }
 
+const CONFORMANCE_HOST_ID = 'conformance-host';
+
 /** Every operation family's fixtures. */
-const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [attentionConformance];
+const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
+  attentionConformance,
+  capacityConformance,
+];
 
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
@@ -92,6 +100,7 @@ export function runOperatorConformance(
       get codebaseId() {
         return live().codebaseId;
       },
+      hostId: CONFORMANCE_HOST_ID,
       get deps() {
         return live().deps;
       },
@@ -112,17 +121,34 @@ export function runOperatorConformance(
       );
       const { createWorkflowStore } = await import('../workflows/store-adapter');
       const { createCodebase } = await import('../db/codebases');
+      const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+      const { drainResourceStartHost } = await import('../workflows/resource-start-host');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
+      const workflowHost = createSqlWorkflowHost();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        capacity: {
+          store,
+          // A real drain of one host; an admitted start is left pending, as nothing executes it.
+          drainStarts: async () => {
+            await drainResourceStartHost({
+              ...workflowHost,
+              hostId: CONFORMANCE_HOST_ID,
+              startAdmitted: async () => null,
+            });
+            return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
+          },
+          roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
       };
       const connected = await connect({ deps, store });
       open = {
         home,
         codebaseId,
+        hostId: CONFORMANCE_HOST_ID,
         deps,
         store,
         // Through JSON, so every surface is compared as it would be read on the wire.

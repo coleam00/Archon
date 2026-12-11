@@ -704,7 +704,7 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: undefined,
-    requestResourceStartDrain: () => {},
+    drainResourceStarts: async () => ({ hostIds: [], failures: [] }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
     wakes,

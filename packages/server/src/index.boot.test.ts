@@ -362,7 +362,7 @@ const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({
   createServerResourceStartHost: (hostId: string) => {
     servedTriggerHosts.push(hostId);
-    return { requestDrain: async (): Promise<void> => undefined };
+    return { requestDrain: async () => ({ hostId }) };
   },
 }));
 mock.module('./services/attention-router', () => ({

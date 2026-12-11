@@ -18,6 +18,13 @@ const ATTENTION_STATUS = {
   input_invalid: 400,
 };
 
+/** The status of each capacity refusal, as the API reference publishes it. */
+const CAPACITY_STATUS = {
+  not_permitted: 403,
+  config_refused: 409,
+  input_invalid: 400,
+};
+
 runOperatorConformance('HTTP', ({ deps }) =>
-  httpSurface(operatorOperations, deps, ATTENTION_STATUS)
+  httpSurface(operatorOperations, deps, { ...ATTENTION_STATUS, ...CAPACITY_STATUS })
 );

@@ -30,7 +30,7 @@ import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/s
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { listSlotOccupancy } from '@archon/core/db/resource-slots';
+import { listResourceSlots } from '@archon/core/db/resource-starts';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -705,7 +705,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
       loadConfig,
       providers: providerRegistry,
       triggersDirectory: getTriggersPath,
-      slotOccupancy: listSlotOccupancy,
+      listResourceSlots,
       projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
       projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
     },

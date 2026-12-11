@@ -6,12 +6,13 @@
  * Every row is the engine's own data and no pack is named. A check with no server read yet
  * (forge operations, versions) is not drawn.
  */
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Link, useParams } from 'react-router';
 import * as skill from '../skills';
 import { relativeTime } from '../lib/format';
 import { getObserving, getPackGraph, type Observing, type PackGraph } from '../skills/items';
-import { useEntity } from '../store/cache';
+import { setCapacity } from '../skills/capacity';
+import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { projectPath } from '../primitives/run';
 
@@ -208,7 +209,76 @@ function ObservingCheck(): ReactElement | null {
   );
 }
 
-export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
+type CapacityEntry = PackGraph['capacity'][number];
+
+const LIMIT_SOURCE: Record<NonNullable<CapacityEntry['limitSource']>, string> = {
+  install_config: 'install config',
+  declared: 'declared',
+};
+
+/**
+ * Set a resource's limit in the install config, through the same operation as `archon
+ * capacity set`; the server drains its host, and `onSet` reads the graph again. A refusal
+ * shows its message beside the field.
+ */
+export function CapacitySetter({
+  resource,
+  limit,
+  onSet,
+}: {
+  resource: string;
+  limit: number;
+  onSet: () => void;
+}): ReactElement {
+  const [value, setValue] = useState(String(limit));
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const submit = async (): Promise<void> => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await setCapacity(resource, Number(value));
+      onSet();
+    } catch (error) {
+      setRefusal(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="ml-2 inline-flex items-center gap-1">
+      <input
+        aria-label={`Runs at once on ${resource}`}
+        className="w-14 rounded border border-border bg-transparent px-1 text-console-12"
+        type="number"
+        min={1}
+        step={1}
+        value={value}
+        onChange={event => {
+          setValue(event.target.value);
+        }}
+      />
+      <button
+        type="button"
+        className="rounded border border-border px-2 text-console-12"
+        disabled={busy}
+        onClick={() => void submit()}
+      >
+        Set
+      </button>
+      {refusal === null ? null : <span className="text-error">{refusal}</span>}
+    </span>
+  );
+}
+
+export function PackSetup({
+  graph,
+  onCapacitySet,
+}: {
+  graph: PackGraph;
+  /** Called after a capacity set lands, to read the graph again. */
+  onCapacitySet: () => void;
+}): ReactElement {
   const state = bindingState(graph);
   const heading = 'text-sm font-medium text-text-primary';
   return (
@@ -291,9 +361,15 @@ export function PackSetup({ graph }: { graph: PackGraph }): ReactElement {
                 <span className="font-mono text-text-primary">{slot.stages.join(' · ')}</span>:{' '}
                 <span data-held>{slot.held}</span> of{' '}
                 <span data-limit>{slot.limit ?? slot.declared ?? 1}</span> running
+                {slot.limitSource === null ? '' : ` (${LIMIT_SOURCE[slot.limitSource]})`}
                 {slot.limit !== null && slot.declared !== null && slot.limit !== slot.declared
                   ? ` (the binding declares ${String(slot.declared)})`
                   : ''}
+                <CapacitySetter
+                  resource={slot.resource}
+                  limit={slot.limit ?? slot.declared ?? 1}
+                  onSet={onCapacitySet}
+                />
               </li>
             ))}
           </ul>
@@ -336,7 +412,14 @@ export function PackSetupPage(): ReactElement {
           <p className="text-console-12 text-text-tertiary">Reading the pack…</p>
         ) : null}
         <ProviderCheck />
-        {graph === undefined ? null : <PackSetup graph={graph} />}
+        {graph === undefined ? null : (
+          <PackSetup
+            graph={graph}
+            onCapacitySet={() => {
+              invalidate(K.packGraph(projectId, pack));
+            }}
+          />
+        )}
       </div>
     </section>
   );
