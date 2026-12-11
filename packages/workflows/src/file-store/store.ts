@@ -9,7 +9,7 @@ import {
   resumeRefusal,
 } from '../resource-start-store';
 import {
-  NODE_LIFECYCLE_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   WorkflowResourceBusyError,
   foldActiveNodeIds,
   foldQueuedNodes,
@@ -532,7 +532,7 @@ export async function createFileWorkflowStore(
           const active = new Set<string>();
           const queued = new Map<string, string>();
           for (const event of events) {
-            const type = NODE_LIFECYCLE_EVENT_TYPES.find(type => type === event.event_type);
+            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }

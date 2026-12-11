@@ -648,9 +648,10 @@ reading a run, so the server looks up a run with the unsupported status only whe
 If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
 error does not include those details.
 
-Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
-failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
+Each run includes `active_nodes`, in the order the nodes became active, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
+failure, both skip events, and a resume's cache reset (`node_always_run_reset`, `node_prior_cache_invalidated`) remove a node;
+`node_suspended` keeps it active; a scheduled retry (`node_retry_scheduled`) keeps it active through its backoff and into
+the next attempt. A node in backoff holds no provider slot, so it is not in `queued_nodes`. Concurrent nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
