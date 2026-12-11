@@ -585,7 +585,7 @@ describe('workflow answer flag rejection and command discovery', () => {
       [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
       [
         ['answer', 'run-id', '--occurrence', 'o'],
-        '--occurrence does not apply to archon workflow answer',
+        '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref <ref>',
       ],
     ];
     for (const [args, refusal] of refusals) {
@@ -915,6 +915,15 @@ describe('flags a command does not read (#7443)', () => {
     );
   });
 
+  it('decides per mode: an operation refuses a flag its input does not name', () => {
+    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
+      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
+    );
+    expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
+      '--chat-project-id does not apply to a ref:'
+    );
+  });
+
   it('leaves an unknown command to its own refusal', () => {
     expect(rejectFlags(['frob'], { inputs: 'f.json' })).toBeUndefined();
   });
@@ -954,6 +963,44 @@ describe('flags a command does not read (#7443)', () => {
       const run = helpEntries.find(e => e.command === 'workflow' && e.subcommand === 'run');
       expect(run?.spec).toBeDefined();
       expect(result.stdout).toContain(run?.spec ?? '');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it.each([
+    ['--sort', 'age'],
+    ['--count-by', 'project'],
+    ['--since', '1h'],
+  ])('refuses workflow attention --watch %s before the stream starts', async (flag, value) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-watch-flags-'));
+    try {
+      const result = await captureCli(
+        ['workflow', 'attention', '--watch', flag, value, '--json', '--cwd', root],
+        { ARCHON_HOME: root }
+      );
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual({
+        ok: false,
+        error: `Error: ${flag} does not apply to archon workflow attention --watch.`,
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it.each([
+    [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
+    [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
+  ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
+    try {
+      const result = await captureCli([...argv, '--cwd', root], { ARCHON_HOME: root });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${refused} does not apply`);
+      const options = result.stdout.slice(result.stdout.indexOf('\nOptions'));
+      expect(options).toContain('\n  --');
+      expect(options).not.toContain(`\n  ${refused} `);
     } finally {
       await removeTempTree(root);
     }
