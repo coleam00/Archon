@@ -78,6 +78,8 @@ export const cliArgOptions = {
   merged: { type: 'boolean' },
   move: { type: 'boolean' },
   'include-closed': { type: 'boolean' },
+  // isolation cleanup --merged: release the records of a codebase whose checkout is gone
+  'release-gone': { type: 'boolean' },
   'conversation-id': { type: 'string' },
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },

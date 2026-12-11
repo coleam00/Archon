@@ -11,7 +11,7 @@ import {
   captureDetachedInstallContext,
   type DetachedInstallContext,
 } from '@archon/paths';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as archonPaths from '@archon/paths';
@@ -205,13 +205,17 @@ function closeDetachedRunLog(logFd: number | undefined): void {
   }
 }
 
+/** Where a detached run's owner process writes its stdout and stderr. */
+export function detachedRunLogPath(archonHome: string, conversationId: string): string {
+  return join(archonHome, 'logs', `detached-run-${conversationId}.log`);
+}
+
 function openDetachedRunLog(conversationId: string) {
   let logPath: string | null = null;
   let logFd: number | undefined;
   try {
-    const logDir = join(getArchonHome(), 'logs');
-    mkdirSync(logDir, { recursive: true });
-    logPath = join(logDir, `detached-run-${conversationId}.log`);
+    logPath = detachedRunLogPath(getArchonHome(), conversationId);
+    mkdirSync(dirname(logPath), { recursive: true });
     logFd = openSync(logPath, 'a');
     writeSync(
       logFd,

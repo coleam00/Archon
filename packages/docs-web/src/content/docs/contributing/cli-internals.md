@@ -300,9 +300,16 @@ archon isolation cleanup [days] (default: 7)
 
 ## `isolation cleanup --merged` Flow
 
-1. `isolationCleanupMergedCommand` calls `cleanupMergedWorktrees` for each codebase. When the codebase's checkout directory does not
-   exist, it returns `repository-gone` with the codebase's worktree environments and does not
-   sweep them; otherwise it judges each environment as below.
+1. `isolationCleanupMergedCommand` reads the codebases with an active worktree through
+   `listWorktreeCodebases`, which reconciles nothing (unlike `listEnvironments`, which
+   `isolation list` uses), and calls `cleanupMergedWorktrees` for each codebase. When the
+   codebase's checkout directory exists, `reconcileGhosts` first retires each unheld
+   worktree whose own directory is missing. When the checkout directory does not
+   exist, it returns `repository-gone` and does not sweep: without `--release-gone` it lists
+   the codebase's worktree environments and keeps them (`released: false`); with it,
+   `releaseGoneCheckouts` releases each record through the checkout lease and deletes its
+   leftover directory only inside the project's worktree base (`released: true`). Otherwise
+   it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
    equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
    PR evidence from `readBranchPrEvidence`, which `archon complete` also uses: the
