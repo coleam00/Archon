@@ -128,8 +128,9 @@ export interface UpdateDeps {
   /** The installation `archon` runs (`installationOf`), which the wake job must run too. */
   installation(): string | undefined;
   /**
-   * The revision installed now (`engineFingerprint`): the checkout's commit, or the binary's
-   * file identity. The wake job's watch records the one it loaded in each pass.
+   * The revision installed now (`engineFingerprint`): the checkout's commit, or the file
+   * identity of the binary `archon` runs, read through its link. The wake job's watch records
+   * the one it loaded in each pass.
    */
   revision(): string | undefined;
   /** `archon serve`, when this home records one that runs. */

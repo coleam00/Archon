@@ -117,7 +117,10 @@ async function discoverSources(): Promise<WorkflowSource[]> {
 
 /**
  * `archon` is the argv of the CLI being updated: the checkout's `cli.ts` under this Bun, or
- * the executable path of a release binary, which after the swap runs the new one.
+ * the executable path of a release binary, which after the move runs the new one: the
+ * quick installer's swapped file, or Homebrew's `<prefix>/bin/archon` link. The revision is
+ * read through that path too, not this process's own file: Homebrew's upgrade deletes the
+ * versioned file this process runs, while the restarted wake watch loads the new one.
  */
 export async function connectUpdateDeps(
   archon: string[],
@@ -176,7 +179,7 @@ export async function connectUpdateDeps(
     runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
     installation: () => installationOf(archon),
-    revision: engineFingerprint,
+    revision: () => engineFingerprint(archon[0]),
     services: async () => readServices(),
     discoverSources,
     openForWrites,
