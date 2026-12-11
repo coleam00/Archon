@@ -119,14 +119,12 @@ export function assertRejectable(run: WorkflowRun): ApprovalContext | undefined 
       throw new Error(
         `Run ${run.id} is paused at an attention wait, not a gate. Answer it in its form.`
       );
-    case 'blocked_on_child':
+    case 'blocked_on_children':
       // Same redirect as assertApprovable: the parent's pause is not a rejectable
       // gate — cancelling the parent here would silently orphan the still-paused
-      // child run. Reject the child (its own gate) or abandon the parent (which
+      // children. Answer each child's own item, or abandon the parent (which
       // cascade-cancels the subtree) instead.
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'reject');
-    case 'blocked_on_children':
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'reject');
+      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     case 'unreadable':
       if (isRejectableUnreadableGate(run, attention)) break;
       if (attention.reason === 'malformed_gate') {

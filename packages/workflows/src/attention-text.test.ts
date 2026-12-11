@@ -95,19 +95,35 @@ describe('runAttentionLines', () => {
     ]);
   });
 
-  test('a run blocked on a sub-run points at the sub-run', () => {
-    expect(
-      runAttentionLines(CHAT, gateRun({ type: 'child_workflow', childRunId: 'child-1' }))
-    ).toEqual([
-      "Waiting on sub-run child-1 at 'review'; continues when that run finishes",
-      'Show the sub-run: `archon workflow get child-1`',
+  test("a run waiting on its sub-run sends the operator to the sub-run's attention read", () => {
+    const blocked: RunAttentionInput = {
+      id: ID,
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'children',
+          pauseId: 'p1',
+          waitingSince: '2026-08-28T10:00:00.000Z',
+          childRunIds: ['child-1'],
+        },
+      },
+    };
+    expect(runAttentionLines(CHAT, blocked)).toEqual([
+      "Waiting on sub-run child-1 at 'review'; this run continues by itself when it finishes.",
+      'What it needs, and how to answer it: `archon workflow attention child-1`',
     ]);
   });
 
-  test('a run blocked on fan-out sub-runs names each of them', () => {
-    expect(
-      runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds: ['child-1', 'child-2'] }))
-    ).toEqual(["Waiting on sub-runs child-1, child-2 at 'review'; continues when they finish"]);
+  test('a run blocked on many sub-runs stays one size and points at the first that needs someone', () => {
+    const childRunIds = Array.from({ length: 500 }, (_, index) => `child-${String(index)}`);
+    const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
+    expect(lines).toEqual([
+      "Waiting on 500 sub-runs at 'review'; this run continues by itself when they finish.",
+      'The first that needs someone, and how to answer it: `archon workflow attention run-1`',
+    ]);
+    expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
   });
 
   test('a terminal run needs nothing', () => {

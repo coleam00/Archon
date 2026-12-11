@@ -633,7 +633,7 @@ describe('workflowApproveCommand', () => {
 
   // #3488: the refusal core throws names no command, so the CLI adds its own spelling
   // on both of its error surfaces — propagation (human) and the --json envelope.
-  it('spells the child-run redirect for the CLI on both error surfaces', async () => {
+  it('sends a blocked parent to its sub-run item on both error surfaces', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const blockedParent = {
       id: 'run-blocked',
@@ -654,7 +654,7 @@ describe('workflowApproveCommand', () => {
 
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(blockedParent);
     await expect(workflowApproveCommand(createTestWorkflowHost(), 'run-blocked')).rejects.toThrow(
-      'See how to answer it: `archon workflow attention child-42`'
+      'What it needs, and how to answer it: `archon workflow attention child-42`'
     );
 
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(blockedParent);
@@ -664,7 +664,7 @@ describe('workflowApproveCommand', () => {
       const payload = JSON.parse(firstJsonPayload(stdoutSpy)) as { ok: boolean; error: string };
       expect(payload.ok).toBe(false);
       expect(payload.error).toContain('archon workflow attention child-42');
-      expect(payload.error).not.toContain('/workflow ');
+      expect(payload.error).not.toMatch(/approve|reject|respond/);
     } finally {
       stdoutSpy.mockRestore();
     }
@@ -1570,7 +1570,7 @@ describe('workflowRespondCommand', () => {
     }
   );
 
-  it('spells the child-run redirect for the CLI', async () => {
+  it('sends respond on a blocked parent to its sub-run item', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
       id: 'run-respond-blocked',
@@ -1596,7 +1596,7 @@ describe('workflowRespondCommand', () => {
         'revise',
         'needs more detail'
       )
-    ).rejects.toThrow('See how to answer it: `archon workflow attention child-55`');
+    ).rejects.toThrow('What it needs, and how to answer it: `archon workflow attention child-55`');
   });
 
   it('--detach validates read-only via assertRespondable before forking', async () => {

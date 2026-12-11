@@ -30,6 +30,34 @@ import { shellWord } from './shell-word';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
+/**
+ * What a run blocked on its sub-runs says, wherever it shows: the run views, the orchestrator
+ * prompt and the refusal of an answer to the parent. The parent takes no answer and continues
+ * by itself. Its row does not say whether a sub-run waits on an answer or is still running,
+ * so the text points at an attention read, which says what a sub-run asks and how to answer
+ * it (`pause-answer.ts`), or that one lost its process and how to resume it. `attention` on
+ * the parent reads the first sub-run, in item order, that needs someone, so the text stays
+ * one size however wide a fan-out is: it names a lone sub-run and counts several, whose ids
+ * `get <run> --json` lists. Spelled for the CLI on every surface: `attention` is a CLI verb
+ * (and an HTTP route), with no chat command.
+ */
+export function childBlockLines(block: {
+  runId: string;
+  nodeId: string;
+  childRunIds: readonly string[];
+}): string[] {
+  const [only, ...rest] = block.childRunIds;
+  return only !== undefined && rest.length === 0
+    ? [
+        `Waiting on sub-run ${only} at '${block.nodeId}'; this run continues by itself when it finishes.`,
+        `What it needs, and how to answer it: \`${command(`attention ${only}`)}\``,
+      ]
+    : [
+        `Waiting on ${String(block.childRunIds.length)} sub-runs at '${block.nodeId}'; this run continues by itself when they finish.`,
+        `The first that needs someone, and how to answer it: \`${command(`attention ${block.runId}`)}\``,
+      ];
+}
+
 /** Text on one line, so one fact stays one line of the block. */
 const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
@@ -456,17 +484,8 @@ export function runAttentionLines(
         `Retry sooner: ${cmd(`resume ${run.id}`)}`,
         `Stop it: ${cmd(`abandon ${run.id}`)}`,
       ];
-    case 'blocked_on_child':
-      return [
-        ...lines,
-        `Waiting on sub-run ${attention.childRunId} at '${attention.nodeId}'; continues when that run finishes`,
-        `Show the sub-run: ${cmd(`get ${attention.childRunId}`)}`,
-      ];
     case 'blocked_on_children':
-      return [
-        ...lines,
-        `Waiting on sub-runs ${attention.childRunIds.join(', ')} at '${attention.nodeId}'; continues when they finish`,
-      ];
+      return [...lines, ...childBlockLines(attention)];
     case 'unreadable':
       return [
         ...lines,

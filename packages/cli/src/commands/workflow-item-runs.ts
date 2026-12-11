@@ -13,6 +13,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { waitForItemAttention, type ItemRunWait } from '@archon/core/services/item-attention-watch';
 import {
   isCancellableRun,
+  workflowOperationErrorMessage,
   type CancelWorkflowResult,
 } from '@archon/core/operations/workflow-operations';
 import {
@@ -30,12 +31,7 @@ import {
   printCancelResult,
   type AbandonResult,
 } from './workflow-run-stop';
-import {
-  cliRefusalText,
-  getLog,
-  inheritedWorkflowCodebase,
-  jsonWriteError,
-} from './workflow-shared';
+import { getLog, inheritedWorkflowCodebase, jsonWriteError } from './workflow-shared';
 
 export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath>> | undefined;
 
@@ -157,7 +153,7 @@ export async function writeItemRefusal(
   json: boolean | undefined
 ): Promise<number> {
   const refusal = error instanceof ItemRunsRefusal ? error : undefined;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = workflowOperationErrorMessage(error);
   if (json) {
     await writeJsonLine({
       ok: false,
@@ -278,7 +274,7 @@ async function runItemControl<Result>(
     } catch (error) {
       failed = true;
       if (opts.json) results.push(jsonWriteError(run.id, action.verb, error));
-      else await writeStderr(`Error: ${cliRefusalText(error)}\n`);
+      else await writeStderr(`Error: ${workflowOperationErrorMessage(error)}\n`);
     }
   }
   if (opts.json) await writeJsonLine({ ok: !failed, action: action.verb, item: key, results });

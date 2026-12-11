@@ -520,6 +520,25 @@ describe('toRun — durable wait', () => {
       label: 'Waiting for provider limit',
     },
     {
+      name: 'node blocked on sub-runs',
+      wait: {
+        owner: 'node',
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince,
+        childRunIds: ['kid-1', 'kid-2'],
+      },
+      expected: {
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince,
+        childRunIds: ['kid-1', 'kid-2'],
+      },
+      label: 'Waiting on sub-runs',
+    },
+    {
       name: 'loop-group attention',
       wait: {
         owner: 'loop_group',

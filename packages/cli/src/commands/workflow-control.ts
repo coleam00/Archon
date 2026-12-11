@@ -30,7 +30,6 @@ import {
   printJsonWriteError,
   resolveDiscoveryCwdForCodebase,
   resolveRunIdArg,
-  spelledForCli,
   cliResumeRefusalError,
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
@@ -451,13 +450,11 @@ export async function workflowAnswerCommand(
   }
 
   const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  const result = await spelledForCli(async () =>
-    host.operations.answerWorkflow(
-      resolvedId,
-      request,
-      cliActor(answerer),
-      await cliAnswerOrigin(host, resolvedId, occurrence)
-    )
+  const result = await host.operations.answerWorkflow(
+    resolvedId,
+    request,
+    cliActor(answerer),
+    await cliAnswerOrigin(host, resolvedId, occurrence)
   );
   const { workingPath } = result;
   if (!workingPath) {
@@ -558,13 +555,11 @@ export async function workflowApproveCommand(
   }
 
   const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  const result = await spelledForCli(async () =>
-    approveWorkflow(
-      resolvedId,
-      comment,
-      cliActor(answerer),
-      await cliAnswerOrigin(host, resolvedId, occurrence)
-    )
+  const result = await approveWorkflow(
+    resolvedId,
+    comment,
+    cliActor(answerer),
+    await cliAnswerOrigin(host, resolvedId, occurrence)
   );
 
   if (!result.workingPath) {
@@ -655,13 +650,11 @@ export async function workflowRejectCommand(
   }
 
   const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  const result = await spelledForCli(async () =>
-    rejectWorkflow(
-      resolvedId,
-      reason,
-      cliActor(answerer),
-      await cliAnswerOrigin(host, resolvedId, occurrence)
-    )
+  const result = await rejectWorkflow(
+    resolvedId,
+    reason,
+    cliActor(answerer),
+    await cliAnswerOrigin(host, resolvedId, occurrence)
   );
 
   if (result.cancelled) {
@@ -770,14 +763,12 @@ export async function workflowRespondCommand(
   }
 
   const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  const result = await spelledForCli(async () =>
-    respondToWorkflow(
-      resolvedId,
-      decision,
-      text,
-      cliActor(answerer),
-      await cliAnswerOrigin(host, resolvedId, occurrence)
-    )
+  const result = await respondToWorkflow(
+    resolvedId,
+    decision,
+    text,
+    cliActor(answerer),
+    await cliAnswerOrigin(host, resolvedId, occurrence)
   );
 
   if (!result.workingPath) {

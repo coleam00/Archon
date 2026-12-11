@@ -58,13 +58,10 @@ export function assertLabelable(
   const wait = pausedAttentionWait(run);
   if (wait === undefined) {
     const attention = runAttention(run);
-    if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
-      const children =
-        attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
+    if (attention?.kind === 'blocked_on_children')
       throw new Error(
-        `Run ${run.id} is paused waiting on sub-run ${children.join(', ')}. Label the sub-run's item instead.`
+        `Run ${run.id} is paused waiting on sub-run ${attention.childRunIds.join(', ')}. Label the sub-run's item instead.`
       );
-    }
     throw new Error(
       attention?.kind === 'awaiting_response'
         ? `Run ${run.id} is paused at a gate. Only attention waits carry labels.`

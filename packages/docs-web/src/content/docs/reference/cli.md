@@ -1034,8 +1034,8 @@ The run-list JSON uses the same `active_nodes` contract as `workflow status`.
 - `attention`: what the run needs from outside, if anything: `null`, or an object whose `kind`
   is `terminal`, `awaiting_response` (an approval or response gate), `attention` (a
   `wait: attention` waiting for its answer), `usage_limit` (node `nodeId` hit a provider
-  usage limit, or a rate limit that outlasted its retries; the run continues by itself at `resumeAt`), `blocked_on_child` (the child run is the one to inspect), `blocked_on_children` (a fan-out
-  waiting on the listed child runs), `stalled_tool_calls` (still-running
+  usage limit, or a rate limit that outlasted its retries; the run continues by itself at `resumeAt`), `blocked_on_children` (a `workflow:` or `fan_out`
+  node waiting on the listed sub-runs; each is its own attention item, and the run continues by itself when they finish), `stalled_tool_calls` (still-running
   work with overdue provider tools or reported subtasks), or `unreadable`.
   It is read from the run row alone.
 
@@ -2270,7 +2270,7 @@ the option of the same id.
 
 Approve a paused workflow run. At an attention wait this is the shorthand described under [`workflow answer`](#workflow-answer). At a deprecated `approval:` gate with authored `approval.decisions`, this command requires `approve` in that list; otherwise it is refused and the run stays paused. An optional comment is available as `$<gate-id>.output.text` for authored decisions, or `$LOOP_USER_INPUT` at a deprecated interactive-loop gate.
 
-**Sub-run child gates:** when a `workflow:` sub-run pauses at its own gate, the parent run pauses "blocked on child". Approve (or reject) the **child** by its own full run id, available from `archon workflow get <parentRunId> --json` at `.metadata.approval.childRunId`, not the parent's. The stored block message contains only a short child label; a surface notice may include the full child command. The parent auto-resumes when the child completes. A child inside a `fan_out:` expansion pauses the same way: it stays paused as its own run, and the parent pauses on a `fan_out` gate listing every unfinished child, then continues once they finish. `approve`/`reject` against the parent's id while it's blocked on a child are refused with a redirect to the child id (every listed child for a fan-out).
+**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref with [`workflow answer --ref <ref>`](#workflow-answer). `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `archon workflow attention <parentRunId>` prints the first sub-run, in item order, that needs someone; so does `workflow wait` on the parent. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child. `approve`, `reject`, `respond` and `answer` against the parent's id are refused: the refusal names a lone sub-run's `attention` read, or counts several and names the parent's, so it stays one size however wide the fan-out. A run paused by an older build on its `child_workflow` or `fan_out` gate still continues when its children finish.
 
 **Deprecated interactive-loop gates, finalize or iterate:** when the gate paused on an iteration where any declared completion channel fired (`workflow get <run-id> --json` → `.metadata.approval.completionSignaled` is `true`), approving with **no comment** accepts the completion: the node finalizes from the already-computed output on resume, with no re-run. Approving **with** a comment runs another iteration using it as `$LOOP_USER_INPUT`. When no completion condition met, both forms run another iteration. On the final iteration (`max_iterations`), only a comment runs one more; approving with no comment fails the node with `max_iterations`, or completes it with the paused iteration's text output when the loop sets `on_exhausted: complete`.
 
@@ -2288,7 +2288,7 @@ In human mode `approve` and a `reject` that leaves the run resumable attempt to 
 
 `approve`, `reject`, `respond`, and `resume` accept `--detach`. The parent validates the run
 **read-only** with the same preconditions the operation itself enforces, so a
-wrong-status, missing-context, `child_workflow`-blocked, already-resolved, or
+wrong-status, missing-context, sub-run-blocked, already-resolved, or
 no-working-path run is refused synchronously and nothing is spawned. The parent then
 hands the whole command to a detached child that owns all state mutation in its own
 process group on POSIX or Job Object on Windows. When launched inside a Windows run,

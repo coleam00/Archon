@@ -75,6 +75,7 @@ function pausedStatusLabel(run: Run): string {
   if (run.wait.kind === 'attention')
     return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
+  if (run.wait.kind === 'children') return 'Waiting on sub-runs';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 

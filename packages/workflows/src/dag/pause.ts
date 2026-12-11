@@ -17,7 +17,7 @@ import {
   isWorkflowWaitContext,
   type BodySessionCursorAncestry,
 } from '../schemas';
-import type { GatePauseEventInput } from '../store';
+import type { GatePauseEventInput, WorkflowWaitPause } from '../store';
 import { executionClaim, WorkflowRunPauseConflictError } from '../store';
 import { getLog } from './log';
 import { type RunLayersContext } from './run-context';
@@ -226,6 +226,35 @@ export async function pauseGateRespectingExternalTransition(
     ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
   });
   return approvalContext;
+}
+
+/**
+ * Pause a running run on a wait. A run that is no longer running when the write lands was
+ * stopped or paused from outside, and that transition stands: this returns false and the
+ * node stays unfinished. A failed write on a run that is still running propagates. A pause
+ * inside a container execution records its receipt on `boundary`.
+ */
+export async function pauseWaitRespectingExternalTransition(
+  deps: WorkflowDeps,
+  runId: string,
+  wait: WorkflowWaitContext,
+  pause: WorkflowWaitPause,
+  boundary: ContainerPauseBoundary | undefined
+): Promise<boolean> {
+  try {
+    await deps.store.pauseWorkflowRunForWait(runId, wait, pause);
+  } catch (pauseError) {
+    const status = await statusAfterPauseFailure(deps.store, runId, pauseError);
+    if (status === 'running') throw pauseError;
+    getLog().warn(
+      { workflowRunId: runId, nodeId: wait.nodeId, status: status ?? 'deleted' },
+      'dag.wait_pause_skipped_external_transition'
+    );
+    return false;
+  }
+  if (boundary !== undefined)
+    boundary.receipt = { kind: 'container_pause', pause: { kind: 'wait', context: wait } };
+  return true;
 }
 
 async function recoverGatePauseConflict(

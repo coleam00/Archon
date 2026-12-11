@@ -675,14 +675,20 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('workflow: child-pause gate that loses the pause CAS halts cleanly (#2489)', async () => {
-    // Unlike the other three gate types, this one never calls ctx.runChildWorkflow —
+  it('workflow: a parent whose children-wait pause loses to an external stop halts cleanly (#2489)', async () => {
     // findChildRuns already reports an existing PAUSED child, so executeWorkflowNode
-    // re-pauses the parent directly via pauseParentOnChild. Before #2489 this call site
-    // bypassed pauseGateRespectingExternalTransition, so a lost CAS here threw straight
-    // into a node_failed instead of tolerating the external transition like the other
-    // three sites. This proves the unification: the same tolerant outcome now holds.
-    const store = createExternallyFailedStore();
+    // re-pauses the parent on a `children` wait without calling ctx.runChildWorkflow. The
+    // pause lands through pauseWaitRespectingExternalTransition: a run already stopped
+    // from outside keeps that stop, and the node is not failed.
+    const store = createMockStore();
+    let pauseAttempted = false;
+    store.pauseWorkflowRunForWait = mock(() => {
+      pauseAttempted = true;
+      return Promise.reject(new Error('the run is no longer running'));
+    });
+    store.getWorkflowRunStatus = mock(() =>
+      Promise.resolve(pauseAttempted ? ('failed' as const) : ('running' as const))
+    );
     store.findChildRuns = mock(() =>
       Promise.resolve([
         makeWorkflowRun('child-run-id', {
@@ -724,11 +730,10 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
       unsubscribe();
     }
 
-    // The re-pause never actually landed — no approval_pending signal to live UIs, and
-    // no stale "Blocked on sub-run" chat notification (gated on the pause having
-    // succeeded) — unlike the run-stopped notice below, which is unrelated to this
-    // gate and fires generically whenever the between-layer status check observes the
-    // run already left 'running'.
+    // The re-pause never landed, so no stale "Blocked on sub-run" chat notice (gated on
+    // the pause having succeeded) — unlike the run-stopped notice below, which fires
+    // generically whenever the between-layer status check observes the run already left
+    // 'running'.
     expect(emitted).not.toContain('approval_pending');
     const sentMessages = platform.sendMessage.mock.calls.map(([, message]) => message);
     expect(sentMessages.some(message => message.includes('Blocked on sub-run'))).toBe(false);
@@ -813,19 +818,9 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
 });
 
 describe('approval_pending', () => {
-  it.each([
-    ['a gate', { nodeId: 'review', message: 'Ship?', type: 'approval' }, true],
-    [
-      'a parent on one sub-run',
-      { nodeId: 'sub', message: 'Waiting', type: 'child_workflow', childRunId: 'child-1' },
-      false,
-    ],
-    [
-      'a parent on fan-out sub-runs',
-      { nodeId: 'each', message: 'Waiting', type: 'fan_out', childRunIds: ['c-1', 'c-2'] },
-      false,
-    ],
-  ] as const)('carries an answer only for %s', async (_name, approval, answerable) => {
+  // A parent blocked on sub-runs pauses on a `children` wait and emits none.
+  it('carries the answer a gate takes', async () => {
+    const approval = { nodeId: 'review', message: 'Ship?', type: 'approval' } as const;
     const emitted: WorkflowEmitterEvent[] = [];
     const unsubscribe = getWorkflowEventEmitter().subscribe(event => emitted.push(event));
     try {
@@ -846,6 +841,6 @@ describe('approval_pending', () => {
     }
     const pending = emitted.find(event => event.type === 'approval_pending');
     expect(pending).toBeDefined();
-    expect(pending?.type === 'approval_pending' && pending.gate !== undefined).toBe(answerable);
+    expect(pending?.type === 'approval_pending' && pending.gate !== undefined).toBe(true);
   });
 });

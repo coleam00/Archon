@@ -1,8 +1,7 @@
 /**
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
- * run destination, run-id resolution and the CLI's refusal spelling.
+ * run destination and run-id resolution.
  */
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
@@ -10,7 +9,6 @@ import type { Conversation } from '@archon/core/schemas/conversation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  ChildRunRedirectError,
   resumeRefusalOf,
   workflowOperationErrorMessage,
   type ResumeRefusal,
@@ -268,32 +266,6 @@ export async function resolveRunTranscriptPath(
 }
 
 /**
- * How this surface states a refusal. Core keeps a child-run redirect free of any command
- * spelling, so the command is written here, where `archon workflow …` is what the operator
- * can actually type.
- */
-export function cliRefusalText(error: unknown): string {
-  return workflowOperationErrorMessage(error, CLI_WORKFLOW_SURFACE);
-}
-
-/**
- * Run a gate operation, re-throwing a child-run redirect with this surface's spelling.
- * The human path reports an error by propagating it, so the spelling has to be attached
- * before it leaves. Every other error passes through untouched, keeping the type the exit
- * code is derived from.
- */
-export async function spelledForCli<T>(op: () => Promise<T>): Promise<T> {
-  try {
-    return await op();
-  } catch (error) {
-    if (error instanceof ChildRunRedirectError) {
-      throw new Error(cliRefusalText(error), { cause: error });
-    }
-    throw error;
-  }
-}
-
-/**
  * How this surface names an item. The engine refuses a continuation that cannot stay on
  * the continued run's item without naming a flag, because chat and the API reach the same
  * refusal; the CLI adds its flag where it reports one.
@@ -375,7 +347,7 @@ export function jsonWriteError(runId: string, action: string, error: unknown) {
     ok: false,
     runId,
     action,
-    error: cliRefusalText(error),
+    error: workflowOperationErrorMessage(error),
     ...(restartCommand ? { restartCommand } : {}),
   } as const;
 }

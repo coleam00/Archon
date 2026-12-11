@@ -90,10 +90,9 @@ function pausedCheckoutState(
       (wait.kind === 'event'
         ? `• Signal event \`${wait.event}\` for run \`${activeWorkflow.id}\`\n`
         : '') + `• Wait until ${wait.resumeAt}: \`${formatRunCommand(platform, 'status')}\`\n`;
-  } else if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
+  } else if (attention?.kind === 'blocked_on_children') {
     // The parent takes no answer of its own; it continues when its sub-runs finish.
-    const childRunIds =
-      attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
+    const { childRunIds } = attention;
     stateLine = `paused waiting on sub-runs (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Check sub-runs ${childRunIds.map(id => `\`${id}\``).join(', ')}: \`${formatRunCommand(platform, 'status')}\`\n`;
   } else {

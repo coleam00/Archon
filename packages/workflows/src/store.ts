@@ -34,7 +34,7 @@ import type {
   ItemAskCloseResult,
   StoredItemAsk,
 } from './schemas/item-ask';
-import type { AttentionAnswer } from './schemas/run-wait';
+import type { AttentionAnswer, WorkflowNodeWaitContext } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
@@ -758,7 +758,7 @@ export interface IWorkflowStore
    */
   clearWorkflowWaitContext(
     id: string,
-    waitContext: WorkflowWaitContext,
+    waitContext: WorkflowNodeWaitContext,
     completion: WorkflowWaitCompletion
   ): Promise<{ cleared: false } | { cleared: true; nodeEvent: NodeStateEventInput }>;
 

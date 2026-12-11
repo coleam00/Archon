@@ -1,4 +1,4 @@
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { childBlockLines } from '@archon/workflows/attention-text';
 import { recordSurfaceSchema, type RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   isApprovalContext,
@@ -29,43 +29,24 @@ export interface GateAnswerOrigin {
 }
 
 /**
- * A parent blocked on `workflow:` sub-runs has no gate of its own — the decision lives
- * on each child: one for a 1:1 node, every unfinished child for a `fan_out:` node. Typed
- * rather than a prose string because the redirect command is spelled differently on
- * every surface: `message` names the child runs but never a command, and `messageFor`
- * adds the commands the rendering surface actually accepts.
+ * A parent blocked on sub-runs has no decision of its own: each sub-run is its own
+ * attention item, answered by its ref, and the parent continues by itself once they
+ * finish. Typed so a surface can report it as a refusal; its text is `childBlockLines`,
+ * the one wording of a blocked parent.
  */
 export class ChildRunRedirectError extends Error {
   constructor(
     readonly parentRunId: string,
     readonly childRunIds: readonly string[],
-    readonly nodeId: string,
-    readonly action: 'approve' | 'reject'
+    readonly nodeId: string
   ) {
-    const one = childRunIds.length === 1;
     super(
-      (one
-        ? `Run ${parentRunId} is paused waiting on sub-run ${childRunIds[0]} ` +
-          `('workflow:' node '${nodeId}'). `
-        : `Run ${parentRunId} is paused waiting on sub-runs ${childRunIds.join(', ')} ` +
-          `('fan_out' node '${nodeId}'). `) +
-        (action === 'approve'
-          ? `Answer ${one ? 'the child run' : 'each paused child run'} instead.`
-          : `Answer ${one ? 'the child run' : 'a paused child run'} instead, or abandon this run ` +
-            'to discard the whole tree.')
+      [
+        `Run ${parentRunId} has no decision of its own.`,
+        ...childBlockLines({ runId: parentRunId, nodeId, childRunIds }),
+      ].join('\n')
     );
     this.name = 'ChildRunRedirectError';
-  }
-
-  /**
-   * The same refusal with the commands that show how to answer each child, spelled for
-   * `surface`: a child's attention item names its ref and the choices its pause accepts.
-   */
-  messageFor(surface: WorkflowCommandSurface): string {
-    const commands = this.childRunIds
-      .map(id => `\`${spellWorkflowCommand(surface, `attention ${id}`)}\``)
-      .join(', ');
-    return `${this.message} See how to answer ${this.childRunIds.length === 1 ? 'it' : 'each'}: ${commands}`;
   }
 }
 
@@ -191,12 +172,8 @@ export function answerText(text: string | undefined): string | undefined {
   return text !== undefined && text.trim().length > 0 ? text : undefined;
 }
 
-/** Render an operation failure, including a surface-specific child-run redirect. */
-export function workflowOperationErrorMessage(
-  error: unknown,
-  surface: WorkflowCommandSurface
-): string {
-  if (error instanceof ChildRunRedirectError) return error.messageFor(surface);
+/** The text an operation failure reports on every surface. */
+export function workflowOperationErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 

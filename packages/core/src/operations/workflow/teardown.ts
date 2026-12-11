@@ -280,8 +280,8 @@ export async function findParentBlockedOn(
   if (!run.parent_run_id) return null;
   try {
     const parent = await ctx.store.getWorkflowRun(run.parent_run_id);
-    // Shared invariant (isRunBlockedOnChild) — same predicate the auto-resume hook
-    // uses, so the two can't drift if the child_workflow gate shape changes.
+    // Shared invariant (isRunBlockedOnChild, over readChildBlock) — the same reader the
+    // auto-resume hook uses, so the two can't drift.
     if (parent && isRunBlockedOnChild(parent, run.id)) return parent.id;
     return null;
   } catch (err) {

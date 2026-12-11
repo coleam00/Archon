@@ -744,8 +744,10 @@ export function createTransactionView(
       delete run.metadata.approval;
       run.metadata.wait = workflowWaitContextSchema.parse(wait);
       run.metadata[PAUSE_CAUSE_METADATA_KEY] = pauseCauseOfWait(wait);
-      if (pause.kind === 'started') record(waitStartedEvent(id, wait, pause.stepName));
-      else record(waitContinuedEvent(id, wait));
+      if (pause.kind === 'started') {
+        record(waitStartedEvent(id, wait, pause.stepName));
+        if (pause.nodeEvent) record(pause.nodeEvent);
+      } else record(waitContinuedEvent(id, wait));
     },
     clearWorkflowWaitContext: async (id, wait, completion) => {
       const run = runs.get(id);
@@ -754,6 +756,7 @@ export function createTransactionView(
       if (
         run.status !== 'running' ||
         !isWorkflowWaitContext(current) ||
+        current.kind === 'children' ||
         current.nodeId !== wait.nodeId ||
         current.pauseId !== wait.pauseId ||
         (current.kind === 'attention' ? current.waitingSince : current.resumeAt) !==

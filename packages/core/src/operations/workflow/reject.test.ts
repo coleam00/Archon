@@ -548,7 +548,7 @@ describe('rejectWorkflow', () => {
     );
   });
 
-  test('refuses a child_workflow-blocked parent — redirects to the child run, cancels nothing', async () => {
+  test('refuses a child_workflow-blocked parent — redirects to the sub-run item, cancels nothing', async () => {
     const run = makePausedRun({
       metadata: {
         approval: {
@@ -562,7 +562,7 @@ describe('rejectWorkflow', () => {
     mockGetWorkflowRun.mockResolvedValueOnce(run);
 
     await expect(rejectWorkflow('run-1', undefined, operator, { via: 'cli' })).rejects.toThrow(
-      /waiting on sub-run child-run-9.*answer the child run instead/i
+      /Waiting on sub-run child-run-9 at 'implement-qa'/
     );
     // A fall-through would cancel the parent and silently orphan the paused child.
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();

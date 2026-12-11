@@ -19,6 +19,7 @@ import {
 import { pauseAnswerCommands, pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { childBlockLines } from '@archon/workflows/attention-text';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isRejectableUnreadableGate } from '../operations/workflow-operations';
@@ -180,23 +181,12 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
     );
   }
 
-  if (attention.kind === 'blocked_on_child') {
-    return (
-      PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-run ` +
-      `\`${attention.childRunId}\`, which has a gate of its own. This run has no gate you can resolve — ` +
-      'the decision belongs to the child run, and this one continues on its own once the child ' +
-      `finishes. \`${cmd(`attention ${attention.childRunId}`)}\` shows how to answer the child.`
-    );
-  }
-
   if (attention.kind === 'blocked_on_children') {
     return (
       PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused waiting on its fan-out sub-runs ` +
-      `${attention.childRunIds.map(id => `\`${id}\``).join(', ')}. This run has no gate you can ` +
-      'resolve — each sub-run that is waiting is answered by its own ref, which ' +
-      `\`${cmd('attention <sub-run id>')}\` shows, and this one continues on its own once they finish.`
+      `Run \`${runId}\` (**${workflowName}**) is paused waiting on its sub-runs. This run has no ` +
+      'gate you can resolve; each sub-run is its own attention item.\n' +
+      childBlockLines(attention).join('\n')
     );
   }
 

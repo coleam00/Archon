@@ -1,6 +1,7 @@
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { reportedChildUsage, unreportedChildUsage } from '../../child-usage';
-import { runOrStagePause, pauseGateRespectingExternalTransition } from '../../pause';
+import { randomUUID } from 'node:crypto';
+import { runOrStagePause, pauseWaitRespectingExternalTransition } from '../../pause';
 import { nodeInvocationKey } from '../../../node-record-reader';
 import { finishNodeExecution } from '../../../node-execution';
 import {
@@ -18,7 +19,12 @@ import { recordDerivedExecution, recordNodeState } from '../../../node-event-wri
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
 import { spellWorkflowCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
-import type { WorkflowNode, FanOutConfig, WorkflowRun } from '../../../schemas';
+import type {
+  WorkflowChildrenWaitContext,
+  WorkflowNode,
+  FanOutConfig,
+  WorkflowRun,
+} from '../../../schemas';
 import type { FanOutCancelReason } from '../../../store';
 import {
   TerminalStatusWriteError,
@@ -106,10 +112,12 @@ async function driveChildWindow(
 }
 
 /**
- * Some children are unfinished: pause the parent on them. Each child is its own run and
- * queue item, answered by its own ref; the engine never ends one for pausing. The
- * parent continues through `maybeResumeParentRun` once `isFanOutBlockReleased` holds,
- * re-enters as a continuation, and joins when no child is held.
+ * Some children are unfinished: pause the parent on a `children` wait listing them. Each
+ * child is its own run and attention item; the engine never ends one for pausing. The
+ * parent continues through `maybeResumeParentRun` once `isChildBlockReleased` holds,
+ * re-enters as a continuation, and joins when no child is held. The node's
+ * `node_suspended` row commits with the pause, because re-entry reads it to tell a
+ * continuation from a recovery.
  */
 async function suspendOnHeldChildren(
   node: WorkflowNode,
@@ -122,12 +130,21 @@ async function suspendOnHeldChildren(
 ): Promise<NodeExecutionResult> {
   const held = [...state.heldByIndex.entries()].sort(([a], [b]) => a - b);
   const unspawnedItems = unclaimedIndices(itemCount, state).length;
-  const message =
+  const wait: WorkflowChildrenWaitContext = {
+    owner: 'node',
+    nodeId: stepName,
+    kind: 'children',
+    pauseId: randomUUID(),
+    waitingSince: new Date().toISOString(),
+    childRunIds: held.map(([, id]) => id),
+    unspawnedItems,
+  };
+  const summary =
     `fan_out node '${node.id}' is waiting on ${String(held.length)} unfinished sub-run(s) of ` +
     `'${node.workflow}': ${held.map(([i, id]) => `item ${String(i)}: run ${id}`).join(', ')}` +
     (unspawnedItems > 0 ? `; ${String(unspawnedItems)} item(s) not started yet` : '') +
-    '. Answer each paused sub-run by its own ref, which `archon workflow attention <run id>` ' +
-    'shows; this run continues when they finish.';
+    `. The first that needs someone, and how to answer it: \`${spellWorkflowCommand(ctx.platform, `attention ${ctx.workflowRun.id}`)}\`; ` +
+    'this run continues by itself when they finish.';
   const suspended = finishNodeExecution(
     execution,
     { status: 'suspended', point: 'fan_out' },
@@ -136,22 +153,17 @@ async function suspendOnHeldChildren(
   return runOrStagePause(
     ctx,
     async () => {
-      const paused = await pauseGateRespectingExternalTransition(
+      const paused = await pauseWaitRespectingExternalTransition(
         ctx.deps,
         ctx.workflowRun.id,
-        {
-          type: 'fan_out',
-          nodeId: stepName,
-          message,
-          childRunIds: held.map(([, id]) => id),
-          unspawnedItems,
-        },
-        { event: serializeNodeStateRecord(suspended), boundary: ctx.containerPause }
+        wait,
+        { kind: 'started', stepName, nodeEvent: serializeNodeStateRecord(suspended) },
+        ctx.containerPause
       );
       if (!paused) return serializeNodeOutput(execution);
       await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
       await notify(
-        `⏸ **Waiting on sub-runs** (node \`${node.id}\`): ${message} ` +
+        `⏸ **Waiting on sub-runs** (node \`${node.id}\`): ${summary} ` +
           `See them with \`${spellWorkflowCommand(ctx.platform, 'status')}\`.`
       );
       return serializeNodeOutput(suspended);
@@ -174,7 +186,7 @@ async function suspendOnHeldChildren(
  *   - spawn/re-drive the unsettled indices through a `max_parallel` window in which a
  *     paused child keeps its slot (mapWithHeldSlots);
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
- *     child is unfinished, the parent pauses on a `fan_out` gate listing them, and
+ *     child is unfinished, the parent pauses on a `children` wait listing them, and
  *     re-enters here when they finish. A `running`/`pending` child found on a recovery is
  *     ambiguous → the node fails WITHOUT auto-cancel (AGENTS.md "Do not guess lifecycle
  *     ownership"), surfacing a staleness-keyed wait/abandon action;

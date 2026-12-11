@@ -6,6 +6,7 @@ import {
   assertAnswerable,
   assertResponseAccepted,
   attentionAnswerFor,
+  ChildRunRedirectError,
   expectedGateForOccurrence,
   StaleGateAnswerError,
   type GateAnswerOrigin,
@@ -37,8 +38,8 @@ import {
 } from './schemas/workflow.schemas';
 
 /**
- * A paused-gate refusal. `childRunId` is present when the answer is "act on the child run
- * instead", so a client reads the run to act on instead of parsing it out of the message.
+ * A paused-gate refusal. `childRunId` is present when the run waits on one sub-run, so a
+ * client reads the run to act on instead of parsing it out of the message.
  */
 const gateRefusalSchema = errorSchema
   .extend({ childRunId: z.string().optional() })
@@ -158,6 +159,17 @@ function continuationNotice(run: WorkflowRun, wakes: boolean): string {
         '`archon workflow wake`, `archon workflow wake --watch` or the installed wake job continues it.';
 }
 
+/** The refusal of an answer to a parent blocked on sub-runs; a lone sub-run is also a field. */
+function childBlockRefusal(
+  runId: string,
+  childRunIds: readonly string[],
+  nodeId: string
+): GateRefusal {
+  const error = new ChildRunRedirectError(runId, childRunIds, nodeId).message;
+  const [only] = childRunIds;
+  return childRunIds.length === 1 && only !== undefined ? { error, childRunId: only } : { error };
+}
+
 /**
  * The approve / reject / respond routes' shared precondition, expressed as one
  * `runAttention` read mapped to this surface's 400s. Returns null when the route may
@@ -171,11 +183,7 @@ function continuationNotice(run: WorkflowRun, wakes: boolean): string {
  * The operations throw the same conclusions; mapping them here gives the console the
  * message instead of an opaque 500.
  */
-function pausedGateBlocker(
-  run: WorkflowRun,
-  childRedirectAdvice: string,
-  requireReadableGate: boolean
-): GateRefusal | null {
+function pausedGateBlocker(run: WorkflowRun, requireReadableGate: boolean): GateRefusal | null {
   const attention = runAttention(run);
   const approvalRaw = run.metadata.approval;
   const approval = isApprovalContext(approvalRaw) ? approvalRaw : undefined;
@@ -183,22 +191,10 @@ function pausedGateBlocker(
     case 'attention':
       // The route answers it as sugar; `answerRefusal` judges the answer.
       return null;
-    case 'blocked_on_child':
-      // Not an approvable gate — the parent resumes automatically when the child
-      // completes. Send the caller to the run where the decision actually lives.
-      return {
-        error: `Run is paused waiting on sub-run ${attention.childRunId}. ${childRedirectAdvice}`,
-        childRunId: attention.childRunId,
-      };
     case 'blocked_on_children':
-      // A fan-out waits on several children; there is no single run to send the
-      // caller to, so the message names them all.
-      return {
-        error:
-          `Run is paused waiting on the sub-runs of fan-out node '${attention.nodeId}': ` +
-          `${attention.childRunIds.join(', ')}. Answer each paused sub-run by its own run id; ` +
-          'this run continues when they finish.',
-      };
+      // Not an answerable gate — the parent continues by itself when its sub-runs finish.
+      // Send the caller to the sub-runs' own items; a lone sub-run is also named as a field.
+      return childBlockRefusal(run.id, attention.childRunIds, attention.nodeId);
     case 'unreadable':
       if (attention.reason === 'malformed_gate') {
         return requireReadableGate
@@ -309,11 +305,7 @@ export function registerRunGateRoutes(
       if (run.status !== 'paused') {
         return apiError(c, 400, `Cannot approve workflow in '${run.status}' status`);
       }
-      const approveBlocker = pausedGateBlocker(
-        run,
-        'Approve or reject the child run instead.',
-        true
-      );
+      const approveBlocker = pausedGateBlocker(run, true);
       if (approveBlocker) {
         return c.json(approveBlocker, 400);
       }
@@ -363,11 +355,7 @@ export function registerRunGateRoutes(
       if (run.status !== 'paused') {
         return apiError(c, 400, `Cannot reject workflow in '${run.status}' status`);
       }
-      const rejectBlocker = pausedGateBlocker(
-        run,
-        'Reject the child run instead, or abandon this run to discard the whole tree.',
-        false
-      );
+      const rejectBlocker = pausedGateBlocker(run, false);
       if (rejectBlocker) {
         return c.json(rejectBlocker, 400);
       }
@@ -409,11 +397,7 @@ export function registerRunGateRoutes(
       if (run.status !== 'paused') {
         return apiError(c, 400, `Cannot respond to workflow in '${run.status}' status`);
       }
-      const respondBlocker = pausedGateBlocker(
-        run,
-        'Respond on the child run instead, or abandon this run to discard the whole tree.',
-        false
-      );
+      const respondBlocker = pausedGateBlocker(run, false);
       if (respondBlocker) {
         return c.json(respondBlocker, 400);
       }

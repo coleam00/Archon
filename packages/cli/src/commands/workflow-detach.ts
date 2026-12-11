@@ -41,7 +41,6 @@ import {
   getLog,
   printJsonWriteError,
   resolveRunTranscriptPath,
-  spelledForCli,
   withItemHint,
   type RunDestination,
   type WorkflowRunOptions,
@@ -390,7 +389,7 @@ export async function runDetachedControlCommand(
   precheck: () => Promise<WorkflowRun>
 ): Promise<number> {
   try {
-    const run = await spelledForCli(precheck);
+    const run = await precheck();
     // The caller's --cwd, already resolved by cli.ts — NOT process.cwd(). The
     // appended --cwd is last-wins on the child's argv, so discarding it here
     // strands the child in the parent's directory (possibly outside any git

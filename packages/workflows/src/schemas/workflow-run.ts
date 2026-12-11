@@ -12,6 +12,7 @@ export * from './pause-occurrence';
 export * from './node-output';
 export * from './run-metadata';
 export * from './approval-context';
+export * from './child-block';
 export * from './run-attention';
 
 // ---------------------------------------------------------------------------

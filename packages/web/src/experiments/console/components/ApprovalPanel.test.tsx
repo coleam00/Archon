@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { toRun, type Run } from '../primitives/run';
 import { ApprovalPanel } from './ApprovalPanel';
 
@@ -89,10 +90,10 @@ test.each(['/workflow approve child-full-id', 'Sub-run is paused awaiting review
       status: 'paused',
       started_at: '2026-10-05T10:00:00Z',
       attention: {
-        kind: 'blocked_on_child',
+        kind: 'blocked_on_children',
         runId: 'parent',
         nodeId: 'sub',
-        childRunId: 'child-full-id',
+        childRunIds: ['child-full-id'],
       },
       metadata: {
         approval: {
@@ -104,7 +105,11 @@ test.each(['/workflow approve child-full-id', 'Sub-run is paused awaiting review
         },
       },
     });
-    const html = renderToStaticMarkup(<ApprovalPanel run={run} />);
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ApprovalPanel run={run} />
+      </MemoryRouter>
+    );
     expect(html).toContain('child-full-id');
     expect(html).not.toContain('/workflow ');
     expect(html).not.toContain('/archon-workflow ');
@@ -138,7 +143,11 @@ test('fan-out parent names every child without offering parent responses', () =>
       },
     },
   });
-  const html = renderToStaticMarkup(<ApprovalPanel run={run} />);
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <ApprovalPanel run={run} />
+    </MemoryRouter>
+  );
   expect(html).toContain('first-child-id');
   expect(html).toContain('second-child-id');
   expect(html).not.toContain('/workflow ');

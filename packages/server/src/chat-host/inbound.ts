@@ -170,7 +170,10 @@ export function registerChatInbound(
       assertAnswerAdmissible(run, origin);
       attentionAnswerFor(run, assertAnswerable(run), request);
     } catch (refusal) {
-      return { status: 'refused', message: workflowOperationErrorMessage(refusal, platform) };
+      return {
+        status: 'refused',
+        message: workflowOperationErrorMessage(refusal),
+      };
     }
     await operations.answerWorkflow(action.runId, request, actor, origin);
     return {
@@ -258,7 +261,7 @@ export function registerChatInbound(
     if (error instanceof RunActionForbiddenError)
       return { status: 'forbidden', message: error.message };
     if (error instanceof ChildRunRedirectError)
-      return { status: 'refused', message: error.messageFor(platform) };
+      return { status: 'refused', message: error.message };
     if (error instanceof StaleGateAnswerError) return { status: 'refused', message: error.message };
     const refusal = resumeRefusalOf(error);
     if (refusal) return { status: 'refused', message: refusal.message };

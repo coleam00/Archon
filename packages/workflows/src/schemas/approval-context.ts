@@ -7,7 +7,6 @@ import { approvalDecisionConfigSchema, getApprovalDecisions } from './gate-node'
 import { nodeExecutionMetadataSchema } from './node-execution';
 import { suspendReasonSchema } from './node-state';
 import { recordSurfaceSchema } from './record-surface';
-import { isTerminalRunStatus, type WorkflowRunStatus } from './run-status';
 import { bodySessionCursorAncestrySchema, bodySessionCursorsSchema } from './run-wait';
 
 /**
@@ -41,15 +40,16 @@ const approvalContextBaseSchema = z.object({
    *    path branches on the persisted `pending_writeback` marker, not this node.
    *  - `child_workflow`   — a `workflow:` sub-run node (#2121 Phase 2) whose CHILD
    *    run paused at its own gate. The parent pauses "blocked on child"; `nodeId`
-   *    is the parent's workflow node, `childRunId` the paused child. The reviewer
-   *    approves the CHILD by run id; when the child terminates, the parent_run_id
-   *    auto-resume hook re-enters the parent (executor.ts), which re-runs the
-   *    workflow node, finds the child terminal, and threads its output. NO
-   *    node_completed is written for the parent's node on this pause.
+   *    is the parent's workflow node, `childRunId` the paused child. When the child
+   *    terminates, the parent_run_id auto-resume hook re-enters the parent, which
+   *    re-runs the workflow node, finds the child terminal, and threads its output.
+   *    NO node_completed is written for the parent's node on this pause.
    *  - `fan_out`          — a `fan_out:` workflow node (#4044) whose children have not
    *    all finished because some paused. `nodeId` is the fan-out node, `childRunIds`
-   *    the children it waits on. Each child is answered by its own run id; the parent
-   *    re-enters once `isFanOutBlockReleased` holds and joins as usual.
+   *    the children it waits on. The parent re-enters once `isChildBlockReleased` holds
+   *    and joins as usual.
+   *  `child_workflow` and `fan_out` are written only by older builds: the engine now
+   *  pauses on a `children` wait. `readChildBlock` still reads them so such a run resumes.
    */
   type: suspendReasonSchema.optional(),
   /**
@@ -279,46 +279,4 @@ export function isApprovalContext(val: unknown): val is ApprovalContext {
     typeof (val as Record<string, unknown>).message === 'string' &&
     approvalDecisionsSchema.safeParse(val).success
   );
-}
-
-/**
- * True when `run` is currently paused blocked on the child sub-run `childRunId`
- * (#2121 Phase 2) — i.e. a `paused` run whose `metadata.approval` is a
- * `child_workflow` gate pointing at that child, or a `fan_out` gate listing it in
- * `childRunIds`. This is the single source of the
- * "parent blocked on this child" invariant, shared by the abandon-strand detector
- * (`findParentBlockedOn`, @archon/core) and the auto-resume hook
- * (`maybeResumeParentRun`, @archon/workflows) so the two cannot drift if the gate
- * shape changes. Reads defensively from possibly-malformed metadata.
- */
-export function isRunBlockedOnChild(
-  run: { status: WorkflowRunStatus; metadata?: Record<string, unknown> },
-  childRunId: string
-): boolean {
-  if (run.status !== 'paused') return false;
-  const approval = run.metadata?.approval;
-  if (!isApprovalContext(approval)) return false;
-  if (approval.type === 'child_workflow') return approval.childRunId === childRunId;
-  if (approval.type === 'fan_out') return approval.childRunIds?.includes(childRunId) === true;
-  return false;
-}
-
-/**
- * True when a parent paused on a `fan_out` gate should continue: every child it waits
- * on is terminal (or has no row), or a slot is free for an unspawned item. A paused
- * child holds its `max_parallel` slot, so with `unspawnedItems > 0` one finished child
- * is enough to let the next item start. `childStatus` returns undefined for a missing row.
- * False for every other gate type.
- */
-export function isFanOutBlockReleased(
-  approval: ApprovalContext,
-  childStatus: (childRunId: string) => WorkflowRunStatus | undefined
-): boolean {
-  if (approval.type !== 'fan_out') return false;
-  const ids = approval.childRunIds ?? [];
-  const finished = ids.filter(id => {
-    const status = childStatus(id);
-    return status === undefined || isTerminalRunStatus(status);
-  }).length;
-  return finished === ids.length || ((approval.unspawnedItems ?? 0) > 0 && finished > 0);
 }
