@@ -21,6 +21,8 @@ import {
   findRepoRoot as realFindRepoRoot,
   isWorktreeRegistered as realIsWorktreeRegistered,
   removeWorktree as realRemoveWorktree,
+  worktreeRemovalBlocker as realWorktreeRemovalBlocker,
+  ConfiguredBaseBranchNotFoundError,
 } from '@archon/git';
 import { readCheckoutHolders as realReadCheckoutHolders } from '@archon/core/db/isolation-env-users';
 import {
@@ -56,6 +58,8 @@ const insidePath = isPathInside;
 const canonicalForReal = canonicalPath;
 const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
+const BaseBranchNotFoundError = ConfiguredBaseBranchNotFoundError;
+const readRealRemovalBlocker = realWorktreeRemovalBlocker;
 const checkRealRegistration = realIsWorktreeRegistered;
 const removeRealDirectory = realRm;
 const readHoldersForReal = realReadCheckoutHolders;
@@ -143,6 +147,8 @@ function useRealLease(): void {
   );
 }
 const mockIsWorktreeRegistered = mock<typeof realIsWorktreeRegistered>(async () => false);
+// The fake checkouts most tests name are no repositories; real-Git tests ask the real Git.
+const mockWorktreeRemovalBlocker = mock<typeof realWorktreeRemovalBlocker>(async () => null);
 
 const mockInspectBaseBranch = mock(
   async (): Promise<ProjectBaseBranchInspection> => ({
@@ -243,10 +249,12 @@ mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mockRemoveWorktree,
   isWorktreeRegistered: mockIsWorktreeRegistered,
+  worktreeRemovalBlocker: mockWorktreeRemovalBlocker,
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
   findRepoRoot: mockFindRepoRoot,
   trustRegisteredPath: mock(async () => {}),
+  ConfiguredBaseBranchNotFoundError: BaseBranchNotFoundError,
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
@@ -936,15 +944,27 @@ describe('POST /api/codebases', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: DELETE /api/codebases/:id
+// Tests: POST /api/projects/remove
 // ---------------------------------------------------------------------------
 
-describe('DELETE /api/codebases/:id', () => {
+/** POST /api/projects/remove for project `id`, forced or not: the operator removal route. */
+function removeRequest(app: OpenAPIHono, id: string, force = false): Promise<Response> {
+  return Promise.resolve(
+    app.request('/api/projects/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(force ? { project: id, force: true } : { project: id }),
+    })
+  );
+}
+
+describe('POST /api/projects/remove', () => {
   beforeEach(() => {
     // Deletion compares checkouts with Git's own registration, which needs the real form.
     mockCanonicalize.mockImplementation(canonicalForReal);
-    // A managed clone's deletion reads every project for one registered inside it.
-    mockListCodebaseClaims.mockResolvedValue([]);
+    // The operation resolves its project among the claims, and a managed clone's deletion
+    // reads every project for one registered inside it.
+    mockListCodebaseClaims.mockResolvedValue([MOCK_CODEBASE]);
     mockGetCodebase.mockReset();
     mockDeleteCodebase.mockReset();
     mockListByCodebase.mockReset();
@@ -961,6 +981,8 @@ describe('DELETE /api/codebases/:id', () => {
     }));
     mockIsWorktreeRegistered.mockReset();
     mockIsWorktreeRegistered.mockResolvedValue(false);
+    mockWorktreeRemovalBlocker.mockReset();
+    mockWorktreeRemovalBlocker.mockResolvedValue(null);
     mockStat.mockReset();
     mockStat.mockImplementation(realStat);
     mockRm.mockReset();
@@ -971,17 +993,18 @@ describe('DELETE /api/codebases/:id', () => {
     mockCanonicalize.mockImplementation(async path => path);
   });
 
-  test('deletes codebase with no isolation environments and returns success', async () => {
+  test('removes a project with no isolation environments and names it', async () => {
     mockGetCodebase.mockImplementationOnce(async () => MOCK_CODEBASE);
     mockListByCodebase.mockImplementationOnce(async () => []);
     mockDeleteCodebase.mockImplementationOnce(async () => {});
 
     const app = makeApp();
-    const response = await app.request('/api/codebases/codebase-uuid-1', { method: 'DELETE' });
+    const response = await removeRequest(app, 'codebase-uuid-1');
     expect(response.status).toBe(200);
 
-    const body = (await response.json()) as { success: boolean };
-    expect(body.success).toBe(true);
+    expect(await response.json()).toEqual({
+      removed: { id: MOCK_CODEBASE.id, name: MOCK_CODEBASE.name },
+    });
     expect(mockDeleteCodebase).toHaveBeenCalledWith('codebase-uuid-1');
   });
 
@@ -992,9 +1015,7 @@ describe('DELETE /api/codebases/:id', () => {
       { ...MOCK_ENV, id: 'container-one', provider: 'container' },
       { ...MOCK_ENV, id: 'container-two', provider: 'container' },
     ]);
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(409);
     const body = (await response.json()) as { error: string };
     expect(body.error).toContain('container-one');
@@ -1013,9 +1034,7 @@ describe('DELETE /api/codebases/:id', () => {
         expect.objectContaining({ id: MOCK_ENV.id, working_path: expect.any(String) })
       );
     });
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(200);
     expect(mockDeleteCodebase).toHaveBeenCalledWith('codebase-uuid-1');
   });
@@ -1029,7 +1048,7 @@ describe('DELETE /api/codebases/:id', () => {
       started.resolve();
       return write.promise;
     });
-    const response = makeApp().request('/api/codebases/codebase-uuid-1', { method: 'DELETE' });
+    const response = removeRequest(makeApp(), 'codebase-uuid-1');
     await started.promise;
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
     write.reject(new Error('status write failed'));
@@ -1069,14 +1088,13 @@ describe('DELETE /api/codebases/:id', () => {
         current = { ...current, working_path: replacement };
       });
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       mockMarkDestroyed.mockImplementationOnce(async observed => {
         expect(observed.working_path).toBe(original);
         if (current.working_path !== observed.working_path)
           throw new WorktreeRegistrationChangedError(observed.id);
       });
-      const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-        method: 'DELETE',
-      });
+      const response = await removeRequest(makeApp(), 'codebase-uuid-1');
       expect(response.status).toBe(409);
       expect(current.status).toBe('active');
       expect(await checkRealRegistration(toRepoPath(repo), original)).toBe(false);
@@ -1114,9 +1132,8 @@ describe('DELETE /api/codebases/:id', () => {
       mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: repo });
       mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: checkout }]);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-        method: 'DELETE',
-      });
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
+      const response = await removeRequest(makeApp(), 'codebase-uuid-1');
       expect(response.status).toBe(500);
       expect(await checkRealRegistration(toRepoPath(repo), checkout)).toBe(true);
       expect(mockMarkDestroyed).not.toHaveBeenCalled();
@@ -1178,15 +1195,14 @@ describe('DELETE /api/codebases/:id', () => {
           await removeRealDirectory(parent, { recursive: true });
           await writeFile(parent, 'replaced directory');
         }
-        mockGetCodebase.mockResolvedValueOnce({
-          ...MOCK_CODEBASE,
-          id: project.id,
-          default_cwd: repo,
-        });
+        const registered = { ...MOCK_CODEBASE, id: project.id, default_cwd: repo };
+        mockGetCodebase.mockResolvedValueOnce(registered);
+        mockListCodebaseClaims.mockResolvedValue([registered]);
         mockListByCodebase.mockImplementationOnce(async id => [
           ...(await realEnvironmentStore.listByCodebase(id)),
         ]);
         mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
+        mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
         mockRemoveWorktree.mockImplementation(removeRealWorktree);
         mockDeleteCodebase.mockImplementationOnce(realCodebaseStore.deleteCodebase);
         useRealLease();
@@ -1199,9 +1215,7 @@ describe('DELETE /api/codebases/:id', () => {
           }
           return realLease(observed, lease, remove);
         });
-        const response = await makeApp().request(`/api/codebases/${project.id}`, {
-          method: 'DELETE',
-        });
+        const response = await removeRequest(makeApp(), project.id);
         expect(response.status).toBe(expectedStatus);
         if (scenario === 'unregistered file ancestor') {
           expect(await realCodebaseStore.getCodebase(project.id)).toBeNull();
@@ -1240,10 +1254,12 @@ describe('DELETE /api/codebases/:id', () => {
     act: (project: {
       db: SqliteAdapter;
       id: string;
+      root: string;
+      repo: string;
       checkouts: string[];
       envIds: string[];
       startRun: (checkout: string) => Promise<string>;
-      remove: (query?: string) => Response | Promise<Response>;
+      remove: (force?: boolean) => Promise<Response>;
     }) => Promise<void>
   ): Promise<void> {
     const root = await mkdtemp(join(tmpdir(), 'archon-delete-held-'));
@@ -1283,6 +1299,12 @@ describe('DELETE /api/codebases/:id', () => {
           working_path: checkout,
           branch_name: toBranchName(name),
         });
+        // Deletion takes worktrees newest first; each name is strictly older than the one
+        // before it, so the order `names` gives is the order deletion meets them.
+        await db.query(
+          'UPDATE remote_agent_isolation_environments SET created_at = $1 WHERE id = $2',
+          [`2026-01-01 00:00:${String(59 - index).padStart(2, '0')}`, env.id]
+        );
         checkouts.push(checkout);
         envIds.push(env.id);
       }
@@ -1301,22 +1323,26 @@ describe('DELETE /api/codebases/:id', () => {
         );
         return runId;
       };
-      mockGetCodebase.mockResolvedValue({ ...MOCK_CODEBASE, id: project.id, default_cwd: repo });
+      const registered = { ...MOCK_CODEBASE, id: project.id, default_cwd: repo };
+      mockGetCodebase.mockResolvedValue(registered);
+      mockListCodebaseClaims.mockResolvedValue([registered]);
       mockListByCodebase.mockImplementation(async id => [
         ...(await realEnvironmentStore.listByCodebase(id)),
       ]);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       mockRemoveWorktree.mockImplementation(removeRealWorktree);
       mockDeleteCodebase.mockImplementation(realCodebaseStore.deleteCodebase);
       useRealLease();
       await act({
         db,
         id: project.id,
+        root,
+        repo,
         checkouts,
         envIds,
         startRun,
-        remove: (query = '') =>
-          makeApp().request(`/api/codebases/${project.id}${query}`, { method: 'DELETE' }),
+        remove: (force = false) => removeRequest(makeApp(), project.id, force),
       });
     } finally {
       mockGetCodebase.mockReset();
@@ -1335,7 +1361,7 @@ describe('DELETE /api/codebases/:id', () => {
     await withRealProject(['held'], async ({ id, checkouts, envIds, startRun, remove }) => {
       const [checkout] = checkouts as [string];
       const runId = await startRun(checkout);
-      const refused = await remove('?force=false');
+      const refused = await remove();
       expect(refused.status).toBe(409);
       expect(((await refused.json()) as { error: string }).error).toContain(runId.slice(0, 8));
       expect((await stat(checkout)).isDirectory()).toBe(true);
@@ -1343,7 +1369,7 @@ describe('DELETE /api/codebases/:id', () => {
       expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();
 
       mockReadCheckoutHolders.mockClear();
-      const forced = await remove('?force=true');
+      const forced = await remove(true);
       expect(forced.status).toBe(200);
       expect(mockReadCheckoutHolders).not.toHaveBeenCalled();
       expect(await gone(checkout)).toBe('ENOENT');
@@ -1364,7 +1390,7 @@ describe('DELETE /api/codebases/:id', () => {
           if (++leases === 2) runId = await startRun(observed.working_path);
           return realLease(observed, lease, removeIt);
         });
-        const response = await remove(force ? '?force=true' : '');
+        const response = await remove(force);
         expect(runId).not.toBe('');
         if (force) {
           expect(response.status).toBe(200);
@@ -1384,15 +1410,88 @@ describe('DELETE /api/codebases/:id', () => {
     });
   }
 
-  test('force does not remove a worktree with uncommitted work', async () => {
-    await withRealProject(['dirty'], async ({ id, checkouts, envIds, remove }) => {
-      const [checkout] = checkouts as [string];
-      await writeFile(join(checkout, 'work.txt'), 'unsaved');
-      const response = await remove('?force=true');
-      expect(response.status).toBe(500);
-      expect((await stat(join(checkout, 'work.txt'))).isFile()).toBe(true);
-      expect((await realEnvironmentStore.getById(envIds[0] as string))?.status).toBe('active');
+  /** Ways a worktree can stand where removal refuses it, forced or not. */
+  const removalBlockers: [string, (checkout: string, root: string) => Promise<void>][] = [
+    ['holds uncommitted work', checkout => writeFile(join(checkout, 'work.txt'), 'unsaved')],
+    [
+      'holds an initialized submodule',
+      async (checkout, root) => {
+        const sub = join(root, 'sub');
+        const run = (...args: string[]) =>
+          expect(
+            Bun.spawnSync([
+              'git',
+              '-c',
+              'user.name=Test',
+              '-c',
+              'user.email=t@example.com',
+              ...args,
+            ]).exitCode
+          ).toBe(0);
+        run('init', '-q', sub);
+        run('-C', sub, 'commit', '-q', '--allow-empty', '-m', 'sub');
+        run(
+          '-C',
+          checkout,
+          '-c',
+          'protocol.file.allow=always',
+          'submodule',
+          'add',
+          '-q',
+          sub,
+          'mod'
+        );
+        run('-C', checkout, 'commit', '-q', '-m', 'add submodule');
+      },
+    ],
+    [
+      'is locked',
+      async checkout => {
+        expect(Bun.spawnSync(['git', '-C', checkout, 'worktree', 'lock', checkout]).exitCode).toBe(
+          0
+        );
+      },
+    ],
+    [
+      // Storage that is only unmounted looks like this; its registration is not pruned.
+      'is missing from disk while Git still registers it',
+      checkout => removeRealDirectory(checkout, { recursive: true, force: true }),
+    ],
+  ];
+  for (const [blocker, block] of removalBlockers) {
+    for (const force of [false, true]) {
+      test(`${force ? 'a forced' : 'an unforced'} deletion removes no worktree while a later one ${blocker}`, async () => {
+        await withRealProject(
+          ['clean', 'blocked'],
+          async ({ id, root, repo, checkouts, envIds, remove }) => {
+            const [clean, blocked] = checkouts as [string, string];
+            await block(blocked, root);
+            const blockedOnDisk = (await gone(blocked)) !== 'ENOENT';
+            const response = await remove(force);
+            expect(response.status).toBe(500);
+            expect(mockRemoveWorktree).not.toHaveBeenCalled();
+            expect((await stat(clean)).isDirectory()).toBe(true);
+            expect((await gone(blocked)) !== 'ENOENT').toBe(blockedOnDisk);
+            for (const checkout of [clean, blocked])
+              expect(await checkRealRegistration(toRepoPath(repo), checkout)).toBe(true);
+            const envs = await Promise.all(envIds.map(env => realEnvironmentStore.getById(env)));
+            expect(envs.map(env => env?.status)).toEqual(['active', 'active']);
+            expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();
+          }
+        );
+      });
+    }
+  }
+
+  test('refuses while a run of the project works in place in a checkout Archon does not manage', async () => {
+    await withRealProject([], async ({ id, repo, startRun, remove }) => {
+      const runId = await startRun(repo);
+      const refused = await remove();
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: string }).error).toContain(runId.slice(0, 8));
       expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();
+      expect((await remove(true)).status).toBe(200);
+      expect(await realCodebaseStore.getCodebase(id)).toBeNull();
     });
   });
 
@@ -1402,21 +1501,10 @@ describe('DELETE /api/codebases/:id', () => {
       MOCK_ENV,
       { ...MOCK_ENV, id: 'container-one', provider: 'container' },
     ]);
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1?force=true', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1', true);
     expect(response.status).toBe(409);
     expect(((await response.json()) as { error: string }).error).toContain('container-one');
     expect(mockRemoveWorktree).not.toHaveBeenCalled();
-    expect(mockDeleteCodebase).not.toHaveBeenCalled();
-  });
-
-  test('rejects a force value other than true or false', async () => {
-    mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1?force=yes', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(400);
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
   });
 
@@ -1426,9 +1514,7 @@ describe('DELETE /api/codebases/:id', () => {
     );
     mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([MOCK_ENV]);
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
     expect(mockRemoveWorktree).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
@@ -1440,9 +1526,7 @@ describe('DELETE /api/codebases/:id', () => {
     mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: path });
     mockListByCodebase.mockResolvedValueOnce([]);
     mockRm.mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
     // The operator needs the retained path to clean it up by hand.
     expect(((await response.json()) as { error: string }).error).toContain(path);
@@ -1479,18 +1563,15 @@ describe('DELETE /api/codebases/:id', () => {
       mockListByCodebase.mockResolvedValue([{ ...MOCK_ENV, working_path: checkout }]);
       mockRemoveWorktree.mockImplementation(removeRealWorktree);
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
+      mockWorktreeRemovalBlocker.mockImplementation(readRealRemovalBlocker);
       const app = makeApp();
-      expect(
-        (await app.request('/api/codebases/codebase-uuid-1', { method: 'DELETE' })).status
-      ).toBe(500);
+      expect((await removeRequest(app, 'codebase-uuid-1')).status).toBe(500);
       expect(await Bun.file(dirtyFile).text()).toContain('keep until');
       expect(mockMarkDestroyed).not.toHaveBeenCalled();
       expect(mockDeleteCodebase).not.toHaveBeenCalled();
 
       await unlink(dirtyFile);
-      expect(
-        (await app.request('/api/codebases/codebase-uuid-1', { method: 'DELETE' })).status
-      ).toBe(200);
+      expect((await removeRequest(app, 'codebase-uuid-1')).status).toBe(200);
       expect(await stat(checkout).catch(error => error.code)).toBe('ENOENT');
       expect((await stat(repo)).isDirectory()).toBe(true);
       expect(mockMarkDestroyed).toHaveBeenCalledWith(
@@ -1509,9 +1590,7 @@ describe('DELETE /api/codebases/:id', () => {
       mockListByCodebase.mockResolvedValueOnce([
         { ...MOCK_ENV, working_path: join(root, 'missing') },
       ]);
-      const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-        method: 'DELETE',
-      });
+      const response = await removeRequest(makeApp(), 'codebase-uuid-1');
       expect(response.status).toBe(200);
       expect(mockRemoveWorktree).not.toHaveBeenCalled();
       expect(mockMarkDestroyed).toHaveBeenCalledWith(
@@ -1532,30 +1611,27 @@ describe('DELETE /api/codebases/:id', () => {
       mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
       mockListByCodebase.mockResolvedValueOnce([]);
       mockDeleteCodebase.mockRejectedValueOnce(failure);
-      const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-        method: 'DELETE',
-      });
+      const response = await removeRequest(makeApp(), 'codebase-uuid-1');
       expect(response.status).toBe(409);
     });
   }
 
-  test('returns 404 when codebase not found', async () => {
-    mockGetCodebase.mockResolvedValueOnce(null);
-    expect(
-      (await makeApp().request('/api/codebases/unknown-id', { method: 'DELETE' })).status
-    ).toBe(404);
+  test('answers an unknown project with 404 and its refusal', async () => {
+    const response = await removeRequest(makeApp(), 'unknown-id');
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { refusal: { code: string } }).refusal.code).toBe(
+      'unknown_project'
+    );
   });
 
   test('returns 500 when DB delete throws', async () => {
     mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([]);
     mockDeleteCodebase.mockRejectedValueOnce(new Error('internal: FK constraint violation'));
-    const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
-      method: 'DELETE',
-    });
+    const response = await removeRequest(makeApp(), 'codebase-uuid-1');
     expect(response.status).toBe(500);
     const text = await response.text();
-    expect(JSON.parse(text)).toEqual({ error: 'Failed to delete codebase' });
+    expect(JSON.parse(text)).toEqual({ error: 'Failed to remove the project' });
     expect(text).not.toContain('FK constraint violation');
   });
 });

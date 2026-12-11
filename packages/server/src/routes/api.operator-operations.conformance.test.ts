@@ -33,6 +33,17 @@ const REFUSAL_STATUS = {
   no_owner_answered: 409,
   not_stopped: 409,
   some_refused: 409,
+  ambiguous_project: 400,
+  base_branch_invalid: 400,
+  base_branch_not_found: 400,
+  checkouts_held: 409,
+  clone_holds_other_checkouts: 409,
+  clone_path_unreadable: 409,
+  active_containers: 409,
+  active_worktrees: 409,
+  registration_changed: 409,
+  worktree_cleanup_failed: 500,
+  workspace_retained: 500,
   store_not_copyable: 409,
   store_absent: 409,
   copy_failed: 409,
@@ -119,5 +130,6 @@ function callerOnTheRequest(host: ConformanceHost): void {
 runOperatorConformance(
   'HTTP',
   ({ deps }) => httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS),
-  [callerOnTheRequest]
+  [callerOnTheRequest],
+  { signsIn: true }
 );

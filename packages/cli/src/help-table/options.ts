@@ -1,6 +1,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { COMMAND_FLAGS } from '../accepted-flags';
+import { flagOf } from '../args';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { OPERATION_FLAGS } from '../routes/operator-operations';
 import type { FlagHelp, FlagOwner } from './types';
@@ -50,10 +51,11 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      'Initial repository registration only; omit to follow the remote default. Use --base for a run override.',
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
+      { command: 'project', subcommand: 'set' },
     ],
   },
   {
@@ -349,12 +351,12 @@ export const orderedFlags: FlagHelp[] = [
  * flag an operation gains is in its help with no second edit.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
-  return Object.entries(cli.input).flatMap(([flag, input]) =>
+  return Object.entries(cli.input).flatMap(([key, input]) =>
     input === undefined
       ? []
       : [
           {
-            spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
+            spec: 'value' in input ? `--${flagOf(key)} ${input.value}` : `--${flagOf(key)}`,
             description: input.description,
           },
         ]

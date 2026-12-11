@@ -646,6 +646,8 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
+  project set --project <id|name> Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
+  project remove --project <id|name> Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
@@ -797,7 +799,8 @@ Options:
                              Cannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.
   --branch, -b <name>        Create worktree for branch (or reuse existing)
   --from, --from-branch <name> Create new branch from specific start point
-  --base-branch <name>       Initial repository registration only; omit to follow the remote default. Use --base for a run override.
+  --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
+                             to follow the remote default. Use --base for a run override.
   --base <branch>            Per-dispatch base override for epic slices (worktree cut-from + PR target)
   --workflow-source <path>   Read the workflow, its commands and scripts from this checkout root as it is
                              (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
@@ -875,6 +878,8 @@ Examples:
   archon project list --json
   archon project add --json
   archon project config <id|name> --json
+  archon project set --project <id|name> --clear-base-branch
+  archon project remove --project <id|name> --json
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
@@ -938,7 +943,7 @@ Examples:
 it('workflow run help distinguishes initial registration from the dispatch override', () => {
   const text = scopedHelpOptions(['workflow', 'run']);
   expect(text).toContain('--base-branch <name>');
-  expect(text).toContain('Initial repository registration only');
+  expect(text).toContain('Initial repository registration');
   expect(text).toContain('--base <branch>');
 });
 

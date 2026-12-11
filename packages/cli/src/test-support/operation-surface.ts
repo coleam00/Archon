@@ -14,6 +14,7 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
+import { flagOf } from '../args';
 import { runOperationCommand, type OperationCommandDeps } from '../commands/operator-operations';
 import type { CliOperations } from '../routes/operator-operations';
 import { captureCli } from './command';
@@ -22,17 +23,18 @@ type Word = string | number;
 const isWord = (value: unknown): value is Word =>
   typeof value === 'string' || typeof value === 'number';
 
-/** `value` as the flags of `key`, or undefined when no flag carries it. */
+/** `value` as the flags of input `key` (spelled by `flagOf`), or undefined when no flag carries it. */
 function flagsOf(key: string, value: unknown): string[] | undefined {
-  if (value === true) return [`--${key}`];
-  if (isWord(value)) return [`--${key}=${String(value)}`];
+  const flag = flagOf(key);
+  if (value === true) return [`--${flag}`];
+  if (isWord(value)) return [`--${flag}=${String(value)}`];
   if (Array.isArray(value) && value.every(isWord))
-    return value.map(item => `--${key}=${String(item)}`);
+    return value.map(item => `--${flag}=${String(item)}`);
   return undefined;
 }
 
 /**
- * The argv that spells `input` for `cli`, each key as its `--key=value` flags; or undefined
+ * The argv that spells `input` for `cli`, each key as its `--<flag>=value` flags; or undefined
  * when a flag cannot carry it, or no flag would select the operation.
  */
 function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | undefined {

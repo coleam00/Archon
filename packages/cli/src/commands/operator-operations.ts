@@ -5,7 +5,10 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
+import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
@@ -29,6 +32,7 @@ import {
 } from '@archon/core/operations/operator-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { flagOf } from '../args';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
@@ -87,7 +91,7 @@ function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
 }
 
 /**
- * The operation's input: its input flags, each filling the key it is named for, or
+ * The operation's input: its input flags, each filling the key it spells (`flagOf`), or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
  * validates it, not this.
  */
@@ -95,11 +99,13 @@ async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
   flags: OperationFlags
 ): Promise<unknown> {
-  const given = Object.keys(input).filter(key => flags[key] !== undefined);
+  const given = Object.keys(input).filter(key => flags[flagOf(key)] !== undefined);
   const fromFlags =
     given.length === 0
       ? undefined
-      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
+      : Object.fromEntries(
+          given.map(key => [key, flagValue(input[key]?.kind, flags[flagOf(key)])])
+        );
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -182,6 +188,14 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 }
 
 /**
+ * Project removal reads and writes the SQL tables directly: on a file store it would find no
+ * registration and still delete the managed clone, so that store refuses it before anything.
+ */
+async function refuseOnFileStore(): Promise<never> {
+  throw new FileStoreUnsupportedError('project removal');
+}
+
+/**
  * Drain every host this install's trigger files name, as `hold lift` does after it opens
  * capacity, each failure as the operator reads it. Preparing a binding start reads the
  * trusted forge env, so the drain builds its own executing host, as `hold` does.
@@ -226,6 +240,11 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    projects: {
+      codebases: host.records.codebases,
+      users: host.records.users,
+      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
+    },
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {

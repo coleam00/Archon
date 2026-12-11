@@ -10,7 +10,7 @@ import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import type { CliFlag } from '../args';
+import { type CliFlag, flagOf } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -56,7 +56,7 @@ function selects(
     cli.command[0] === command &&
     cli.command[1] === subcommand &&
     (cli.selectedBy === undefined ||
-      flags[cli.selectedBy] !== undefined ||
+      flags[flagOf(cli.selectedBy)] !== undefined ||
       flags['data-file'] !== undefined)
   );
 }

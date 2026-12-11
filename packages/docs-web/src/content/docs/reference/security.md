@@ -215,3 +215,7 @@ The CLI is always the local operator. On a single-user install (web auth off and
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
+
+## Who can change a project
+
+A project has no starter, so changing its base branch or removing it follows the column for a run with no recorded starter: only the local operator or an admin may. This holds for [`archon project set`](/reference/cli/#project-set) and [`project remove`](/reference/cli/#project-remove), `POST /api/projects/base-branch` and `POST /api/projects/remove`, and chat's `/remove-project`. Anyone else is refused before the project is read, and nothing changes: HTTP answers 403 with the refusal `not_permitted`, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP.

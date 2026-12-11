@@ -103,6 +103,67 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
+  setBaseBranch: {
+    name: 'setBaseBranch',
+    cli: {
+      command: ['project', 'set'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        baseBranch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch its worktrees start from; the project's reachable remote must advertise it",
+        },
+        clearBaseBranch: {
+          kind: 'boolean',
+          description: "Follow the remote's default branch instead of a pinned one",
+        },
+      },
+      usage:
+        'Usage: archon project set --project <id|name> --base-branch <name> | --clear-base-branch [--json]\n' +
+        '       archon project set --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/projects/base-branch',
+      summary: "Set a registered project's base branch, or let it follow the remote default",
+      names: { input: 'SetProjectBaseBranchBody', result: 'SetProjectBaseBranchResponse' },
+      failure: "Failed to set the project's base branch",
+    },
+  },
+  removeProject: {
+    name: 'removeProject',
+    cli: {
+      command: ['project', 'remove'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        force: {
+          kind: 'boolean',
+          description:
+            'Remove even while runs or asks hold its checkouts; containers and a worktree\nGit will not remove still keep the project',
+        },
+      },
+      usage:
+        'Usage: archon project remove --project <id|name> [--force] [--json]\n' +
+        '       archon project remove --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/projects/remove',
+      summary: 'Remove a project: its worktrees, its registration, and its managed clone',
+      names: { input: 'RemoveProjectBody', result: 'RemoveProjectResponse' },
+      failure: 'Failed to remove the project',
+    },
+  },
   run_cancel: {
     name: 'run_cancel',
     cli: {

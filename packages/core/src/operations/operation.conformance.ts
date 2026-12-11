@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { IWorkflowHostStore } from '../workflows/host-store';
+import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
@@ -24,23 +26,31 @@ import {
   type Refusal,
   type TableDeps,
 } from './operation';
+import { projectConformance } from './project-operations.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
 
-/** A surface under test: it carries `input` to operation `name` through its own transport. */
+/**
+ * A surface under test: it carries `input` to operation `name` through its own transport,
+ * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
+ * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
+ * it always acts as the operator.
+ */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
+  callAs?(webIdentity: string, name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
 }
 
-/** The install a surface acts on: the deps of the operations, and the store behind them. */
+/** The install a surface acts on: the deps of the operations, and the stores behind them. */
 export interface ConformanceInstall {
   /** `ARCHON_HOME`: a surface that builds its own deps, as the CLI does, opens the install here. */
   home: string;
   deps: OperatorDeps;
   store: IWorkflowStore;
+  users: IWorkflowHostStore['users'];
 }
 
 /**
@@ -53,6 +63,13 @@ export interface ConformanceHost extends ConformanceInstall {
   hostId: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
+  /**
+   * Whether the surface can sign a user in, known when the tests are registered, so a
+   * fixture that judges who asks registers only where it can run.
+   */
+  signsIn: boolean;
+  /** The surface's `callAs`; it throws on a surface that cannot sign a user in. */
+  callAs: NonNullable<OperationSurface<OperatorOperationName>['callAs']>;
 }
 
 const CONFORMANCE_HOST_ID = 'conformance-host';
@@ -60,6 +77,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  projectConformance,
   runOperationsConformance,
   capacityConformance,
   homeBackupConformance,
@@ -68,17 +86,18 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
   table: T,
-  deps: TableDeps<T>
+  deps: TableDeps<T>,
+  users: Pick<IWorkflowHostStore['users'], 'findUserByPlatformIdentity'>
 ): OperationSurface<keyof T & string> {
+  const invoke = (name: keyof T & string, input: Record<string, unknown>, actor: RunActor) =>
+    invokeOperation(table[name], depsOf(table, deps, name), input, actor, 'conformance');
   return {
-    call: (name, input) =>
-      invokeOperation(
-        table[name],
-        depsOf(table, deps, name),
-        input,
-        { kind: 'operator' },
-        'conformance'
-      ),
+    call: (name, input) => invoke(name, input, { kind: 'operator' }),
+    callAs: async (webIdentity, name, input) => {
+      const user = await users.findUserByPlatformIdentity('web', webIdentity);
+      if (user === null) throw new Error(`No user has the web identity ${webIdentity}.`);
+      return invoke(name, input, { kind: 'user', userId: user.id });
+    },
   };
 }
 
@@ -86,13 +105,16 @@ export function coreSurface<T extends OperationTable>(
  * Run every fixture suite against the surface `connect` builds over one scratch install.
  * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
  * can carry, such as a caller named on an HTTP request; they run over the same install.
+ * `signsIn` says whether the surface has `callAs`; the install refuses to open when the two
+ * disagree.
  */
 export function runOperatorConformance(
   surface: string,
   connect: (
     install: ConformanceInstall
   ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
-  ownFixtures: readonly ((host: ConformanceHost) => void)[] = []
+  ownFixtures: readonly ((host: ConformanceHost) => void)[] = [],
+  { signsIn = false }: { signsIn?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -114,6 +136,11 @@ export function runOperatorConformance(
       get store() {
         return live().store;
       },
+      get users() {
+        return live().users;
+      },
+      signsIn,
+      callAs: (webIdentity, name, input) => live().callAs(webIdentity, name, input),
       call: (name, input) => live().call(name, input),
     };
 
@@ -154,6 +181,7 @@ export function runOperatorConformance(
       );
       const { createWorkflowStore } = await import('../workflows/store-adapter');
       const { createCodebase } = await import('../db/codebases');
+      const { deleteProject } = await import('./project-delete');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost } = await import('../workflows/resource-start-host');
       const store = createWorkflowStore();
@@ -165,6 +193,7 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        projects: { codebases: records.codebases, users: records.users, deleteProject },
         runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
@@ -186,16 +215,26 @@ export function runOperatorConformance(
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
       };
-      const connected = await connect({ home, deps, store });
+      const connected = await connect({ home, deps, store, users: records.users });
+      // Through JSON, so every surface is compared as it would be read on the wire.
+      const wire = async (outcome: Promise<SurfaceOutcome>) =>
+        JSON.parse(JSON.stringify(await outcome)) as SurfaceOutcome;
+      const { callAs } = connected;
+      if ((callAs !== undefined) !== signsIn)
+        throw new Error(`${surface} ${signsIn ? 'has no' : 'has a'} callAs, against its signsIn.`);
       open = {
         home,
         codebaseId,
         hostId: CONFORMANCE_HOST_ID,
         deps,
         store,
-        // Through JSON, so every surface is compared as it would be read on the wire.
-        call: async (name, input) =>
-          JSON.parse(JSON.stringify(await connected.call(name, input))) as SurfaceOutcome,
+        users: records.users,
+        call: (name, input) => wire(connected.call(name, input)),
+        signsIn,
+        callAs: (webIdentity, name, input) => {
+          if (callAs === undefined) throw new Error(`${surface} cannot sign a user in.`);
+          return wire(callAs.call(connected, webIdentity, name, input));
+        },
       };
     });
 
