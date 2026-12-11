@@ -4,10 +4,12 @@
  * Must run in its own bun test invocation because it mocks @archon/paths
  * with BUNDLED_IS_BINARY=true, which conflicts with other test files.
  */
-import { homedir } from 'node:os';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterAll, afterEach, spyOn } from 'bun:test';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { createMockLogger } from '../test/mocks/logger';
 import { ClassifiedProviderError } from '../shared/failure';
 
@@ -122,6 +124,8 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
   const autodetected = [
     `${homedir()}/.npm-global/bin/codex`,
     '/usr/local/bin/codex',
+    // Codex's standalone installer links the binary here.
+    join(homedir(), '.local', 'bin', 'codex'),
     // Only probed on darwin-arm64.
     ...(process.platform === 'darwin' && process.arch === 'arm64'
       ? ['/opt/homebrew/bin/codex']
@@ -172,5 +176,61 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('directory');
 
     await expect(resolver.resolveCodexBinaryPath()).rejects.toThrow('Codex CLI binary not found');
+  });
+});
+
+// An operator who installed Codex with an npm prefix the probes do not list, or put a
+// release binary on PATH themselves, has it on PATH only. These tests put a real file on
+// a temp PATH and make every fixed path miss, whatever this machine has installed there.
+describe('resolveCodexBinaryWithSource PATH lookup (binary mode)', () => {
+  const trackTempRoot = trackTempRoots();
+  const originalEnv = process.env.CODEX_BIN_PATH;
+  const originalPath = process.env.PATH;
+  let pathKindSpy: ReturnType<typeof spyOn> | undefined;
+
+  /** A temp PATH directory holding an executable `codex`. */
+  function codexOnPath(): string {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-codex-path-')));
+    const binary = join(dir, CODEX_BINARY_NAME);
+    writeFileSync(binary, '#!/bin/sh\n');
+    chmodSync(binary, 0o755);
+    process.env.PATH = dir;
+    return binary;
+  }
+
+  beforeEach(() => {
+    delete process.env.CODEX_BIN_PATH;
+  });
+
+  afterEach(() => {
+    pathKindSpy?.mockRestore();
+    pathKindSpy = undefined;
+    process.env.PATH = originalPath;
+    if (originalEnv !== undefined) process.env.CODEX_BIN_PATH = originalEnv;
+    else delete process.env.CODEX_BIN_PATH;
+  });
+
+  test('finds codex on PATH when nothing is pinned and no fixed path has it', async () => {
+    const binary = codexOnPath();
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === binary ? 'file' : 'missing'
+    );
+
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+      path: binary,
+      source: 'path',
+    });
+  });
+
+  test('an autodetect path wins over PATH', async () => {
+    const binary = codexOnPath();
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === binary || path === FIRST_AUTODETECT_PATH ? 'file' : 'missing'
+    );
+
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+      path: FIRST_AUTODETECT_PATH,
+      source: 'autodetect',
+    });
   });
 });
