@@ -52,10 +52,11 @@ const OPENAI_JWT_CLAIM_PATH = 'https://api.openai.com/auth';
 
 /**
  * The OpenAI subscription credential blob Archon stores. Superset of Pi's
- * `{ access, refresh, expires, accountId }` shape (delivery to Pi's auth.json
- * tolerates the extra field — Pi's `OAuthCredentials` is index-signature
- * open), plus the `id_token` the Codex CLI requires. `expires` is the raw
- * expiry with no write-time skew, as Pi stores it for this vendor.
+ * `{ access, refresh, expires, accountId }` shape, plus the `id_token` the
+ * Codex CLI requires. Pi receives the grant as an in-memory `Credential`
+ * through its delivered credential store, never through its auth.json; the
+ * extra field is safe because Pi's `OAuthCredentials` is index-signature open.
+ * `expires` is the raw expiry with no write-time skew, as Pi stores it for this vendor.
  */
 interface OpenAiOAuthCredentials extends SubscriptionOAuthCredentials {
   /** ChatGPT account id derived from the access-token JWT claim. */
