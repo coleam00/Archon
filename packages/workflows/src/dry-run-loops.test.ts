@@ -575,4 +575,125 @@ describe('dry-run loops', () => {
       result.trace.filter(entry => entry.nodeId === 'polish').map(entry => entry.resolvedText)
     ).toEqual(['outer: [] inner: []', 'outer: [A-OUT] inner: []']);
   });
+
+  test('clears a nested loop_group export when skipped or failed in a later outer round (#6808)', async () => {
+    const cwd = commandFiles({});
+
+    // Case 1: nested group exports in outer round 1, then skips in outer round 2.
+    const skipWorkflow = makeTestWorkflow({
+      name: 'nested-skip-export',
+      nodes: [
+        { id: 's', prompt: 'source' },
+        {
+          id: 'outer',
+          depends_on: ['s'],
+          loop_group: {
+            max_iterations: 2,
+            until: 'NEVER',
+            on_exhausted: 'complete',
+            nodes: [
+              {
+                id: 'inner',
+                when: "$LOOP_PREV.marker.output != 'MARK'",
+                loop_group: {
+                  max_iterations: 1,
+                  until: 'INNER_DONE',
+                  nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],
+                },
+              },
+              { id: 'marker', prompt: 'marker', depends_on: ['inner'], trigger_rule: 'all_done' },
+              {
+                id: 'report',
+                prompt: 'report',
+                depends_on: ['inner'],
+                trigger_rule: 'all_done',
+                when: "$LOOP_PREV.marker.output == 'MARK'",
+                context: { resume: 's' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const skipResult = await dryRunWorkflow({
+      workflow: skipWorkflow,
+      cwd,
+      stubs: { s: 'S', owner: 'INNER_DONE', marker: 'MARK', report: 'R' },
+    });
+    const skipReport = skipResult.trace.find(
+      entry => entry.nodeId === 'report' && entry.iteration === 2
+    );
+    expect(skipReport?.state).toBe('stubbed');
+    expect(skipReport?.session).toEqual({ source: 's', continues: 's' });
+
+    // Case 2: nested group exports in outer round 1, then fails (unmet until) in outer round 2.
+    const failWorkflow = makeTestWorkflow({
+      name: 'nested-fail-export',
+      nodes: [
+        { id: 's', prompt: 'source' },
+        {
+          id: 'outer',
+          depends_on: ['s'],
+          loop_group: {
+            max_iterations: 2,
+            until: 'NEVER',
+            on_exhausted: 'complete',
+            nodes: [
+              { id: 'phase', prompt: 'phase' },
+              {
+                id: 'inner',
+                depends_on: ['phase'],
+                loop_group: {
+                  max_iterations: 1,
+                  until: 'INNER_DONE',
+                  nodes: [
+                    { id: 'owner', prompt: 'owner', context: { resume: 's' } },
+                    {
+                      id: 'ok',
+                      prompt: 'ok',
+                      depends_on: ['owner'],
+                      when: "$phase.output == 'PASS'",
+                    },
+                    {
+                      id: 'bad',
+                      prompt: 'bad',
+                      depends_on: ['owner'],
+                      when: "$phase.output == 'FAIL'",
+                    },
+                  ],
+                },
+              },
+              {
+                id: 'report',
+                prompt: 'report',
+                depends_on: ['inner'],
+                trigger_rule: 'all_done',
+                when: "$phase.output == 'FAIL'",
+                context: { resume: 's' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const failResult = await dryRunWorkflow({
+      workflow: failWorkflow,
+      cwd,
+      stubs: { s: 'S', owner: 'WORK', ok: 'INNER_DONE', bad: 'STILL_BROKEN', report: 'R' },
+      iterationStubs: { phase: ['PASS', 'FAIL'] },
+    });
+    const failInnerRound1 = failResult.trace.find(
+      entry => entry.nodeId === 'inner' && entry.iteration === 1
+    );
+    expect(failInnerRound1?.state).toBe('completed');
+    const failInnerRound2 = failResult.trace.find(
+      entry => entry.nodeId === 'inner' && entry.iteration === 2
+    );
+    expect(failInnerRound2?.state).toBe('failed');
+    const failReport = failResult.trace.find(
+      entry => entry.nodeId === 'report' && entry.iteration === 2
+    );
+    expect(failReport?.state).toBe('stubbed');
+    expect(failReport?.session).toEqual({ source: 's', continues: 's' });
+  });
 });
