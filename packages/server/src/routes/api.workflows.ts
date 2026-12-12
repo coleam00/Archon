@@ -212,14 +212,15 @@ async function resolveProjectRoot(
   // that is bad input, not a 500. A path beneath a regular file stats as ENOTDIR, which
   // throwIfNoEntry does not suppress, so it folds into the same refusal; other stat
   // failures (EACCES, ELOOP) still surface.
-  let isDirectory = false;
   try {
-    isDirectory = statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+      return { refused: 'INVALID_CWD' };
+    }
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code !== 'ENOTDIR') throw error;
+    return { refused: 'INVALID_CWD' };
   }
-  if (!isDirectory) return { refused: 'INVALID_CWD' };
   const project = await registeredProjectForPath(path, codebaseDb);
   return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
 }
