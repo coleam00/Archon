@@ -251,6 +251,43 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     ]);
   });
 
+  test('an item run index replaces the single-column one and carries the start time', async () => {
+    const keyColumns = async (index: string): Promise<string[]> =>
+      (
+        await scratch.query<{ column: string }>(
+          `SELECT a.attname::text AS column
+             FROM pg_index x
+             JOIN pg_class i ON i.oid = x.indexrelid
+             JOIN pg_class t ON t.oid = x.indrelid
+             CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+             JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+            -- Key columns only, as above: an INCLUDE column cannot order a seek.
+            WHERE k.ord <= x.indnkeyatts AND i.relname = $1
+            ORDER BY k.ord`,
+          [index]
+        )
+      ).rows.map(row => row.column);
+    const present = async (index: string): Promise<boolean> =>
+      ((await scratch.query('SELECT 1 FROM pg_class WHERE relname = $1', [index])).rowCount ?? 0) >
+      0;
+
+    // An older build's shape: the single-column index, and no index that carries the start time.
+    await scratch.query(
+      `CREATE INDEX IF NOT EXISTS idx_workflow_runs_item
+         ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL`
+    );
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_item_started');
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+    expect(await present('idx_workflow_runs_item')).toBe(true);
+
+    await boot();
+
+    // The read's seek names `item_id` alone; `started_at` orders the entries the seek returns,
+    // which is what lets the comparison reject a run without reading its row.
+    expect(await keyColumns('idx_workflow_runs_item_started')).toEqual(['item_id', 'started_at']);
+    expect(await present('idx_workflow_runs_item')).toBe(false);
+  });
+
   test('the victim of a real deadlock reruns its transaction and both commit', async () => {
     const db = new PostgresAdapter(scratchUrl);
     try {
