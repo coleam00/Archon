@@ -22,27 +22,22 @@ import { z } from 'zod';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
-import type { UserRole } from '../schemas/user';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
-import { authorizeRunAction } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 
 /**
- * What the capacity operations read: the store's slot read and a caller's role, beside the
- * drain of queued starts a set runs once the number is written.
+ * What the capacity operations read: the store's slot read, beside the drain of queued
+ * starts a set runs once the number is written.
  */
 export type CapacityDeps = QueuedStartDrainDeps & {
-  capacity: {
-    store: Pick<IResourceStartStore, 'listResourceSlots'>;
-    /** The role of a signed-in caller, for the operator-or-admin rule. */
-    roleOf(userId: string): Promise<UserRole | undefined>;
-  };
+  capacity: { store: Pick<IResourceStartStore, 'listResourceSlots'> };
 };
 
 export const capacityRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may change how many runs a resource admits. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The install config does not read, or cannot take the change. Nothing was written. */
   z.object({ code: z.literal('config_refused'), message: z.string() }),
   inputInvalidRefusalSchema,
@@ -136,17 +131,8 @@ export const setCapacityResultSchema = z.object({
 const capacitySet = operation(operatorDeclarations.capacitySet, {
   input: setCapacityInputSchema,
   result: setCapacityResultSchema,
-  refusals: { set: capacityRefusals, codes: ['not_permitted', 'config_refused'] },
-  run: async (deps, { resource, limit }, actor) => {
-    // An install-wide number reaches every user's runs, so no run's starter may set it: only
-    // the operator or an admin, as with a ruling.
-    const role = actor.kind === 'user' ? await deps.capacity.roleOf(actor.userId) : undefined;
-    if (!authorizeRunAction(actor, null, role))
-      return refuse({
-        code: 'not_permitted',
-        message:
-          'Only an admin can change how many runs a resource admits. An operator can grant admin with `archon user role <user-id> admin`.',
-      });
+  refusals: { set: capacityRefusals, codes: ['config_refused'] },
+  run: async (deps, { resource, limit }) => {
     let previous: number | null;
     try {
       previous = (await loadResourceCapacities()).get(resource) ?? null;

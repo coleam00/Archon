@@ -29,7 +29,7 @@ import { createWorkflowStore } from '../workflows/store-adapter';
 import { CO_WRITER_GRACE_MS, recordWakePass, wakerPassPath } from '../workflows/wake-last-pass';
 import type { BackupHomeResult, HomeBackupDeps } from './home-backup';
 import type { RestoreHomeResult } from './home-restore';
-import { invokeOperation } from './operation';
+import { invokeOperation, type PermissionDeps } from './operation';
 import { operatorOperations } from './operator-operations';
 
 const { backup, restore } = operatorOperations;
@@ -52,12 +52,13 @@ let backups: string;
 let codebaseId: string;
 let tick = 0;
 
-function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps {
+// The operator, who every call here acts as, is let through with no role read.
+function deps(storeKind: 'sqlite' | 'postgresql' = 'sqlite'): HomeBackupDeps & PermissionDeps {
   return {
+    roleOf: async () => undefined,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
-      getUserRole: async () => undefined,
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
     },
   };
@@ -529,8 +530,9 @@ test('refuses a run that went live once the install hold was set, checked again 
   // The run goes live, from another connection, the first time restore reads the clock while
   // its install hold is in the store: only a check made after the hold can see it.
   let wentLive = false;
-  const install = deps().install;
-  const liveUnderTheHold: HomeBackupDeps = {
+  const { install, roleOf } = deps();
+  const liveUnderTheHold: HomeBackupDeps & PermissionDeps = {
+    roleOf,
     install: {
       ...install,
       now: () => {

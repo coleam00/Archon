@@ -81,10 +81,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const deps: OperationCommandDeps<typeof table> = {
     store: { getWorkflowRun: async () => null },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-    capacity: {
-      store: { listResourceSlots: async () => [] },
-      roleOf: async () => undefined,
-    },
+    capacity: { store: { listResourceSlots: async () => [] } },
   };
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
     runOperationCommand(table, deps, 'capacityList', {}, true)

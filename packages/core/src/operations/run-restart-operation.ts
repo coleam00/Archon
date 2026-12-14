@@ -23,7 +23,6 @@ import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
   RunActionForbiddenError,
-  UserLookupFailedError,
   type RunActor,
 } from './run-authorization';
 import type { WorkflowOperations } from './workflow-operations';
@@ -219,7 +218,6 @@ const run_restart = operation(operatorDeclarations.run_restart, {
     ],
   },
   run: async (deps, input, actor) => {
-    if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
     const { runRestart } = deps;
     const target = await resolveRunTarget(deps, input, {
       applies: run => isListedStop(runRestart.store, run),

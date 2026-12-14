@@ -182,7 +182,9 @@ export function registerApiRoutes(
   registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
-    projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
+    // The one role lookup the table reads to check an admin-only operation's caller.
+    roleOf: async userId => (await getUserById(userId))?.role,
+    projects: { codebases: codebaseDb, deleteProject },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
@@ -201,20 +203,10 @@ export function registerApiRoutes(
     runTargets: { store: workflowStore, codebases: hostStore.codebases },
     continueRun: serverContinueRun(webAdapter),
     drainQueuedStarts,
-    capacity: {
-      store: createWorkflowStore(),
-      roleOf: async (userId: string) => (await getUserById(userId))?.role,
-    },
-    itemConfig: {
-      store: workflowStore,
-      roleOf: async (userId: string) => (await getUserById(userId))?.role,
-    },
-    holds: {
-      store: workflowStore,
-      codebases: hostStore.codebases,
-      roleOf: async (userId: string) => (await getUserById(userId))?.role,
-    },
-    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
+    capacity: { store: createWorkflowStore() },
+    itemConfig: { store: workflowStore },
+    holds: { store: workflowStore, codebases: hostStore.codebases },
+    install: homeBackupInstall(appVersion),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.

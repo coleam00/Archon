@@ -5,8 +5,8 @@
  * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
  * This module is the one place that turns an operator's `project` and `item` into a hold
- * target and decides who may write a hold. What a hold keeps stays the store's
- * (`keepingHolds`). A lift or allow then drains the queued starts this process drains
+ * target; who may write a hold is declared (`admin`) and checked by the operator table. What
+ * a hold keeps stays the store's (`keepingHolds`). A lift or allow then drains the queued starts this process drains
  * (`drainQueuedStarts`, which each surface supplies, as for a capacity change), so what the
  * write opened starts at once; a failed drain is reported and never fails the write.
  */
@@ -28,7 +28,6 @@ import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
 } from '../services/project-reference';
-import type { UserRole } from '../schemas/user';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { projectRefForCodebase } from './attention-queue';
 import {
@@ -39,11 +38,11 @@ import {
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
-import { authorizeRunAction, requireStartActor, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './run-authorization';
 
 /**
  * What the hold operations read and write: the store's holds, the registered projects a
- * target names, a caller's role, and the drain a lift or allow runs once it is written.
+ * target names, and the drain a lift or allow runs once it is written.
  */
 export type HoldDeps = QueuedStartDrainDeps & {
   holds: {
@@ -52,8 +51,6 @@ export type HoldDeps = QueuedStartDrainDeps & {
       'setHold' | 'allowHold' | 'liftHold' | 'listHolds' | 'listHeldStarts'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
-    /** The role of a signed-in caller, for the operator-or-admin rule. */
-    roleOf(userId: string): Promise<UserRole | undefined>;
   };
 };
 
@@ -65,7 +62,7 @@ export const holdRefusalSchema = z.discriminatedUnion('code', [
   /** `project` is a name two registered projects share; name one by id. */
   z.object({ code: z.literal('project_ambiguous'), message }),
   /** Only the operator or an admin may set, allow or lift a hold. */
-  z.object({ code: z.literal('not_permitted'), message }),
+  notPermittedRefusalSchema,
   /** A hold on a scope an allow opens: lift the allow first. */
   z.object({ code: z.literal('allowed'), message }),
   /** An allow on a scope that is held itself: lift its hold instead. */
@@ -167,28 +164,15 @@ async function holdTarget(
 }
 
 /**
- * The name a hold or allow records as who set it, or undefined when the actor may not write
- * holds. A hold has no starter, so the run rule with no starter leaves the operator and an
- * admin. The operator is recorded by the name it declared (`--as`), else by its surface; a
- * user by id. A caller who cannot be looked up throws `UserLookupFailedError`.
+ * The name a hold or allow records as who set it: the operator by the name it declared
+ * (`--as`), else by its surface; a user by id. The table let only the operator or an admin
+ * through, so the actor is known.
  */
-async function holder(
-  deps: HoldDeps,
-  actor: RunActor,
-  via: RecordSurface
-): Promise<string | undefined> {
+function holder(actor: RunActor, via: RecordSurface): string {
   const known = requireStartActor(actor);
-  const role = known.kind === 'user' ? await deps.holds.roleOf(known.userId) : undefined;
-  if (!authorizeRunAction(known, null, role)) return undefined;
   if (known.kind === 'user') return known.userId;
   return known.kind === 'operator' ? (known.declared ?? via) : via;
 }
-
-const NOT_PERMITTED = {
-  code: 'not_permitted',
-  message:
-    'Only the operator or an admin can set, allow or lift a hold. An operator can grant admin with `archon user role <user-id> admin`.',
-} as const;
 
 /** A waiting start's key, to find it again after a write. */
 function startKey(start: HeldStart): string {
@@ -260,17 +244,15 @@ const set = operation(operatorDeclarations['hold-set'], {
   result: setHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'not_permitted', 'allowed'],
+    codes: ['unknown_project', 'project_ambiguous', 'allowed'],
   },
   run: async (deps, input, actor, via) => {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
-    const setBy = await holder(deps, actor, via);
-    if (setBy === undefined) return refuse(NOT_PERMITTED);
     try {
       const { hold, alreadySet } = await deps.holds.store.setHold({
         target: resolved.target,
-        setBy,
+        setBy: holder(actor, via),
         reason: input.reason ?? null,
       });
       return { ok: true, result: { hold, alreadySet } };
@@ -307,19 +289,17 @@ const allow = operation(operatorDeclarations['hold-allow'], {
   result: allowHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'not_permitted', 'held', 'not_held'],
+    codes: ['unknown_project', 'project_ambiguous', 'held', 'not_held'],
   },
   run: async (deps, input, actor, via) => {
     const resolved = await projectTarget(deps, input.project, input.item);
     if (!resolved.ok) return resolved;
-    const setBy = await holder(deps, actor, via);
-    if (setBy === undefined) return refuse(NOT_PERMITTED);
     // Two reads around the write, not a lock: they say what the write opened.
     const before = await deps.holds.store.listHeldStarts();
     try {
       const { allows, alreadySet } = await deps.holds.store.allowHold({
         target: resolved.target,
-        setBy,
+        setBy: holder(actor, via),
         reason: input.reason ?? null,
       });
       return { ok: true, result: { allows, alreadySet, ...(await startOpened(deps, before)) } };
@@ -355,12 +335,11 @@ const lift = operation(operatorDeclarations['hold-lift'], {
   result: liftHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'not_permitted', 'nothing_to_lift'],
+    codes: ['unknown_project', 'project_ambiguous', 'nothing_to_lift'],
   },
-  run: async (deps, input, actor, via) => {
+  run: async (deps, input) => {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
-    if ((await holder(deps, actor, via)) === undefined) return refuse(NOT_PERMITTED);
     const before = await deps.holds.store.listHeldStarts();
     const lifted = await deps.holds.store.liftHold(resolved.target);
     if (lifted.lifted === null)

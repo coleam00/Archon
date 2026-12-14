@@ -33,6 +33,7 @@ import {
   type TableDeps,
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
+import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
@@ -97,6 +98,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemConfigConformance,
   homeBackupConformance,
   holdConformance,
+  permissionConformance,
 ];
 
 /** The operations of `table` called directly: the surface every other one translates. */
@@ -219,7 +221,8 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
-        projects: { codebases: records.codebases, users: records.users, deleteProject },
+        roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        projects: { codebases: records.codebases, deleteProject },
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
@@ -254,23 +257,12 @@ export function runOperatorConformance(
           });
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
-        capacity: {
-          store,
-          roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        },
-        itemConfig: {
-          store,
-          roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        },
-        holds: {
-          store,
-          codebases: records.codebases,
-          roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        },
+        capacity: { store },
+        itemConfig: { store },
+        holds: { store, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',
-          getUserRole: async () => undefined,
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
       };

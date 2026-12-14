@@ -5,20 +5,27 @@
  */
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, operationTable, refusalSet } from './operation';
+import { notPermittedRefusalSchema } from './run-authorization';
 
 export const echoRefusals = refusalSet({
   name: 'EchoRefusal',
   schema: z.discriminatedUnion('code', [
     z.object({ code: z.literal('echo_refused'), message: z.string() }),
+    notPermittedRefusalSchema,
     inputInvalidRefusalSchema,
   ]),
-  kinds: { echo_refused: 'conflict', input_invalid: 'invalid' },
-  described: { conflict: 'The echo refused this value', invalid: 'The input does not fit' },
+  kinds: { echo_refused: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
+  described: {
+    conflict: 'The echo refused this value',
+    forbidden: 'Only the operator or an admin may',
+    invalid: 'The input does not fit',
+  },
 });
 
 const echo = operationOver<object>()(
   {
     name: 'echo',
+    permission: 'anyone',
     cli: {
       command: ['test', 'echo'],
       input: {
@@ -75,6 +82,7 @@ const tallyHttp = (path: string) =>
 const tally = operationOver<object>()(
   {
     name: 'tally',
+    permission: 'anyone',
     cli: {
       command: ['test', 'tally'],
       input: { atMost: { kind: 'integer', value: '<n>', description: 'The most to tally' } },
@@ -94,6 +102,7 @@ const tally = operationOver<object>()(
 const tallyEvery = operationOver<object>()(
   {
     name: 'tallyEvery',
+    permission: 'anyone',
     cli: {
       command: ['test', 'tally'],
       modeFlag: { flag: 'every', description: 'Tally every item' },

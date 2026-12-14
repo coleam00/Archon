@@ -29,7 +29,7 @@ import {
   type HomeBackupDeps,
   type ListBackupsResult,
 } from './home-backup';
-import { invokeOperation } from './operation';
+import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
 const { backup, listBackups } = homeBackupOperationEntries;
@@ -52,12 +52,15 @@ const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
 let home: string;
 let tick = 0;
 
-function deps(storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'): HomeBackupDeps {
+// The operator, who every call here acts as, is let through with no role read.
+function deps(
+  storeKind: 'sqlite' | 'postgresql' | 'files' = 'sqlite'
+): HomeBackupDeps & PermissionDeps {
   return {
+    roleOf: async () => undefined,
     install: {
       engineVersion: '9.9.9',
       storeKind: async () => storeKind,
-      getUserRole: async userId => (userId === 'admin' ? 'admin' : 'member'),
       // One second apart, so two backups into one directory never share a name.
       now: () => new Date(Date.UTC(2026, 11, 11) + 1000 * tick++),
     },
@@ -543,26 +546,6 @@ describe('backup', () => {
       refusal: { code: 'copy_failed' },
     });
     expect(await readdir(failed)).toEqual([]);
-  });
-
-  test('only the operator or an admin may back up or list', async () => {
-    openStore().close();
-    const to = await scratch('dest');
-    for (const actor of [
-      { kind: 'unidentified' },
-      { kind: 'user', userId: 'member' },
-    ] as RunActor[]) {
-      expect(await run({ to }, actor)).toMatchObject({
-        ok: false,
-        refusal: { code: 'not_permitted' },
-      });
-      expect(await list(to, actor)).toMatchObject({
-        ok: false,
-        refusal: { code: 'not_permitted' },
-      });
-    }
-    expect(await readdir(to)).toEqual([]);
-    expect(await run({ to }, { kind: 'user', userId: 'admin' })).toMatchObject({ ok: true });
   });
 });
 

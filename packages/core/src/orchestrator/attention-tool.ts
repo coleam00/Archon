@@ -22,6 +22,7 @@ import type {
   AttentionStart,
 } from '../operations/attention-operations';
 import {
+  invokeOperation,
   parseOperationInput,
   type InputInvalidRefusal,
   type RefusalOf,
@@ -426,10 +427,12 @@ async function answerItem(
   const raw = answerInput(input);
   if (typeof raw === 'string') return raw;
   const ref = typeof raw.ref === 'string' ? raw.ref : '';
+  // Parsed here only to word the reply; the invocation parses it again, as it does for every
+  // surface, before it runs.
   const parsed = parseOperationInput(operatorOperations.answer, raw);
   if (!parsed.ok) return notAnswered(ref, parsed.refusal);
   const answer = parsed.input;
-  const outcome = await operatorOperations.answer.run(ctx, answer, ctx.actor, SURFACE);
+  const outcome = await invokeOperation(operatorOperations.answer, ctx, raw, ctx.actor, SURFACE);
   if (!outcome.ok) return notAnswered(answer.ref, outcome.refusal);
   const { result } = outcome;
   if (result.answered === 'ask') {
@@ -504,10 +507,9 @@ async function labelItem(
 ): Promise<string> {
   const ref = typeof input.item === 'string' ? input.item : '';
   const decoded = labelInput(input);
-  const parsed = decoded.ok ? parseOperationInput(operatorOperations.label, decoded.raw) : decoded;
-  const outcome = parsed.ok
-    ? await operatorOperations.label.run(ctx, parsed.input, ctx.actor, SURFACE)
-    : parsed;
+  const outcome = decoded.ok
+    ? await invokeOperation(operatorOperations.label, ctx, decoded.raw, ctx.actor, SURFACE)
+    : decoded;
   if (!outcome.ok)
     return `${notLabeled(ref, outcome.refusal)}\n${JSON.stringify({ ok: false, refusal: outcome.refusal })}`;
   const { result } = outcome;

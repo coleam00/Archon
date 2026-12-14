@@ -10,7 +10,12 @@
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
-import type { RunActor } from './run-authorization';
+import {
+  adminMay,
+  type NotPermittedRefusal,
+  type RoleOf,
+  type RunActor,
+} from './run-authorization';
 
 /**
  * Why an operation did not do what was asked. `message` is for whoever reads it; `code` and
@@ -176,12 +181,32 @@ export interface OperationHttp {
 }
 
 /**
- * What an operation is, as plain data: its name and its CLI and HTTP addresses. A surface
- * that routes before it knows whether an operation is selected reads only this; the
- * operation's implementation joins it by type (`operationOver`).
+ * Who may use an operation. Everyone who reaches the install may read; the operator's own
+ * side (the CLI, a workflow node) may do everything; a signed-in user may act on a run they
+ * started, or on anything as an admin; what has no starter needs an admin.
+ *
+ * - `anyone`: everyone who reaches the install. Nothing is checked.
+ * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
+ *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
+ *   among the codes `run` returns; the table decides nothing a second time.
+ * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
+ *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
+ */
+export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+
+/** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
+export interface PermissionDeps {
+  roleOf: RoleOf;
+}
+
+/**
+ * What an operation is, as plain data: its name, who may use it and its CLI and HTTP
+ * addresses. A surface that routes before it knows whether an operation is selected reads
+ * only this; the operation's implementation joins it by type (`operationOver`).
  */
 export interface OperationDeclaration {
   name: string;
+  permission: OperationPermission;
   cli: CliAddress;
   http: OperationHttp;
 }
@@ -236,11 +261,39 @@ export interface AnyOperation extends OperationDeclaration {
   ): Promise<OperationOutcome<OperationResult, Refusal>>;
 }
 
+/** An entry's deps: an `admin` entry's also carry the role the table checks. */
+type PermittedDeps<P extends OperationPermission, Deps> = P extends 'admin'
+  ? Deps & PermissionDeps
+  : Deps;
+
+/**
+ * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
+ * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
+ * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
+ * one.
+ */
+type PermissionRefusals<
+  P extends OperationPermission,
+  R extends Refusal,
+  Code,
+> = 'not_permitted' extends Code
+  ? P extends 'runStarter'
+    ? unknown
+    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
+  : P extends 'runStarter'
+    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : P extends 'admin'
+      ? NotPermittedRefusal extends R
+        ? unknown
+        : 'an admin entry needs a refusal set with notPermittedRefusalSchema'
+      : unknown;
+
 /**
  * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
- * declaration's CLI address is checked against the implementation's input, and the entry
- * keeps the declaration's own type, so a table can require the declaration it was given.
- * Curried, since `Deps` is given and the rest inferred.
+ * declaration's CLI address is checked against the implementation's input, its permission
+ * against the codes `run` returns, and the entry keeps the declaration's own type, so a
+ * table can require the declaration it was given. An `admin` entry's deps gain the
+ * `roleOf` the table reads. Curried, since `Deps` is given and the rest inferred.
  */
 export function operationOver<Deps>() {
   return <
@@ -267,8 +320,9 @@ export function operationOver<Deps>() {
     implementation: Omit<
       Operation<D['name'], Deps, Input, Result, R, Code>,
       keyof OperationDeclaration
-    >
-  ): Operation<D['name'], Deps, Input, Result, R, Code> & D => ({
+    > &
+      PermissionRefusals<D['permission'], R, Code>
+  ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => ({
     ...declaration,
     ...implementation,
   });
@@ -280,10 +334,14 @@ type Outcome<Op extends AnyOperation> = Awaited<ReturnType<Op['run']>>;
 export type DepsOf<Op extends AnyOperation> = Run<Op>[0];
 export type InputOf<Op extends AnyOperation> = z.output<Op['input']>;
 export type ResultOf<Op extends AnyOperation> = Extract<Outcome<Op>, { ok: true }>['result'];
-/** Every refusal the operation can return through a surface: its declared ones and `input_invalid`. */
+/**
+ * Every refusal the operation can return through a surface: its declared ones,
+ * `input_invalid`, and for an `admin` entry the table's `not_permitted`.
+ */
 export type RefusalOf<Op extends AnyOperation> =
   | Extract<Outcome<Op>, { ok: false }>['refusal']
-  | InputInvalidRefusal;
+  | InputInvalidRefusal
+  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never);
 
 /** A table of operations, each under its own name. */
 export type OperationTable = Readonly<Record<string, AnyOperation>>;
@@ -327,9 +385,10 @@ export function inputInvalid(error: z.ZodError): InputInvalidRefusal {
 /**
  * Run `operation` on an input its own schema parsed. A surface that serves every entry
  * holds it as a type parameter, so TypeScript reads `run` and `input` through `AnyOperation`;
- * an entry's `run` takes what its `input` parses to, which this signature restores.
+ * an entry's `run` takes what its `input` parses to, which this signature restores. Private:
+ * every surface runs an entry through `invokeOperation`, which checks who may first.
  */
-export function runOperation<Op extends AnyOperation>(
+function runOperation<Op extends AnyOperation>(
   operation: Op,
   deps: DepsOf<Op>,
   input: InputOf<Op>,
@@ -345,17 +404,39 @@ export function runOperation<Op extends AnyOperation>(
   return run.call(operation, deps, input, actor, via);
 }
 
-/** Parse `raw` as `operation`'s input, then run it: the call every surface but HTTP makes. */
+/**
+ * The refusal of a caller who may not use an `admin` entry, worded from its declaration so
+ * every surface and every entry says the same.
+ */
+export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
+  return {
+    code: 'not_permitted',
+    message: `Only the operator or an admin can use \`archon ${declaration.cli.command.join(' ')}\`. An operator can grant admin with \`archon user role <user-id> admin\`.`,
+  };
+}
+
+/**
+ * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
+ * declared permission first, so a caller who may not is refused before the input is read;
+ * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
+ * surface knows), and runs it. A caller who cannot be looked up on an `admin` entry throws
+ * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
+ */
 export async function invokeOperation<Op extends AnyOperation>(
   operation: Op,
   deps: DepsOf<Op>,
   raw: unknown,
   actor: RunActor,
-  via: RecordSurface
+  via: RecordSurface,
+  prepare?: (input: InputOf<Op>) => Promise<InputOf<Op>>
 ): Promise<OperationOutcome<ResultOf<Op>, RefusalOf<Op>>> {
+  // `operationOver` put `roleOf` in every admin entry's deps; a generic `Op` cannot show it.
+  if (operation.permission === 'admin' && !(await adminMay(actor, (deps as PermissionDeps).roleOf)))
+    return { ok: false, refusal: adminOnlyRefusal(operation) as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);
   if (!parsed.ok) return parsed;
-  return runOperation(operation, deps, parsed.input, actor, via);
+  const input = prepare === undefined ? parsed.input : await prepare(parsed.input);
+  return runOperation(operation, deps, input, actor, via);
 }
 
 /** The names of `table`'s entries. */
