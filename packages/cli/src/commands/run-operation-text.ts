@@ -172,7 +172,7 @@ type RunEntries = typeof runOperationEntries;
 export const RUN_OPERATION_TEXT: {
   [Name in keyof RunEntries]: OperationText<RunEntries[Name]>;
 } = {
-  run_cancel: {
+  runCancel: {
     text: async result => result.runs.map(run => cancelledLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -181,7 +181,7 @@ export const RUN_OPERATION_TEXT: {
         cancelAbandonLines(refusal)
       ),
   },
-  run_abandon: {
+  runAbandon: {
     text: async result => result.runs.map(run => abandonedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -189,7 +189,7 @@ export const RUN_OPERATION_TEXT: {
         refusal.code === 'some_refused' ? refusal.abandoned.map(abandonedLines) : []
       ),
   },
-  run_pause: {
+  runPause: {
     text: async result => result.runs.map(run => pauseRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -197,7 +197,7 @@ export const RUN_OPERATION_TEXT: {
         refusal.code === 'some_refused' ? refusal.requested.map(pauseRequestedLines) : []
       ),
   },
-  run_resume: {
+  runResume: {
     text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
     refusal: refusal =>
       refusalText(
@@ -205,7 +205,7 @@ export const RUN_OPERATION_TEXT: {
         refusal.code === 'some_refused' ? refusal.resumed.map(resumedLines) : []
       ),
   },
-  run_restart: {
+  runRestart: {
     text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
   },

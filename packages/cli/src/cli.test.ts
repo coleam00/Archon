@@ -588,7 +588,7 @@ describe('workflow answer flag rejection and command discovery', () => {
       await removeTempTree(plain);
     }
     // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
-    const usage = operationUsage(operatorDeclarations.answer.cli);
+    const usage = operationUsage(operatorDeclarations.attentionAnswer.cli);
     const refusals: [string[], string][] = [
       [['answer'], usage],
       [['answer', 'run-id'], usage],
@@ -1106,7 +1106,7 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.status).toBe(0);
     // What the merged cleanup prints for an install with no worktree, from its own text.
     expect(run.stdout.trim()).toBe(
-      await ISOLATION_OPERATION_TEXT.cleanupMerged.text(
+      await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
         { getWorkflowRun: async () => null }
       )
@@ -1137,8 +1137,8 @@ describe('isolation list and cleanup as operator operations', () => {
   });
 
   it('selects each cleanup by its flags, and the timer commands select none', () => {
-    expect(route(['isolation', 'cleanup', '--days', '3']).operation).toBe('cleanupStale');
-    expect(route(['isolation', 'list']).operation).toBe('environments');
+    expect(route(['isolation', 'cleanup', '--days', '3']).operation).toBe('isolationCleanupStale');
+    expect(route(['isolation', 'list']).operation).toBe('isolationList');
     expect(route(['isolation', 'cleanup', '--merged', '--include-closed']).refusal).toBeUndefined();
     expect(
       route(['isolation', 'cleanup', 'schedule', 'install', '--interval', '60']).operation
@@ -1159,8 +1159,8 @@ describe('isolation list and cleanup as operator operations', () => {
         });
         expect(result.status).toBe(1);
         const { error } = JSON.parse(result.stdout) as { error: string };
-        expect(error).toContain(operationUsage(operatorDeclarations.cleanupStale.cli));
-        expect(error).toContain(operationUsage(operatorDeclarations.cleanupMerged.cli));
+        expect(error).toContain(operationUsage(operatorDeclarations.isolationCleanupStale.cli));
+        expect(error).toContain(operationUsage(operatorDeclarations.isolationCleanupMerged.cli));
       } finally {
         await removeTempTree(root);
       }

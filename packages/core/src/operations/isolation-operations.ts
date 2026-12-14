@@ -194,7 +194,7 @@ export const listIsolationEnvironmentsResultSchema = z.object({
 });
 
 /** Every project's active environments and the container environments, read only. */
-const environments = operation(operatorDeclarations.environments, {
+const isolationList = operation(operatorDeclarations.isolationList, {
   input: z.strictObject({}),
   result: listIsolationEnvironmentsResultSchema,
   refusals: NO_REFUSALS,
@@ -461,7 +461,7 @@ function staleTotals(reports: readonly StaleCleanupProject[]): CleanupStaleResul
 }
 
 /** Remove eligible worktrees and containers by age. */
-const cleanupStale = operation(operatorDeclarations.cleanupStale, {
+const isolationCleanupStale = operation(operatorDeclarations.isolationCleanupStale, {
   input: z.strictObject({ days: z.number().int().min(0) }),
   result: cleanupStaleResultSchema,
   refusals: NO_REFUSALS,
@@ -562,7 +562,7 @@ export async function sweepMergedCleanup(options: {
 }
 
 /** Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote. */
-const cleanupMerged = operation(operatorDeclarations.cleanupMerged, {
+const isolationCleanupMerged = operation(operatorDeclarations.isolationCleanupMerged, {
   input: z.strictObject({
     /** Also remove worktrees covered by closed pull requests. */
     includeClosed: z.boolean().optional(),
@@ -578,4 +578,8 @@ const cleanupMerged = operation(operatorDeclarations.cleanupMerged, {
 });
 
 /** The isolation operations; each is an entry on the operator table. */
-export const isolationOperationEntries = { environments, cleanupStale, cleanupMerged } as const;
+export const isolationOperationEntries = {
+  isolationList,
+  isolationCleanupStale,
+  isolationCleanupMerged,
+} as const;

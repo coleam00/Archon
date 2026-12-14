@@ -3,7 +3,7 @@ import type { RunCancelRefusal } from '@archon/core/operations/run-operations';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 
 const cancelRefusalText = (refusal: RunCancelRefusal): string => {
-  const render = RUN_OPERATION_TEXT.run_cancel.refusal;
+  const render = RUN_OPERATION_TEXT.runCancel.refusal;
   if (!render) throw new Error('run_cancel has no refusal text');
   return render(refusal);
 };

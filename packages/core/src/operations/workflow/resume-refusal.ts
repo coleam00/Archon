@@ -17,7 +17,7 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
 
 /**
  * Why a resume left the run unchanged, as the engine decides it. An operator reads it through
- * the `run_resume` operation, whose one exhaustive projection (`resumeStateRefusal`) gives it
+ * the `runResume` operation, whose one exhaustive projection (`resumeStateRefusal`) gives it
  * its refusal code and whether it is final; the engine's own paths (wake, chat, dispatch) read
  * it here. `message` is the reason as an operator reads it.
  *

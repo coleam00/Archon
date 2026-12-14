@@ -32,7 +32,7 @@ import {
 import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 
-const { backup, listBackups } = homeBackupOperationEntries;
+const { backupCreate: backup, backupList: listBackups } = homeBackupOperationEntries;
 const track = trackTempRoots();
 const scratch = async (prefix: string): Promise<string> =>
   track(await mkdtemp(join(tmpdir(), `archon-home-backup-${prefix}-`)));
@@ -389,7 +389,7 @@ describe('backup', () => {
         refusal: { code: 'destination_inside_home' },
       });
     expect(existsSync(join(home, 'backups'))).toBe(false);
-    expect(await run({ to: join(home, 'backups'), 'inside-home': true })).toMatchObject({
+    expect(await run({ to: join(home, 'backups'), insideHome: true })).toMatchObject({
       ok: true,
     });
   });
@@ -397,7 +397,7 @@ describe('backup', () => {
   test('refuses a destination inside an entry it copies, even inside the home on purpose', async () => {
     openStore().close();
     const to = join(home, 'bindings', 'backups');
-    expect(await run({ to, 'inside-home': true })).toMatchObject({
+    expect(await run({ to, insideHome: true })).toMatchObject({
       ok: false,
       refusal: { code: 'destination_inside_home' },
     });
@@ -549,7 +549,7 @@ describe('backup', () => {
   });
 });
 
-describe('listBackups', () => {
+describe('backupList', () => {
   test('reports each backup from its manifest, each item present or missing, and names a manifest that does not read', async () => {
     openStore().close();
     const to = await scratch('dest');
@@ -712,7 +712,7 @@ describe('scheduled backups', () => {
     expect(backupTargetRefusal('sqlite', { to: join(home, 'backups') })).toMatchObject({
       refusal: { code: 'destination_inside_home' },
     });
-    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups'), 'inside-home': true })).toBe(
+    expect(backupTargetRefusal('sqlite', { to: join(home, 'backups'), insideHome: true })).toBe(
       undefined
     );
     expect(backupTargetRefusal('sqlite', { to: outside })).toBe(undefined);

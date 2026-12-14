@@ -237,7 +237,7 @@ const operation = operationOver<TriggerRetryDeps>();
  * Start a refused binding start again, from the start it recorded; or hand a stopped run's end
  * on to the trigger files that did not read when it completed.
  */
-const triggerRetryOperation = operation(operatorDeclarations.triggerRetry, {
+const triggerRetry = operation(operatorDeclarations.triggerRetry, {
   input: triggerRetryInputSchema,
   result: triggerRetryResultSchema,
   refusals: {
@@ -343,4 +343,4 @@ async function handOffFileOf(
 }
 
 /** The trigger operations; each is an entry on the operator table. */
-export const triggerOperationEntries = { triggerRetry: triggerRetryOperation } as const;
+export const triggerOperationEntries = { triggerRetry } as const;

@@ -156,7 +156,7 @@ export function registerChatInbound(
   ): Promise<ChatRunActionResponse> => {
     const { ref, choose, recommended, text } = action;
     const outcome = await invokeOperation(
-      operatorOperations.answer,
+      operatorOperations.attentionAnswer,
       {
         queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
         operations,
@@ -190,7 +190,7 @@ export function registerChatInbound(
     actor: RunActor
   ): Promise<ChatRunActionResponse> => {
     const outcome = await invokeOperation(
-      operatorOperations.run_cancel,
+      operatorOperations.runCancel,
       {
         runTargets: {
           store: createWorkflowStore(),

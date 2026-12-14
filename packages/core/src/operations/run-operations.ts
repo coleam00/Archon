@@ -48,7 +48,7 @@ import {
   type WorkflowOperations,
 } from './workflow-operations';
 
-/** What `run_cancel` reads: the target, and the one engine operation that cancels. */
+/** What `runCancel` reads: the target, and the one engine operation that cancels. */
 export type RunCancelDeps = RunTargetDeps & {
   operations: Pick<WorkflowOperations, 'cancelWorkflow'>;
 };
@@ -260,7 +260,7 @@ export const runCancelResultSchema = z.object({
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */
-const run_cancel = operationOver<RunCancelDeps>()(operatorDeclarations.run_cancel, {
+const runCancel = operationOver<RunCancelDeps>()(operatorDeclarations.runCancel, {
   input: runTargetSchema,
   result: runCancelResultSchema,
   refusals: {
@@ -418,7 +418,7 @@ export const runAbandonResultSchema = z.object({
  * would make almost every item with history ambiguous. With `all`, every run is attempted,
  * and any refusal refuses the operation as `some_refused`.
  */
-const run_abandon = operation(operatorDeclarations.run_abandon, {
+const runAbandon = operation(operatorDeclarations.runAbandon, {
   input: runTargetSchema,
   result: runAbandonResultSchema,
   refusals: {
@@ -554,7 +554,7 @@ export const runPauseResultSchema = z.object({
  * item's: its one running run, or with `all` each of them, in start order. Only the request
  * is recorded; the executor moves the run to `paused` itself.
  */
-const run_pause = operation(operatorDeclarations.run_pause, {
+const runPause = operation(operatorDeclarations.runPause, {
   input: runTargetSchema,
   result: runPauseResultSchema,
   refusals: {
@@ -695,7 +695,7 @@ export const runResumeResultSchema = z.object({
  * finished. With `all`, every run is attempted, and any refusal refuses the operation as
  * `some_refused`.
  */
-const run_resume = operation(operatorDeclarations.run_resume, {
+const runResume = operation(operatorDeclarations.runResume, {
   input: runTargetSchema,
   result: runResumeResultSchema,
   refusals: {
@@ -749,9 +749,9 @@ const run_resume = operation(operatorDeclarations.run_resume, {
 
 /** The run operations; each is an entry on the operator table. */
 export const runOperationEntries = {
-  run_cancel,
-  run_abandon,
-  run_pause,
-  run_resume,
+  runCancel,
+  runAbandon,
+  runPause,
+  runResume,
   ...runRestartEntries,
 } as const;

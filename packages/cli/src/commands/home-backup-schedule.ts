@@ -175,7 +175,7 @@ async function backUpAndPrune(
     // As the operator, whom the CLI acts as: the operation would permit it.
     const outcome = await takeBackup(
       await cliInstallDeps(),
-      { to, ...(insideHome ? { 'inside-home': true as const } : {}) },
+      { to, ...(insideHome ? { insideHome: true as const } : {}) },
       target.id
     );
     if (!outcome.ok) {
@@ -231,7 +231,7 @@ export async function installHomeBackupSchedule(
   // left to the job, which reports it.
   const refused = backupTargetRefusal(await loadOpenedStoreKind(), {
     to: settings.to,
-    ...(settings.insideHome ? { 'inside-home': true as const } : {}),
+    ...(settings.insideHome ? { insideHome: true as const } : {}),
   });
   if (refused) return refused;
   const config = homeBackupScheduleConfig(settings, intervalSeconds);

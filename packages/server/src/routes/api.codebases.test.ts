@@ -944,13 +944,13 @@ describe('POST /api/codebases', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: POST /api/projects/remove
+// Tests: POST /api/project/remove
 // ---------------------------------------------------------------------------
 
-/** POST /api/projects/remove for project `id`, forced or not: the operator removal route. */
+/** POST /api/project/remove for project `id`, forced or not: the operator removal route. */
 function removeRequest(app: OpenAPIHono, id: string, force = false): Promise<Response> {
   return Promise.resolve(
-    app.request('/api/projects/remove', {
+    app.request('/api/project/remove', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(force ? { project: id, force: true } : { project: id }),
@@ -958,7 +958,7 @@ function removeRequest(app: OpenAPIHono, id: string, force = false): Promise<Res
   );
 }
 
-describe('POST /api/projects/remove', () => {
+describe('POST /api/project/remove', () => {
   beforeEach(() => {
     // Deletion compares checkouts with Git's own registration, which needs the real form.
     mockCanonicalize.mockImplementation(canonicalForReal);

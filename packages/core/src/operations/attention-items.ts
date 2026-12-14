@@ -196,7 +196,7 @@ export function answerRefusalReason(verdict: AnswerVerdict): string | undefined 
  * why it is withheld: nothing holds it (no run holds or left it, or its run is gone), or its
  * run is one they may not act for. The chat tool's list is the one surface that lists through
  * this rather than showing every item: an agent offered only what it can act on. Every other
- * read, `get` included, shows every item. The install's `no_waker` item names other users'
+ * read, `attentionGet` included, shows every item. The install's `no_waker` item names other users'
  * runs too, so it keeps only the continuations whose run the actor may act on.
  */
 export async function visibleAttentionItem(
@@ -484,7 +484,7 @@ export async function withdrawAttentionItem(
   }
 }
 
-/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `get` reads it. */
+/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `attentionGet` reads it. */
 async function withdrawOther(
   deps: AttentionItemDeps,
   ref: string

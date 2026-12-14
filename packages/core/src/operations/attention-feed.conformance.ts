@@ -135,7 +135,9 @@ export function attentionFeedConformance(host: ConformanceHost): void {
     test('a label and a priority on an open item each deliver it again', async () => {
       const { ref } = await pausedWait();
       const after = await cursorNow();
-      expect(await host.call('label', { ref, set: { lane: 'feed' } })).toMatchObject({ ok: true });
+      expect(await host.call('attentionLabel', { ref, set: { lane: 'feed' } })).toMatchObject({
+        ok: true,
+      });
       const labeled = await changedSince(after);
       expect(labeled.items).toEqual([expect.objectContaining({ ref, labels: { lane: 'feed' } })]);
       const item = labeled.items[0]?.item;
@@ -177,7 +179,7 @@ export function attentionFeedConformance(host: ConformanceHost): void {
     test('a withdrawn ask is absent from the open refs', async () => {
       const ref = await openAsk();
       const after = await cursorNow();
-      expect(await host.call('withdraw', { ref })).toMatchObject({ ok: true });
+      expect(await host.call('attentionWithdraw', { ref })).toMatchObject({ ok: true });
       const batch = await changedSince(after);
       // Its item stops, as an item does whose last ask closed unanswered.
       expect(batch.items).toEqual([expect.objectContaining({ kind: 'stopped' })]);

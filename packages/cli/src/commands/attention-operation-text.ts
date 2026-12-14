@@ -42,10 +42,10 @@ type AttentionEntries = typeof attentionOperationEntries;
 export const ATTENTION_OPERATION_TEXT: {
   [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name]>;
 } = {
-  get: {
+  attentionGet: {
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
   },
-  answer: {
+  attentionAnswer: {
     text: async (result, store) => {
       if (result.answered === 'ask')
         return result.unchanged
@@ -59,7 +59,7 @@ export const ATTENTION_OPERATION_TEXT: {
     },
     refusal: refusalText,
   },
-  withdraw: {
+  attentionWithdraw: {
     text: async (result, store) =>
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
@@ -79,7 +79,7 @@ export const ATTENTION_OPERATION_TEXT: {
     },
     exitCode: result => (result.outcome === 'timeout' ? WAIT_DEADLINE_EXIT : 0),
   },
-  label: {
+  attentionLabel: {
     text: async result => {
       const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
       return `Labeled ${result.ref} (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;

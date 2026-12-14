@@ -220,34 +220,34 @@ Existing users keep their admin role on upgrade. Existing multi-user installs st
 
 Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is.
 
-A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `removeProject`.
+A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
 
 | Operation | CLI | Route | Who may use it |
 | --- | --- | --- | --- |
-| `get` | `archon workflow attention` | `GET /api/attention/item` | Anyone who reaches the install |
+| `attentionGet` | `archon workflow attention` | `GET /api/attention/get` | Anyone who reaches the install |
 | `attentionFeed` | `archon workflow attention` | `POST /api/attention/feed` | Anyone who reaches the install |
-| `answer` | `archon workflow answer` | `POST /api/attention/answer` | The run's starter or an admin |
-| `withdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
-| `label` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
-| `wait-signal` | `archon workflow signal` | `POST /api/waits/signal` | The run's starter or an admin |
-| `setBaseBranch` | `archon project set` | `POST /api/projects/base-branch` | Admin only |
-| `removeProject` | `archon project remove` | `POST /api/projects/remove` | Admin only |
-| `environments` | `archon isolation list` | `GET /api/isolation/environments` | Anyone who reaches the install |
-| `cleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup/stale` | Admin only |
-| `cleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup/merged` | Admin only |
-| `triggerRetry` | `archon trigger retry` | `POST /api/triggers/retry` | Admin only |
-| `run_cancel` | `archon workflow cancel` | `POST /api/workflows/runs/cancel` | The run's starter or an admin |
-| `run_abandon` | `archon workflow abandon` | `POST /api/workflows/runs/abandon` | The run's starter or an admin |
-| `run_pause` | `archon workflow pause` | `POST /api/workflows/runs/pause` | The run's starter or an admin |
-| `run_resume` | `archon workflow resume` | `POST /api/workflows/runs/resume` | The run's starter or an admin |
-| `run_restart` | `archon workflow restart` | `POST /api/workflows/runs/restart` | The run's starter or an admin |
-| `itemConfigSet` | `archon workflow config` | `POST /api/items/config` | Admin only |
-| `capacityList` | `archon capacity list` | `GET /api/capacity` | Anyone who reaches the install |
+| `attentionAnswer` | `archon workflow answer` | `POST /api/attention/answer` | The run's starter or an admin |
+| `attentionWithdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
+| `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
+| `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
+| `projectSet` | `archon project set` | `POST /api/project/set` | Admin only |
+| `projectRemove` | `archon project remove` | `POST /api/project/remove` | Admin only |
+| `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |
+| `isolationCleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup-stale` | Admin only |
+| `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
+| `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
+| `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
+| `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |
+| `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
+| `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
+| `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
+| `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
-| `backup` | `archon home backup` | `POST /api/home/backups` | Admin only |
-| `listBackups` | `archon home backups` | `GET /api/home/backups` | Admin only |
-| `restore` | `archon home restore` | `POST /api/home/restore` | Admin only |
-| `hold-set` | `archon hold set` | `POST /api/holds/set` | Admin only |
-| `hold-allow` | `archon hold allow` | `POST /api/holds/allow` | Admin only |
-| `hold-lift` | `archon hold lift` | `POST /api/holds/lift` | Admin only |
-| `hold-list` | `archon hold list` | `GET /api/holds` | Anyone who reaches the install |
+| `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |
+| `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
+| `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
+| `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
+| `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
+| `holdLift` | `archon hold lift` | `POST /api/hold/lift` | Admin only |
+| `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |

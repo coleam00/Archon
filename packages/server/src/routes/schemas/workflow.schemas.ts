@@ -130,7 +130,7 @@ const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
   description:
-    'The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
+    'The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
 });
 
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({

@@ -107,6 +107,6 @@ test('remove sends the project to the remove operation', async () => {
   await removeProject('project');
 
   expect(requests).toEqual([
-    { url: '/api/projects/remove', method: 'POST', body: { project: 'project' } },
+    { url: '/api/project/remove', method: 'POST', body: { project: 'project' } },
   ]);
 });

@@ -249,7 +249,7 @@ test('a running run offers Pause, which asks for the pause of that run and says 
       ],
     });
   const { container, requests } = await clickPause();
-  const posted = requests.find(r => r.url.endsWith('/api/workflows/runs/pause'));
+  const posted = requests.find(r => r.url.endsWith('/api/run/pause'));
   expect(posted?.init?.method?.toUpperCase()).toBe('POST');
   expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
   expect(container.querySelector('[role="status"]')?.textContent).toBe(

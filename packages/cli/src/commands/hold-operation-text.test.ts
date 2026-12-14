@@ -11,7 +11,7 @@ const hold = {
 };
 
 test('a lift says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
-  const text = await HOLD_OPERATION_TEXT['hold-lift'].text(
+  const text = await HOLD_OPERATION_TEXT['holdLift'].text(
     {
       lifted: 'hold',
       hold,

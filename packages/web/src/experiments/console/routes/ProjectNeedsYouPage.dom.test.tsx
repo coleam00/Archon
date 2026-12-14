@@ -629,7 +629,7 @@ function serveRestart(answer: Response): { posted: unknown[]; restore: () => voi
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path === '/api/workflows/runs/restart') {
+      if (path === '/api/run/restart') {
         posted.push(JSON.parse(String(init?.body)));
         return answer;
       }

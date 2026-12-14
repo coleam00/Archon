@@ -7,7 +7,8 @@ import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions, GLOBAL_FLAGS, inputFlag } from './args';
+import { kebab } from '@archon/core/operations/operation-names';
+import { cliArgOptions, GLOBAL_FLAGS } from './args';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { modeOf } from './accepted-flags';
@@ -160,7 +161,7 @@ describe('help shows only flags the command accepts', () => {
         selector: { [cli.modeFlag.flag]: true },
       };
     if (cli.selectedBy === undefined) return { title: undefined, selector: { 'data-file': 'x' } };
-    const flag = inputFlag(cli.selectedBy);
+    const flag = kebab(cli.selectedBy);
     return { title: `Options with --${flag} or --data-file:`, selector: { [flag]: 'x' } };
   };
 

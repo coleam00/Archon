@@ -159,7 +159,7 @@ export function runRestartConformance(host: ConformanceHost): void {
       const item = newItem();
       const failed = await failedRun({ item });
       const before = await host.store.getWorkflowRun(failed.runId);
-      const outcome = await call('run_restart', { run: failed.runId });
+      const outcome = await call('runRestart', { run: failed.runId });
       expect(outcome).toEqual(restarted(failed.runId, failed.workflow));
       const { run, launch, status } = await admitted(outcome);
       expect(status).toBe('admitted');
@@ -192,7 +192,7 @@ export function runRestartConformance(host: ConformanceHost): void {
           ),
         },
       });
-      const outcome = await call('run_restart', { run: failed.runId });
+      const outcome = await call('runRestart', { run: failed.runId });
       expect(outcome).toEqual(restarted(failed.runId, failed.workflow));
       const { run } = await admitted(outcome);
       expect(run?.metadata.run_config).toMatchObject({
@@ -204,10 +204,10 @@ export function runRestartConformance(host: ConformanceHost): void {
     test("an item's stopped run is restarted by its item, and is no longer stopped once replaced", async () => {
       const item = newItem();
       const failed = await failedRun({ item });
-      const first = await call('run_restart', { project: 'restart-conformance', item });
+      const first = await call('runRestart', { project: 'restart-conformance', item });
       expect(first).toEqual(restarted(failed.runId, failed.workflow));
       // The new run replaces it, so the item has no stopped run left.
-      expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
+      expect(await call('runRestart', { project: 'restart-conformance', item })).toEqual(
         refused('no_run', { runs: expect.any(Array) })
       );
       await admitted(first);
@@ -219,7 +219,7 @@ export function runRestartConformance(host: ConformanceHost): void {
       // attention lists both, the step as the item's stop and the observer as a failed run.
       await failedRun({ item });
       await failedRun({ item, metadata: { observes_item: true } });
-      const outcome = await call('run_restart', { project: 'restart-conformance', item });
+      const outcome = await call('runRestart', { project: 'restart-conformance', item });
       expect(outcome).toEqual(refused('several_runs', { runs: expect.any(Array) }));
       // Restart takes no `all`, so its refusal does not offer it.
       expect(outcome.ok ? '' : outcome.refusal.message).not.toContain('all of them');
@@ -236,7 +236,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         codebase_id: codebaseId,
         item_key: item,
       });
-      expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
+      expect(await call('runRestart', { project: 'restart-conformance', item })).toEqual(
         refused('no_run', { runs: expect.any(Array) })
       );
       expect(await statusOf(failed.runId)).toBe('failed');
@@ -257,7 +257,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         adopted_from_run_id: donor.runId,
         metadata: { continuation: { mode: 'adopt' } },
       });
-      expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
+      expect(await call('runRestart', { project: 'restart-conformance', item })).toEqual(
         refused('no_run', { runs: expect.any(Array) })
       );
     });
@@ -273,7 +273,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         codebase_id: codebaseId,
         item_key: item,
       });
-      const outcome = await call('run_restart', { project: 'restart-conformance', item });
+      const outcome = await call('runRestart', { project: 'restart-conformance', item });
       expect(outcome).toEqual(restarted(failed.runId, failed.workflow));
       await admitted(outcome);
       await host.store.cancelWorkflowRun(other.id);
@@ -281,7 +281,7 @@ export function runRestartConformance(host: ConformanceHost): void {
 
     test('a run that has not ended is refused not_terminal, and is unchanged', async () => {
       const { runId } = await failedRun({ status: 'running' });
-      expect(await call('run_restart', { run: runId })).toEqual(refused('not_terminal'));
+      expect(await call('runRestart', { run: runId })).toEqual(refused('not_terminal'));
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -296,18 +296,18 @@ export function runRestartConformance(host: ConformanceHost): void {
       });
       await host.store.claimPendingWorkflowRun(id);
       await host.store.failWorkflowRun(id, 'failed');
-      expect(await call('run_restart', { run: id })).toEqual(refused('sub_run'));
+      expect(await call('runRestart', { run: id })).toEqual(refused('sub_run'));
     });
 
     test("a record that cannot describe the run's start is refused with why", async () => {
       const prHead = await failedRun({ metadata: { pr_head: { pr: { number: 7 } } } });
-      expect(await call('run_restart', { run: prHead.runId })).toEqual(refused('pr_head'));
+      expect(await call('runRestart', { run: prHead.runId })).toEqual(refused('pr_head'));
       const unreadable = await failedRun({ metadata: { workflow_source: 'not a record' } });
-      expect(await call('run_restart', { run: unreadable.runId })).toEqual(
+      expect(await call('runRestart', { run: unreadable.runId })).toEqual(
         refused('source_unreadable')
       );
       const missing = await failedRun({ metadata: sourceRecord(join(host.home, 'gone')) });
-      expect(await call('run_restart', { run: missing.runId })).toEqual(refused('source_missing'));
+      expect(await call('runRestart', { run: missing.runId })).toEqual(refused('source_missing'));
     });
 
     test('a restart its preparation refuses is refused refused, naming its receipt and what failed', async () => {
@@ -318,7 +318,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         metadata: sourceRecord(join(host.home, 'restart-project')),
       });
       const missing = expect.stringContaining(`'${failed.workflow}'`);
-      const outcome = await call('run_restart', { run: failed.runId });
+      const outcome = await call('runRestart', { run: failed.runId });
       expect(outcome).toEqual(
         refused('refused', {
           receiptId: expect.any(String),
@@ -342,7 +342,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('restart', 'someone-else');
       };
       try {
-        expect(await call('run_restart', { run: failed.runId })).toEqual(refused('not_permitted'));
+        expect(await call('runRestart', { run: failed.runId })).toEqual(refused('not_permitted'));
       } finally {
         operations.assertRunActionAllowed = allowed;
       }
@@ -350,12 +350,12 @@ export function runRestartConformance(host: ConformanceHost): void {
     });
 
     test('a target that names nothing, or an input that is no target, is refused', async () => {
-      expect(await call('run_restart', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+      expect(await call('runRestart', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
       expect(
-        await call('run_restart', { project: 'restart-conformance', item: 'no-such-item' })
+        await call('runRestart', { project: 'restart-conformance', item: 'no-such-item' })
       ).toEqual(refused('unknown_item'));
       expect(
-        await call('run_restart', { project: 'restart-conformance', item: 'x', all: true })
+        await call('runRestart', { project: 'restart-conformance', item: 'x', all: true })
       ).toEqual(refused('input_invalid'));
     });
   });

@@ -34,7 +34,7 @@ type EventWaitEntries = typeof eventWaitOperationEntries;
 export const EVENT_WAIT_OPERATION_TEXT: {
   [Name in keyof EventWaitEntries]: OperationText<EventWaitEntries[Name]>;
 } = {
-  'wait-signal': {
+  waitSignal: {
     text: async result =>
       `Signaled '${result.event}' on run ${result.runId}.\n${signalContinuationText(result.continuation)}`,
   },

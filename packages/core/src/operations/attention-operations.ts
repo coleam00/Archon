@@ -219,7 +219,7 @@ export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
-const get = operation(operatorDeclarations.get, {
+const attentionGet = operation(operatorDeclarations.attentionGet, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
@@ -441,7 +441,7 @@ async function answerOutcome(
 }
 
 /** Answer the item a ref names, pinned to the pause the ref was handed out at. */
-const answer = operation(operatorDeclarations.answer, {
+const attentionAnswer = operation(operatorDeclarations.attentionAnswer, {
   input: answerAttentionItemInputSchema,
   result: answerAttentionItemResultSchema,
   refusals: { set: attentionRefusals, codes: ANSWER_REFUSALS },
@@ -472,7 +472,7 @@ export const withdrawAttentionItemResultSchema = z.object({
 });
 
 /** Withdraw an ask, or the open waits a completed run left: they close unanswered. */
-const withdraw = operation(operatorDeclarations.withdraw, {
+const attentionWithdraw = operation(operatorDeclarations.attentionWithdraw, {
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
   refusals: {
@@ -552,7 +552,7 @@ const NOT_LABELABLE = {
 } as const;
 
 /** Set and remove labels on the attention wait a ref names. */
-const label = operation(operatorDeclarations.label, {
+const attentionLabel = operation(operatorDeclarations.attentionLabel, {
   input: labelAttentionItemInputSchema,
   result: labelAttentionItemResultSchema,
   refusals: {
@@ -724,4 +724,10 @@ const attentionFeed = operationOver<{
 });
 
 /** The attention operations; each is an entry on the operator table. */
-export const attentionOperationEntries = { get, answer, withdraw, label, attentionFeed } as const;
+export const attentionOperationEntries = {
+  attentionGet,
+  attentionAnswer,
+  attentionWithdraw,
+  attentionLabel,
+  attentionFeed,
+} as const;

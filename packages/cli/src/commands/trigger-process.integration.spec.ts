@@ -848,7 +848,7 @@ nodes:
         expect(fixture.requests()[1]?.status).toBe('queued');
         return await operatorOperationCommand(
           host,
-          'run_cancel',
+          'runCancel',
           { run: first },
           false,
           process.env
@@ -944,7 +944,7 @@ nodes:
           expect(fixture.requests()[1]?.status).toBe('queued');
           return await operatorOperationCommand(
             host,
-            'run_abandon',
+            'runAbandon',
             { run: first },
             false,
             process.env
@@ -1085,7 +1085,7 @@ nodes:
         expect(fixture.runs()[0]?.status).toBe('running');
 
         const abandon = await inProcess(fixture.archonHome, host =>
-          operatorOperationCommand(host, 'run_abandon', { run: first }, false, process.env)
+          operatorOperationCommand(host, 'runAbandon', { run: first }, false, process.env)
         );
 
         expect(abandon.value).toBe(0);

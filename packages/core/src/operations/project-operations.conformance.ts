@@ -36,10 +36,11 @@ export function projectConformance(host: ConformanceHost): void {
     test('a base branch is pinned by name and cleared by ID, where no remote can refuse it', async () => {
       const project = await registered('repo');
       const named = { id: project.id, name: project.name };
-      expect(await call('setBaseBranch', { project: project.name, baseBranch: 'release' })).toEqual(
-        { ok: true, result: { project: named, baseBranch: 'release' } }
-      );
-      expect(await call('setBaseBranch', { project: project.id, clearBaseBranch: true })).toEqual({
+      expect(await call('projectSet', { project: project.name, baseBranch: 'release' })).toEqual({
+        ok: true,
+        result: { project: named, baseBranch: 'release' },
+      });
+      expect(await call('projectSet', { project: project.id, clearBaseBranch: true })).toEqual({
         ok: true,
         result: { project: named, baseBranch: null },
       });
@@ -47,11 +48,11 @@ export function projectConformance(host: ConformanceHost): void {
 
     test('a folder project and an invalid branch name are refused, and nothing is written', async () => {
       const folder = await registered('folder');
-      expect(await call('setBaseBranch', { project: folder.id, baseBranch: 'main' })).toEqual(
+      expect(await call('projectSet', { project: folder.id, baseBranch: 'main' })).toEqual(
         refused('base_branch_invalid')
       );
       const repo = await registered('repo');
-      expect(await call('setBaseBranch', { project: repo.id, baseBranch: 'bad..name' })).toEqual(
+      expect(await call('projectSet', { project: repo.id, baseBranch: 'bad..name' })).toEqual(
         refused('base_branch_invalid')
       );
       const { getCodebase } = await import('../db/codebases');
@@ -64,14 +65,14 @@ export function projectConformance(host: ConformanceHost): void {
         { project: project.id, baseBranch: 'release', clearBaseBranch: true },
         { project: project.id },
       ])
-        expect(await call('setBaseBranch', input)).toEqual(refused('input_invalid'));
+        expect(await call('projectSet', input)).toEqual(refused('input_invalid'));
     });
 
     test('a project nothing is registered as is unknown to both operations', async () => {
-      expect(await call('setBaseBranch', { project: 'nowhere', baseBranch: 'main' })).toEqual(
+      expect(await call('projectSet', { project: 'nowhere', baseBranch: 'main' })).toEqual(
         refused('unknown_project')
       );
-      expect(await call('removeProject', { project: 'nowhere' })).toEqual(
+      expect(await call('projectRemove', { project: 'nowhere' })).toEqual(
         refused('unknown_project')
       );
     });
@@ -93,7 +94,7 @@ export function projectConformance(host: ConformanceHost): void {
           { id: first.id, name: first.name },
           { id: second.id, name: first.name },
         ]);
-        expect(await call('removeProject', { project: first.name })).toEqual(
+        expect(await call('projectRemove', { project: first.name })).toEqual(
           refused('project_ambiguous', { candidates })
         );
       } finally {
@@ -113,7 +114,7 @@ export function projectConformance(host: ConformanceHost): void {
           throw error();
         };
         try {
-          expect(await call('removeProject', { project: project.id })).toEqual(
+          expect(await call('projectRemove', { project: project.id })).toEqual(
             refused(kind as ProjectRefusal['code'])
           );
         } finally {
@@ -127,11 +128,11 @@ export function projectConformance(host: ConformanceHost): void {
 
     test('a project is removed and named, and is then unknown', async () => {
       const project = await registered('repo');
-      expect(await call('removeProject', { project: project.id, force: true })).toEqual({
+      expect(await call('projectRemove', { project: project.id, force: true })).toEqual({
         ok: true,
         result: { removed: { id: project.id, name: project.name } },
       });
-      expect(await call('removeProject', { project: project.id })).toEqual(
+      expect(await call('projectRemove', { project: project.id })).toEqual(
         refused('unknown_project')
       );
     });

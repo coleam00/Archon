@@ -32,7 +32,7 @@ import type { RestoreHomeResult } from './home-restore';
 import { invokeOperation, type PermissionDeps } from './operation';
 import { operatorOperations } from './operator-operations';
 
-const { backup, restore } = operatorOperations;
+const { backupCreate: backup, backupRestore: restore } = operatorOperations;
 const track = trackTempRoots();
 const posix = process.platform !== 'win32';
 const ENV_SECRET = 'env-secret-value-5531';

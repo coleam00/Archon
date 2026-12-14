@@ -44,7 +44,7 @@ export type GoneCheckoutRelease = z.infer<typeof goneCheckoutReleaseSchema>;
 export const keptGoneCheckoutsSchema = z.object({
   reason: z.string(),
   release: z.object({
-    operation: z.literal('cleanupMerged'),
+    operation: z.literal('isolationCleanupMerged'),
     input: z.object({ releaseGone: z.literal(true) }),
   }),
   environments: z.array(z.object(goneRecord)),

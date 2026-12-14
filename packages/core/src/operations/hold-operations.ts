@@ -249,7 +249,7 @@ export const setHoldInputSchema = z
 export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
 /** Hold new runs on the scope; a hold already set is kept as it was (`alreadySet`). */
-const set = operation(operatorDeclarations['hold-set'], {
+const holdSet = operation(operatorDeclarations.holdSet, {
   input: setHoldInputSchema,
   result: setHoldResultSchema,
   refusals: {
@@ -294,7 +294,7 @@ export const allowHoldResultSchema = z.object({
  * Allow the scope through every broader hold that keeps it, one allow per hold. Nothing
  * changes (`alreadySet`) when it already was.
  */
-const allow = operation(operatorDeclarations['hold-allow'], {
+const holdAllow = operation(operatorDeclarations.holdAllow, {
   input: allowHoldInputSchema,
   result: allowHoldResultSchema,
   refusals: {
@@ -340,7 +340,7 @@ export const liftHoldResultSchema = z.discriminatedUnion('lifted', [
 ]);
 
 /** Lift the scope's hold, with the allows that excepted it, or the scope's allows. */
-const lift = operation(operatorDeclarations['hold-lift'], {
+const holdLift = operation(operatorDeclarations.holdLift, {
   input: liftHoldInputSchema,
   result: liftHoldResultSchema,
   refusals: {
@@ -362,7 +362,7 @@ const lift = operation(operatorDeclarations['hold-lift'], {
 });
 
 /** Every hold and every allow; anyone may read them. */
-const list = operation(operatorDeclarations['hold-list'], {
+const holdList = operation(operatorDeclarations.holdList, {
   input: z.strictObject({}),
   result: holdsSchema,
   refusals: { set: holdRefusals, codes: [] },
@@ -371,8 +371,8 @@ const list = operation(operatorDeclarations['hold-list'], {
 
 /** The hold operations; each is an entry on the operator table. */
 export const holdOperationEntries = {
-  'hold-set': set,
-  'hold-allow': allow,
-  'hold-lift': lift,
-  'hold-list': list,
+  holdSet,
+  holdAllow,
+  holdLift,
+  holdList,
 } as const;

@@ -943,7 +943,7 @@ Before forms existed, an attention wait produced `{ status, waited_ms }`. It now
 A run paused at an event wait shows the ref of that wait: `event_wait_ref` in `archon workflow get --json`, `workflow status --json` and the run over HTTP, and a `signal it with:` line in their text and in the run's pause output. The ref is the run id and the wait's occurrence (`<run-id>:<pause-id>`; an event wait an older version recorded without a pause identity has no ref and takes only abandon), so a ref to an earlier wait of the same run cannot signal a later one, even when the event and deadline repeat. Signal it with [`archon workflow signal --ref <ref>`](/reference/cli/#workflow-signal), or through the authenticated API:
 
 ```bash
-curl -X POST http://localhost:3090/api/waits/signal \
+curl -X POST http://localhost:3090/api/wait/signal \
   -H 'Content-Type: application/json' \
   -H 'X-Archon-User: <trusted-user-id>' \
   -d '{"ref":"<event_wait_ref>","data":{"conclusion":"success"}}'

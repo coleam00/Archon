@@ -1,6 +1,6 @@
 /**
  * A start an operation wrote, read back from its receipt once the surface started it: where
- * each binding stands, and why it was refused when it was. `trigger retry` and `run_restart`
+ * each binding stands, and why it was refused when it was. `trigger retry` and `runRestart`
  * both answer from it.
  */
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';

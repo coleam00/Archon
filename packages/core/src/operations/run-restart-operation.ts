@@ -36,7 +36,7 @@ import {
 } from './run-target';
 import { readStartBack } from './start-read-back';
 
-/** What `run_restart` reads and writes, beside the run target. */
+/** What `runRestart` reads and writes, beside the run target. */
 export interface RunRestartDeps extends RunTargetDeps {
   /** The engine's rule for who may act on a run, asked before the restart is written. */
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
@@ -193,7 +193,7 @@ const operation = operationOver<RunRestartDeps>();
  * Start a stopped run again from its record, or an item's stopped run, as a new run recorded as
  * replacing it. The start is admitted like any other: checkout, capacity, holds and access.
  */
-const run_restart = operation(operatorDeclarations.run_restart, {
+const runRestart = operation(operatorDeclarations.runRestart, {
   input: runRestartInputSchema,
   result: runRestartResultSchema,
   refusals: {
@@ -268,4 +268,4 @@ const run_restart = operation(operatorDeclarations.run_restart, {
 });
 
 /** The restart operation; an entry on the operator table, joined through `runOperationEntries`. */
-export const runRestartEntries = { run_restart } as const;
+export const runRestartEntries = { runRestart } as const;

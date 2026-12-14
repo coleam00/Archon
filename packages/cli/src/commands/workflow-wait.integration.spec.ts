@@ -551,7 +551,7 @@ describe('archon workflow wait against a detached run', () => {
 
     await control(fixture, async host => {
       expect(
-        await operatorOperationCommand(host, 'run_cancel', { run: runId }, false, process.env)
+        await operatorOperationCommand(host, 'runCancel', { run: runId }, false, process.env)
       ).toBe(0);
     });
     const settled = await waiter.settled();
@@ -598,7 +598,7 @@ describe('archon workflow wait against a detached run', () => {
 
     await control(fixture, async host => {
       expect(
-        await operatorOperationCommand(host, 'run_abandon', { run: runId }, false, process.env)
+        await operatorOperationCommand(host, 'runAbandon', { run: runId }, false, process.env)
       ).toBe(0);
     });
     expect(readRunStatus(fixture.archonHome, runId)).toBe('cancelled');
@@ -671,7 +671,7 @@ describe('archon workflow wait against a detached run', () => {
       expect(
         await operatorOperationCommand(
           host,
-          'wait-signal',
+          'waitSignal',
           { ref: `${sent.runId}:${sent.wait.pauseId}` },
           true,
           process.env

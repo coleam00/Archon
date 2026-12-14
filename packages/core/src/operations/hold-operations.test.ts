@@ -53,7 +53,7 @@ describe('openedBy', () => {
 });
 
 describe('who a hold records as its setter', () => {
-  const set = holdOperationEntries['hold-set'];
+  const set = holdOperationEntries.holdSet;
 
   function deps(): HoldDeps & { written: string[]; roleOf: () => Promise<'admin'> } {
     const written: string[] = [];
@@ -102,7 +102,7 @@ describe('who a hold records as its setter', () => {
 });
 
 describe('a lift drains the queued starts after the write', () => {
-  const lift = holdOperationEntries['hold-lift'];
+  const lift = holdOperationEntries.holdLift;
   const install = hold('install');
 
   function deps(lifted: boolean): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {

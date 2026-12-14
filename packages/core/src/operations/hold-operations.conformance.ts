@@ -46,10 +46,10 @@ export function holdConformance(host: ConformanceHost): void {
 
     /** The conformance project's key, as a hold on it names it. */
     async function projectKey(): Promise<string> {
-      const set = await call('hold-set', { project: 'conformance' });
+      const set = await call('holdSet', { project: 'conformance' });
       if (!set.ok) throw new Error(`the project hold was refused: ${set.refusal.code}`);
       const { hold } = set.result as { hold: { target: { projectKey: string } } };
-      await call('hold-lift', { project: 'conformance' });
+      await call('holdLift', { project: 'conformance' });
       return hold.target.projectKey;
     }
 
@@ -98,19 +98,19 @@ export function holdConformance(host: ConformanceHost): void {
 
     test('the install hold is set once, listed, and lifted', async () => {
       const install = held({ scope: 'install' }, 'maintenance');
-      expect(await call('hold-set', { reason: 'maintenance' })).toEqual({
+      expect(await call('holdSet', { reason: 'maintenance' })).toEqual({
         ok: true,
         result: { hold: install, alreadySet: false },
       });
-      expect(await call('hold-set', {})).toEqual({
+      expect(await call('holdSet', {})).toEqual({
         ok: true,
         result: { hold: install, alreadySet: true },
       });
-      expect(await call('hold-list', {})).toEqual({
+      expect(await call('holdList', {})).toEqual({
         ok: true,
         result: { holds: [install], allows: [] },
       });
-      expect(await call('hold-lift', {})).toEqual({
+      expect(await call('holdLift', {})).toEqual({
         ok: true,
         result: {
           lifted: 'hold',
@@ -123,22 +123,22 @@ export function holdConformance(host: ConformanceHost): void {
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
-      expect(await call('hold-lift', {})).toEqual(refused('nothing_to_lift'));
-      expect(await call('hold-list', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
+      expect(await call('holdLift', {})).toEqual(refused('nothing_to_lift'));
+      expect(await call('holdList', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
     });
 
     test('a project is named by its name, its id or its project key', async () => {
       const key = await projectKey();
       const project = held({ scope: 'project', projectKey: key });
-      expect(await call('hold-set', { project: 'conformance' })).toEqual({
+      expect(await call('holdSet', { project: 'conformance' })).toEqual({
         ok: true,
         result: { hold: project, alreadySet: false },
       });
-      expect(await call('hold-set', { project: host.codebaseId })).toEqual({
+      expect(await call('holdSet', { project: host.codebaseId })).toEqual({
         ok: true,
         result: { hold: project, alreadySet: true },
       });
-      expect(await call('hold-lift', { project: key })).toMatchObject({
+      expect(await call('holdLift', { project: key })).toMatchObject({
         ok: true,
         result: { lifted: 'hold', hold: { target: { scope: 'project', projectKey: key } } },
       });
@@ -151,7 +151,7 @@ export function holdConformance(host: ConformanceHost): void {
         scope: 'item',
         item: expect.objectContaining({ projectKey: key, key: 'hold-item' }),
       });
-      const set = await call('hold-set', { project: 'conformance', item: 'hold-item' });
+      const set = await call('holdSet', { project: 'conformance', item: 'hold-item' });
       expect(set).toEqual({ ok: true, result: { hold: item, alreadySet: false } });
       const itemHold = (set as { result: { hold: { id: string } } }).result.hold;
 
@@ -167,7 +167,7 @@ export function holdConformance(host: ConformanceHost): void {
         )
       ).toEqual([itemHold.id]);
 
-      expect(await call('hold-lift', { project: 'conformance', item: 'hold-item' })).toEqual({
+      expect(await call('holdLift', { project: 'conformance', item: 'hold-item' })).toEqual({
         ok: true,
         result: {
           lifted: 'hold',
@@ -185,10 +185,10 @@ export function holdConformance(host: ConformanceHost): void {
 
     test('a project is allowed through the install hold', async () => {
       const key = await projectKey();
-      const install = await call('hold-set', {});
+      const install = await call('holdSet', {});
       if (!install.ok) throw new Error('the install hold was refused');
       const installHold = (install.result as { hold: object }).hold;
-      expect(await call('hold-allow', { project: 'conformance' })).toEqual({
+      expect(await call('holdAllow', { project: 'conformance' })).toEqual({
         ok: true,
         result: {
           allows: [
@@ -214,14 +214,14 @@ export function holdConformance(host: ConformanceHost): void {
     test('an item allowed through its project hold opens its start; the rest stays held', async () => {
       const key = await projectKey();
       const hostId = `hold-conformance-${crypto.randomUUID()}`;
-      const onProject = await call('hold-set', { project: 'conformance' });
+      const onProject = await call('holdSet', { project: 'conformance' });
       if (!onProject.ok) throw new Error('the project hold was refused');
       const projectHold = (onProject.result as { hold: object }).hold;
-      expect(await call('hold-set', {})).toMatchObject({ ok: true });
+      expect(await call('holdSet', {})).toMatchObject({ ok: true });
       const receiptId = await waitingStart(hostId);
 
       // The install hold goes; the project hold still keeps the start.
-      expect(await call('hold-lift', {})).toEqual({
+      expect(await call('holdLift', {})).toEqual({
         ok: true,
         result: {
           lifted: 'hold',
@@ -244,7 +244,7 @@ export function holdConformance(host: ConformanceHost): void {
         reason: null,
         excepts: projectHold,
       };
-      expect(await call('hold-allow', { project: 'conformance', item: 'a' })).toEqual({
+      expect(await call('holdAllow', { project: 'conformance', item: 'a' })).toEqual({
         ok: true,
         result: {
           allows: [allow],
@@ -256,19 +256,19 @@ export function holdConformance(host: ConformanceHost): void {
           undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
-      expect(await call('hold-allow', { project: 'conformance', item: 'a' })).toMatchObject({
+      expect(await call('holdAllow', { project: 'conformance', item: 'a' })).toMatchObject({
         ok: true,
         result: { alreadySet: true },
       });
-      expect(await call('hold-set', { project: 'conformance', item: 'a' })).toEqual(
+      expect(await call('holdSet', { project: 'conformance', item: 'a' })).toEqual(
         refused('allowed')
       );
-      expect(await call('hold-allow', { project: 'conformance' })).toEqual(refused('held'));
-      expect(await call('hold-list', {})).toEqual({
+      expect(await call('holdAllow', { project: 'conformance' })).toEqual(refused('held'));
+      expect(await call('holdList', {})).toEqual({
         ok: true,
         result: { holds: [projectHold], allows: [allow] },
       });
-      expect(await call('hold-lift', { project: 'conformance', item: 'a' })).toEqual({
+      expect(await call('holdLift', { project: 'conformance', item: 'a' })).toEqual({
         ok: true,
         result: {
           lifted: 'allow',
@@ -282,7 +282,7 @@ export function holdConformance(host: ConformanceHost): void {
       });
 
       // The last hold that kept the start goes: its host has a start waiting.
-      expect(await call('hold-lift', { project: 'conformance' })).toEqual({
+      expect(await call('holdLift', { project: 'conformance' })).toEqual({
         ok: true,
         result: {
           lifted: 'hold',
@@ -329,7 +329,7 @@ export function holdConformance(host: ConformanceHost): void {
       };
       await admit('admitted');
       const waiter = await admit('queued');
-      await call('hold-set', {});
+      await call('holdSet', {});
       // A raised limit fits the waiter, but its drain leaves it: the hold keeps it.
       expect(await call('capacitySet', { resource, limit: 2 })).toMatchObject({ ok: true });
       const queued = async () =>
@@ -339,7 +339,7 @@ export function holdConformance(host: ConformanceHost): void {
         expect.arrayContaining([expect.objectContaining({ kind: 'queued', resource })])
       );
 
-      expect(await call('hold-lift', {})).toMatchObject({
+      expect(await call('holdLift', {})).toMatchObject({
         ok: true,
         result: {
           waitingHosts: expect.arrayContaining([host.hostId]),
@@ -354,19 +354,19 @@ export function holdConformance(host: ConformanceHost): void {
     });
 
     test('an allow with no broader hold, or a lift of nothing, is refused', async () => {
-      expect(await call('hold-allow', { project: 'conformance', item: 'free' })).toEqual(
+      expect(await call('holdAllow', { project: 'conformance', item: 'free' })).toEqual(
         refused('not_held')
       );
-      expect(await call('hold-lift', { project: 'conformance' })).toEqual(
+      expect(await call('holdLift', { project: 'conformance' })).toEqual(
         refused('nothing_to_lift')
       );
     });
 
     test('a project nothing registered names is refused', async () => {
-      expect(await call('hold-set', { project: 'no-such-project' })).toEqual(
+      expect(await call('holdSet', { project: 'no-such-project' })).toEqual(
         refused('unknown_project')
       );
-      expect(await call('hold-lift', { project: 'no-such-project', item: 'x' })).toEqual(
+      expect(await call('holdLift', { project: 'no-such-project', item: 'x' })).toEqual(
         refused('unknown_project')
       );
     });
@@ -381,7 +381,7 @@ export function holdConformance(host: ConformanceHost): void {
           "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'hold-twin', $2)",
           [id, join(host.home, id)]
         );
-      expect(await call('hold-set', { project: 'hold-twin' })).toEqual(
+      expect(await call('holdSet', { project: 'hold-twin' })).toEqual(
         refused('project_ambiguous', {
           candidates: expect.arrayContaining(twins.map(id => ({ id, name: 'hold-twin' }))),
         })
@@ -389,18 +389,18 @@ export function holdConformance(host: ConformanceHost): void {
     });
 
     test('an input that does not fit is refused before anything is written', async () => {
-      expect(await call('hold-set', { item: 'orphan' })).toEqual(refused('input_invalid'));
-      expect(await call('hold-lift', { item: 'orphan' })).toEqual(refused('input_invalid'));
-      expect(await call('hold-allow', { item: 'orphan' })).toEqual(refused('input_invalid'));
-      expect(await call('hold-set', { scope: 'install' })).toEqual(refused('input_invalid'));
-      expect(await call('hold-list', { scope: 'install' })).toEqual(refused('input_invalid'));
+      expect(await call('holdSet', { item: 'orphan' })).toEqual(refused('input_invalid'));
+      expect(await call('holdLift', { item: 'orphan' })).toEqual(refused('input_invalid'));
+      expect(await call('holdAllow', { item: 'orphan' })).toEqual(refused('input_invalid'));
+      expect(await call('holdSet', { scope: 'install' })).toEqual(refused('input_invalid'));
+      expect(await call('holdList', { scope: 'install' })).toEqual(refused('input_invalid'));
       // An item key is at most 200 characters, as everywhere an item is named.
       const long = 'k'.repeat(201);
-      for (const name of ['hold-set', 'hold-allow', 'hold-lift'] as const)
+      for (const name of ['holdSet', 'holdAllow', 'holdLift'] as const)
         expect(await call(name, { project: 'conformance', item: long })).toEqual(
           refused('input_invalid')
         );
-      expect(await call('hold-list', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
+      expect(await call('holdList', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
     });
   });
 }

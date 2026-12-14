@@ -3,13 +3,13 @@ import type { HelpGroup } from './types';
 
 export const worktreeHelp: HelpGroup = {
   entries: [
-    operationEntry('environments', 'List all active worktrees/environments'),
+    operationEntry('isolationList', 'List all active worktrees/environments'),
     operationEntry(
-      'cleanupStale',
+      'isolationCleanupStale',
       'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago'
     ),
     operationEntry(
-      'cleanupMerged',
+      'isolationCleanupMerged',
       "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote"
     ),
     {

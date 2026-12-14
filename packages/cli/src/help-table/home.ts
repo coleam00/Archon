@@ -10,15 +10,15 @@ export const homeHelp: HelpGroup = {
       description: 'Show what the home holds per project and what the next retention pass frees',
     },
     operationEntry(
-      'backup',
+      'backupCreate',
       'Back up the database and the operator files to a new directory under <dir>, while the install runs'
     ),
     operationEntry(
-      'listBackups',
+      'backupList',
       'List the backups in <dir>: when, by which install and version, and what each holds'
     ),
     operationEntry(
-      'restore',
+      'backupRestore',
       'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/'
     ),
     {

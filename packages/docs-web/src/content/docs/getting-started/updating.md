@@ -267,7 +267,7 @@ while:
 
 Only SQLite restores this way. On PostgreSQL restore with `pg_restore` or
 your provider; the file store is refused too. Over the HTTP API
-(`POST /api/home/restore`) restore always refuses, naming the server that
+(`POST /api/backup/restore`) restore always refuses, naming the server that
 answers it, since that server holds the store open: run it from the CLI with
 the server stopped.
 

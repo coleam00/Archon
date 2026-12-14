@@ -455,7 +455,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
   ): Promise<number> =>
     operatorOperationCommand(
       host,
-      'answer',
+      'attentionAnswer',
       {
         ref: occurrence === null ? id : `${id}:${occurrence}`,
         recommended: true,

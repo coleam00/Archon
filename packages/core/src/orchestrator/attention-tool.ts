@@ -37,8 +37,8 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 const log = createLogger('orchestrator.attention_tool');
 
-type AnswerRefusal = RefusalOf<typeof operatorOperations.answer>;
-type LabelRefusal = RefusalOf<typeof operatorOperations.label>;
+type AnswerRefusal = RefusalOf<typeof operatorOperations.attentionAnswer>;
+type LabelRefusal = RefusalOf<typeof operatorOperations.attentionLabel>;
 
 /** The surface an answer or a label write from this tool is recorded under. */
 const SURFACE = 'attention_tool';
@@ -108,7 +108,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
  * through the queue reader and the operator operations every other surface uses.
  *
  * An item is addressed by its `ref`, which this tool hands out and takes back without
- * reading: the answer and label operations (`operatorOperations.answer`, `.label`) read it. A list hands every item to
+ * reading: the answer and label operations (`operatorOperations.attentionAnswer`, `.label`) read it. A list hands every item to
  * the agent as the queue describes it, so a field the queue adds reaches the agent without
  * a change here.
  *
@@ -429,10 +429,16 @@ async function answerItem(
   const ref = typeof raw.ref === 'string' ? raw.ref : '';
   // Parsed here only to word the reply; the invocation parses it again, as it does for every
   // surface, before it runs.
-  const parsed = parseOperationInput(operatorOperations.answer, raw);
+  const parsed = parseOperationInput(operatorOperations.attentionAnswer, raw);
   if (!parsed.ok) return notAnswered(ref, parsed.refusal);
   const answer = parsed.input;
-  const outcome = await invokeOperation(operatorOperations.answer, ctx, raw, ctx.actor, SURFACE);
+  const outcome = await invokeOperation(
+    operatorOperations.attentionAnswer,
+    ctx,
+    raw,
+    ctx.actor,
+    SURFACE
+  );
   if (!outcome.ok) return notAnswered(answer.ref, outcome.refusal);
   const { result } = outcome;
   if (result.answered === 'ask') {
@@ -508,7 +514,7 @@ async function labelItem(
   const ref = typeof input.item === 'string' ? input.item : '';
   const decoded = labelInput(input);
   const outcome = decoded.ok
-    ? await invokeOperation(operatorOperations.label, ctx, decoded.raw, ctx.actor, SURFACE)
+    ? await invokeOperation(operatorOperations.attentionLabel, ctx, decoded.raw, ctx.actor, SURFACE)
     : decoded;
   if (!outcome.ok)
     return `${notLabeled(ref, outcome.refusal)}\n${JSON.stringify({ ok: false, refusal: outcome.refusal })}`;

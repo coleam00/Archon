@@ -469,7 +469,7 @@ describe('cleanupMergedWorktrees', () => {
       kind: 'repository-gone',
       released: false,
       reason: '/workspace/gone does not exist; its environments were not checked',
-      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+      release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },

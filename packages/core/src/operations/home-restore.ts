@@ -1,5 +1,5 @@
 /**
- * Restore the install from a backup `listBackups` reports: an operator operation, the
+ * Restore the install from a backup `backupList` reports: an operator operation, the
  * implementation of its declaration in `./operator-declarations`, in the backup family's
  * refusals.
  *
@@ -44,7 +44,7 @@ import {
   readBackupAt,
   refuse,
   storeRefusal,
-  homeBackupRefusals,
+  backupRefusals,
   type HomeBackupDeps,
   type HomeBackupManifest,
 } from './home-backup';
@@ -480,11 +480,11 @@ async function readRestoredStore(): Promise<RestoreHomeResult['restoredStore']> 
 }
 
 /** Restore the install's database and operator files from a backup. */
-const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
+const backupRestore = operationOver<HomeBackupDeps>()(operatorDeclarations.backupRestore, {
   input: restoreHomeInputSchema,
   result: restoreHomeResultSchema,
   refusals: {
-    set: homeBackupRefusals,
+    set: backupRefusals,
     codes: [
       'store_not_copyable',
       'backup_missing',
@@ -555,4 +555,4 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
 });
 
 /** The restore operation, an entry on the operator table. */
-export const homeRestoreOperationEntries = { restore } as const;
+export const homeRestoreOperationEntries = { backupRestore } as const;

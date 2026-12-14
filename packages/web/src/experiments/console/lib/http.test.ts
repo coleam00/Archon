@@ -12,7 +12,7 @@ function respond(status: number, body: string): void {
 
 async function caught(): Promise<HttpError> {
   try {
-    await requestJson('/api/workflows/runs/cancel', 'post', { body: { run: 'r1' } });
+    await requestJson('/api/run/cancel', 'post', { body: { run: 'r1' } });
   } catch (error) {
     if (error instanceof HttpError) return error;
     throw error;

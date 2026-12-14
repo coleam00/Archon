@@ -158,13 +158,13 @@ export function attentionConformance(host: ConformanceHost): void {
 
     test('an open ask reads, takes an answer once, and then refuses another or a withdrawal', async () => {
       const ref = await openAsk();
-      expect(await call('get', { ref })).toEqual({
+      expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: {
           item: expect.objectContaining({ ref, kind: 'attention', message: ASK.question }),
         },
       });
-      expect(await call('answer', { ref, choose: ['keep'] })).toEqual({
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual({
         ok: true,
         result: {
           ref,
@@ -177,7 +177,7 @@ export function attentionConformance(host: ConformanceHost): void {
           starts: [],
         },
       });
-      expect(await call('answer', { ref, choose: ['keep'] })).toEqual({
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual({
         ok: true,
         result: {
           ref,
@@ -188,23 +188,31 @@ export function attentionConformance(host: ConformanceHost): void {
           starts: [],
         },
       });
-      expect(await call('answer', { ref, choose: ['drop'] })).toEqual(refused('already_answered'));
-      expect(await call('withdraw', { ref })).toEqual(
+      expect(await call('attentionAnswer', { ref, choose: ['drop'] })).toEqual(
+        refused('already_answered')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(
         refused('item_closed', { closedAs: 'answered' })
       );
-      expect(await call('get', { ref })).toEqual(refused('item_closed', { closedAs: 'answered' }));
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('item_closed', { closedAs: 'answered' })
+      );
     });
 
     test('an answer that does not fit the ask is refused and records nothing', async () => {
       const ref = await openAsk();
-      expect(await call('answer', { ref, choose: ['nope'] })).toEqual(refused('answer_invalid'));
-      expect(await call('answer', { ref, choose: ['other'] })).toEqual(refused('answer_invalid'));
-      expect(await call('get', { ref })).toMatchObject({ ok: true });
+      expect(await call('attentionAnswer', { ref, choose: ['nope'] })).toEqual(
+        refused('answer_invalid')
+      );
+      expect(await call('attentionAnswer', { ref, choose: ['other'] })).toEqual(
+        refused('answer_invalid')
+      );
+      expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
     });
 
     test('a withdrawn ask is closed to an answer, and a second withdrawal changes nothing', async () => {
       const ref = await openAsk();
-      expect(await call('withdraw', { ref })).toEqual({
+      expect(await call('attentionWithdraw', { ref })).toEqual({
         ok: true,
         result: {
           ref,
@@ -216,30 +224,36 @@ export function attentionConformance(host: ConformanceHost): void {
           starts: [],
         },
       });
-      expect(await call('withdraw', { ref })).toEqual({
+      expect(await call('attentionWithdraw', { ref })).toEqual({
         ok: true,
         result: { ref, action: 'withdraw', unchanged: true, item: asked(ref), starts: [] },
       });
-      expect(await call('answer', { ref, recommended: true })).toEqual(
+      expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('item_closed', { closedAs: 'withdrawn' })
       );
-      expect(await call('get', { ref })).toEqual(refused('item_closed', { closedAs: 'withdrawn' }));
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('item_closed', { closedAs: 'withdrawn' })
+      );
     });
 
     test('a paused approval wait takes one option, is not withdrawn, and closes once answered', async () => {
       const runId = await runningRun('ship');
       const ref = await pauseAtWait(runId, 'first');
-      expect(await call('get', { ref })).toEqual({
+      expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: { item: expect.objectContaining({ ref, kind: 'attention' }) },
       });
-      expect(await call('answer', { ref, recommended: true })).toEqual(refused('answer_invalid'));
-      expect(await call('answer', { ref, choose: ['approve', 'reject'] })).toEqual(
+      expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('answer_invalid')
       );
-      expect(await call('answer', { ref, choose: ['merge'] })).toEqual(refused('answer_invalid'));
-      expect(await call('withdraw', { ref })).toEqual(refused('not_withdrawable'));
-      expect(await call('answer', { ref, choose: ['approve'] })).toEqual({
+      expect(await call('attentionAnswer', { ref, choose: ['approve', 'reject'] })).toEqual(
+        refused('answer_invalid')
+      );
+      expect(await call('attentionAnswer', { ref, choose: ['merge'] })).toEqual(
+        refused('answer_invalid')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(refused('not_withdrawable'));
+      expect(await call('attentionAnswer', { ref, choose: ['approve'] })).toEqual({
         ok: true,
         result: {
           ref,
@@ -250,7 +264,7 @@ export function attentionConformance(host: ConformanceHost): void {
           continues: true,
         },
       });
-      expect(await call('get', { ref })).toEqual(refused('item_closed'));
+      expect(await call('attentionGet', { ref })).toEqual(refused('item_closed'));
     });
 
     test('an attention wait records an answer by ref; one no host continues names the command that does', async () => {
@@ -260,7 +274,7 @@ export function attentionConformance(host: ConformanceHost): void {
         metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
       });
       const ref = await pauseAtAttentionWait(runId, 'decide-1');
-      expect(await call('answer', { ref, choose: ['apply'] })).toEqual({
+      expect(await call('attentionAnswer', { ref, choose: ['apply'] })).toEqual({
         ok: true,
         result: {
           ref,
@@ -284,14 +298,16 @@ export function attentionConformance(host: ConformanceHost): void {
       await host.store.resumeWorkflowRun(runId);
       const second = await pauseAtWait(runId, 'second');
       expect(second).not.toBe(first);
-      expect(await call('get', { ref: first })).toEqual(refused('item_moved', { movedTo: second }));
-      expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
+      expect(await call('attentionGet', { ref: first })).toEqual(
         refused('item_moved', { movedTo: second })
       );
-      expect(await call('withdraw', { ref: first })).toEqual(
+      expect(await call('attentionAnswer', { ref: first, choose: ['approve'] })).toEqual(
         refused('item_moved', { movedTo: second })
       );
-      expect(await call('label', { ref: first, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionWithdraw', { ref: first })).toEqual(
+        refused('item_moved', { movedTo: second })
+      );
+      expect(await call('attentionLabel', { ref: first, set: { class: 'ci' } })).toEqual(
         refused('item_moved', { movedTo: second })
       );
     });
@@ -300,8 +316,8 @@ export function attentionConformance(host: ConformanceHost): void {
     // answered, so a JSON answer without one is refused before anything is read or written.
     test('an answer that names no ref is refused and records nothing', async () => {
       const ref = await openAsk();
-      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
-      expect(await call('answer', { ref, choose: ['keep'] })).toMatchObject({
+      expect(await call('attentionAnswer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toMatchObject({
         ok: true,
         result: { answered: 'ask', unchanged: false },
       });
@@ -309,16 +325,16 @@ export function attentionConformance(host: ConformanceHost): void {
 
     test('an input the operation schema refuses is input_invalid and records nothing', async () => {
       const ref = await openAsk();
-      expect(await call('answer', { ref, choose: ['keep'], recommended: true })).toEqual(
+      expect(await call('attentionAnswer', { ref, choose: ['keep'], recommended: true })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('withdraw', { ref: '' })).toEqual(refused('input_invalid'));
+      expect(await call('attentionWithdraw', { ref: '' })).toEqual(refused('input_invalid'));
       // A misspelt key is refused, not dropped: the answer would lose its text.
-      expect(await call('answer', { ref, choose: ['keep'], txt: 'why' })).toEqual(
+      expect(await call('attentionAnswer', { ref, choose: ['keep'], txt: 'why' })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('get', { ref, extra: true })).toEqual(refused('input_invalid'));
-      expect(await call('get', { ref })).toMatchObject({ ok: true });
+      expect(await call('attentionGet', { ref, extra: true })).toEqual(refused('input_invalid'));
+      expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
     });
 
     /**
@@ -352,7 +368,7 @@ export function attentionConformance(host: ConformanceHost): void {
           second = await pauseAtWait(runId, 'second');
         },
         async () => {
-          expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
+          expect(await call('attentionAnswer', { ref: first, choose: ['approve'] })).toEqual(
             refused('item_moved', { movedTo: second })
           );
         }
@@ -380,15 +396,17 @@ export function attentionConformance(host: ConformanceHost): void {
       if (item === null || item === undefined) throw new Error('the run is not in the queue');
       // The ref a 0.19 notice handed out reads the same item: never as moved.
       for (const ref of [item.ref, `${runId}:legacy:review`, `${runId}:old-1`]) {
-        expect(await call('get', { ref })).toEqual({ ok: true, result: { item } });
-        expect(await call('answer', { ref, choose: ['approve'] })).toEqual(
+        expect(await call('attentionGet', { ref })).toEqual({ ok: true, result: { item } });
+        expect(await call('attentionAnswer', { ref, choose: ['approve'] })).toEqual(
           refused('takes_no_answer', { item })
         );
-        expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
-        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(
+        expect(await call('attentionWithdraw', { ref })).toEqual(
           refused('takes_no_answer', { item })
         );
-        expect(await call('wait-signal', { ref })).toEqual(
+        expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
+          refused('takes_no_answer', { item })
+        );
+        expect(await call('waitSignal', { ref })).toEqual(
           refused('not_event_wait', {
             message: expect.stringContaining(
               `takes only abandon: it was paused by an older version at an approval gate`
@@ -408,7 +426,7 @@ export function attentionConformance(host: ConformanceHost): void {
           await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
         },
         async () => {
-          expect(await call('answer', { ref, choose: ['approve'] })).toEqual(
+          expect(await call('attentionAnswer', { ref, choose: ['approve'] })).toEqual(
             refused('item_closed')
           );
         }
@@ -418,12 +436,14 @@ export function attentionConformance(host: ConformanceHost): void {
     test('a refused start no run holds reads, and refuses an answer or a withdrawal', async () => {
       const ref = await refusedStart();
       const item = expect.objectContaining({ ref, kind: 'refused_start' });
-      expect(await call('get', { ref })).toEqual({ ok: true, result: { item } });
-      expect(await call('answer', { ref, recommended: true })).toEqual(
+      expect(await call('attentionGet', { ref })).toEqual({ ok: true, result: { item } });
+      expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('takes_no_answer', { item })
       );
-      expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
-      expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionWithdraw', { ref })).toEqual(
+        refused('takes_no_answer', { item })
+      );
+      expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
         refused('takes_no_answer', { item })
       );
     });
@@ -437,13 +457,18 @@ export function attentionConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('respond', 'someone-else');
       };
       try {
-        expect(await call('get', { ref })).toEqual({ ok: true, result: { item: asked(ref) } });
-        expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('not_permitted'));
-        expect(await call('withdraw', { ref })).toEqual(refused('not_permitted'));
+        expect(await call('attentionGet', { ref })).toEqual({
+          ok: true,
+          result: { item: asked(ref) },
+        });
+        expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual(
+          refused('not_permitted')
+        );
+        expect(await call('attentionWithdraw', { ref })).toEqual(refused('not_permitted'));
       } finally {
         operations.assertRunActionAllowed = allowed;
       }
-      expect(await call('get', { ref })).toMatchObject({ ok: true });
+      expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
     });
 
     test('an ask whose run was deleted reads, and is refused an answer or a withdrawal', async () => {
@@ -454,18 +479,22 @@ export function attentionConformance(host: ConformanceHost): void {
       await getDatabase().query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [
         ask?.runId,
       ]);
-      expect(await call('get', { ref })).toMatchObject({ ok: true });
-      expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('run_deleted'));
-      expect(await call('withdraw', { ref })).toEqual(refused('run_deleted'));
+      expect(await call('attentionGet', { ref })).toMatchObject({ ok: true });
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual(
+        refused('run_deleted')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(refused('run_deleted'));
     });
 
     test('a ref that names nothing is unknown to every operation', async () => {
       const ref = askItemRef('00000000-0000-4000-8000-000000000000');
-      expect(await call('get', { ref })).toEqual(refused('unknown_ref'));
-      expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('unknown_ref'));
-      expect(await call('withdraw', { ref })).toEqual(refused('unknown_ref'));
+      expect(await call('attentionGet', { ref })).toEqual(refused('unknown_ref'));
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual(
+        refused('unknown_ref')
+      );
+      expect(await call('attentionWithdraw', { ref })).toEqual(refused('unknown_ref'));
       const wait = 'no-such-run:pause-1';
-      expect(await call('label', { ref: wait, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionLabel', { ref: wait, set: { class: 'ci' } })).toEqual(
         refused('unknown_ref')
       );
     });
@@ -473,7 +502,7 @@ export function attentionConformance(host: ConformanceHost): void {
     test('an attention wait takes labels by its ref, and every read sees the same revision', async () => {
       const runId = await runningRun('build');
       const ref = await pauseAtAttentionWait(runId, 'decide-1');
-      expect(await call('label', { ref, set: { class: 'ci', urgency: 'high' } })).toEqual({
+      expect(await call('attentionLabel', { ref, set: { class: 'ci', urgency: 'high' } })).toEqual({
         ok: true,
         result: {
           ref,
@@ -483,11 +512,11 @@ export function attentionConformance(host: ConformanceHost): void {
           labels: { class: 'ci', urgency: 'high' },
         },
       });
-      expect(await call('label', { ref, unset: ['urgency'] })).toEqual({
+      expect(await call('attentionLabel', { ref, unset: ['urgency'] })).toEqual({
         ok: true,
         result: { ref, action: 'label', runId, revision: 3, labels: { class: 'ci' } },
       });
-      expect(await call('get', { ref })).toEqual({
+      expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: { item: expect.objectContaining({ ref, revision: 3, labels: { class: 'ci' } }) },
       });
@@ -496,22 +525,26 @@ export function attentionConformance(host: ConformanceHost): void {
     test('a label write the input schema refuses is input_invalid and writes nothing', async () => {
       const runId = await runningRun('build');
       const ref = await pauseAtAttentionWait(runId, 'decide-1');
-      expect(await call('label', { ref })).toEqual(refused('input_invalid'));
-      expect(await call('label', { ref, set: {}, unset: [] })).toEqual(refused('input_invalid'));
-      expect(await call('label', { ref, set: { ci: 'x' }, unset: ['ci'] })).toEqual(
+      expect(await call('attentionLabel', { ref })).toEqual(refused('input_invalid'));
+      expect(await call('attentionLabel', { ref, set: {}, unset: [] })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('label', { ref, set: { 'bad key': 'x' } })).toEqual(
+      expect(await call('attentionLabel', { ref, set: { ci: 'x' }, unset: ['ci'] })).toEqual(
         refused('input_invalid')
       );
-      expect(await call('label', { ref, unset: ['a=b'] })).toEqual(refused('input_invalid'));
+      expect(await call('attentionLabel', { ref, set: { 'bad key': 'x' } })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('attentionLabel', { ref, unset: ['a=b'] })).toEqual(
+        refused('input_invalid')
+      );
       // An own `__proto__` key, as JSON carries it, refuses the whole write.
       const proto = JSON.parse('{"class":"ci","__proto__":"bad"}') as Record<string, string>;
-      expect(await call('label', { ref, set: proto })).toEqual(refused('input_invalid'));
-      expect(await call('label', { ref, set: { ci: 'x' }, occurrence: 'decide-1' })).toEqual(
-        refused('input_invalid')
-      );
-      expect(await call('get', { ref })).toEqual({
+      expect(await call('attentionLabel', { ref, set: proto })).toEqual(refused('input_invalid'));
+      expect(
+        await call('attentionLabel', { ref, set: { ci: 'x' }, occurrence: 'decide-1' })
+      ).toEqual(refused('input_invalid'));
+      expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: { item: expect.objectContaining({ ref, revision: 1, labels: {} }) },
       });
@@ -519,22 +552,22 @@ export function attentionConformance(host: ConformanceHost): void {
 
     test('only an open attention wait a run holds takes labels', async () => {
       const ask = await openAsk();
-      expect(await call('label', { ref: ask, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionLabel', { ref: ask, set: { class: 'ci' } })).toEqual(
         refused('not_labelable')
       );
       // A wait an older version paused without a pause identity reads as its unreadable item.
       const legacy = await pauseAtAttentionWait(await runningRun('build'), undefined);
-      expect(await call('label', { ref: legacy, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionLabel', { ref: legacy, set: { class: 'ci' } })).toEqual(
         refused('takes_no_answer', {
           item: expect.objectContaining({ kind: 'unreadable', reason: 'wait_without_pause_id' }),
         })
       );
 
       const answered = await pauseAtAttentionWait(await runningRun('build'), 'decide-1');
-      expect(await call('answer', { ref: answered, choose: ['apply'] })).toMatchObject({
+      expect(await call('attentionAnswer', { ref: answered, choose: ['apply'] })).toMatchObject({
         ok: true,
       });
-      expect(await call('label', { ref: answered, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionLabel', { ref: answered, set: { class: 'ci' } })).toEqual(
         refused('item_closed')
       );
     });
@@ -547,13 +580,13 @@ export function attentionConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('respond', 'someone-else');
       };
       try {
-        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(
+        expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
           refused('not_permitted')
         );
       } finally {
         operations.assertRunActionAllowed = allowed;
       }
-      expect(await call('get', { ref })).toEqual({
+      expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: { item: expect.objectContaining({ ref, revision: 1 }) },
       });
@@ -583,10 +616,10 @@ export function attentionConformance(host: ConformanceHost): void {
         { kind: 'started', stepName: 'each' }
       );
       const parentRef = `${parentId}:each-1`;
-      expect(await call('label', { ref: parentRef, set: { class: 'ci' } })).toEqual(
+      expect(await call('attentionLabel', { ref: parentRef, set: { class: 'ci' } })).toEqual(
         refused('item_moved', { movedTo: childRef })
       );
-      expect(await call('get', { ref: childRef })).toEqual({
+      expect(await call('attentionGet', { ref: childRef })).toEqual({
         ok: true,
         result: { item: expect.objectContaining({ ref: childRef, revision: 1, labels: {} }) },
       });
@@ -608,7 +641,9 @@ export function attentionConformance(host: ConformanceHost): void {
         return read.call(store, id);
       };
       try {
-        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(refused('run_deleted'));
+        expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
+          refused('run_deleted')
+        );
       } finally {
         store.getWorkflowRun = read;
       }
@@ -626,7 +661,9 @@ export function attentionConformance(host: ConformanceHost): void {
         return write.call(store, id, labels);
       };
       try {
-        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(refused('item_closed'));
+        expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(
+          refused('item_closed')
+        );
       } finally {
         store.labelAttentionWait = write;
       }

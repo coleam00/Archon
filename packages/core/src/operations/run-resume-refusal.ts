@@ -1,5 +1,5 @@
 /**
- * Why a resume left its run unchanged, as an operator reads it: the refusals the `run_resume`
+ * Why a resume left its run unchanged, as an operator reads it: the refusals the `runResume`
  * entry (`./run-operations`) and each surface's `continueRun` return. The engine decides them
  * as `ResumeRefusal` (`./workflow/resume-refusal`); {@link resumeStateRefusal} is the one
  * projection to this shape. A surface that continues a run in another process (the CLI's

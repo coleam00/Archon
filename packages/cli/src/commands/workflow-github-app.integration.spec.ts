@@ -810,7 +810,7 @@ test('cold signal preflights configuration before mutation, then admits with bot
         routeContext(f, ['workflow', 'signal'], { ref: `${paused.id}:${pauseId}`, json: true })
       ),
       operatorCliOperations,
-      'wait-signal'
+      'waitSignal'
     );
   await cliOk(f, async () => {
     process.env.GITHUB_APP_PRIVATE_KEY = 'invalid';

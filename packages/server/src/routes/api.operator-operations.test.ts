@@ -18,15 +18,15 @@ describe('an operation the server has no code for', () => {
       echo_refused: 409,
       input_invalid: 400,
     });
-    expect(await surface.call('echo', { value: 'x' })).toEqual({
+    expect(await surface.call('testEcho', { value: 'x' })).toEqual({
       ok: true,
       result: { value: 'x' },
     });
-    expect(await surface.call('echo', { value: 'no' })).toEqual({
+    expect(await surface.call('testEcho', { value: 'no' })).toEqual({
       ok: false,
       refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
     });
-    expect(await surface.call('echo', { value: '' })).toMatchObject({
+    expect(await surface.call('testEcho', { value: '' })).toMatchObject({
       ok: false,
       refusal: { code: 'input_invalid' },
     });
@@ -57,19 +57,21 @@ describe('an operation the server has no code for', () => {
     expect(route?.responses['409']).toEqual({
       description: 'The echo refused this value',
       content: {
-        'application/json': { schema: { $ref: '#/components/schemas/EchoRefusalError' } },
+        'application/json': { schema: { $ref: '#/components/schemas/TestRefusalError' } },
       },
     });
-    expect(document.components?.schemas).toHaveProperty('EchoRefusal');
+    expect(document.components?.schemas).toHaveProperty('TestRefusal');
   });
 });
 
 test('an attention read whose store fails answers 500 with its own message', async () => {
-  const run = spyOn(operatorOperations.get, 'run').mockRejectedValue(new Error('store down'));
+  const run = spyOn(operatorOperations.attentionGet, 'run').mockRejectedValue(
+    new Error('store down')
+  );
   try {
     // `run` is stubbed, so nothing reads the deps.
     const app = operationApp(operatorOperations, {} as OperatorDeps);
-    const response = await app.request('/api/attention/item?ref=ask:a1');
+    const response = await app.request('/api/attention/get?ref=ask:a1');
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Failed to get the attention item' });
   } finally {

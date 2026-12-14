@@ -99,7 +99,7 @@ export function runResumeConformance(host: ConformanceHost): void {
 
     test('a failed run is resumed by its id and is running again', async () => {
       const runId = await failedRun('build');
-      expect(await call('run_resume', { run: runId })).toEqual({
+      expect(await call('runResume', { run: runId })).toEqual({
         ok: true,
         result: { runs: [resumed(runId, 'build', 'failed')] },
       });
@@ -109,7 +109,7 @@ export function runResumeConformance(host: ConformanceHost): void {
     test('a run an operator paused is resumed by its id', async () => {
       const runId = await operatorPausedRun('build');
       expect(await statusOf(runId)).toBe('paused');
-      expect(await call('run_resume', { run: runId })).toEqual({
+      expect(await call('runResume', { run: runId })).toEqual({
         ok: true,
         result: { runs: [resumed(runId, 'build', 'paused')] },
       });
@@ -119,22 +119,22 @@ export function runResumeConformance(host: ConformanceHost): void {
     test("an item's one failed run is resumed, and several are refused them listed until all is asked", async () => {
       const item = newItem();
       const first = await failedRun('plan', item);
-      expect(await call('run_resume', { project: 'conformance', item })).toEqual({
+      expect(await call('runResume', { project: 'conformance', item })).toEqual({
         ok: true,
         result: { runs: [resumed(first, 'plan', 'failed')] },
       });
       const other = newItem();
       const plan = await failedRun('plan', other);
       const build = await failedRun('build', other);
-      expect(await call('run_resume', { project: 'conformance', item: other })).toEqual(
+      expect(await call('runResume', { project: 'conformance', item: other })).toEqual(
         refused('several_runs', { runs: expect.any(Array) })
       );
-      expect(await call('run_resume', { project: 'conformance', item: other, all: true })).toEqual({
+      expect(await call('runResume', { project: 'conformance', item: other, all: true })).toEqual({
         ok: true,
         result: { runs: [resumed(plan, 'plan', 'failed'), resumed(build, 'build', 'failed')] },
       });
       // Nothing on it is failed or paused now.
-      expect(await call('run_resume', { project: 'conformance', item: other })).toEqual(
+      expect(await call('runResume', { project: 'conformance', item: other })).toEqual(
         refused('no_run', { runs: expect.any(Array) })
       );
     });
@@ -143,7 +143,7 @@ export function runResumeConformance(host: ConformanceHost): void {
       const item = newItem();
       const waiting = await awaitingRun('build', item);
       const failed = await failedRun('plan', item);
-      expect(await call('run_resume', { project: 'conformance', item, all: true })).toEqual(
+      expect(await call('runResume', { project: 'conformance', item, all: true })).toEqual(
         refused('some_refused', {
           resumed: [resumed(failed, 'plan', 'failed')],
           refused: [
@@ -161,7 +161,7 @@ export function runResumeConformance(host: ConformanceHost): void {
     test('a cancelled run is refused not_resumable as final, naming its restart', async () => {
       const runId = await runningRun('build');
       await host.store.cancelWorkflowRun(runId);
-      const outcome = await call('run_resume', { run: runId });
+      const outcome = await call('runResume', { run: runId });
       expect(outcome).toEqual(
         refused('not_resumable', { final: true, restartCommand: expect.any(String) })
       );
@@ -172,7 +172,7 @@ export function runResumeConformance(host: ConformanceHost): void {
 
     test('a run paused at an unanswered attention wait is refused awaiting_answer', async () => {
       const runId = await awaitingRun('build');
-      expect(await call('run_resume', { run: runId })).toEqual(
+      expect(await call('runResume', { run: runId })).toEqual(
         refused('awaiting_answer', { final: true })
       );
       expect(await statusOf(runId)).toBe('paused');
@@ -182,7 +182,7 @@ export function runResumeConformance(host: ConformanceHost): void {
       const runId = await runningRun('build');
       const owner = await startRunLiveOwner(runId);
       try {
-        expect(await call('run_resume', { run: runId })).toEqual(
+        expect(await call('runResume', { run: runId })).toEqual(
           refused('live_owner', { final: false })
         );
       } finally {
@@ -195,7 +195,7 @@ export function runResumeConformance(host: ConformanceHost): void {
       const item = newItem();
       const failed = await failedRun('build', item);
       const holder = await runningRun('build', item);
-      expect(await call('run_resume', { run: failed })).toEqual(
+      expect(await call('runResume', { run: failed })).toEqual(
         refused('item_held', { final: false, holderRunId: holder })
       );
       expect(await statusOf(failed)).toBe('failed');
@@ -212,7 +212,7 @@ export function runResumeConformance(host: ConformanceHost): void {
         return checked;
       };
       try {
-        expect(await call('run_resume', { run: runId })).toEqual(
+        expect(await call('runResume', { run: runId })).toEqual(
           refused('already_continuing', { final: false })
         );
       } finally {
@@ -229,7 +229,7 @@ export function runResumeConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('resume', 'someone-else');
       };
       try {
-        expect(await call('run_resume', { run: runId })).toEqual(refused('not_permitted'));
+        expect(await call('runResume', { run: runId })).toEqual(refused('not_permitted'));
       } finally {
         operations.resumeWorkflow = resume;
       }
@@ -237,11 +237,11 @@ export function runResumeConformance(host: ConformanceHost): void {
     });
 
     test('a target that names nothing, or an input that is no target, is refused', async () => {
-      expect(await call('run_resume', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
-      expect(await call('run_resume', { project: 'conformance', item: 'no-such-item' })).toEqual(
+      expect(await call('runResume', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+      expect(await call('runResume', { project: 'conformance', item: 'no-such-item' })).toEqual(
         refused('unknown_item')
       );
-      expect(await call('run_resume', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+      expect(await call('runResume', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
     });
   });
 }

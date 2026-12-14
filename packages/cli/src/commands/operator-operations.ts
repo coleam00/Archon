@@ -51,7 +51,7 @@ import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
-import { inputFlag } from '../args';
+import { kebab } from '@archon/core/operations/operation-names';
 import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
@@ -160,7 +160,7 @@ async function readInput(
 ): Promise<unknown> {
   // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
   const given = Object.entries(input).flatMap(([key, flag]) => {
-    const value = flags[inputFlag(key)];
+    const value = flags[kebab(key)];
     return flag === undefined || value === undefined ? [] : [{ key, flag, value }];
   });
   const fromFlags =
@@ -169,7 +169,7 @@ async function readInput(
       : Object.fromEntries(
           given.map(({ key, flag, value }) => [
             key,
-            flag.kind === 'pairs' ? pairsOf(inputFlag(key), value) : flagValue(key, flag, value),
+            flag.kind === 'pairs' ? pairsOf(kebab(key), value) : flagValue(key, flag, value),
           ])
         );
   const dataFile = string(flags['data-file']);

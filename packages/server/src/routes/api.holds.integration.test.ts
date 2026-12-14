@@ -60,25 +60,27 @@ function post(path: string, body: unknown, headers: Record<string, string> = {})
 }
 
 async function holds(headers: Record<string, string> = {}): Promise<unknown> {
-  const response = await app.request('/api/holds', { headers });
+  const response = await app.request('/api/hold/list', { headers });
   expect(response.status).toBe(200);
   return response.json();
 }
 
 test('each hold route the server registers is the operator table entry', async () => {
   // Only the table's route parses the query with the operation's schema.
-  const strict = await app.request('/api/holds?scope=install');
+  const strict = await app.request('/api/hold/list?scope=install');
   expect(strict.status).toBe(400);
   expect(await strict.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+  // The route is named by its resource and action; 0.19's `GET /api/holds` is gone, not aliased.
+  expect((await app.request('/api/holds')).status).toBe(404);
 
-  const set = await post('/api/holds/set', { project: PROJECT });
+  const set = await post('/api/hold/set', { project: PROJECT });
   expect(set.status).toBe(200);
   expect(await set.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
-  const allow = await post('/api/holds/allow', { project: PROJECT, item: 'a' });
+  const allow = await post('/api/hold/allow', { project: PROJECT, item: 'a' });
   expect(allow.status).toBe(200);
   expect(await allow.json()).toMatchObject({ allows: [{ target: { scope: 'item' } }] });
   expect(await holds()).toMatchObject({ holds: [{ target: { scope: 'project' } }] });
-  expect((await post('/api/holds/lift', { project: PROJECT })).status).toBe(200);
+  expect((await post('/api/hold/lift', { project: PROJECT })).status).toBe(200);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 });
 
@@ -89,18 +91,18 @@ test('a body that is not JSON is refused before a scope is chosen, and writes no
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: `project=${PROJECT}`,
     });
-  expect((await form('/api/holds/set')).status).toBe(415);
+  expect((await form('/api/hold/set')).status).toBe(415);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 
-  expect((await post('/api/holds/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', {})).status).toBe(200);
   const installHeld = await holds();
-  expect((await form('/api/holds/lift')).status).toBe(415);
+  expect((await form('/api/hold/lift')).status).toBe(415);
   expect(await holds()).toEqual(installHeld);
-  expect((await post('/api/holds/lift', {})).status).toBe(200);
+  expect((await post('/api/hold/lift', {})).status).toBe(200);
 });
 
 test('a JSON body is read as JSON whatever its content type spells, and its scope holds', async () => {
-  expect((await post('/api/holds/set', {})).status).toBe(200);
+  expect((await post('/api/hold/set', {})).status).toBe(200);
   const install = await holds();
   const as = (contentType: string, path: string) =>
     app.request(path, {
@@ -109,35 +111,35 @@ test('a JSON body is read as JSON whatever its content type spells, and its scop
       body: JSON.stringify({ project: PROJECT }),
     });
 
-  const set = await as('application/json; charset="utf-8;x"', '/api/holds/set');
+  const set = await as('application/json; charset="utf-8;x"', '/api/hold/set');
   expect(set.status).toBe(200);
   expect(await set.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
-  const lifted = await as('Application/JSON', '/api/holds/lift');
+  const lifted = await as('Application/JSON', '/api/hold/lift');
   expect(lifted.status).toBe(200);
   expect(await lifted.json()).toMatchObject({ hold: { target: { scope: 'project' } } });
   // The install hold was neither written over nor lifted.
   expect(await holds()).toEqual(install);
-  expect((await post('/api/holds/lift', {})).status).toBe(200);
+  expect((await post('/api/hold/lift', {})).status).toBe(200);
 });
 
 test('a member reads the holds but may not set, allow or lift one', async () => {
   const member = await findOrCreateUserByPlatformIdentity('web', 'member-1', 'member-1');
   await setUserRole(member.id, 'member');
   const asMember = { [DEFAULT_WEB_AUTH_HEADER]: 'member-1' };
-  expect((await post('/api/holds/set', { project: PROJECT })).status).toBe(200);
+  expect((await post('/api/hold/set', { project: PROJECT })).status).toBe(200);
   const before = await holds();
 
   for (const [path, body] of [
-    ['/api/holds/set', {}],
-    ['/api/holds/allow', { project: PROJECT, item: 'a' }],
-    ['/api/holds/lift', { project: PROJECT }],
+    ['/api/hold/set', {}],
+    ['/api/hold/allow', { project: PROJECT, item: 'a' }],
+    ['/api/hold/lift', { project: PROJECT }],
   ] as const) {
     const response = await post(path, body, asMember);
     expect(response.status, path).toBe(403);
     expect(await response.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
   }
   expect(await holds(asMember)).toEqual(before);
-  expect((await post('/api/holds/lift', { project: PROJECT })).status).toBe(200);
+  expect((await post('/api/hold/lift', { project: PROJECT })).status).toBe(200);
 });
 
 test('an admin sets and allows a hold, and lifts one the operator set', async () => {
@@ -145,17 +147,17 @@ test('an admin sets and allows a hold, and lifts one the operator set', async ()
   await setUserRole(admin.id, 'admin');
   const asAdmin = { [DEFAULT_WEB_AUTH_HEADER]: 'admin-1' };
 
-  expect((await post('/api/holds/set', {}, asAdmin)).status).toBe(200);
+  expect((await post('/api/hold/set', {}, asAdmin)).status).toBe(200);
   expect(await holds()).toMatchObject({ holds: [{ id: 'install', setBy: admin.id }] });
-  expect((await post('/api/holds/allow', { project: PROJECT }, asAdmin)).status).toBe(200);
+  expect((await post('/api/hold/allow', { project: PROJECT }, asAdmin)).status).toBe(200);
   expect(await holds()).toMatchObject({
     allows: [{ target: { scope: 'project' }, setBy: admin.id, excepts: { id: 'install' } }],
   });
-  expect((await post('/api/holds/lift', {})).status).toBe(200);
+  expect((await post('/api/hold/lift', {})).status).toBe(200);
 
   // A hold has no starter: an admin lifts the operator's as their own.
-  expect((await post('/api/holds/set', { project: PROJECT })).status).toBe(200);
+  expect((await post('/api/hold/set', { project: PROJECT })).status).toBe(200);
   expect(await holds()).toMatchObject({ holds: [{ target: { scope: 'project' }, setBy: 'api' }] });
-  expect((await post('/api/holds/lift', { project: PROJECT }, asAdmin)).status).toBe(200);
+  expect((await post('/api/hold/lift', { project: PROJECT }, asAdmin)).status).toBe(200);
   expect(await holds()).toEqual({ holds: [], allows: [] });
 });

@@ -125,20 +125,20 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests: how the server continues a resume the `run_resume` operation admitted
+// Tests: how the server continues a resume the `runResume` operation admitted
 // (`serverContinueRun`). The operation's refusals are the conformance suite's.
 // ---------------------------------------------------------------------------
 
 /** Resume `runId` through the operator table's route, as the Web console does. */
 function resumeThroughApp(app: ReturnType<typeof makeApp>['app'], runId: string) {
-  return app.request('/api/workflows/runs/resume', {
+  return app.request('/api/run/resume', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ run: runId }),
   });
 }
 
-describe('POST /api/workflows/runs/resume continues the run on the server', () => {
+describe('POST /api/run/resume continues the run on the server', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
     mockGetConversationById.mockReset();
@@ -428,12 +428,12 @@ describe('signalling an event wait', () => {
       event: 'checks.complete',
       continuation: { runId, kind: 'scheduled' as const },
     };
-    const run = spyOn(operatorOperations['wait-signal'], 'run').mockResolvedValue({
+    const run = spyOn(operatorOperations.waitSignal, 'run').mockResolvedValue({
       ok: true,
       result,
     });
     try {
-      const response = await signal('/api/waits/signal');
+      const response = await signal('/api/wait/signal');
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(result);
       expect(run).toHaveBeenCalledTimes(1);
@@ -450,7 +450,7 @@ describe('signalling an event wait', () => {
         [false, 'not_scheduled'],
       ] as const) {
         mockSignalWorkflowWait.mockClear();
-        const response = await signal('/api/waits/signal', wakes);
+        const response = await signal('/api/wait/signal', wakes);
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
           ref: body.ref,
@@ -471,7 +471,7 @@ describe('signalling an event wait', () => {
     mockSignalWorkflowWait.mockClear();
     setSessionUserId('member-b');
     try {
-      const response = await signal('/api/waits/signal');
+      const response = await signal('/api/wait/signal');
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
       expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
@@ -482,7 +482,7 @@ describe('signalling an event wait', () => {
   });
 
   test('the run-scoped signal route is gone', async () => {
-    const run = spyOn(operatorOperations['wait-signal'], 'run');
+    const run = spyOn(operatorOperations.waitSignal, 'run');
     try {
       const response = await signal(
         '/api/workflows/runs/0a63be1c-4c53-44d3-9126-e6db59d126fd/signal'
@@ -543,9 +543,7 @@ describe('authenticated web run-action actor forwarding', () => {
         try {
           const { app } = makeApp();
           const path =
-            action === 'resume'
-              ? '/api/workflows/runs/resume'
-              : `/api/workflows/runs/${run.id}/abandon`;
+            action === 'resume' ? '/api/run/resume' : `/api/workflows/runs/${run.id}/abandon`;
           const response = await app.request(path, {
             method: 'POST',
             headers: {
@@ -602,7 +600,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
   });
 
   // `approve`, `reject` and `respond` authorize a gate answer, which `/api/attention/answer`
-  // carries, and `signal` an event wait's signal, which `/api/waits/signal` carries.
+  // carries, and `signal` an event wait's signal, which `/api/wait/signal` carries.
   // `cancel`, `abandon`, `pause`, `resume` and `restart` are operator-table routes; the
   // conformance suite proves their refusal of a caller.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.

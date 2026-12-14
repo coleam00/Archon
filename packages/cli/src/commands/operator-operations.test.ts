@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
-import { inputFlag } from '../args';
+import { kebab } from '@archon/core/operations/operation-names';
 import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
@@ -129,7 +129,7 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,
-    error: `Missing --value <value>.\n${operationUsage(echoOperations.echo.cli)}`,
+    error: `Missing --value <value>.\n${operationUsage(echoOperations.testEcho.cli)}`,
   });
   expect(none.status).toBe(1);
 });
@@ -164,15 +164,15 @@ async function tally(...args: string[]) {
 }
 
 test("an operation's usage is derived from its declaration as one flat flag list", () => {
-  expect(operationSpec(echoOperations.echo.cli)).toBe(
+  expect(operationSpec(echoOperations.testEcho.cli)).toBe(
     'test echo --value <value> [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
   );
   // A flag the call must give, or that selects the operation, is bare; the rest are bracketed.
-  expect(operationSpec(tallyOperations.tally.cli)).toBe(
+  expect(operationSpec(tallyOperations.testTally.cli)).toBe(
     'test tally --at-most <n> [--data-file <path|->] [--as <name>] [--json]'
   );
   // An operation that records no declared name does not offer --as.
-  expect(operationUsage({ ...tallyOperations.tallyEvery.cli, refusesAs: true })).toBe(
+  expect(operationUsage({ ...tallyOperations.testTallyEvery.cli, refusesAs: true })).toBe(
     'Usage: archon test tally --every [--include-hidden] [--data-file <path|->] [--json]'
   );
 });
@@ -191,7 +191,7 @@ test('a mode flag selects its operation, which runs on no input when all of it i
     status: 0,
     printed: { ok: true, includeHidden: true },
   });
-  const flag: 'include-hidden' = inputFlag('includeHidden');
+  const flag: 'include-hidden' = kebab('includeHidden');
   expect(flag).toBe('include-hidden');
 });
 

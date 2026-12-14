@@ -154,7 +154,7 @@ export const setBaseBranchResultSchema = z.object({
  * Pin a project's base branch, or clear it to follow the remote default, by the rule
  * registration applies (`setProjectBaseBranch`).
  */
-const setBaseBranch = operation(operatorDeclarations.setBaseBranch, {
+const projectSet = operation(operatorDeclarations.projectSet, {
   input: setBaseBranchInputSchema,
   result: setBaseBranchResultSchema,
   refusals: {
@@ -202,7 +202,7 @@ export const removeProjectInputSchema = z.strictObject({
 export const removeProjectResultSchema = z.object({ removed: targetProjectSchema });
 
 /** Remove a project through `deleteProject`, the one owner of removal and its refusals. */
-const removeProject = operation(operatorDeclarations.removeProject, {
+const projectRemove = operation(operatorDeclarations.projectRemove, {
   input: removeProjectInputSchema,
   result: removeProjectResultSchema,
   refusals: {
@@ -225,4 +225,4 @@ const removeProject = operation(operatorDeclarations.removeProject, {
 });
 
 /** The project operations, keyed by their declared names. */
-export const projectOperationEntries = { setBaseBranch, removeProject } as const;
+export const projectOperationEntries = { projectSet, projectRemove } as const;
