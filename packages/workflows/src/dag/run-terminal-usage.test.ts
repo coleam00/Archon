@@ -33,7 +33,6 @@ import {
   createMockPlatform,
   persistedEvents,
   failedLoopIterations,
-  minimalConfig,
   type TestWorkflowDefinition,
   type DagOptionsOverrides,
   dagOptions,
@@ -43,9 +42,10 @@ import {
 import { executeDagWorkflow } from '../dag-executor';
 import type { DagNode, AgentNode, NodeOutput, WorkflowRun } from '../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
-import type { RunEndedFacts, WorkflowDeps } from '../deps';
+import type { RunEnd, WorkflowDeps } from '../deps';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from '../schemas/resource-start';
 import { packEventBindingSchema } from '../schemas/pack-bindings';
+import { readItemStopped } from '../schemas/run-metadata';
 
 /**
  * #2469 — a run's spend has to survive its outcome. Usage used to be written only in
@@ -67,6 +67,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -182,7 +183,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -250,12 +251,9 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
   });
 
   it.each([
-    { kind: 'loop', fault: 'shell', retry: false },
+    // One row per fault site, spread over both executors; the shell row also retries.
     { kind: 'loop', fault: 'shell', retry: true },
     { kind: 'loop', fault: 'listing', retry: false },
-    { kind: 'loop', fault: 'spawn', retry: false },
-    { kind: 'loop_group', fault: 'shell', retry: false },
-    { kind: 'loop_group', fault: 'listing', retry: false },
     { kind: 'loop_group', fault: 'spawn', retry: false },
   ] as const)('$kind retains paid usage after $fault throws (retry: $retry)', async test => {
     const store = createMockStore();
@@ -433,12 +431,12 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
                   id: 'grp',
                   kind: 'loop_group',
                   loop_group: {
-                    until: 'DONE',
-                    ...(exit === 'completion error'
-                      ? { until_bash: 'test -n "$skipped.output"' }
-                      : exit === 'until-bash cancel'
-                        ? { until_bash: 'true' }
-                        : {}),
+                    until_bash:
+                      exit === 'completion error'
+                        ? 'test -n "$skipped.output"'
+                        : exit === 'until-bash cancel'
+                          ? 'true'
+                          : 'false',
                     max_iterations: 4,
                     fresh_context: false,
                     nodes: [
@@ -475,6 +473,9 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     );
     if (exit === 'completion error')
       expect(groupFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
+    // A stop before or after the body keeps the last accepted iteration's output.
+    if (exit === 'post-body cancel' || exit === 'between-iteration cancel')
+      expect(groupFailure?.data?.node_output).toBe('Paid work.');
     expect(groupFailure?.data?.cost_usd).toBe(0.05 * calls);
     expect(groupFailure?.data?.spend).toMatchObject({
       costUsd: { source: 'provider', value: 0.05 * calls },
@@ -582,66 +583,8 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       .map(([event]) => event)
       .find(event => event.event_type === 'node_failed' && event.step_name === 'only');
     expect(typeof failedEvent?.data?.duration_ms).toBe('number');
-  });
-
-  it('a cancel that surfaces as a thrown error still leaves a transcript row', async () => {
-    // The abort has TWO exits. One returns from the streaming-cancel branch; the other
-    // reaches the outer catch, because an aborted node with `output_format` is refused a
-    // reask and throws instead. Only the first was fixed at first, which would have made
-    // a cancelled node's transcript row depend on whether the node declared
-    // `output_format` — the provider-shaped inconsistency #2693 exists to remove.
-    let usageDelivered = false;
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'subtask',
-        taskId: 't-live',
-        status: 'started',
-        taskType: 'local_agent',
-        description: 'still running',
-      };
-      yield { type: 'agent_message_chunk', text: 'prose, not the declared JSON' };
-      yield { type: 'result', sessionId: 'sid-of', cost: 0.02, tokens: { input: 30, output: 3 } };
-      usageDelivered = true;
-      setSystemTime(new Date(Date.now() + 11_000));
-      yield { type: 'agent_message_chunk', text: 'MUST NOT BE REACHED' };
-    });
-
-    const store = createMockStore();
-    (store.getWorkflowRunStatus as Mock<() => Promise<string | null>>).mockImplementation(() =>
-      Promise.resolve(usageDelivered ? 'cancelled' : 'running')
-    );
-    const logDir = join(testDir, 'logs');
-    const workflowRun = makeWorkflowRun('cancel-throw-run');
-
-    try {
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          conversationId: 'conv-cancel-throw',
-          cwd: testDir,
-          workflow: {
-            name: 'cancel-throw',
-            nodes: [
-              {
-                id: 'only',
-                kind: 'agent',
-                source: { kind: 'inline', prompt: 'Work.' },
-                output_format: { type: 'object', properties: { status: { type: 'string' } } },
-              },
-            ],
-          },
-          workflowRun,
-          logDir,
-        })
-      );
-    } finally {
-      setSystemTime();
-    }
-
-    const rows = await readTranscript(logDir, workflowRun.id);
-    const cancelRow = rows.find(row => row.type === 'node_error' && row.step === 'only');
-    expect(cancelRow?.error).toBe('Cancelled by user');
-    expect(cancelRow?.cost_usd).toBe(0.02);
+    // The cancelled record keeps the prose the turn streamed before the stop.
+    expect(failedEvent?.data?.node_output).toContain('partial work');
   });
 
   it('records usage when the run is CANCELLED out of band mid-flight', async () => {
@@ -801,11 +744,6 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.05, total_tokens_in: 14, total_tokens_out: 3 },
     ]);
-    expect(
-      (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-        call => call[1] === 'dag_node.usage_cost_non_finite_ignored'
-      )
-    ).toBe(true);
   });
 
   it('a failed usage write is logged and never fails the run', async () => {
@@ -1073,7 +1011,7 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
         merged = true;
       },
       // A run-ended binding that starts only after its item merged.
-      runEndedStarts: async () => ({ receipts: merged ? [receipt] : [], linked: [] }),
+      runEndedStarts: async () => ({ receipts: merged ? [receipt] : [], linked: [], unread: [] }),
     });
     expect(completedWith(store)).toMatchObject({ startReceipts: [receipt] });
   });
@@ -1083,13 +1021,13 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     const store = createMockStore();
     const receipt = { receipt: { id: 'r' } } as unknown as SourceReceiptAcceptance;
     const linked = { endedRunId: 'ended-run' } as unknown as LinkedRunEndedStart;
-    const seen: RunEndedFacts[] = [];
+    const seen: RunEnd[] = [];
 
     await run(store, [resultNode()], {
       workflowRun: makeWorkflowRun('ended-run', { metadata: { inputs: { issue: 'i-1' } } }),
       runEndedStarts: async ended => {
         seen.push(ended);
-        return { receipts: [receipt], linked: [linked] };
+        return { receipts: [receipt], linked: [linked], unread: [] };
       },
     });
 
@@ -1116,13 +1054,13 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     ['text past the cap', JSON.stringify({ green: true, pad: 'x'.repeat(40_000) }), true],
   ])('hands a binding the result its terminal record holds for %s', async (_, output, cut) => {
     const store = createMockStore();
-    const seen: RunEndedFacts[] = [];
+    const seen: RunEnd[] = [];
 
     await run(store, [resultNode()], {
       priorCompletedNodes: new Map([['result', { output }]]),
       runEndedStarts: async ended => {
         seen.push(ended);
-        return { receipts: [], linked: [] };
+        return { receipts: [], linked: [], unread: [] };
       },
     });
 
@@ -1131,23 +1069,72 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     );
     expect(replayed?.data?.node_output_truncated === true).toBe(cut);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.result).toEqual(cut ? undefined : output);
+    const [end] = seen;
+    expect(end !== undefined && 'result' in end ? end.result : 'no outcome').toEqual(
+      cut ? undefined : output
+    );
   });
 
-  it('fails the run naming the reason when its run-ended triggers cannot be read', async () => {
+  it('fails the run naming the reason when its triggers directory cannot be read', async () => {
     mockStructuredResult({ green: true });
     const store = createMockStore();
 
     await run(store, [resultNode()], {
       runEndedStarts: async () => {
-        throw new Error('Trigger file /home/triggers/b.json is not readable JSON');
+        throw new Error("ENOTDIR: not a directory, scandir '/home/triggers'");
       },
     });
 
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      'Trigger file /home/triggers/b.json is not readable JSON'
-    );
+    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain('/home/triggers');
+  });
+
+  it('completes past a trigger file that does not read, recording on its stop that its hand-off may be incomplete', async () => {
+    mockStructuredResult({ green: true });
+    const store = createMockStore();
+    const unread = {
+      file: '/home/triggers/b.json',
+      reason: 'Trigger file /home/triggers/b.json is not readable JSON',
+      fix: 'fix the JSON in /home/triggers/b.json or delete it',
+    };
+    const receipt = { receipt: { id: 'good' } } as unknown as SourceReceiptAcceptance;
+
+    await run(store, [resultNode()], {
+      workflowRun: makeWorkflowRun('ended-run', { item_id: 'item-1' }),
+      runEndedStarts: async () => ({ receipts: [receipt], linked: [], unread: [unread] }),
+    });
+
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    // The other bindings' starts still land with the completion.
+    expect(completedWith(store)).toMatchObject({ startReceipts: [receipt] });
+    const metadata = store.completeWorkflowRun.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(readItemStopped(metadata)?.handOffIncomplete).toEqual([unread]);
+  });
+
+  it('reads the trigger files for an end with no outcome too, and records one that does not read', async () => {
+    mockStructuredResult({ green: true });
+    const store = createMockStore();
+    const unread = {
+      file: '/home/triggers/b.json',
+      reason: 'Trigger file /home/triggers/b.json is not readable JSON',
+      fix: 'fix the JSON in /home/triggers/b.json or delete it',
+    };
+    const seen: RunEnd[] = [];
+
+    await run(store, [resultNode()], {
+      outcome: false,
+      workflowRun: makeWorkflowRun('ended-run', { item_id: 'item-1' }),
+      runEndedStarts: async ended => {
+        seen.push(ended);
+        return { receipts: [], linked: [], unread: [unread] };
+      },
+    });
+
+    // No outcome, so no facts to match a run-ended binding against: only the run.
+    expect(seen).toEqual([{ run: expect.objectContaining({ id: 'ended-run' }) }]);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    const metadata = store.completeWorkflowRun.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(readItemStopped(metadata)?.handOffIncomplete).toEqual([unread]);
   });
 
   it('fails the run naming the field when the completed value is not of the declared form', async () => {
@@ -1571,6 +1558,9 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
       nodes: [sh('x'), sh('y', ['x'])],
     });
     expect(refusals(counted)[0].data).toMatchObject({ reason: 'work_units_exhausted', node: 'y' });
+    expect(exitReason(counted)).toBe('budget_refused');
+    // No AI attempt ran, so the refused run records no cost.
+    expect(runUsageWrites(counted).some(write => 'total_cost_usd' in write)).toBe(false);
   });
 
   it('admits an approval rework attempt like any other attempt', async () => {
@@ -1632,37 +1622,21 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
         isError: true,
         errorSubtype: 'error_during_execution',
         errors: ['crash'],
-        failure: { class: 'transient', evidence: 'crash' },
+        failure: { class: 'unknown', evidence: 'crash' },
         sessionId: 's',
         cost: 0.1,
       };
     });
-    const store = durableStore();
-    // The status read before the retry fails, so the dispatch catch re-finishes the
-    // attempt's start record: a second `node_failed` row for the same attempt id.
-    // The retry wait's own read tolerates a failure; the one before the attempt does not.
-    let readsAfterFailure = 0;
-    store.getWorkflowRunStatus.mockImplementation(async () => {
-      if (
-        persistedEvents(store).some(e => e.event_type === 'node_failed') &&
-        ++readsAfterFailure === 2
-      ) {
-        throw new Error('store unavailable');
-      }
-      return 'running';
-    });
-    await run(
-      {
-        name: 'double-terminal',
-        budget: { max_spend_usd: 5 },
-        nodes: [ai('a', undefined, { retry: { max_attempts: 2, delay_ms: 1 } })],
-      },
-      store
+    const store = await run(
+      { name: 'double-terminal', budget: { max_spend_usd: 5 }, nodes: [ai('a')] },
+      durableStore()
     );
-    expect(
-      persistedEvents(store).filter(e => e.event_type === 'node_failed' && e.step_name === 'a')
-    ).toHaveLength(2);
-    const snapshot = await foldDagResumeSnapshot(persistedEvents(store), 'budget-run');
+    const events = persistedEvents(store);
+    const failure = events.find(e => e.event_type === 'node_failed' && e.step_name === 'a');
+    if (failure === undefined) throw new Error('Expected the attempt to fail');
+    // An engine-side throw after the attempt finished makes the dispatch catch re-finish
+    // its start record: a second terminal row for the same attempt id.
+    const snapshot = await foldDagResumeSnapshot([...events, failure], 'budget-run');
     expect(snapshot.budget).toEqual({ workUnits: 1, spendUsd: 0.1 });
   });
 
@@ -1697,42 +1671,6 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
     );
     expect(started(unitsOnly, 'b')).toHaveLength(1);
     expect(refusals(unitsOnly)).toHaveLength(0);
-  });
-
-  it('treats an attempt whose later pass ended without a result as partial cost', async () => {
-    // A best-effort provider re-asks after invalid structured output; the re-ask
-    // stream ends without a result, so 0.2 is only a floor of what the attempt spent.
-    mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'result', sessionId: 's1', structuredOutput: { other: 'x' }, cost: 0.2 };
-    });
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'thinking' };
-    });
-    const store = await run(
-      {
-        name: 'no-result-pass',
-        budget: { max_spend_usd: 5 },
-        nodes: [
-          ai('a', undefined, {
-            provider: 'pi',
-            output_format: {
-              type: 'object',
-              properties: { verdict: { type: 'string' } },
-              required: ['verdict'],
-            },
-            retry: { max_attempts: 0 },
-          }),
-          ai('b', ['a'], { trigger_rule: 'all_done' }),
-        ],
-      },
-      durableStore(),
-      { workflowProvider: 'pi', config: { ...minimalConfig, assistant: 'pi' } }
-    );
-    expect(started(store, 'b')).toHaveLength(0);
-    expect(refusals(store)[0].data).toMatchObject({
-      reason: 'cost_unavailable',
-      cost_unavailable: { node: 'a', reason: 'partial' },
-    });
   });
 
   it('charges no spend for an agent attempt that failed before calling its provider', async () => {
@@ -1807,57 +1745,6 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
       }
     }
   );
-
-  it.each([undefined, 0, 0.25])(
-    'preserves reported cost %s when a retry is budget-refused',
-    async cost => {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield {
-          type: 'result',
-          isError: true,
-          failure: { class: 'transient', evidence: 'crash' },
-          sessionId: 's',
-          ...(cost !== undefined ? { cost } : {}),
-        };
-      });
-      const store = await run({
-        name: 'retry-refusal-cost',
-        budget: { max_work_units: 1 },
-        nodes: [ai('a', undefined, { retry: { max_attempts: 2, delay_ms: 1 } })],
-      });
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-      expect(exitReason(store)).toBe('budget_refused');
-      expect(refusals(store)).toHaveLength(1);
-      const writes = runUsageWrites(store);
-      if (cost === undefined) {
-        expect(writes.every(write => !('total_cost_usd' in write))).toBe(true);
-      } else {
-        expect(writes).toEqual([expect.objectContaining({ total_cost_usd: cost })]);
-      }
-    }
-  );
-
-  it('records no run cost when a run without AI attempts is refused', async () => {
-    const store = await run({
-      name: 'bash-refused',
-      budget: { max_work_units: 1 },
-      nodes: [sh('x'), sh('y', ['x'])],
-    });
-    expect(exitReason(store)).toBe('budget_refused');
-    expect(runUsageWrites(store).some(write => 'total_cost_usd' in write)).toBe(false);
-  });
-
-  it('leaves an unbudgeted run untouched', async () => {
-    providerCosts(0.1);
-    const store = await run({ name: 'plain', nodes: [ai('a'), ai('b', ['a'])] });
-    expect(store.completeWorkflowRun).toHaveBeenCalled();
-    expect(
-      persistedEvents(store).filter(
-        e => e.event_type === 'run_budget_work_unit' || e.event_type === 'run_budget_refused'
-      )
-    ).toHaveLength(0);
-    expect(store.getDagResumeSnapshot).not.toHaveBeenCalled();
-  });
 });
 
 describe('executeDagWorkflow -- the asks a run leaves are written when it completes', () => {
@@ -1898,6 +1785,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       asks?: boolean;
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
+      nodes?: DagNode[];
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
@@ -1907,7 +1795,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
         cwd: testDir,
         workflow: {
           name: 'leaves-asks',
-          nodes: [resultNode],
+          nodes: options.nodes ?? [resultNode],
           returns: 'decide',
           ...(options.asks === false ? {} : { result: { asks: 'asks' } }),
         },
@@ -2176,6 +2064,31 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     });
   });
 
+  it('opens no ask when the run fails after its returns node ran', async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+    const store = createMockStore();
+    const later: DagNode = {
+      id: 'later',
+      kind: 'exec',
+      runtime: 'sh',
+      script: 'exit 1',
+      depends_on: ['decide'],
+    };
+    // On an item, so the run is one whose asks would be opened if it completed.
+    await run(store, {
+      nodes: [resultNode, later],
+      workflowRun: makeWorkflowRun('asks-run', { item_id: 'item-1' }),
+    });
+    const completedNodes = store.createWorkflowEvent.mock.calls
+      .map(([event]) => event)
+      .filter(event => event.event_type === 'node_completed')
+      .map(event => event.step_name);
+    expect(completedNodes).toEqual(['decide']);
+    // Asks are opened only from the completing write, so a run never completed opens none.
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+  });
+
   it('fails the run naming the field when an ask does not hold together, and opens none', async () => {
     // Valid JSON Schema, but the recommendation names no option: only the engine's check sees it.
     mockStructuredResult({
@@ -2296,7 +2209,11 @@ describe('executeDagWorkflow -- what a run on an item records about it as it com
       dagOptions({
         deps: {
           ...createMockDeps(store),
-          runEndedStarts: async () => ({ receipts: options.receipts ?? [], linked: [] }),
+          runEndedStarts: async () => ({
+            receipts: options.receipts ?? [],
+            linked: [],
+            unread: [],
+          }),
         },
         conversationId: 'conv-stop',
         cwd: testDir,

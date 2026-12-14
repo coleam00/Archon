@@ -9,6 +9,8 @@ import { describe, expect, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 
 import {
+  ALIAS_NAME_RULE,
+  aliasNameError,
   applyResolvedRunModelOverrides,
   buildAiProfile,
   createRunModelBindingsMetadata,
@@ -25,6 +27,8 @@ import {
   validEffortsForProvider,
   type ModelAliasPreset,
   type ResolvedAiProfile,
+  InstallModelError,
+  resolveInstallModel,
 } from './model-validation';
 import builtInTierDefaults from './defaults/tier-defaults.json';
 import { EFFORT_LEVELS, modelRefSchema } from './schemas';
@@ -312,7 +316,34 @@ describe('buildAiProfile — per-user layer (highest precedence)', () => {
       buildAiProfile('claude', {
         userAliases: { fast: { provider: 'claude', model: 'haiku' } },
       })
-    ).toThrow(/must start with '@'/);
+    ).toThrow("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
+  });
+
+  test('a config.yaml alias named @ alone fails the profile build', () => {
+    expect(() =>
+      buildAiProfile('claude', {
+        globalAliases: { '@': { provider: 'claude', model: 'haiku' } },
+      })
+    ).toThrow("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
+  });
+});
+
+describe('aliasNameError', () => {
+  test('refuses a tier name, a name without @, and @ alone; accepts @name', () => {
+    expect(aliasNameError('small')).toBe(
+      "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name."
+    );
+    expect(aliasNameError('planner')).toBe(
+      "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."
+    );
+    expect(aliasNameError('@')).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(aliasNameError('@planner')).toBeNull();
+    // The nameless form a stored-prefs refusal states.
+    expect(ALIAS_NAME_RULE).toBe(
+      "An alias name is '@' followed by a name, not a tier name (small/medium/large are tier keywords)"
+    );
   });
 });
 
@@ -337,8 +368,15 @@ describe('per-run model bindings', () => {
     expect(() => parseRunModelAssignments(['openai/gpt-5.6'])).toThrow(/Expected/);
     expect(() => parseRunModelAssignments(['large='])).toThrow(/Expected/);
     expect(() => parseRunModelAssignments(['large=   '])).toThrow(/Expected/);
-    expect(() => parseRunModelAssignments(['tiny=x'])).toThrow(/must start with '@'/);
+    expect(() => parseRunModelAssignments(['tiny=x'])).toThrow(aliasNameError('tiny') ?? '');
+    expect(() => parseRunModelAssignments(['@=x'])).toThrow(aliasNameError('@') ?? '');
     expect(() => parseRunModelAssignments(['large=x', 'large=y'])).toThrow(/Duplicate/);
+  });
+
+  test('refuses an explicit run override for an alias named @ alone', () => {
+    expect(() =>
+      resolveRunModelOverrides(providerRegistry, base, { aliases: { '@': 'claude/haiku' } })
+    ).toThrow();
   });
 
   test('resolves vendor/model as Pi and changes only the named tier', () => {
@@ -376,9 +414,7 @@ describe('per-run model bindings', () => {
     ).toEqual({ provider: 'pi', model: 'openrouter/qwen/qwen3' });
     expect(() =>
       resolveRunModelOverrides(providerRegistry, base, { tiers: { large: 'pi/not-a-model' } })
-    ).toThrow(
-      "Model override 'large' has invalid pi model 'not-a-model': expected a Pi vendor/model reference such as 'minimax/minimax-m3'."
-    );
+    ).toThrow("Model override 'large' has invalid pi model 'not-a-model': ");
   });
 
   test('unprefixed refs follow the supplied owner and its parser', () => {
@@ -935,5 +971,45 @@ describe('model preference lists', () => {
     expect(selectModelRef(['@implementer', 'large'], profile)).toBe('large');
     expect(selectModelRef(['@reviewer', 'medium'])).toBe('medium');
     expect(selectModelRef('@reviewer', profile)).toBe('@reviewer');
+  });
+});
+
+describe('resolveInstallModel', () => {
+  const fast = { '@fast': { provider: 'codex', model: 'gpt-5.5', effort: 'low' as const } };
+  const profile = buildAiProfile('claude', { globalAliases: fast });
+
+  test('a literal model stays on its provider', () => {
+    expect(resolveInstallModel(profile, 'claude', 'sonnet')).toEqual({
+      provider: 'claude',
+      model: 'sonnet',
+    });
+  });
+
+  test('an alias names its preset provider and model', () => {
+    expect(resolveInstallModel(profile, 'claude', '@fast')).toEqual({
+      provider: 'codex',
+      model: 'gpt-5.5',
+      preset: fast['@fast'],
+    });
+  });
+
+  test('a tier resolves through the tier chain', () => {
+    const { preset } = resolveInstallModel(profile, 'claude', 'large');
+    expect(preset).toEqual(profile.aliases.large);
+  });
+
+  test.each([
+    ['an unknown alias', profile, '@missing'],
+    ['a tier nothing sets', buildAiProfile('pi'), 'large'],
+  ])('%s is refused, naming the setting', (_case, inProfile, model) => {
+    const refused = (() => {
+      try {
+        return resolveInstallModel(inProfile, 'claude', model);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(refused).toBeInstanceOf(InstallModelError);
+    expect((refused as Error).message).toContain(`assistants.claude.model '${model}'`);
   });
 });

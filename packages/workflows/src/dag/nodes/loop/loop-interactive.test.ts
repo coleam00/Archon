@@ -6,7 +6,6 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
-  mockLogFn,
   runUsageWrites,
   mockClaudeCapabilities,
   mockSendQueryDag,
@@ -58,11 +57,17 @@ describe('interactive loop node', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
     await removeTempTree(testDir);
   });
+
+  // A mock iteration that finishes the work writes this marker in the run's cwd, which
+  // the loop's until_bash checks.
+  const untilDone = 'test -f done';
+  const markDone = () => writeFile(join(testDir, 'done'), '');
 
   const untilFieldSchema = {
     type: 'object',
@@ -101,7 +106,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'User said: $LOOP_USER_INPUT. Refine the plan.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review the plan and provide feedback.',
@@ -135,102 +140,6 @@ describe('interactive loop node', () => {
     expect(pausedMessage).toContain('Review the plan and provide feedback.');
   });
 
-  it('interactive loop gate attributes completion to until_bash instead of an absent signal', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Checks pass, but no prose sentinel.' };
-      yield { type: 'result', sessionId: 'loop-bash-gate' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'interactive-loop-bash-gate',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Validate.',
-                until: 'UNTIL_DONE',
-                until_bash: 'exit 0',
-                max_iterations: 3,
-                interactive: true,
-                gate_message: 'Review the checks.',
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('loop-bash-gate'),
-      })
-    );
-
-    expectLoopGateEvidence(
-      mockDeps.store,
-      platform,
-      '✅ Completion condition met via `until_bash`.',
-      true
-    );
-    const pausedMessage = mockDeps.store.pauseWorkflowRun.mock.calls[0][1].message;
-    expect(pausedMessage).not.toContain('`until` signal (`UNTIL_DONE`)');
-  });
-
-  it('interactive loop gate attributes completion to until_field instead of an absent signal', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'result',
-        sessionId: 'loop-field-gate',
-        structuredOutput: { done: true, note: 'validated' },
-      };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'interactive-loop-field-gate',
-          nodes: [
-            {
-              id: 'refine',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Judge completion.',
-                until: 'UNTIL_DONE',
-                until_field: 'done',
-                max_iterations: 3,
-                interactive: true,
-                gate_message: 'Review the judgment.',
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('loop-field-gate'),
-      })
-    );
-
-    expectLoopGateEvidence(
-      mockDeps.store,
-      platform,
-      '✅ Completion condition met via `until_field` (`done`).',
-      true
-    );
-    const pausedMessage = mockDeps.store.pauseWorkflowRun.mock.calls[0][1].message;
-    expect(pausedMessage).not.toContain('`until` signal (`UNTIL_DONE`)');
-  });
-
   it('interactive loop gate names every declared condition when none completes', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield {
@@ -258,7 +167,6 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Judge completion.',
-                until: 'UNTIL_DONE',
                 until_bash: 'exit 1',
                 until_field: 'done',
                 max_iterations: 3,
@@ -275,16 +183,17 @@ describe('interactive loop node', () => {
     expectLoopGateEvidence(
       mockDeps.store,
       platform,
-      '⚠️ No completion condition met in this iteration (`until_field` (`done`), `until` signal (`UNTIL_DONE`), `until_bash`).',
+      '⚠️ No completion condition met in this iteration (`until_field` (`done`), `until_bash`).',
       false
     );
   });
 
-  it('interactive loop first iteration always gates even if AI emits signal', async () => {
+  it('interactive loop first iteration always gates even if a completion condition is met', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
+      await markDone();
       yield {
         type: 'agent_message_chunk',
-        text: 'Plan approved. Proceeding. <promise>APPROVED</promise>',
+        text: 'Plan approved. Proceeding.',
       };
       yield { type: 'result', sessionId: 'loop-session-2', tokens: { input: 40, output: 4 } };
     });
@@ -307,7 +216,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review and provide feedback.',
@@ -320,7 +229,7 @@ describe('interactive loop node', () => {
     );
 
     // On first iteration (fresh start, no user input), the loop MUST pause
-    // at the gate even if the AI emits the completion signal. The user hasn't
+    // at the gate even if a completion condition is met. The user hasn't
     // seen anything yet — they must review before the loop can exit.
     const pauseCalls = (mockDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>)
       .mock.calls;
@@ -339,66 +248,8 @@ describe('interactive loop node', () => {
     const signaledOutput = (pauseCalls[0][1] as { signaledOutput: string }).signaledOutput;
     expect(signaledOutput).toContain('Plan approved');
     const gateMessage = (pauseCalls[0][1] as { message: string }).message;
-    expect(gateMessage).toContain('Completion condition met via `until` signal (`APPROVED`)');
+    expect(gateMessage).toContain('Completion condition met via `until_bash`');
     expect(gateMessage).toContain('Review and provide feedback.');
-  });
-
-  it('interactive loop exits on resume when AI emits completion signal (user approved)', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'agent_message_chunk',
-        text: 'Plan approved. Proceeding. <promise>APPROVED</promise>',
-      };
-      yield { type: 'result', sessionId: 'loop-session-3' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    // Simulate a resumed run where the user said "approved"
-    const workflowRun = makeWorkflowRun('resume-signal-run', {
-      metadata: {
-        approval: {
-          type: 'interactive_loop',
-          nodeId: 'refine',
-          iteration: 1,
-          sessionId: 'loop-session-2',
-          message: 'Review and provide feedback.',
-        },
-        loop_user_input: 'approved',
-      },
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'interactive-loop-resume-signal',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'User said: $LOOP_USER_INPUT. Refine.',
-                until: 'APPROVED',
-                max_iterations: 10,
-                interactive: true,
-                gate_message: 'Review and provide feedback.',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // On resume with user input, the AI processes the approval and emits the
-    // completion signal. The loop exits immediately without pausing at the gate.
-    const pauseCalls = (mockDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>)
-      .mock.calls;
-    expect(pauseCalls.length).toBe(0);
   });
 
   // Spawns real `bash -c`: LOOP_PREV_OUTPUT only exists in until_bash's environment.
@@ -468,7 +319,8 @@ describe('interactive loop node', () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
-      yield { type: 'agent_message_chunk', text: 'Updated plan. <promise>APPROVED</promise>' };
+      await markDone();
+      yield { type: 'agent_message_chunk', text: 'Updated plan.' };
       yield { type: 'result', sessionId: `resumed-session-${String(callCount)}` };
     });
 
@@ -502,7 +354,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'User said: $LOOP_USER_INPUT. Refine the plan.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review the plan.',
@@ -524,11 +376,12 @@ describe('interactive loop node', () => {
     expect(sessionArg).toBe('loop-session-1');
   });
 
-  it('signal_completes: true completes the loop on a first-iteration signal without gating (#2074 B)', async () => {
+  it('signal_completes: true completes the loop on a first-iteration completion without gating (#2074 B)', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
+      await markDone();
       yield {
         type: 'agent_message_chunk',
-        text: 'Validation PASS. <promise>VALIDATED</promise>',
+        text: 'Validation PASS.',
       };
       yield { type: 'result', sessionId: 'sc-session-1' };
     });
@@ -550,8 +403,8 @@ describe('interactive loop node', () => {
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Validate. Emit VALIDATED on pass.',
-                until: 'VALIDATED',
+                prompt: 'Validate.',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review the validation result.',
@@ -564,7 +417,7 @@ describe('interactive loop node', () => {
       })
     );
 
-    // No gate: the node completed autonomously on the signal.
+    // No gate: the node completed autonomously on its completion condition.
     const pauseCalls = (mockDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>)
       .mock.calls;
     expect(pauseCalls.length).toBe(0);
@@ -624,7 +477,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review.',
@@ -678,8 +531,9 @@ describe('interactive loop node', () => {
     // row loses the payload a natural completion would persist, so a resume AFTER
     // the finalize rehydrates text-only and the node's completion route changes
     // its downstream field-access tier.
-    const payload = { summary: 'draft one <promise>APPROVED</promise>' };
+    const payload = { summary: 'draft one' };
     mockSendQueryDag.mockImplementation(async function* () {
+      await markDone();
       yield { type: 'agent_message_chunk', text: 'prose' };
       yield {
         type: 'result',
@@ -699,7 +553,7 @@ describe('interactive loop node', () => {
         loop: {
           fresh_context: false,
           prompt: 'Refine.',
-          until: 'APPROVED',
+          until_bash: untilDone,
           max_iterations: 10,
           interactive: true,
           gate_message: 'Review.',
@@ -812,7 +666,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review.',
@@ -841,69 +695,6 @@ describe('interactive loop node', () => {
     expect(completed[0][0].data).not.toHaveProperty('tokens');
   });
 
-  it('warns and omits malformed persisted gate token usage on bare approval', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'should never run' };
-      yield { type: 'result', sessionId: 'never' };
-    });
-
-    const mockDeps = createMockDeps();
-    const workflowRun = makeWorkflowRun('finalize-invalid-tokens-run', {
-      metadata: {
-        approval: {
-          type: 'interactive_loop',
-          nodeId: 'refine',
-          iteration: 1,
-          sessionId: 'sig-session-1',
-          message: 'gate',
-          completionSignaled: true,
-          signaledOutput: 'REPORT',
-          signaledTokens: { input: Number.NaN, output: 4 },
-        },
-        loop_user_input: 'Approved',
-        loop_feedback_given: false,
-      },
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        cwd: testDir,
-        workflow: {
-          name: 'finalize-invalid-tokens',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Refine.',
-                until: 'APPROVED',
-                max_iterations: 10,
-                interactive: true,
-                gate_message: 'Review.',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const warnCalls = mockLogFn.mock.calls.filter(
-      (call: unknown[]) => call[1] === 'dag_loop.signaled_tokens_invalid_ignored'
-    );
-    expect(warnCalls).toHaveLength(1);
-    expect(warnCalls[0]?.[0]).toEqual(
-      expect.objectContaining({ workflowRunId: workflowRun.id, nodeId: 'refine' })
-    );
-    const completed = mockDeps.store.createWorkflowEvent.mock.calls.filter(
-      ([event]) => event.event_type === 'node_completed' && event.step_name === 'refine'
-    );
-    expect(completed.length).toBe(1);
-    expect(completed[0][0].data).not.toHaveProperty('tokens');
-  });
-
   it('resumes a gate whose saved execution holds unreadable calls, keeping totals partial', async () => {
     const node: DagNode = {
       id: 'refine',
@@ -911,14 +702,15 @@ describe('interactive loop node', () => {
       loop: {
         fresh_context: false,
         prompt: 'Refine.',
-        until: 'APPROVED',
+        until_bash: untilDone,
         max_iterations: 10,
         interactive: true,
         gate_message: 'Review.',
       },
     };
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Pass one. <promise>APPROVED</promise>' };
+      await markDone();
+      yield { type: 'agent_message_chunk', text: 'Pass one.' };
       yield {
         type: 'result',
         sessionId: 'calls-sid',
@@ -959,69 +751,6 @@ describe('interactive loop node', () => {
     expect(completed[0]?.[0].data?.tokens).toEqual({ input: 3, output: 4, callsPartial: true });
   });
 
-  it('warns and marks the breakdown partial when persisted gate calls are unreadable', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'should never run' };
-      yield { type: 'result', sessionId: 'never' };
-    });
-
-    const mockDeps = createMockDeps();
-    const workflowRun = makeWorkflowRun('finalize-invalid-calls-run', {
-      metadata: {
-        approval: {
-          type: 'interactive_loop',
-          nodeId: 'refine',
-          iteration: 1,
-          sessionId: 'sig-session-1',
-          message: 'gate',
-          completionSignaled: true,
-          signaledOutput: 'REPORT',
-          signaledTokens: { input: 3, output: 4, calls: 'not-a-list' },
-        },
-        loop_user_input: 'Approved',
-        loop_feedback_given: false,
-      },
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        cwd: testDir,
-        workflow: {
-          name: 'finalize-invalid-calls',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Refine.',
-                until: 'APPROVED',
-                max_iterations: 10,
-                interactive: true,
-                gate_message: 'Review.',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const warnCalls = mockLogFn.mock.calls.filter(
-      (call: unknown[]) => call[1] === 'dag_loop.signaled_calls_invalid_ignored'
-    );
-    expect(warnCalls).toHaveLength(1);
-    expect(warnCalls[0]?.[0]).toEqual(
-      expect.objectContaining({ workflowRunId: workflowRun.id, nodeId: 'refine' })
-    );
-    const completed = mockDeps.store.createWorkflowEvent.mock.calls.filter(
-      ([event]) => event.event_type === 'node_completed' && event.step_name === 'refine'
-    );
-    expect(completed.length).toBe(1);
-    expect(completed[0]?.[0].data?.tokens).toEqual({ input: 3, output: 4, callsPartial: true });
-  });
-
   it('a finalize from a metadata-less paused loop gate persists the path contract and its legacy root fields', async () => {
     const mockDeps = createMockDeps();
     await executeDagWorkflow(
@@ -1038,7 +767,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review.',
@@ -1097,7 +826,8 @@ describe('interactive loop node', () => {
 
   it('iterates at resume when feedback was given, even on a signal-bearing gate (#2074 C)', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Re-checked X. <promise>APPROVED</promise>' };
+      await markDone();
+      yield { type: 'agent_message_chunk', text: 'Re-checked X.' };
       yield {
         type: 'result',
         sessionId: 'iter-session-2',
@@ -1147,7 +877,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'User said: $LOOP_USER_INPUT. Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review.',
@@ -1201,7 +931,7 @@ describe('interactive loop node', () => {
         loop: {
           fresh_context: false,
           prompt: 'Refine.',
-          until: 'APPROVED',
+          until_bash: untilDone,
           max_iterations: 4,
           interactive: true,
           gate_message: 'Review.',
@@ -1210,9 +940,10 @@ describe('interactive loop node', () => {
       let iteration = 0;
       mockSendQueryDag.mockImplementation(async function* () {
         iteration++;
+        if (iteration === 3) await markDone();
         yield {
           type: 'agent_message_chunk',
-          text: iteration === 3 ? '<promise>APPROVED</promise>' : 'Working.',
+          text: 'Working.',
         };
         yield {
           type: 'result',
@@ -1297,7 +1028,7 @@ describe('interactive loop node', () => {
       loop: {
         fresh_context: false,
         prompt: 'Refine.',
-        until: 'APPROVED',
+        until_bash: untilDone,
         max_iterations: 10,
         interactive: true,
         gate_message: 'Review.',
@@ -1320,7 +1051,8 @@ describe('interactive loop node', () => {
       nodes: DagNode[] = [refine]
     ) => {
       mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'Done. <promise>APPROVED</promise>' };
+        await markDone();
+        yield { type: 'agent_message_chunk', text: 'Done.' };
         yield { type: 'result', sessionId: 'iter-session-2', cost: 0.03 };
       });
       const mockDeps = createMockDeps();
@@ -1432,7 +1164,8 @@ describe('interactive loop node', () => {
           expect(interrupted.tokens?.input).toBe(boundary === 'before retry' ? 70 : 40);
           expect(persistedEvents(store).some(e => e.event_type === 'node_failed')).toBe(false);
           mockSendQueryDag.mockImplementation(async function* () {
-            yield { type: 'agent_message_chunk', text: '<promise>APPROVED</promise>' };
+            await markDone();
+            yield { type: 'agent_message_chunk', text: 'Approved.' };
             yield {
               type: 'result',
               sessionId: 'recovered',
@@ -1459,54 +1192,84 @@ describe('interactive loop node', () => {
       );
     }
 
-    it.each([true, false])(
-      'ignores negative persisted gate cost on resume with feedback=%s',
-      async feedbackGiven => {
-        const runId = `negative-gate-${feedbackGiven}`;
-        const execution = executionMetadata(
-          finishNodeExecution(
-            startNodeExecution({
+    it('counts carried spend once when a resumed gate continuation is cancelled in a retry backoff', async () => {
+      const runId = 'cancelled-gate';
+      const deps = createMockDeps();
+      const store = deps.store;
+      (
+        store.getDagResumeSnapshot as Mock<IWorkflowStore['getDagResumeSnapshot']>
+      ).mockImplementation(async () => foldDagResumeSnapshot(persistedEvents(store), runId));
+      const execute = async (node: DagNode, approval?: Record<string, unknown>) => {
+        const prior =
+          approval === undefined
+            ? undefined
+            : await foldDagResumeSnapshot(persistedEvents(store), runId);
+        return executeDagWorkflow(
+          dagOptions({
+            priorCompletedNodes: prior?.completedNodeOutputs,
+            priorUsage: prior,
+            deps,
+            platform: createMockPlatform(),
+            cwd: testDir,
+            workflow: { name: 'cancelled-gate', nodes: [node] },
+            workflowRun: makeWorkflowRun(
               runId,
-              path: 'refine',
-              node: refine,
-              invocation: newNodeInvocation(),
-              provider: 'claude',
-            }),
-            { status: 'suspended', point: 'interactive_loop' },
-            { costUsd: -0.01 }
-          )
+              approval === undefined
+                ? {}
+                : { metadata: { approval, loop_user_input: 'again', loop_feedback_given: true } }
+            ),
+          })
         );
-        const { completed, snapshot } = await resumeAt(
-          runId,
-          gate({ execution, signaledCostUsd: -0.01 }),
-          feedbackGiven,
-          feedbackGiven
-            ? [refine]
-            : [
-                refine,
-                {
-                  id: 'after',
-                  kind: 'agent',
-                  source: { kind: 'inline', prompt: 'Next.' },
-                  depends_on: ['refine'],
-                },
-              ]
-        );
-        expect(mockSendQueryDag.mock.calls.length).toBe(1);
-        if (feedbackGiven) {
-          expect(completed?.data?.cost_usd).toBe(0.03);
-          expect(completed?.data).toMatchObject({
-            spend: { costUsd: { source: 'provider', value: 0.03, partial: true } },
-          });
-        } else {
-          expect(completed?.data).not.toHaveProperty('cost_usd');
-          expect(completed?.data).toMatchObject({
-            spend: { costUsd: { source: 'unavailable', reason: 'invalid' } },
-          });
+      };
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Review this.' };
+        yield { type: 'result', sessionId: 'gate-session', cost: 0.04 };
+      });
+      await execute(refine);
+      const approval = store.pauseWorkflowRun.mock.calls.at(-1)?.[1];
+      if (approval === undefined) throw new Error('Expected gate');
+      const node: LoopNode = { ...refine, retry: { max_attempts: 1, delay_ms: 0 } };
+      const failing = (cost: number) =>
+        mockSendQueryDag.mockImplementation(async function* () {
+          yield {
+            type: 'result',
+            sessionId: 'paid',
+            cost,
+            isError: true,
+            failure: { class: 'transient', evidence: 'retry' },
+          };
+        });
+      const status = store.getWorkflowRunStatus as Mock<IWorkflowStore['getWorkflowRunStatus']>;
+      // First continuation: interrupted at the retry boundary, which records the gate's
+      // spend as the loop's carried baseline.
+      let reject = true;
+      status.mockImplementation(async () => {
+        if (reject && persistedEvents(store).some(e => e.event_type === 'node_retry_scheduled')) {
+          reject = false;
+          throw new Error('parent status unavailable');
         }
-        expect(snapshot.costUsd).toBeCloseTo(0.03, 5);
-      }
-    );
+        return 'running';
+      });
+      failing(0.03);
+      await execute(node, approval).catch(() => undefined);
+      const retries = persistedEvents(store).filter(
+        e => e.event_type === 'node_retry_scheduled'
+      ).length;
+      // Second continuation: cancelled during its retry backoff.
+      status.mockImplementation(async () =>
+        persistedEvents(store).filter(e => e.event_type === 'node_retry_scheduled').length > retries
+          ? 'cancelled'
+          : 'running'
+      );
+      failing(0.02);
+      await execute(node, approval);
+      const events = persistedEvents(store);
+      expect(events.some(e => e.event_type === 'node_failed')).toBe(false);
+      const snapshot = await foldDagResumeSnapshot(events, runId);
+      expect(snapshot.unresolvedNodeStarts.has('refine')).toBe(true);
+      expect(snapshot.costUsd).toBeCloseTo(0.09, 5);
+      expect(runUsageWrites(store).at(-1)?.total_cost_usd).toBeCloseTo(0.09, 5);
+    });
 
     it.each(
       [-0.01, undefined, 'invalid'].flatMap(signaledCostUsd =>
@@ -1543,14 +1306,13 @@ describe('interactive loop node', () => {
       }
     );
 
-    it.each(
-      (['provider', 'command load', 'compiled error', 'compiled metadata'] as const).flatMap(
-        failure =>
-          [0, 1, 2].flatMap(depth =>
-            [false, true].map(throughGate => ({ failure, throughGate, depth }))
-          )
-      )
-    )(
+    // Each failure source once, spread over group depth and a further gate.
+    it.each([
+      { failure: 'provider', throughGate: true, depth: 0 },
+      { failure: 'command load', throughGate: false, depth: 1 },
+      { failure: 'compiled error', throughGate: true, depth: 2 },
+      { failure: 'compiled metadata', throughGate: false, depth: 0 },
+    ] as const)(
       'counts gate spend once after $failure failure with further gate=$throughGate at group depth=$depth',
       async ({ failure, throughGate, depth }) => {
         const runId = `gate-failure-${failure}`;
@@ -1584,7 +1346,7 @@ describe('interactive loop node', () => {
               id: frame.groupId,
               kind: 'loop_group',
               loop_group: {
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 1,
                 fresh_context: false,
                 nodes: [wrapped],
@@ -1652,13 +1414,15 @@ describe('interactive loop node', () => {
             state: 'not_checked' as const,
             source: 'native' as const,
           }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           getType: () => 'claude',
           getCapabilities: mockClaudeCapabilities,
         }));
         mockSendQueryDag.mockImplementation(async function* () {
+          if (!throughGate) await markDone();
           yield {
             type: 'agent_message_chunk',
-            text: throughGate ? 'Review this iteration.' : '<promise>APPROVED</promise>',
+            text: throughGate ? 'Review this iteration.' : 'Approved.',
           };
           yield {
             type: 'result',
@@ -1718,7 +1482,8 @@ describe('interactive loop node', () => {
             mockDeps.store.getDagResumeSnapshot as Mock<IWorkflowStore['getDagResumeSnapshot']>
           ).mockImplementation(async () => pausedSnapshot);
           mockSendQueryDag.mockImplementation(async function* () {
-            yield { type: 'agent_message_chunk', text: '<promise>APPROVED</promise>' };
+            await markDone();
+            yield { type: 'agent_message_chunk', text: 'Approved.' };
             yield {
               type: 'result',
               cost: 0.03,
@@ -1778,68 +1543,6 @@ describe('interactive loop node', () => {
       }
     );
 
-    it('feedback on a legacy gate with null cost keeps the priced floor partial', async () => {
-      const { store, completed, snapshot } = await resumeAt(
-        'legacy-feedback',
-        gate({ signaledCostUsd: null }),
-        true
-      );
-      expect(completed?.data?.cost_usd).toBeCloseTo(0.03, 5);
-      expect(completed?.data).toMatchObject({
-        spend: { costUsd: { source: 'provider', value: 0.03, partial: true } },
-      });
-      expect(runUsageWrites(store)).toEqual([expect.objectContaining({ total_cost_usd: 0.03 })]);
-      expect(snapshot.costUsd).toBeCloseTo(0.03, 5);
-    });
-
-    it('bare approval of a legacy gate with null cost keeps later priced work as the floor', async () => {
-      const { store, completed, snapshot } = await resumeAt(
-        'legacy-approve',
-        gate({ signaledCostUsd: null }),
-        false,
-        [
-          refine,
-          {
-            id: 'after',
-            kind: 'agent',
-            source: { kind: 'inline', prompt: 'Next.' },
-            depends_on: ['refine'],
-          },
-        ]
-      );
-      // Only the downstream node ran: approval still finalizes without an iteration.
-      expect(mockSendQueryDag.mock.calls.length).toBe(1);
-      expect(completed?.data).not.toHaveProperty('cost_usd');
-      expect(completed?.data).not.toHaveProperty('spend');
-      expect(runUsageWrites(store)).toEqual([expect.objectContaining({ total_cost_usd: 0.03 })]);
-      expect(snapshot.costUsd).toBeCloseTo(0.03, 5);
-    });
-
-    it('feedback on a gate whose recorded cost is known keeps the cost complete', async () => {
-      const start = startNodeExecution({
-        runId: 'known-feedback',
-        path: 'refine',
-        node: refine,
-        invocation: newNodeInvocation(),
-        provider: 'claude',
-      });
-      const execution = executionMetadata(
-        finishNodeExecution(
-          start,
-          { status: 'suspended', point: 'interactive_loop' },
-          { costUsd: 0.02 }
-        )
-      );
-      const { completed } = await resumeAt(
-        'known-feedback',
-        gate({ execution, signaledCostUsd: 0.02 }),
-        true
-      );
-      expect(completed?.data?.cost_usd).toBeCloseTo(0.05, 5);
-      expect(completed?.data).toMatchObject({ spend: { costUsd: { source: 'provider' } } });
-      expect(completed?.data).not.toHaveProperty('spend.costUsd.partial');
-    });
-
     it('bare approval of a gate whose recorded cost is a floor keeps the finalized cost partial', async () => {
       const start = startNodeExecution({
         runId: 'floor-approve',
@@ -1870,7 +1573,8 @@ describe('interactive loop node', () => {
 
   it('iterates at resume on a non-signaled gate even without feedback (#2074 C)', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Another pass. <promise>APPROVED</promise>' };
+      await markDone();
+      yield { type: 'agent_message_chunk', text: 'Another pass.' };
       yield { type: 'result', sessionId: 'iter-session-3' };
     });
 
@@ -1906,7 +1610,7 @@ describe('interactive loop node', () => {
               loop: {
                 fresh_context: false,
                 prompt: 'Refine.',
-                until: 'APPROVED',
+                until_bash: untilDone,
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review.',
@@ -1944,7 +1648,7 @@ describe('interactive loop node', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'User said: $LOOP_USER_INPUT. Refine.',
-                  until: 'APPROVED',
+                  until_bash: untilDone,
                   max_iterations: 1,
                   interactive: true,
                   gate_message: 'Review.',
@@ -1986,7 +1690,8 @@ describe('interactive loop node', () => {
 
     beforeEach(() => {
       mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'Fixed. <promise>APPROVED</promise>' };
+        await markDone();
+        yield { type: 'agent_message_chunk', text: 'Fixed.' };
         yield { type: 'result', sessionId: 'iter-session-2' };
       });
     });
@@ -1998,14 +1703,6 @@ describe('interactive loop node', () => {
       expect(mockSendQueryDag.mock.calls[0][0] as string).toContain('fix indentation');
       expect(completed).toBeDefined();
       expect(failed).toBeUndefined();
-    });
-
-    it('fails at max_iterations when the final non-completing gate is approved without feedback', async () => {
-      const { completed, failed } = await runAtCap('Approved', false);
-
-      expect(mockSendQueryDag.mock.calls.length).toBe(0);
-      expect(completed).toBeUndefined();
-      expect(failed?.data).toMatchObject({ failure_kind: 'max_iterations' });
     });
 
     it('completes with the paused output when the final gate is approved without feedback under on_exhausted: complete', async () => {

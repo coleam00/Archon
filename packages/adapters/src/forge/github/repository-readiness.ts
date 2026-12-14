@@ -1,16 +1,12 @@
 import { readdir, rm } from 'fs/promises';
 import { resolve } from 'path';
-import {
-  AppNotInstalledError,
-  installCredentialHelper,
-  type IGitHubAppAuthProvider,
-  resolveGitHubTokenFromEnv,
-} from '@archon/core';
+import type { IGitHubAppAuthProvider } from '@archon/core';
+import { repositoryCredentials, setupAppRepository } from '@archon/core/handlers/clone';
+import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { ensureProjectStructure, resolveRepoProjectIdentity } from '@archon/paths';
 import {
   addSafeDirectory,
   cloneRepository,
-  githubTokenCredentials,
   syncRepository,
   toBranchName,
   toRepoPath,
@@ -74,12 +70,12 @@ async function prepareRepository(
 ): Promise<void> {
   if (await isExistingCheckout(repoPath, owner, repo, projectName)) {
     await addSafeDirectory(toRepoPath(repoPath));
-    await ensureRepositorySetup(auth, owner, repo, repoPath);
+    await ensureRepositorySetup(auth, repoPath);
     if (shouldSync) await syncCheckout(repoPath, defaultBranch);
     return;
   }
   await cloneIntoProject(webUrl, auth, owner, repo, repoPath, projectName);
-  await ensureRepositorySetup(auth, owner, repo, repoPath);
+  await ensureRepositorySetup(auth, repoPath);
 }
 
 async function syncCheckout(repoPath: string, defaultBranch: string): Promise<void> {
@@ -117,8 +113,12 @@ async function cloneIntoProject(
   if (!storage) throw new Error(`Cannot derive project storage for ${repoPath}`);
   await ensureProjectStructure(storage.owner, storage.repo);
 
-  const ghToken = await cloneToken(auth, owner, repo);
+  // `/clone` decides credentials through the same function, from the URL being cloned.
   const repoUrl = `${webUrl}/${owner}/${repo}.git`;
+  const credentials = await repositoryCredentials(
+    repoUrl,
+    auth.kind === 'app' ? { githubAppAuth: auth.provider } : {}
+  );
 
   // Readiness is serialized through cleanup, so an empty target cannot be
   // populated by a sibling webhook while this attempt owns it.
@@ -133,33 +133,13 @@ async function cloneIntoProject(
   const cloneResult = await cloneRepository(
     repoUrl,
     toRepoPath(repoPath),
-    ghToken ? { credentials: githubTokenCredentials(ghToken) } : undefined
+    credentials ? { credentials } : undefined
   );
   if (cloneResult.ok) return;
 
   getLog().error({ error: cloneResult.error, owner, repo, repoPath }, 'github.repo_clone_failed');
   if (cloneOwnsTarget) await rm(repoPath, { recursive: true, force: true });
   throw cloneFailure(auth, owner, repo, cloneResult.error);
-}
-
-/**
- * Resolve the clone token per auth mode. App mode talks to the auth provider
- * (installation token, ~1h validity); PAT mode reads env directly.
- */
-async function cloneToken(
-  auth: ReadinessAuth,
-  owner: string,
-  repo: string
-): Promise<string | undefined> {
-  if (auth.kind !== 'app') return resolveGitHubTokenFromEnv();
-  try {
-    return await auth.provider.getInstallationToken(owner, repo);
-  } catch (err) {
-    if (err instanceof AppNotInstalledError) {
-      getLog().error({ err, owner, repo }, 'github.repo_clone_app_not_installed');
-    }
-    throw err;
-  }
 }
 
 function cloneFailure(auth: ReadinessAuth, owner: string, repo: string, error: GitError): Error {
@@ -169,37 +149,18 @@ function cloneFailure(auth: ReadinessAuth, owner: string, repo: string, error: G
     );
   }
   if (error.code === 'permission_denied') {
+    // In PAT mode, name the key resolveGitHubTokenFromEnv took the clone token from.
     const authHint =
       auth.kind === 'app'
         ? 'Check that the Archon GitHub App is installed on the org and has the Contents:Read permission.'
-        : 'Check GITHUB_TOKEN permissions.';
+        : `Check ${findGitHubPatKey(process.env) ?? GITHUB_PAT_KEYS.join(' or ')} permissions.`;
     return new Error(`Authentication failed for ${owner}/${repo}. ${authHint}`);
   }
   return new Error(`Failed to clone ${owner}/${repo}: ${gitErrorDetail(error)}`);
 }
 
-async function ensureRepositorySetup(
-  auth: ReadinessAuth,
-  owner: string,
-  repo: string,
-  repoPath: string
-): Promise<void> {
+async function ensureRepositorySetup(auth: ReadinessAuth, repoPath: string): Promise<void> {
   // App mode requires a refreshable credential source after the
-  // request-scoped clone token expires.
-  if (auth.kind !== 'app') return;
-  const result = await installCredentialHelper(repoPath);
-  if (result.kind === 'failed') {
-    getLog().error(
-      { err: result.error, repoPath, owner, repo },
-      'github_auth.credential_helper_install_failed'
-    );
-    throw new Error(
-      `GitHub App repository setup requires the credential helper: ${result.error.message}`,
-      { cause: result.error }
-    );
-  }
-  getLog().info(
-    { repoPath, owner, repo, helperPath: result.helperPath },
-    'github_auth.credential_helper_installed'
-  );
+  // request-scoped clone token expires; `/clone` sets it up the same way.
+  if (auth.kind === 'app') await setupAppRepository(repoPath);
 }

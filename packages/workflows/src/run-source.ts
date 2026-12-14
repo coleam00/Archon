@@ -196,7 +196,7 @@ export async function withCapturedSource<T>(
 /**
  * The graph a run must continue with, read from the source IT recorded.
  *
- * Every continuation surface goes through here — `/workflow resume`, `approve`, `reject`,
+ * Every continuation surface goes through here — `archon workflow resume`, `approve`, `reject`,
  * and the console Resume button. That is the point. Before this
  * existed each surface discovered the graph itself and had to remember to pass the
  * capture's roots, and the ones nobody rewrote kept discovering live: the executor then
@@ -230,11 +230,15 @@ export async function resolveContinuationWorkflow(
   const roots = capturedSourceRoots(capture.anchor);
 
   const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
+  // Admission judged this run when it started. A command file emptied since then fails
+  // its node, not the whole graph; callers continuing a pre-capture run from live source
+  // pass the same option.
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,
     deps.providers,
-    roots
+    roots,
+    { admittedRun: true }
   );
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {

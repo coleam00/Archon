@@ -6,6 +6,11 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
+import {
+  executionUserIdOf,
+  requireStartActor,
+  type StartActor,
+} from '../operations/run-authorization';
 import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import {
@@ -28,21 +33,16 @@ import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
-import { quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
 import { getAgentProvider } from '../services/provider-admission';
-import { buildManageRunTool } from './manage-run-tool';
 import { buildAttentionTool } from './attention-tool';
-import {
-  buildInvokeWorkflowTool,
-  buildRegisterProjectTool,
-  buildReportWorkflowNoMatchTool,
-  type ChatLaunch,
-} from './chat-tools';
+import { buildInvokeWorkflowTool, buildRegisterProjectTool, type ChatLaunch } from './chat-tools';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
+import { startFailureKind } from '../operations/workflow/launch-outcome';
 import {
   type ChatTurn,
   type ChatTurnInput,
@@ -59,21 +59,26 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import {
-  handleDetachProject,
-  handleRegisterProject,
-  handleRemoveProject,
-  handleSetProject,
-  handleUpdateProject,
-  registerProject,
-} from './project-commands';
+import { registerProject } from './project-commands';
 import * as messageDb from '../db/messages';
-import {
-  continueResolvedGateRun,
-  dispatchOrchestratorWorkflow,
-  handleWorkflowRunCommand,
-  type ResolvedGate,
-} from './workflow-dispatch';
+import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
+
+/** A message whose sender is known, or who has none by design. */
+type MessageContext = HandleMessageContext & { readonly actor: StartActor };
+
+/**
+ * The chat command a message invokes, if any. A named workflow start invokes none:
+ * its message is the run's input, never a command.
+ */
+function chatCommandOf(
+  trimmedMessage: string,
+  workflowName: string | undefined
+): { command: commandHandler.ChatCommandRoute; args: string[] } | undefined {
+  if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
+  const { command, args } = parseSlashCommand(trimmedMessage);
+  const entry = commandHandler.findChatCommand(command);
+  return entry && { command: entry, args };
+}
 
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
@@ -87,31 +92,37 @@ export async function handleMessage(
   platform: IPlatformAdapter,
   conversationId: string,
   message: string,
-  context: HandleMessageContext
+  received: HandleMessageContext
 ): Promise<void> {
-  const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
-    context;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
-  // AI turn. Mirrors the trim already done inside commandHandler.parseCommand.
+  // AI turn. Mirrors the trim already done inside parseSlashCommand.
   const trimmedMessage = message.trim();
   try {
+    // First, and for commands too: a message refused later would leave a conversation
+    // without an owner.
+    const context: MessageContext = { ...received, actor: requireStartActor(received.actor) };
+    const {
+      issueContext,
+      threadContext,
+      parentConversationId,
+      attachedFiles,
+      actor,
+      workflowName,
+    } = context;
+    const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const parsed =
-      workflowName === undefined && trimmedMessage.startsWith('/')
-        ? commandHandler.parseCommand(message)
-        : undefined;
-    if (parsed?.command === 'detach-project') {
-      const reply = await handleDetachProject(
+    const invoked = chatCommandOf(trimmedMessage, workflowName);
+    if (invoked?.command.phase === 'before-conversation') {
+      const result = await invoked.command.handler({
         platform,
         conversationId,
-        parsed.args,
-        parentConversationId
-      );
-      await platform.sendMessage(conversationId, reply);
+        args: invoked.args,
+        parentConversationId,
+      });
+      await platform.sendMessage(conversationId, result.message);
       return;
     }
 
@@ -142,7 +153,7 @@ export async function handleMessage(
         conversationId,
         message,
         conversation,
-        parsed,
+        invoked?.command,
         context
       )
     ) {
@@ -171,7 +182,7 @@ export async function handleMessage(
 
     // Persist inbound turns only when core owns message storage.
     // Placed AFTER every early return that declines the turn — deterministic
-    // commands (including `/workflow approve|reject`), the stale-worktree guard and
+    // commands, the missing-cwd guard and
     // the missing-project guard above — so only AI-bound turns get a user row (no
     // orphaned user message without an assistant reply), and BEFORE the AI call so
     // the user row's timestamp precedes the assistant row's. A plain message at a
@@ -242,7 +253,7 @@ export async function handleMessage(
       conversation,
       message,
       trimmedMessage,
-      userId,
+      senderUserId: userId,
       codebases,
       workflows,
       config,
@@ -252,8 +263,7 @@ export async function handleMessage(
 
     // 5. Send to AI provider
     const aiClient = getAgentProvider(providerKey);
-    const { gateResolution, pendingLaunch } = attachNativeTools(
-      platform,
+    const { pendingLaunch } = attachNativeTools(
       conversation,
       actor,
       workflowsWithSource,
@@ -272,9 +282,6 @@ export async function handleMessage(
         conversation,
         requestOptions,
       },
-      gateResolution,
-      discoveredCodebase ?? null,
-      context,
       providerKey
     );
 
@@ -298,6 +305,10 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
+    received.onLaunchOutcome?.({
+      started: false,
+      refusal: { kind: startFailureKind(err), message: userMessage },
+    });
   }
 }
 
@@ -307,11 +318,10 @@ async function dispatchPendingLaunch(
   conversation: Conversation,
   launch: ChatLaunch | null,
   turn: Pick<ChatTurn, 'failed' | 'stopped'>,
-  context: HandleMessageContext
+  context: MessageContext
 ): Promise<void> {
-  // After the gate continuation: a launch has committed nothing yet, so unlike a resolved
-  // gate it is dropped when the turn throws, ends in an error result, or is stopped by the
-  // operator; the user sees the error or the stop instead.
+  // A launch has committed nothing yet, so it is dropped when the turn throws, ends in an
+  // error result, or is stopped by the operator; the user sees the error or the stop instead.
   if (launch !== null && (turn.failed || turn.stopped)) {
     getLog().info(
       { conversationId, workflowName: launch.entry.workflow.name },
@@ -342,7 +352,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs }
+      { inputs, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -372,9 +382,6 @@ async function reportSourceWork(
 
 async function runChatTurn(
   input: Omit<ChatTurnInput, 'turn'>,
-  gateResolution: { resolved: ResolvedGate | null },
-  codebase: Codebase | null,
-  context: HandleMessageContext,
   providerKey: string
 ): Promise<ChatTurn> {
   const { platform, conversationId, conversation, aiClient, requestOptions } = input;
@@ -391,13 +398,6 @@ async function runChatTurn(
     },
     'orchestrator.chat_dispatch_started'
   );
-  // `finally`, not straight-line code: the gate resolution is committed to the
-  // DB the moment the tool call returns, so once the agent has resolved a gate
-  // the continuation must run even if the rest of the turn throws — a provider
-  // subprocess crash after a successful tool call would otherwise leave the run
-  // resolved and parked with only a generic error to show for it. The outer
-  // catch cannot cover this: it does not know about the resolution.
-  // continueResolvedGateRun never throws, so this cannot mask the real error.
   const turn: ChatTurn = {
     startedAt: Date.now(),
     reported: false,
@@ -424,19 +424,6 @@ async function runChatTurn(
       });
     }
     throw error;
-  } finally {
-    if (gateResolution.resolved !== null) {
-      await continueResolvedGateRun(
-        platform,
-        conversationId,
-        conversation,
-        codebase,
-        gateResolution.resolved.run,
-        gateResolution.resolved.action,
-        context.actor,
-        context.isolationHints
-      );
-    }
   }
   return turn;
 }
@@ -473,13 +460,19 @@ async function handleDeterministicCommand(
   conversationId: string,
   message: string,
   conversation: Conversation,
-  parsed: ReturnType<typeof commandHandler.parseCommand> | undefined,
-  context: HandleMessageContext
+  command: commandHandler.ChatCommandRoute | undefined,
+  context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
   const deliverCommandResult = async (result: CommandResult): Promise<void> => {
     await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) return;
+    if (!result.workflow) {
+      context.onLaunchOutcome?.({
+        started: false,
+        refusal: { kind: 'workflow_unavailable', message: result.message },
+      });
+      return;
+    }
     await handleWorkflowRunCommand(
       platform,
       conversationId,
@@ -496,6 +489,8 @@ async function handleDeterministicCommand(
         // Between-run continuation (#2747), same channel.
         adoptRunId: context.workflowAdoptRunId,
         supersedesRunId: context.workflowSupersedesRunId,
+        reportLaunch: context.onLaunchOutcome,
+        onRunDetached: context.onRunDetached,
       }
     );
   };
@@ -507,50 +502,8 @@ async function handleDeterministicCommand(
     );
     return true;
   }
-  if (!parsed) return false;
-  const { command } = parsed;
-  const deterministicCommands = [
-    'help',
-    'status',
-    'reset',
-    'workflow',
-    'register-project',
-    'update-project',
-    'remove-project',
-    'setproject',
-    'commands',
-    'init',
-    'worktree',
-  ];
-
-  if (!deterministicCommands.includes(command)) return false;
-  getLog().debug({ command, conversationId }, 'deterministic_command');
-  if (command === 'register-project') {
-    const result = await handleRegisterProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'update-project') {
-    const result = await handleUpdateProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'remove-project') {
-    const result = await handleRemoveProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'setproject') {
-    // Pass the full Conversation — handleSetProject updates by the DB
-    // primary key (conversation.id, not the platform conversation id)
-    // and needs the prior cwd/isolation state for the detach note.
-    const result = await handleSetProject(message, conversation);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
+  if (!command) return false;
+  getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
   await deliverCommandResult(
     await commandHandler.handleCommand(conversation, message, actor, platform)
@@ -570,9 +523,9 @@ async function handleDeterministicCommand(
 //
 // Deliberately does NOT fall back to codebase.default_cwd: this conversation
 // asked to work in an isolated worktree, and quietly relocating the agent
-// into the live checkout would widen its write scope without consent. Which of
-// the recovery commands applies depends on `isolation_env_id` — see the message
-// branch below.
+// into the live checkout would widen its write scope without consent.
+// `/setproject` clears the cwd override whether or not a worktree is still
+// attached, so it is the one remedy offered.
 async function refuseMissingCwdOverride(
   platform: IPlatformAdapter,
   conversationId: string,
@@ -588,24 +541,10 @@ async function refuseMissingCwdOverride(
         },
         'orchestrator.conversation_cwd_missing'
       );
-      // The recovery advice branches on whether a worktree is still attached,
-      // because `/worktree remove` hard-returns "This conversation is not using
-      // a worktree." when `isolation_env_id` is null (command-handler.ts:428).
-      // That state is reachable, not hypothetical: the `stale_cleaned` branch in
-      // validateAndResolveIsolation (dispatch/isolation-resolver.ts) clears
-      // `isolation_env_id` and leaves `cwd` set, so a workflow run can strand a
-      // conversation exactly here and the next chat turn would be told to run a
-      // command that dead-ends. `/setproject` clears the cwd override and works
-      // in both states, so it is the one suggestion that always applies.
       await platform.sendMessage(
         conversationId,
         `This conversation's working directory no longer exists:\n\`${conversation.cwd}\`\n\n` +
-          (conversation.isolation_env_id !== null
-            ? 'Its isolated worktree was removed after this conversation was bound to it. ' +
-              'Run `/worktree remove` to detach and go back to the project root, or ' +
-              '`/setproject <name>` to rebind this conversation to a project.'
-            : 'This conversation is not bound to an isolated workspace, so there is nothing ' +
-              'to detach. Run `/setproject <name>` to rebind this conversation to a project.')
+          'Run `/setproject <name>` to rebind this conversation to a project.'
       );
       return true;
     }
@@ -639,8 +578,7 @@ async function refuseMissingCwdOverride(
 // `refuseMissingCwdOverride` already returns for every `cwd !== null` case. No test holds you to
 // that one. Keep it narrow anyway: it becomes observable the moment that guard
 // is moved, narrowed, or removed, at which point this guard would answer
-// for a stale worktree with the wrong message, one that says nothing about
-// `isolation_env_id`.
+// for a stale worktree with project-root advice.
 //
 // Refuses rather than falling back to the workspaces root the way the
 // `scopedCodebase === undefined` branch in `handleMessage` does: relocating the agent into a
@@ -663,7 +601,8 @@ async function refuseMissingProjectDirectory(
         `This conversation's project directory no longer exists:\n\`${scoped.default_cwd}\`\n\n` +
           `The project "${scoped.name}" is still registered, but its folder is gone — ` +
           'deleted, moved, or on a volume that is no longer mounted.\n\n' +
-          `- \`/update-project ${quoteCommandArg(scoped.name)} <new-path>\` ` +
+          // By id: the row is already known, and a name another project shares is refused.
+          `- \`/update-project ${quoteCommandArg(scoped.id)} <new-path>\` ` +
           'to point it at the new location\n' +
           '- `/setproject <name>` to switch this conversation to a different project'
       );
@@ -674,37 +613,29 @@ async function refuseMissingProjectDirectory(
 }
 
 /**
- * Give providers with in-process tools the chat's typed tools. Returns the holders
- * the tools write during the turn, which `handleMessage` acts on once it ends.
+ * Give providers with in-process tools the chat's typed tools. Returns the holder
+ * `invoke_workflow` writes during the turn, which `handleMessage` acts on once it ends.
  */
 function attachNativeTools(
-  platform: IPlatformAdapter,
   conversation: Conversation,
   actor: HandleMessageContext['actor'],
   workflowsWithSource: readonly WorkflowWithSource[],
   caps: ChatTurnRequest['caps'],
   requestOptions: SendQueryOptions
 ): {
-  gateResolution: { resolved: ResolvedGate | null };
   pendingLaunch: { launch: ChatLaunch | null };
 } {
-  // Written by the `manage_run` tool when the agent resolves a human gate
-  // during this turn, and acted on once the turn ends (#2565). Resolving a
-  // gate and continuing the run are two halves of one action — the tool
-  // records the intent so its call returns immediately, and the resume runs
-  // after the turn rather than blocking the agent loop on a whole workflow. Held in an
-  // object because a `let` assigned only from a callback narrows to `null`.
-  const gateResolution: { resolved: ResolvedGate | null } = { resolved: null };
-  // Written by `invoke_workflow` and dispatched once the turn ends, for the same
-  // reason: on a foreground surface the run would otherwise block the agent loop.
+  // Written by `invoke_workflow` and dispatched once the turn ends: a launch is
+  // dispatched only once the turn it was queued in ended. Held in an object because
+  // a `let` assigned only from a callback narrows to `null`.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
   // Providers with in-process native tools launch workflows, register projects and
-  // read and answer the attention queue through typed tools in every chat.
-  // Project-scoped chats also get `manage_run` to inspect and operate that project's runs.
+  // read and answer the attention queue through typed tools in every chat. Run
+  // control (cancel, abandon, resume, logs) is not a chat tool: the CLI and the Web
+  // UI own it until chat gets tools on the operation table.
   if (caps.nativeTools) {
-    const operations = createSqlWorkflowOperations();
-    const tools = [
+    requestOptions.nativeTools = [
       buildInvokeWorkflowTool({
         workflows: workflowsWithSource,
         listCodebases: () => codebaseDb.listCodebases(),
@@ -715,10 +646,9 @@ function attachNativeTools(
         },
       }),
       buildRegisterProjectTool({ registerProject }),
-      buildReportWorkflowNoMatchTool(),
       buildAttentionTool({
         actor,
-        operations,
+        operations: createSqlWorkflowOperations(),
         queue: withNoWakerItem(
           attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation)
         ),
@@ -726,25 +656,6 @@ function attachNativeTools(
         codebaseId: conversation.codebase_id,
       }),
     ];
-    if (conversation.codebase_id !== null) {
-      tools.push(
-        buildManageRunTool({
-          actor,
-          operations,
-          codebaseId: conversation.codebase_id,
-          surface: platform,
-          // One continuation per turn: the resume runs in this conversation and
-          // to completion, so a second gate resolved in the same turn is
-          // declined rather than silently dropped (the tool tells the agent).
-          onGateResolved: (run, action) => {
-            if (gateResolution.resolved !== null) return false;
-            gateResolution.resolved = { run, action };
-            return true;
-          },
-        })
-      );
-    }
-    requestOptions.nativeTools = tools;
   }
-  return { gateResolution, pendingLaunch };
+  return { pendingLaunch };
 }

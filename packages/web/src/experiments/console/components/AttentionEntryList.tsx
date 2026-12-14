@@ -1,24 +1,110 @@
 /**
- * The attention entries no run holds and no answer form fits (`AttentionEntry`): a stopped item,
- * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
- * waker resumes. Each card prints the lines `archon workflow attention` prints for it, next step
- * included, as the server sent them; the commands are selectable text to copy, not buttons.
+ * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
+ * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
+ * continuations no waker resumes. A stall's card shows its open calls and the run page's
+ * action on them. Every other card prints the lines `archon workflow attention` prints for it,
+ * next step included, as the server sent them; the commands are selectable text to copy, not
+ * buttons. A stopped item's and a failed run's card also link the run, and a failed run's
+ * offers resume and abandon.
  */
 import type { ReactElement } from 'react';
-import { relativeTime } from '../lib/format';
+import { Link } from 'react-router';
+import { relativeTime, shortRunId } from '../lib/format';
+import { STALLED_LABEL } from '../lib/run-status';
+import { useNow } from '../lib/use-now';
+import * as skill from '../skills';
+import { EndStalledTurns } from './EndStalledTurns';
 import { displayItemKey } from '../lib/item-key';
-import type { AttentionEntry } from '../primitives/run';
+import {
+  runDetailPath,
+  type AttentionEntry,
+  type RunFailedEntry,
+  type StalledEntry,
+} from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
+import { StuckRunActions } from './StuckRunActions';
+import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
+  stalled: STALLED_LABEL,
   stopped: 'Stopped',
+  run_failed: 'Run failed',
   refused_start: 'Refused start',
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
+  usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
+  unread_trigger_files: 'Unread trigger files',
 };
+
+/** Where a run stalled, what is still open, and the action that ends its stalled turns. */
+function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
+  useNow(30_000);
+  const { run, quietSince, calls } = stall;
+  return (
+    <div className="mt-3 flex flex-col gap-1 text-console-12 text-text-primary">
+      <p>
+        <span className="font-mono">{run.node}</span> has made no progress for {ago(quietSince)}.
+        Still open:
+      </p>
+      <ul className="flex flex-col gap-1">
+        {calls.map(call => (
+          <li key={call.toolCallId} className="break-words">
+            <span className="font-mono">{callText(call)}</span>
+            <span className="text-text-secondary"> · running {ago(call.startedAt)}</span>
+          </li>
+        ))}
+      </ul>
+      <EndStalledTurns
+        runId={run.id}
+        stalled
+        // The action covers the run's other stalled streams too, which other cards show.
+        readRun={async () => (await skill.getRun(run.id)).run}
+      />
+    </div>
+  );
+}
+
+/** The server's own text for an entry, its commands selectable to copy. */
+function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
+  return (
+    <div className="mt-3 flex flex-col gap-1 select-text">
+      {lines.map((line, index) => (
+        <p
+          // A line can repeat within an entry, and the lines never reorder: its place keys it.
+          key={index}
+          className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
+        >
+          {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** A failed run's text, then the resume and abandon its page offers. */
+function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
+  const { runId, workflow } = entry.failedIn;
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      <div className="mt-2">
+        <StuckRunActions stuck={{ runId, workflow, resumable: entry.resumable }} />
+      </div>
+    </>
+  );
+}
+
+/** The run a card is about, for the kinds that name one. */
+function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
+  if (entry.kind === 'stalled') return entry.stall.run;
+  if (entry.kind === 'run_failed')
+    return { id: entry.failedIn.runId, workflow: entry.failedIn.workflow };
+  if (entry.kind !== 'stopped') return undefined;
+  return { id: entry.stoppedIn.runId, workflow: entry.stoppedIn.workflow };
+}
 
 function EntryCard({
   entry,
@@ -27,6 +113,7 @@ function EntryCard({
   entry: AttentionEntry;
   showProject: boolean;
 }): ReactElement {
+  const run = entryRun(entry);
   return (
     <article
       data-attention-entry={entry.ref}
@@ -38,6 +125,20 @@ function EntryCard({
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
             {KIND_LABELS[entry.kind]}
           </span>
+          {run === undefined ? null : (
+            <>
+              <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
+              <Link
+                className="font-mono text-console-11 text-text-tertiary underline"
+                to={runDetailPath({
+                  id: run.id,
+                  projectId: entry.project?.codebaseId ?? null,
+                })}
+              >
+                {shortRunId(run.id)}
+              </Link>
+            </>
+          )}
           {entry.item === undefined ? null : (
             <>
               <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
@@ -62,17 +163,13 @@ function EntryCard({
             </span>
           )}
         </div>
-        <div className="mt-3 flex flex-col gap-1 select-text">
-          {entry.lines.map((line, index) => (
-            <p
-              // A line can repeat within an entry, and the lines never reorder: its place keys it.
-              key={index}
-              className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
-            >
-              {line}
-            </p>
-          ))}
-        </div>
+        {entry.kind === 'stalled' ? (
+          <StallBody stall={entry.stall} />
+        ) : entry.kind === 'run_failed' ? (
+          <RunFailedBody entry={entry} />
+        ) : (
+          <TextLines lines={entry.lines} />
+        )}
       </div>
     </article>
   );

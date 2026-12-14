@@ -156,16 +156,15 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
-  test('rejects an empty command body during composition', () => {
+  test('leaves an empty command body for admission to refuse on its own node', () => {
     const [block, parent] = blockWithCommand();
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
       commandBodies([['my-cmd', '  \n\t']])
     );
-    expect(workflows.has('parent')).toBe(false);
-    const message = errors.find(error => error.filename === 'parent')?.error;
-    expect(message).toContain("command 'my-cmd' is empty");
-    expect(message).toContain('non-whitespace prompt body');
+    expect(errors).toEqual([]);
+    const runner = workflows.get('parent')?.nodes.find(node => node.id === 'inc__runner');
+    expect(runner).toMatchObject({ source: { kind: 'command', name: 'my-cmd' } });
   });
 
   // #2964 — a command node's own `with:` map is a RUNTIME channel: the executor resolves
@@ -309,7 +308,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('materializes loop.command and binds its declared include input', () => {
     const block = wf('loopblk', [
-      { id: 'repeat', loop: { command: 'loop-cmd', until: 'DONE', max_iterations: 1 } },
+      { id: 'repeat', loop: { command: 'loop-cmd', until_bash: 'true', max_iterations: 1 } },
     ]);
     block.inputs = { scope: { required: true } };
     const parent = wf('parent', [{ id: 'inc', include: 'loopblk', with: { scope: 'prod' } }]);
@@ -325,7 +324,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('binds a declared include input named output in a loop command', () => {
     const block = wf('loop-output-block', [
-      { id: 'repeat', loop: { command: 'loop-output-cmd', until: 'DONE', max_iterations: 1 } },
+      { id: 'repeat', loop: { command: 'loop-output-cmd', until_bash: 'true', max_iterations: 1 } },
     ]);
     block.inputs = { output: { required: true } };
     const parent = wf('parent', [
@@ -341,9 +340,11 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
+  // Discovery refuses the workflow at admission (`emptyCommandProblems`); expansion keeps
+  // the compiled error so a run admitted earlier still fails at the loop's first turn.
   test('keeps a whitespace-only loop command as an actionable compiled error', () => {
     const block = wf('empty-loop-block', [
-      { id: 'repeat', loop: { command: 'empty-loop-cmd', until: 'DONE', max_iterations: 1 } },
+      { id: 'repeat', loop: { command: 'empty-loop-cmd', until_bash: 'true', max_iterations: 1 } },
     ]);
     const parent = wf('parent', [{ id: 'inc', include: 'empty-loop-block' }]);
     const { workflows, errors } = expandWorkflowIncludes(
@@ -356,7 +357,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       repeat && 'loop' in repeat
         ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
         : undefined;
-    expect(compiled?.error).toContain("command 'empty-loop-cmd' is empty");
+    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
   });
 
   test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {
@@ -365,12 +366,12 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'nested-loop-cmd', until: 'DONE', max_iterations: 1 },
+              loop: { command: 'nested-loop-cmd', until_bash: 'true', max_iterations: 1 },
             },
           ],
         },
@@ -393,13 +394,13 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       {
         id: 'outer',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'inner',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 1,
                 nodes: [{ id: 'review', command: 'deep-command' }],
               },
@@ -426,12 +427,12 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'nested-input-cmd', until: 'DONE', max_iterations: 1 },
+              loop: { command: 'nested-input-cmd', until_bash: 'true', max_iterations: 1 },
             },
           ],
         },
@@ -456,13 +457,13 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [
             { id: 'seed', bash: 'echo seed' },
             {
               id: 'repeat',
-              loop: { command: 'nested-local-cmd', until: 'DONE', max_iterations: 1 },
+              loop: { command: 'nested-local-cmd', until_bash: 'true', max_iterations: 1 },
             },
           ],
         },
@@ -499,7 +500,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       {
         id: 'retry',
         depends_on: ['pr'],
-        loop: { command: 'retry-ci', until: 'DONE', max_iterations: 1 },
+        loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
       },
     ]);
     const parent = wf('ship', [{ id: 'deliver', include: 'deliver' }]);
@@ -527,7 +528,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
         id: 'fix',
         depends_on: ['pr'],
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 2,
           nodes: [
             { id: 'p', include: 'open-pr' },
@@ -557,7 +558,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       {
         id: 'fix',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 2,
           nodes: [
             { id: 'p', bash: 'echo 42' },
@@ -588,12 +589,12 @@ describe('nested command metadata', () => {
         id: 'group',
         depends_on: ['seed'],
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'leaf-loop-command', until: 'DONE', max_iterations: 1 },
+              loop: { command: 'leaf-loop-command', until_bash: 'true', max_iterations: 1 },
             },
           ],
         },

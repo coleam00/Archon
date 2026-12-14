@@ -95,7 +95,8 @@ test.each(['direct', 'parent'] as const)(
     const projectless = await promptInProject(chat, null);
     expect(projectless).toContain(`Review ${a}`);
     expect(projectless).toContain('no project is attached');
-    expect(projectless).toContain(`approve ${a}`);
+    expect(projectless).toContain(`archon workflow answer --ref ${a}:`);
+    expect(projectless).toContain('--choose approve');
     expect(projectless).not.toContain('resolve the gate as APPROVED');
     expect(await storedRuns()).toEqual(before);
   }

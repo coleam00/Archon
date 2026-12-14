@@ -211,7 +211,6 @@ export function registerConfigTests() {
         }),
         store: { getCodebaseEnvVars: async () => ({}) },
         getAgentProvider: () => native,
-        isPerUserProviderKeysEnabled: () => true,
         getUserProviderCredential,
       };
       const prepared = await prepareRunAiConfiguration(
@@ -405,6 +404,22 @@ export function registerConfigTests() {
             kind: 'static',
             specs: [{ vendor: 'unknown', displayName: 'Unknown', kinds: ['api_key'] }],
           },
+        },
+        argv
+      )
+    ).toThrow('process-fixture: no credential delivery rule for unknown');
+  });
+
+  test('an undeliverable vendor is reported before a config schema that does not compile', () => {
+    expect(() =>
+      processProviderRegistration(
+        {
+          ...descriptor,
+          credentials: {
+            kind: 'static',
+            specs: [{ vendor: 'unknown', displayName: 'Unknown', kinds: ['api_key'] }],
+          },
+          config: { install: {}, run: { $ref: '#/$defs/missing' }, snapshot: {} },
         },
         argv
       )

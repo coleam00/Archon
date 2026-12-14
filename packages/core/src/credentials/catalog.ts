@@ -4,20 +4,20 @@
  * The connectable-credential surface is the union of every registered agent's
  * `credentials` declaration — there is no hand-maintained list. Each entry
  * records which agents consume the vendor, powering the agent → credential
- * matrix in GET /api/auth/providers and the connect-time validation.
+ * matrix (GET /api/auth/providers and the boot credential warning) and the
+ * connect-time validation.
  *
  * Requires the provider registry to be bootstrapped (registerHostProviders) —
  * all process entrypoints do this before serving requests.
  */
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { getRegisteredProviders, type CredentialKind } from '@archon/providers';
 import {
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   type CredentialSpec,
   type StoredCredentialKind,
 } from '@archon/provider-contract';
+import { isAmbientConfigured } from './ambient';
 import { KNOWN_VENDORS, normalizeCredentialVendor } from './delivery';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
 
@@ -120,82 +120,55 @@ export interface AgentCredentialStatus {
 }
 
 /**
- * One agent's credential surface + readiness.
+ * Whether an agent has a credential Archon can see. `not_checked` means Archon sees no
+ * stored connection, env credential or ambient chain for it, and the provider's own
+ * login (`IAgentProvider.checkCredential`, which every provider implements) was not
+ * run: a native `claude /login` or `codex login` may still authenticate it. This
+ * function never runs that check.
  */
-export interface AgentCredentialMatrixEntry {
+export type AgentReadiness = 'ready' | 'not_checked';
+
+interface AgentCredentialMatrixBase {
   id: string;
   displayName: string;
-  catalog: 'static' | 'dynamic';
-  /**
-   * Whether at least one credential is `usable`. Always false for `dynamic` agents —
-   * their surface is only knowable from their own runtime introspection.
-   */
-  ready: boolean;
   credentials: AgentCredentialStatus[];
 }
 
-/** Whether the server env carries a name the agent itself declares for this vendor. */
-function hasInstallEnv(spec: CredentialSpec): boolean {
-  return (spec.envVars ?? []).some(v => !!process.env[v]);
-}
-
 /**
- * Ambient cloud-credential detection (status-only, mirrors pi-ai's
- * env-api-keys logic). Never reads or returns secret values.
+ * One agent's credential surface + readiness. A `dynamic` agent resolves its
+ * credentials at runtime, so its `credentials` is empty and it carries no readiness.
  */
-function isAmbientConfigured(vendor: string): boolean {
-  if (vendor === 'amazon-bedrock') {
-    return !!(
-      process.env.AWS_PROFILE ||
-      (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-      process.env.AWS_BEARER_TOKEN_BEDROCK ||
-      process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI ||
-      process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI ||
-      process.env.AWS_WEB_IDENTITY_TOKEN_FILE
-    );
-  }
-  if (vendor === 'google-vertex') {
-    const adcPath =
-      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-      join(homedir(), '.config', 'gcloud', 'application_default_credentials.json');
-    const hasAdc = existsSync(adcPath);
-    const hasProject = !!(process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT);
-    const hasLocation = !!process.env.GOOGLE_CLOUD_LOCATION;
-    return hasAdc && hasProject && hasLocation;
-  }
-  return false;
-}
+export type AgentCredentialMatrixEntry =
+  | (AgentCredentialMatrixBase & { catalog: 'static'; readiness: AgentReadiness })
+  | (AgentCredentialMatrixBase & { catalog: 'dynamic' });
 
 /**
- * Build the per-agent credential matrix for the grouped
- * GET /api/auth/providers response. `connections` is the calling user's stored
- * credential metadata (no secrets); pass [] when per-user keys are disabled —
- * install-env and ambient detection still populate readiness.
+ * Build the per-agent credential matrix. This is the one place that decides whether
+ * an agent has a credential Archon can see: GET /api/auth/providers renders it and
+ * the server's boot check warns from it. `connections` is the calling user's stored
+ * credential metadata (no secrets); pass [] when per-user keys are disabled or at
+ * boot. `env` is the environment the install credentials and ambient chains are
+ * read from.
  */
 export function buildAgentCredentialMatrix(
-  connections: { provider: string; kind: StoredCredentialKind }[]
+  connections: { provider: string; kind: StoredCredentialKind }[],
+  env: Record<string, string | undefined>
 ): AgentCredentialMatrixEntry[] {
   const connectedByVendor = new Map<string, StoredCredentialKind>(
     connections.map(c => [normalizeCredentialVendor(c.provider), c.kind])
   );
-  return getRegisteredProviders().map(reg => {
+  return getRegisteredProviders().map((reg): AgentCredentialMatrixEntry => {
     if (reg.credentials.kind !== 'static') {
-      return {
-        id: reg.id,
-        displayName: reg.displayName,
-        catalog: 'dynamic' as const,
-        ready: false,
-        credentials: [],
-      };
+      return { id: reg.id, displayName: reg.displayName, catalog: 'dynamic', credentials: [] };
     }
     const catalog = reg.credentials;
     const credentials = catalog.specs.map((spec): AgentCredentialStatus => {
       const connected = connectedByVendor.get(spec.vendor) ?? null;
       const connectionConsumed =
         connected !== null && consumesStoredCredential(catalog, spec.vendor, connected);
-      const installEnv = hasInstallEnv(spec);
+      const installEnv = hasInstallCredentialEnv(spec, env);
       const ambientConfigured = spec.kinds.includes('ambient')
-        ? isAmbientConfigured(spec.vendor)
+        ? isAmbientConfigured(spec.vendor, env)
         : undefined;
       return {
         vendor: spec.vendor,
@@ -213,8 +186,8 @@ export function buildAgentCredentialMatrix(
     return {
       id: reg.id,
       displayName: reg.displayName,
-      catalog: 'static' as const,
-      ready: credentials.some(s => s.usable),
+      catalog: 'static',
+      readiness: credentials.some(s => s.usable) ? 'ready' : 'not_checked',
       credentials,
     };
   });

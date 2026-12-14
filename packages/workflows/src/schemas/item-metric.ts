@@ -9,7 +9,7 @@
  * strict, so a key the engine does not know is refused when the file is read.
  */
 import { z } from 'zod';
-import { itemAnswerKindSchema } from '../item-read';
+import { itemAnswerKindSchema } from '../item-answers';
 import { metricNameSchema } from './metric';
 import { workflowRunStatusSchema } from './run-status';
 import { workflowSourceSchema } from './workflow';

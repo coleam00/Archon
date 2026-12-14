@@ -1,4 +1,3 @@
-import { createLogger } from '@archon/paths';
 import { missingProviderMessage, type ProviderDefaults } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { readFile } from 'node:fs/promises';
@@ -9,12 +8,13 @@ import {
   isRegisteredProvider,
 } from '@archon/providers';
 import {
+  aliasNameError,
   normalizeStrictRunModelPreset,
   RunModelPresetValidationError,
   type ModelAliasPreset,
 } from '@archon/workflows/model-validation';
 import {
-  deprecatedQuotaPolicyWarning,
+  retiredQuotaPolicyError,
   workflowRunConfigLayerSchema,
   type WorkflowRunConfigInput,
   type WorkflowRunConfigLayer,
@@ -29,12 +29,7 @@ import {
 import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
 import { unsealWorkflowRunConfigStructure } from './run-config-handoff';
-
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('config.run');
-  return cachedLog;
-}
+import { isRecord } from '@archon/paths/record';
 
 type ConfigKey = keyof GlobalConfig | keyof RepoConfig;
 type KeyClassification = { kind: 'runtime' } | { kind: 'unavailable'; reason: string };
@@ -81,6 +76,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'the item tracker is install-scoped and has no per-run consumer',
   },
+  githubApp: {
+    kind: 'unavailable',
+    reason: 'GitHub App token scope is install-scoped and applied when a token is minted',
+  },
   retention: {
     kind: 'unavailable',
     reason: 'run-file retention is install-scoped and has no per-run consumer',
@@ -93,15 +92,19 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'recommended workflows are listing-only and have no run consumer',
   },
+  chat: {
+    kind: 'unavailable',
+    reason: 'chat plugins are install-scoped and loaded when the server starts',
+  },
+  forge: {
+    kind: 'unavailable',
+    reason: 'forge plugins are install-scoped and found before a run starts',
+  },
 } as const satisfies Record<ConfigKey, KeyClassification>;
 
 export const workflowRunConfigKeys = Object.entries(keyClassifications)
   .filter(([, classification]) => classification.kind === 'runtime')
   .map(([key]) => key);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validationError(error: { issues: { path: PropertyKey[]; message: string }[] }): Error {
   const issue = error.issues[0];
@@ -189,11 +192,12 @@ export function parseWorkflowRunConfig(
   assertRunConfigKeys(value);
   const docs = value.docs;
   assertRunConfigDocs(docs);
+  assertRunConfigAliasNames(value.aliases);
+  const retired = retiredQuotaPolicyError(value.workflows);
+  if (retired) throw new Error(`Invalid run config at 'workflows': ${retired}`);
   const candidate = runConfigCandidate(value, docs);
   const parsed = workflowRunConfigLayerSchema.safeParse(candidate);
   if (!parsed.success) throw validationError(parsed.error);
-  const warning = parsed.data.workflows && deprecatedQuotaPolicyWarning(parsed.data.workflows);
-  if (warning) getLog().warn({ source: source.label, warning }, 'run_config.quota_keys_deprecated');
   return { layer: normalizeRunConfigSemantics(parsed.data), source };
 }
 
@@ -212,6 +216,19 @@ function assertRunConfigKeys(value: Record<string, unknown>): void {
     throw new Error(
       "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling."
     );
+  }
+}
+
+/**
+ * A run config is admitted under the alias-name rule every other surface applies. The
+ * layer schema keeps a looser key check because it also reads recorded run metadata,
+ * which must stay readable when the rule tightens.
+ */
+function assertRunConfigAliasNames(aliases: unknown): void {
+  if (!isRecord(aliases)) return;
+  for (const name of Object.keys(aliases)) {
+    const error = aliasNameError(name);
+    if (error !== null) throw new Error(`Invalid run config at 'aliases.${name}': ${error}`);
   }
 }
 

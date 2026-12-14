@@ -163,4 +163,32 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       }
     }
   );
+  // Its failure stops no item, so attention lists it by this key (`runFailedMetadata`). A
+  // child's failure is its parent's to tell.
+  test.each(['top-level', 'child'] as const)(
+    'a failure on no item records run_failed only on a top-level run, until a resume (%s)',
+    async role => {
+      const { store } = getHarness();
+      const parent =
+        role === 'child'
+          ? await store.createWorkflowRun({ workflow_name: 'parent', user_message: '' })
+          : undefined;
+      const run = await store.createWorkflowRun({
+        workflow_name: 'inspect',
+        user_message: '',
+        ...(parent === undefined ? {} : { parent_run_id: parent.id }),
+      });
+      const expected = role === 'top-level' ? true : undefined;
+      const recorded = async (): Promise<unknown> =>
+        (await store.getWorkflowRun(run.id))?.metadata.run_failed;
+      await store.claimPendingWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'first');
+      expect(await recorded()).toBe(expected);
+      await store.resumeWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'second');
+      expect(await recorded()).toBe(expected);
+    }
+  );
 }

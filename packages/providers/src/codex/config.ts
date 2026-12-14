@@ -2,13 +2,9 @@
  * Codex provider config: the schema owns the shape, and the defaults type is
  * derived from it.
  */
-import {
-  EFFORT_LADDER,
-  snapshotConfigSchema,
-  type ProviderConfigScope,
-} from '@archon/provider-contract';
+import { EFFORT_LADDER, snapshotConfigSchema, withConfigError } from '@archon/provider-contract';
 import { z } from 'zod';
-import { configStringSchema, parseConfigLenient, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, parseConfigLenient } from '../shared/run-config';
 import type { WebSearchMode } from './protocol/WebSearchMode';
 
 /**
@@ -26,9 +22,9 @@ const CODEX_WEB_SEARCH_MODES = [
 
 const portableFields = {
   model: configStringSchema.optional(),
-  modelReasoningEffort: z
-    .enum(CODEX_EFFORTS, { error: `expected ${CODEX_EFFORTS.join(', ')}` })
-    .optional(),
+  modelReasoningEffort: withConfigError(`expected ${CODEX_EFFORTS.join(', ')}`, error =>
+    z.enum(CODEX_EFFORTS, { error })
+  ).optional(),
 };
 const localFields = {
   webSearchMode: z.enum(CODEX_WEB_SEARCH_MODES).optional(),
@@ -55,11 +51,4 @@ export type CodexProviderDefaults = z.output<typeof configSchemas.install>;
 /** Parse raw assistantConfig into typed Codex defaults, dropping invalid values. */
 export function parseCodexConfig(raw: Record<string, unknown>): CodexProviderDefaults {
   return parseConfigLenient(configSchemas.install, raw, 'codex');
-}
-
-export function parseCodexConfigStrict(
-  raw: Record<string, unknown>,
-  scope: ProviderConfigScope = 'install'
-): CodexProviderDefaults {
-  return parseConfigSchema(configSchemas[scope], raw);
 }

@@ -136,6 +136,26 @@ describe('buildNodeSummaries', () => {
     ]);
   });
 
+  it('reports a node between a failed attempt and its scheduled retry as running', () => {
+    const between = [
+      event('s1', 'node_started', 'build', '2026-08-03T10:00:00.000Z'),
+      event('f1', 'node_failed', 'build', '2026-08-03T10:00:01.000Z', { error: 'reset' }),
+      event('r1', 'node_retry_scheduled', 'build', '2026-08-03T10:00:01.000Z', {
+        nodeId: 'build',
+        retry_attempt: 1,
+      }),
+    ];
+    expect(buildNodeSummaries(between)).toEqual([
+      { nodeId: 'build', state: 'running', startedAt: '2026-08-03T10:00:00.000Z' },
+    ]);
+    const exhausted = buildNodeSummaries([
+      ...between,
+      event('s2', 'node_started', 'build', '2026-08-03T10:00:02.000Z'),
+      event('f2', 'node_failed', 'build', '2026-08-03T10:00:03.000Z', { error: 'reset again' }),
+    ]);
+    expect(exhausted).toMatchObject([{ nodeId: 'build', state: 'failed', error: 'reset again' }]);
+  });
+
   // #2973: the engine re-emits node_skipped_prior_success on every resume pass,
   // including its own durable-wait continuation. Folding it into `skipped` made
   // `archon workflow get` report the node that opened a PR as never having run.

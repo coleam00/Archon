@@ -36,6 +36,60 @@ describe('dry-run code execution', () => {
     expect(String(run('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
   });
 
+  test('refuses a stubbed script whose resolved file disagrees with its runtime', async () => {
+    const cwd = temporaryDirectory();
+    mkdirSync(join(cwd, '.archon', 'scripts'), { recursive: true });
+    const marker = join(cwd, 'check-ran');
+    writeFileSync(
+      join(cwd, '.archon', 'scripts', 'check.ts'),
+      `await Bun.write(${JSON.stringify(marker)}, 'x')`
+    );
+    const result = await dryRunWorkflow({
+      cwd,
+      workflow: makeTestWorkflow({
+        name: 'chosen-script',
+        nodes: [
+          { id: 'choose', bash: 'echo check' },
+          { id: 'run', script: '$choose.output', runtime: 'uv', depends_on: ['choose'] },
+        ],
+      }),
+      stubs: { choose: 'check', run: 'stubbed' },
+    });
+    expect(result.trace.find(entry => entry.nodeId === 'run')).toMatchObject({ state: 'failed' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test('checks only the selected script, not unrelated duplicate names', async () => {
+    const cwd = temporaryDirectory();
+    const scripts = join(cwd, '.archon', 'scripts');
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, 'check.ts'), 'console.log("ok")');
+    writeFileSync(join(scripts, 'unrelated.ts'), '');
+    writeFileSync(join(scripts, 'unrelated.py'), '');
+    const runWith = (runtime: 'bun' | 'uv') =>
+      dryRunWorkflow({
+        cwd,
+        workflow: makeTestWorkflow({
+          name: 'chosen-script',
+          nodes: [
+            { id: 'choose', bash: 'echo check' },
+            { id: 'run', script: '$choose.output', runtime, depends_on: ['choose'] },
+          ],
+        }),
+        stubs: { choose: 'check', run: 'stubbed' },
+      });
+    const matching = await runWith('bun');
+    expect(matching.trace.find(entry => entry.nodeId === 'run')).toMatchObject({
+      state: 'stubbed',
+    });
+    const mismatched = await runWith('uv');
+    expect(mismatched.trace.find(entry => entry.nodeId === 'run')).toMatchObject({
+      state: 'failed',
+      reason:
+        "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs with 'bun'. Set the node's runtime to 'bun', or name a .py script.",
+    });
+  });
+
   test('executes bash only with execCode and captures failures', async () => {
     const success = makeTestWorkflow({
       name: 'bash-ok',

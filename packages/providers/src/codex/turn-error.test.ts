@@ -67,6 +67,9 @@ describe('classifyTurnError', () => {
   test.each([
     ['unauthorized', 'auth'],
     ['usageLimitExceeded', 'quota_exhausted'],
+    ['apiKeySpendLimitExceeded', 'quota_exhausted'],
+    ['projectSpendLimitExceeded', 'quota_exhausted'],
+    ['organizationSpendLimitExceeded', 'quota_exhausted'],
     ['rateLimitExceeded', 'rate_limited'],
     ['serverOverloaded', 'overloaded'],
     ['internalServerError', 'transient'],
@@ -134,5 +137,11 @@ describe('classifyTurnError', () => {
     expect(classifyTurnError('usageLimitExceeded', undefined)).toEqual({
       failureClass: 'quota_exhausted',
     });
+  });
+
+  test('a spend-limit stop has no reset time, even with a full usage window', () => {
+    expect(
+      classifyTurnError('apiKeySpendLimitExceeded', snapshot({ usedPercent: 100, resetsAt: 1 }))
+    ).toEqual({ failureClass: 'quota_exhausted' });
   });
 });

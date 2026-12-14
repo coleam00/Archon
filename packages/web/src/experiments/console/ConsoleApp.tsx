@@ -5,7 +5,6 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { AddProjectDialog } from './components/AddProjectDialog';
 import { ProjectPalette } from './components/ProjectPalette';
 import { KeymapHelp } from './components/KeymapHelp';
-import { BuilderConnected } from './builder/BuilderConnected';
 import { RunsPage } from './routes/RunsPage';
 import { RunDetailPage } from './routes/RunDetailPage';
 import { BoardPage } from './routes/BoardPage';
@@ -17,9 +16,9 @@ import { PackSetupPage } from './routes/PackSetupPage';
 import { MetricsPage } from './routes/metrics/MetricsPage';
 import { ForgePage } from './routes/ForgePage';
 import { ChatPage } from './routes/ChatPage';
-import { PreviewPage } from './routes/PreviewPage';
 import { SettingsPage } from './routes/SettingsPage';
 import { FactoryHome, HowItWorksPage } from './factory/how-it-works/HowItWorksPage';
+import { projectPath } from './primitives/run';
 import { invalidate } from './store/cache';
 import { K } from './store/keys';
 import { useKeymap, type Binding } from './lib/keymap';
@@ -124,9 +123,6 @@ export function ConsoleApp(): ReactElement {
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="metrics/details" element={<MetricsPage view="details" />} />
             <Route path="settings" element={<SettingsPage />} />
-            <Route path="builder" element={<BuilderConnected />} />
-            <Route path="builder/:name" element={<BuilderConnected />} />
-            <Route path="_preview" element={<PreviewPage />} />
             <Route path="r/:runId" element={<RunDetailPage />} />
             <Route path="factory" element={<FactoryHome />} />
             <Route path="factory/:pack" element={<Navigate to="how-it-works" replace />} />
@@ -154,7 +150,7 @@ export function ConsoleApp(): ReactElement {
         }}
         onAdded={project => {
           invalidate(K.projects);
-          navigate(`/console/p/${project.id}`);
+          navigate(projectPath(project.id));
         }}
       />
 

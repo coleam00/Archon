@@ -2,7 +2,14 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getArchonEnvNames, getPluginsPath, loadArchonEnv } from './env-loader';
+import {
+  getArchonEnvNames,
+  getPluginsPath,
+  loadArchonEnv,
+  loadSourceCheckoutEnv,
+} from './env-loader';
+import { GITHUB_APP_KEYS } from './github-token-env';
+import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
 
 /**
@@ -22,10 +29,10 @@ const repoDir = join(tmpRoot, 'repo');
 // anything a developer might have in their real shell env.
 const TEST_KEYS = ['TEST_EL_HOME_ONLY', 'TEST_EL_REPO_ONLY', 'TEST_EL_OVERLAP', 'TEST_EL_OTHER'];
 
-let originalArchonHome: string | undefined;
-// The repo-scope refusal tests write these; a pre-fix loader would apply them.
-const REDIRECT_KEYS = ['PATH', 'HOME', 'USERPROFILE', 'ARCHON_DOCKER', 'WORKSPACE_PATH'] as const;
-let originalRedirects: Partial<Record<(typeof REDIRECT_KEYS)[number], string>>;
+// The keys a repo `.archon/.env` may not set. The refusal tests write each one, and a
+// loader that applied it would leak it into later tests, so all are saved and restored.
+const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH', ...GITHUB_APP_KEYS] as const;
+let originalRefused: Partial<Record<(typeof REFUSED_KEYS)[number], string>>;
 let originalArchonVerboseBoot: string | undefined;
 let originalLogLevel: string | undefined;
 let stderrSpy: ReturnType<typeof spyOn>;
@@ -35,10 +42,9 @@ beforeEach(() => {
   mkdirSync(archonHomeDir, { recursive: true });
   mkdirSync(join(repoDir, '.archon'), { recursive: true });
 
-  originalArchonHome = process.env.ARCHON_HOME;
+  originalRefused = {};
+  for (const key of REFUSED_KEYS) originalRefused[key] = process.env[key];
   process.env.ARCHON_HOME = archonHomeDir;
-  originalRedirects = {};
-  for (const key of REDIRECT_KEYS) originalRedirects[key] = process.env[key];
 
   // Clear verbose-boot toggles so each test starts suppressed and can opt in explicitly.
   originalArchonVerboseBoot = process.env.ARCHON_VERBOSE_BOOT;
@@ -71,10 +77,8 @@ afterEach(() => {
   stderrSpy.mockRestore();
   rmSync(tmpRoot, { recursive: true, force: true });
 
-  if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
-  else process.env.ARCHON_HOME = originalArchonHome;
-  for (const key of REDIRECT_KEYS) {
-    const value = originalRedirects[key];
+  for (const key of REFUSED_KEYS) {
+    const value = originalRefused[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -215,14 +219,7 @@ describe('loadArchonEnv', () => {
     }
   });
 
-  for (const key of [
-    'ARCHON_HOME',
-    'PATH',
-    'HOME',
-    'USERPROFILE',
-    'ARCHON_DOCKER',
-    'WORKSPACE_PATH',
-  ]) {
+  for (const key of REFUSED_KEYS) {
     it(`refuses a repo .archon/.env that sets ${key}, naming the file and the key`, () => {
       const repoEnv = join(repoDir, '.archon', '.env');
       writeFileSync(repoEnv, `TEST_EL_REPO_ONLY=from-repo\n${key}=${join(tmpRoot, 'elsewhere')}\n`);
@@ -245,6 +242,59 @@ describe('loadArchonEnv', () => {
       }
     });
   }
+
+  it('refuses a repo .archon/.env that blanks a GitHub App key', () => {
+    const repoEnv = join(repoDir, '.archon', '.env');
+    writeFileSync(repoEnv, 'GITHUB_APP_ID=\n');
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    try {
+      expect(() => loadArchonEnv(repoDir)).toThrow('process.exit called');
+      expect(errors.join('\n')).toContain(`${repoEnv} sets GITHUB_APP_ID`);
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
+
+  it('loads the GitHub App keys from ~/.archon/.env', () => {
+    writeFileSync(
+      join(archonHomeDir, '.env'),
+      GITHUB_APP_KEYS.map(key => `${key}=from-home-${key}`).join('\n') + '\n'
+    );
+
+    loadArchonEnv(repoDir);
+
+    for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
+  });
+
+  it('keeps GitHub App keys from the process environment when no env file exists', () => {
+    process.env.GITHUB_APP_CLIENT_ID = 'from-process';
+
+    loadArchonEnv(repoDir);
+
+    expect(process.env.GITHUB_APP_CLIENT_ID).toBe('from-process');
+  });
+
+  it('fills a source checkout .env without overriding the process environment', () => {
+    const checkoutDir = join(tmpRoot, 'checkout');
+    mkdirSync(checkoutDir);
+    writeFileSync(
+      join(checkoutDir, '.env'),
+      'TEST_EL_OTHER=from-checkout\nTEST_EL_OVERLAP=from-checkout\n'
+    );
+    process.env.TEST_EL_OVERLAP = 'from-process';
+
+    loadSourceCheckoutEnv(checkoutDir);
+
+    expect(process.env.TEST_EL_OTHER).toBe('from-checkout');
+    expect(process.env.TEST_EL_OVERLAP).toBe('from-process');
+  });
 
   it('refuses a refused key in any case on Windows, where env names ignore case', () => {
     const repoEnv = join(repoDir, '.archon', '.env');

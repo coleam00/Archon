@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { pluginExecutableFile } from '@archon/plugin-manifest';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { parseProviderRunModel } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
@@ -14,6 +15,10 @@ import { descriptor } from './fixtures/process-provider-data';
 import { loadProviderPlugins } from './load-provider-plugins';
 
 const tempRoot = trackTempRoots();
+const otherPlatformExecutable = pluginExecutableFile(
+  { executable: 'archon-provider-process-fixture' },
+  process.platform === 'win32' ? 'linux' : 'win32'
+);
 const id = 'owner/process-fixture';
 const receipt = {
   schemaVersion: 1,
@@ -28,7 +33,15 @@ const receipt = {
   tag: 'v1',
   commit: 'a'.repeat(40),
   installedAt: new Date(0).toISOString(),
-  files: [{ path: 'archon-provider-process-fixture', sha256: 'b'.repeat(64) }],
+  files: [
+    {
+      path: pluginExecutableFile(
+        { executable: 'archon-provider-process-fixture' },
+        process.platform
+      ),
+      sha256: 'b'.repeat(64),
+    },
+  ],
   descriptor,
 };
 
@@ -64,6 +77,11 @@ test('unusable receipts warn without blocking a healthy provider', async () => {
       [{ ...receipt, descriptor: { ...descriptor, id: 'other' } }, 'descriptor id does not match'],
       [
         { ...receipt, files: [{ path: 'unowned', sha256: 'b'.repeat(64) }] },
+        'receipt does not own its executable',
+      ],
+      [
+        // The executable named for the other platform: `.exe` off Windows, bare on Windows.
+        { ...receipt, files: [{ path: otherPlatformExecutable, sha256: 'b'.repeat(64) }] },
         'receipt does not own its executable',
       ],
       [
@@ -194,7 +212,7 @@ test('incompatible receipts are reported and retained while valid providers stil
     ]);
     expect(warning.mock.calls.flat().join(' ')).toContain('archon plugin update owner/stale');
     expect(warning.mock.calls[0][1]).toBe(
-      `Plugin unavailable: owner/stale (provider 'process-fixture') uses protocol 2, but this Archon requires protocol ${String(PROVIDER_PLUGIN_PROTOCOL)}. If ${join(dir, receipt.manifest.executable + (process.platform === 'win32' ? '.exe' : ''))} exists, move it aside before retrying. Run: archon plugin update owner/stale`
+      `Plugin unavailable: owner/stale (provider 'process-fixture') uses protocol 2, but this Archon requires protocol ${String(PROVIDER_PLUGIN_PROTOCOL)}. If ${join(dir, pluginExecutableFile(receipt.manifest, process.platform))} exists, move it aside before retrying. Run: archon plugin update owner/stale`
     );
     expect(warning.mock.calls[0][0]).toMatchObject({ receipt: stale });
     expect(await readFile(stale, 'utf8')).toBe(contents);

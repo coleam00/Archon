@@ -1,5 +1,5 @@
+import { isRecord } from '@archon/paths/record';
 import { z } from 'zod';
-import { MAX_DURABLE_WAIT_MS } from './durable-wait';
 import { runAliasesConfigSchema, runTiersConfigSchema } from './model-binding';
 
 export const DEFAULT_TOOL_CALL_ATTENTION_MS = 30 * 60 * 1000;
@@ -9,24 +9,21 @@ export const DEFAULT_STALL_MESSAGE_LIMIT = 2;
 const providerDefaultsSchema = z.record(z.string(), z.unknown());
 
 /**
- * Settings of the scheduled quota continuation that a usage-limit wait replaced. They
- * still parse, so a config file or a persisted run config that sets them stays readable,
- * but they have no effect: a usage-limit wait lasts until the provider's reported reset,
- * with no fallback time, attempt cap or deadline.
+ * Settings of the scheduled quota continuation that a usage-limit wait replaced, removed
+ * from the authoring surface: a config file or launch config that sets one fails to load
+ * with `retiredQuotaPolicyError`. A sealed run config written before the removal may still
+ * carry them; `workflowRunConfigLayerRecordSchema` drops them on read.
  */
-const deprecatedQuotaPolicySchema = z.object({
-  quotaFallbackDelayMs: z.number().finite().positive().max(MAX_DURABLE_WAIT_MS).optional(),
-  quotaMaxAttempts: z.number().int().positive().optional(),
-  quotaDeadlineMs: z.number().finite().positive().max(MAX_DURABLE_WAIT_MS).optional(),
-});
-const DEPRECATED_QUOTA_POLICY_KEYS = deprecatedQuotaPolicySchema.keyof().options;
-type DeprecatedQuotaPolicyKey = (typeof DEPRECATED_QUOTA_POLICY_KEYS)[number];
+const RETIRED_QUOTA_POLICY_KEYS = [
+  'quotaFallbackDelayMs',
+  'quotaMaxAttempts',
+  'quotaDeadlineMs',
+] as const;
 
 export const workflowRunContinuationConfigSchema = z
   .object({
     toolCallAttentionMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     autoResumeOnQuotaReset: z.boolean().optional(),
-    ...deprecatedQuotaPolicySchema.shape,
   })
   .strict();
 
@@ -54,6 +51,18 @@ export const workflowRunConfigLayerSchema = z
   .strict();
 
 export type WorkflowRunConfigLayer = z.infer<typeof workflowRunConfigLayerSchema>;
+
+/**
+ * The run layer as a recorded run holds it. A layer sealed before the quota keys were
+ * removed may still carry them, and a recorded run must stay resumable, so they are
+ * dropped here rather than refused.
+ */
+export const workflowRunConfigLayerRecordSchema = z.preprocess(value => {
+  if (!isRecord(value) || !isRecord(value.workflows)) return value;
+  const workflows = { ...value.workflows };
+  for (const key of RETIRED_QUOTA_POLICY_KEYS) delete workflows[key];
+  return { ...value, workflows };
+}, workflowRunConfigLayerSchema);
 
 export const workflowRunConfigSourceSchema = z
   .object({
@@ -86,29 +95,24 @@ export type WorkflowRunConfigMetadata = z.infer<typeof workflowRunConfigMetadata
 
 export type WorkflowContinuationConfig = z.infer<typeof workflowInstallContinuationConfigSchema>;
 
-export type LiveWorkflowPolicy = Omit<WorkflowContinuationConfig, DeprecatedQuotaPolicyKey>;
-export type ResolvedWorkflowPolicy = LiveWorkflowPolicy & { autoResumeOnQuotaReset: boolean };
+export type ResolvedWorkflowPolicy = WorkflowContinuationConfig & {
+  autoResumeOnQuotaReset: boolean;
+};
 
-/** `config` without its deprecated keys. */
-export function liveWorkflowPolicy(config: WorkflowContinuationConfig): LiveWorkflowPolicy {
-  const live = { ...config };
-  for (const key of DEPRECATED_QUOTA_POLICY_KEYS) delete live[key];
-  return live;
-}
-
-/** The deprecation warning for `config`, or undefined when it sets no deprecated key. */
-export function deprecatedQuotaPolicyWarning(
-  config: WorkflowContinuationConfig
-): string | undefined {
-  const keys = DEPRECATED_QUOTA_POLICY_KEYS.filter(key => config[key] !== undefined);
+/**
+ * The load error for a raw `workflows:` block that sets a retired quota key, or undefined
+ * when it sets none. Read before the schema parses: the keys are no longer in it.
+ */
+export function retiredQuotaPolicyError(workflows: unknown): string | undefined {
+  if (!isRecord(workflows)) return undefined;
+  const keys = RETIRED_QUOTA_POLICY_KEYS.filter(key => Object.hasOwn(workflows, key));
   if (keys.length === 0) return undefined;
   return (
     `workflows.${keys.join(', workflows.')} ` +
-    (keys.length === 1
-      ? 'is deprecated and has no effect. '
-      : 'are deprecated and have no effect. ') +
+    (keys.length === 1 ? 'has been removed. ' : 'have been removed. ') +
     'A run that hits a provider usage limit waits until the reset time the ' +
     'provider reports, and one whose rate limit outlasts its retries waits and tries again; ' +
-    "'workflows.autoResumeOnQuotaReset: false' turns that off."
+    "'workflows.autoResumeOnQuotaReset: false' turns that off. " +
+    (keys.length === 1 ? 'Delete the line.' : 'Delete the lines.')
   );
 }

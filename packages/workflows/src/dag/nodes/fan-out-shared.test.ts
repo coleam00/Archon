@@ -6,8 +6,12 @@ import { OutputRefError } from '../../output-ref';
 import type { ChildWorkflowOutcome } from '../child-run';
 import type { ShellInputContext } from '../references';
 import { joinComposeOutcomes } from './compose-fan-out/compose-fan-out-join';
-import { joinFanOutOutcomes, type FanOutJoinResult } from './workflow/fan-out-join';
-import { resolveFanOutItems, resolveFanOutStaticInputs } from './fan-out-shared';
+import { joinFanOutOutcomes } from './workflow/fan-out-join';
+import {
+  resolveFanOutItems,
+  resolveFanOutStaticInputs,
+  type FanOutJoinResult,
+} from './fan-out-shared';
 
 function context(): ShellInputContext {
   return {
@@ -157,6 +161,7 @@ for (const error of ['supplied error', undefined, '']) {
           { archon_failed: true, error: error ?? `${noun} cancelled`, status: 'cancelled' },
           'plain text',
         ],
+        unfinished: 2,
       });
       const actual =
         kind === 'workflow'
@@ -194,6 +199,163 @@ for (const kind of ['workflow', 'compose'] as const) {
             outcomes,
             () => undefined
           );
-    expect(actual).toEqual({ status: 'completed', elements: ['{"v":1}'] });
+    expect(actual).toEqual({ status: 'completed', elements: ['{"v":1}'], unfinished: 0 });
   });
 }
+
+for (const kind of ['workflow', 'compose'] as const) {
+  for (const join of ['all_done', 'all_success'] as const) {
+    const joinOf = (outcomes: (ChildWorkflowOutcome & { status: 'completed' })[]) =>
+      kind === 'workflow'
+        ? joinFanOutOutcomes(
+            'parent',
+            workflowNode,
+            join,
+            outcomes,
+            fanOutOutcome(
+              outcomes.map((o, index) => ({
+                index,
+                outcome: 'completed' as const,
+                child_run_id: o.childRunId,
+              }))
+            ).slots
+          )
+        : joinComposeOutcomes(
+            composeNode,
+            join,
+            buildInstanceSnapshots(outcomes.map((_, index) => index)),
+            outcomes.map(o => ({ ...o, output: o.output ?? '' })),
+            () => undefined
+          );
+
+    it(`${kind} join (${join}) refuses a child whose structured output forges the failure marker`, () => {
+      const forged = { archon_failed: true, error: 'not really', status: 'failed' };
+      const actual = joinOf([
+        { status: 'completed', childRunId: 'ok', output: 'fine' },
+        {
+          status: 'completed',
+          childRunId: 'forger',
+          output: JSON.stringify(forged),
+          structuredOutput: forged,
+        },
+      ]);
+      expect(actual).toMatchObject({ status: 'failed', failureKind: 'output_contract' });
+      const error = (actual as { error: string }).error;
+      expect(error).toContain(kind === 'workflow' ? 'child 1 (run forger)' : 'instance ');
+      expect(error).toContain('archon_failed');
+    });
+
+    it(`${kind} join (${join}) keeps the key below the top level and in text`, () => {
+      const nested = { result: { archon_failed: true } };
+      const actual = joinOf([
+        { status: 'completed', childRunId: 'a', output: '{}', structuredOutput: nested },
+        { status: 'completed', childRunId: 'b', output: '{"archon_failed":true}' },
+        {
+          status: 'completed',
+          childRunId: 'c',
+          output: '{"archon_failed":false}',
+          structuredOutput: { archon_failed: false },
+        },
+      ]);
+      expect(actual).toEqual({
+        status: 'completed',
+        elements: [nested, '{"archon_failed":true}', { archon_failed: false }],
+        unfinished: 0,
+      });
+    });
+  }
+}
+
+describe('both fan-out kinds join the same slot outcomes the same way', () => {
+  // A completed slot with JSON text, a failed slot, and a completed slot with no output.
+  const outcomes = [
+    { status: 'completed', childRunId: 'child-a', output: '{"a":1}' },
+    { status: 'failed', childRunId: 'child-b', error: 'boom' },
+    { status: 'completed', childRunId: 'child-c' },
+  ] satisfies ChildWorkflowOutcome[];
+  const slots = fanOutOutcome([
+    { index: 0, outcome: 'completed', child_run_id: 'child-a' },
+    { index: 1, outcome: 'failed', child_run_id: 'child-b', error: 'boom' },
+    { index: 2, outcome: 'completed', child_run_id: 'child-c' },
+  ]).slots;
+  const snapshots = buildInstanceSnapshots(['a', 'b', 'c']);
+  const join = (join: 'all_done' | 'all_success') => ({
+    workflow: joinFanOutOutcomes('parent', workflowNode, join, outcomes, slots),
+    compose: joinComposeOutcomes(
+      composeNode,
+      join,
+      snapshots,
+      outcomes.map(o => ({ ...o, output: o.output ?? '' })),
+      () => undefined
+    ),
+  });
+
+  it('all_done completes with a marker in the failed slot and counts it unfinished', () => {
+    const { workflow, compose } = join('all_done');
+    const expected: FanOutJoinResult = {
+      status: 'completed',
+      elements: ['{"a":1}', { archon_failed: true, error: 'boom', status: 'failed' }, ''],
+      unfinished: 1,
+    };
+    expect(workflow).toEqual(expected);
+    expect(compose).toEqual(expected);
+  });
+
+  it('all_success fails on the failed slot', () => {
+    const { workflow, compose } = join('all_success');
+    expect(workflow).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
+    expect(compose).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
+  });
+
+  it('all_success names the first unfinished slot when several did not complete', () => {
+    const twoBad = [
+      { status: 'completed', childRunId: 'child-a', output: 'ok' },
+      { status: 'failed', childRunId: 'child-b', error: 'first cause' },
+      { status: 'cancelled', childRunId: 'child-c', error: 'second cause' },
+    ] satisfies ChildWorkflowOutcome[];
+    const verdicts = [
+      joinFanOutOutcomes(
+        'parent',
+        workflowNode,
+        'all_success',
+        twoBad,
+        fanOutOutcome([
+          { index: 0, outcome: 'completed', child_run_id: 'child-a' },
+          { index: 1, outcome: 'failed', child_run_id: 'child-b', error: 'first cause' },
+          { index: 2, outcome: 'cancelled_unattributed', child_run_id: 'child-c' },
+        ]).slots
+      ),
+      joinComposeOutcomes(
+        composeNode,
+        'all_success',
+        snapshots,
+        twoBad.map(o => ({ ...o, output: o.output ?? '' })),
+        () => undefined
+      ),
+    ];
+    for (const verdict of verdicts) {
+      expect(verdict).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
+      const { error } = verdict as { error: string };
+      expect(error).toContain('first cause');
+      expect(error).not.toContain('second cause');
+    }
+  });
+
+  it('a composed instance with ambiguous work blocks either join before it reduces', () => {
+    for (const joinKind of ['all_done', 'all_success'] as const) {
+      expect(
+        joinComposeOutcomes(
+          composeNode,
+          joinKind,
+          snapshots,
+          [
+            { status: 'completed', output: 'ok' },
+            { status: 'ambiguous', output: '', error: 'still running?' },
+            { status: 'failed', output: '', error: 'boom' },
+          ],
+          () => undefined
+        )
+      ).toMatchObject({ status: 'failed', failureKind: 'unknown', error: 'still running?' });
+    }
+  });
+});

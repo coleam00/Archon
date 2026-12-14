@@ -42,6 +42,7 @@ mock.module('../db/user-github-token-store', () => ({ saveUserGithubToken: mockS
 const mockLink = mock(async () => {});
 const mockUpdateProfile = mock(async () => {});
 mock.module('../db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   linkGithubIdentity: mockLink,
   updateUserGithubProfile: mockUpdateProfile,
 }));

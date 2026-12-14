@@ -92,7 +92,6 @@ export const storedMetricRecordSchema = z.discriminatedUnion('kind', [
   z.object(countFields),
   z.object(scoreFields),
 ]);
-export type MetricKind = MetricRecord['kind'];
 
 /**
  * Named values a query can split a record's name by, such as `{ route: 'plan' }`. Not part

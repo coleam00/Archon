@@ -8,13 +8,14 @@ import {
   getFileStoreRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { commit } from '@archon/workflows/file-store';
 import { createFileWorkflowHost } from '../../workflows/file-host';
 import { readHomeReport } from './home-report';
 import { openStoreForInspection } from './store-inspection';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'DATABASE_URL', 'GITHUB_APP_ID'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'DATABASE_URL'].map(key => [key, process.env[key]])
 );
 let home: string;
 
@@ -22,7 +23,6 @@ beforeEach(async () => {
   home = roots(await mkdtemp(join(tmpdir(), 'store-inspection-')));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
   await writeFile(getArchonConfigPath(), 'store: files\n');
 });
 afterEach(() => {
@@ -74,7 +74,14 @@ test("a file store is inspected with its size and every committed event row, pla
   await store.createWorkflowEvent({ workflow_run_id: c.id, event_type: 'workflow_started' });
   await store.cancelWorkflowRun(c.id);
   const eventsC = (await store.listWorkflowEvents(c.id)).length;
-  await host.operations.deleteWorkflowRun(c.id, { kind: 'operator' });
+  // Only C is old: A and B have not ended, so cleanup keeps them.
+  await commit(getFileStoreRoot(), [c.id], async runs => {
+    const run = runs.get(c.id);
+    if (!run) throw new Error('Missing run');
+    run.started_at = new Date(Date.now() - 10 * 86_400_000);
+    return { result: undefined, changes: { runs: [{ run }] } };
+  });
+  expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([c.id]);
   expect(eventsC).toBeGreaterThan(0);
 
   const inspection = await openStoreForInspection();

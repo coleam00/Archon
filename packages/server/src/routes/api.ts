@@ -8,9 +8,11 @@ import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { listSlotOccupancy } from '@archon/core/db/resource-slots';
+import { getUserById } from '@archon/core/db/users';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -24,6 +26,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
+import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -35,7 +38,7 @@ import {
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { createOrchestratorDispatch } from './api-message-dispatch';
-import { requireWebUser, resolveAuthContext, resolveWebUserId } from './api-request-auth';
+import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -55,17 +58,24 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
+import { registerOperatorOperationRoutes } from './api.operator-operations';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
-import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './api.workflows';
+import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import { RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema } from './schemas/workflow.schemas';
+import {
+  RUN_ATTENTION_SCHEMA_NAME,
+  runAttentionSchema,
+  workflowEventTypeSchema,
+} from './schemas/workflow.schemas';
+import { START_CAUSE_SCHEMA_NAME, startCauseApiSchema } from './schemas/dashboard-runs.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.
@@ -96,14 +106,25 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  observing: readonly ObservingSource[] = []
+  host: {
+    observing?: readonly ObservingSource[];
+    /**
+     * Drain this server's resource-start host, for an operation that opens room for queued
+     * starts (`capacity set`). Without one (a server
+     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     */
+    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
+  } = {}
 ): ApiRoutes {
+  const { observing = [], drainQueuedStarts = async () => ({ hostIds: [], failures: [] }) } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
+  app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
+  app.openAPIRegistry.register(START_CAUSE_SCHEMA_NAME, startCauseApiSchema);
 
   // CORS for Web UI — allow-all is fine for a single-developer tool.
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
@@ -115,8 +136,8 @@ export function registerApiRoutes(
   // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
   //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
   //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) and /internal/* (loopback-guarded) are outside
-  // /api/* and untouched. No-op when web auth is disabled (solo/local unchanged).
+  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
+  // auth is disabled (solo/local unchanged).
   //
   // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
   // (`webAuthHeaderName()`) as an identity. That header
@@ -139,7 +160,7 @@ export function registerApiRoutes(
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
   registerUserAiPrefsRoutes(app);
-  registerConversationRoutes(app, { webAdapter, dispatchToOrchestrator });
+  registerConversationRoutes(app, { dispatchToOrchestrator });
   registerMessageRoutes(app, { webAdapter, dispatchToOrchestrator, lockManager });
   registerCodebaseRoutes(app, registration);
 
@@ -149,8 +170,27 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { webAdapter, dispatchToOrchestrator });
-  registerRunAttentionRoutes(app, operations);
+  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
+  // One queue for the attention routes and the forge routes' delivered-run reads.
+  const workflowStore = createWorkflowStore();
+  const hostStore = createWorkflowHostStore();
+  const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
+  const attentionItems = { queue: queueSource, operations };
+  registerRunAttentionRoutes(app, attentionItems);
+  registerOperatorOperationRoutes(app, {
+    ...attentionItems,
+    projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
+    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
+    // server's trigger host at its next continuation tick, or by another host's drain.
+    ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    runTargets: { store: workflowStore, codebases: hostStore.codebases },
+    drainQueuedStarts,
+    capacity: {
+      store: createWorkflowStore(),
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
+  });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>
@@ -158,8 +198,7 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, { operations, dispatchToOrchestrator });
-  registerRunGateRoutes(app, operations);
+  registerRunControlRoutes(app, { operations, webAdapter });
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());
@@ -175,10 +214,6 @@ export function registerApiRoutes(
     plugins: () => (forgePlugins ??= forgePluginsOnce(process.env))(),
     env: process.env,
   };
-  const queueSource = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
   registerForgeRoutes(app, {
     remote: async id => {
       const codebase = await codebaseDb.getCodebase(id);
@@ -198,7 +233,6 @@ export function registerApiRoutes(
     loadConfig,
     providers: providerRegistry,
     triggersDirectory: getTriggersPath,
-    slotOccupancy: listSlotOccupancy,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).
@@ -214,19 +248,18 @@ export function registerApiRoutes(
         workflowSource === undefined ? {} : { workflowSource }
       ),
   });
-  registerWorkflowDefinitionRoutes(app);
   registerArtifactRoutes(app);
   registerConfigRoutes(app);
   registerProviderRoutes(app);
   registerCodebaseEnvironmentRoute(app);
   registerProjectForgeRoute(app, {
     getCodebase: codebaseDb.getCodebase,
-    // The read uses the caller's own credential. Where every request must be identified, an
-    // identity that fails to resolve here refuses the read instead of using the shared one.
+    // The read uses the caller's own credential. A caller whose identity fails to resolve is
+    // refused instead of reading with the shared one; only an anonymous one may use it.
     caller: async c =>
       isApiGateEnabled()
         ? requireWebUser(c, 'Authentication required')
-        : { userId: await resolveWebUserId(c) },
+        : identifyOptionalWebUser(c),
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
       credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),

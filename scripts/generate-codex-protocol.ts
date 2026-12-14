@@ -27,6 +27,7 @@ const ROOTS = [
   'v2/DynamicToolCallParams',
   // Response shapes: the test fake builds its replies against them.
   'InitializeResponse',
+  'GetAuthStatusResponse',
   'v2/ThreadStartResponse',
   'v2/ThreadResumeResponse',
   'v2/ThreadForkResponse',
@@ -34,6 +35,7 @@ const ROOTS = [
   'v2/TurnInterruptResponse',
   'v2/LoginAccountResponse',
   'v2/GetAccountResponse',
+  'v2/ModelListResponse',
   'v2/Account',
   'v2/DynamicToolCallResponse',
   // Workflow-node capability scoping reads these.

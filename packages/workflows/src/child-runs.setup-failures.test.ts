@@ -8,6 +8,8 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { executeWorkflow } from './executor';
+import { hydrateResumableRun } from './run-resume';
+import { ResumeCheckoutHeldError } from './store';
 import { discoverWorkflows } from './workflow-discovery';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
@@ -285,5 +287,63 @@ describe('a sub-run whose pack declares forge needs this checkout cannot meet', 
     expect(String(failed?.data?.error)).toContain("pack 'factory' needs a forge");
     expect(String(failed?.data?.error)).toContain('(no_forge_remote)');
     expect([...store.runs.values()].filter(run => run.parent_run_id !== null)).toHaveLength(0);
+  });
+});
+
+describe('a failed child whose checkout another run took', () => {
+  const originalArchonHome = process.env.ARCHON_HOME;
+  let cwd: string;
+
+  beforeEach(async () => {
+    cwd = join(tmpdir(), `subrun-held-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+    process.env.ARCHON_HOME = join(cwd, 'home');
+  });
+
+  afterEach(async () => {
+    await removeTempTree(cwd);
+    if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = originalArchonHome;
+  });
+
+  it('fails the resumed parent naming that run, and is driven again by the next resume', async () => {
+    const write = (name: string, node: string) =>
+      writeFile(
+        join(cwd, '.archon', 'workflows', `${name}.yaml`),
+        `name: ${name}\ndescription: ${name}\nnodes:\n  - id: work\n    ${node}\n`
+      );
+    await write('flaky', `bash: 'test -f marker || { touch marker; exit 3; }'`);
+    await write('parent', 'workflow: flaky');
+    const { workflows } = await discoverWorkflows(cwd, {
+      providers: providerRegistry,
+      loadDefaults: false,
+    });
+    const parent = workflows.find(({ workflow }) => workflow.name === 'parent')!.workflow;
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const drive = (opts?: Awaited<ReturnType<typeof hydrateResumableRun>>) =>
+      executeWorkflow(
+        ...([deps, makePlatform(), 'conv-plat', cwd, parent, 'goal'] as const),
+        { conversationId: 'conv-db' },
+        opts
+      );
+    const parentId = (await drive()).workflowRunId!;
+    const child = [...store.runs.values()].find(run => run.parent_run_id === parentId)!;
+    expect(child.status).toBe('failed');
+    const resumeParent = async () =>
+      drive(await hydrateResumableRun(deps, (await store.getWorkflowRun(parentId))!));
+
+    const resume = store.resumeWorkflowRun;
+    store.resumeWorkflowRun = id =>
+      id === child.id
+        ? Promise.reject(new ResumeCheckoutHeldError(id, 'failed', 'other-run'))
+        : resume(id);
+    expect((await resumeParent()).success).toBe(false);
+    expect(JSON.stringify(store.events)).toContain('is held by run other-run');
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('failed');
+
+    store.resumeWorkflowRun = resume;
+    expect((await resumeParent()).success).toBe(true);
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('completed');
   });
 });

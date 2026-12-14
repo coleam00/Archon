@@ -211,7 +211,8 @@ export async function runForgeCliContext(
     deps,
     site.codebaseId,
     prepared.executionUserId,
-    prepared.config
+    prepared.config,
+    { unselectedGitHubGit: 'inherit' }
   );
   const env = { ...process.env, ...layered.envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
   return { cliCommand, env, cwd: site.cwd };
@@ -361,7 +362,8 @@ export type ForgeCliAnswer = { response: CliForgeResponse } | { unanswered: stri
  * argv is visible to other processes. stderr is dropped, never stored or shown: the child
  * holds the remote URL and the run's credential, and its stderr is unplanned output (a
  * crash, a plugin's or git's error) that can echo either. A call still running after
- * {@link CHECK_TIMEOUT_MS} is stopped.
+ * {@link CHECK_TIMEOUT_MS} is stopped, so the call is never a node's: `archon forge` does
+ * not wait out a rate limit for it.
  */
 export async function forgeThroughCli(
   subcommand: string,
@@ -376,7 +378,9 @@ export async function forgeThroughCli(
     try {
       child = Bun.spawn([...cliCommand, 'forge', subcommand, '--json', '--data-file', dataFile], {
         cwd,
-        env,
+        // The engine calls, not a node: it gets a rate-limit refusal at once, because only a
+        // node's call waits out the limit, and this one is stopped after 30 seconds.
+        env: { ...env, ARCHON_NODE_EXECUTION: '' },
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'ignore',

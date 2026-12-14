@@ -206,12 +206,15 @@ test('GitHub retries preparation after token failure leaves an empty managed sou
   const root = trackRoot(await mkdtemp(join(tmpdir(), 'archon-token-retry-')));
   const previousHome = process.env.ARCHON_HOME;
   process.env.ARCHON_HOME = root;
-  const provider = createGitHubAppAuthProvider({
-    appId: '1',
-    privateKey: 'unused',
-    slug: 'archon',
-    apiBaseUrl: 'https://api.github.com',
-  });
+  const provider = createGitHubAppAuthProvider(
+    {
+      appId: '1',
+      privateKey: 'unused',
+      slug: 'archon',
+      apiBaseUrl: 'https://api.github.com',
+    },
+    async () => []
+  );
   const token = spyOn(provider, 'getInstallationToken').mockRejectedValue(
     new Error('token unavailable')
   );

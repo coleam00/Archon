@@ -1,5 +1,5 @@
 import { loadArchonEnv } from '@archon/paths/env-loader';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 
 /**
  * Load ~/.archon/.env and <cwd>/.archon/.env into the supplied environment, and
@@ -17,15 +17,14 @@ export async function loadCliEnv(
   options: { env?: NodeJS.ProcessEnv } = {}
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
-  const runGithubCredentials =
-    Boolean(env.WORKFLOW_ID) || env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] === '1'
-      ? (
-          await import('@archon/workflows/utils/github-token-policy')
-        ).RUN_GITHUB_IDENTITY_KEYS.flatMap(key => {
-          const value = env[key];
-          return value === undefined ? [] : [[key, value] as const];
-        })
-      : [];
+  const runGithubCredentials = carriesRunGitHubIdentity(env)
+    ? (
+        await import('@archon/workflows/utils/github-token-policy')
+      ).RUN_GITHUB_IDENTITY_KEYS.flatMap(key => {
+        const value = env[key];
+        return value === undefined ? [] : [[key, value] as const];
+      })
+    : [];
   let forgeTrustedEnv: NodeJS.ProcessEnv = {};
   loadArchonEnv(cwd, {
     env,

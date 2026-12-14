@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { packTreePath, readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 
 // One real git repository of workflow packs stands in for GitHub. The installer
 // resolves and fetches it with git over a file URL (`<root>/owner/packs.git`), exactly
@@ -106,6 +106,14 @@ beforeAll(async () => {
   await write('packs/crowded/archon-plugin.json', manifest('crowded', { go: 'go/go.yaml' }));
   await write('packs/crowded/go/go.yaml', 'name: go\n');
   await write('packs/crowded/go/other.yml', 'name: other\n');
+  await write('packs/grouped/archon-plugin.json', manifest('grouped', { go: 'flows/go/go.yaml' }));
+  await write('packs/grouped/flows/go/go.yaml', 'name: go\n');
+  await write('packs/grouped/steps/a/block.yaml', 'name: step-a\n');
+  await write('packs/grouped/.pack/pack.yaml', 'groups: [flows, steps]\n');
+  // A declared group the tree lacks, with no entrypoint in it.
+  await write('packs/gappy/archon-plugin.json', manifest('gappy', { go: 'flows/go/go.yaml' }));
+  await write('packs/gappy/flows/go/go.yaml', 'name: go\n');
+  await write('packs/gappy/.pack/pack.yaml', 'groups: [flows, missing]\n');
   git(['add', '.']);
   git(['update-index', '--chmod=+x', `${kit}/review/scripts/check.ts`]);
   git(['commit', '-q', '-m', 'v1']);
@@ -214,9 +222,10 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-pack-home-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     archonVersion: '0.11.0',
     projectDir: join(home, 'project'),
@@ -227,7 +236,7 @@ async function environment(): Promise<PluginEnvironment> {
 }
 
 async function run(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   subcommand: string,
   target?: string
 ): Promise<{ code: number; out: string; err: string }> {
@@ -272,26 +281,6 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
 const commit = (name: string): string => commits.get(name) ?? '';
 
 describe('archon plugin: workflow packs', () => {
-  test('install remains a deprecated alias with the same tree and receipt as add', async () => {
-    const addedEnv = await environment();
-    const aliasEnv = await environment();
-    const added = await run(addedEnv, 'add', `${ID}@v1`);
-    const alias = await run(aliasEnv, 'install', `${ID}@v1`);
-    expect(added.code).toBe(0);
-    expect(added.err).toBe('');
-    expect(alias.code).toBe(0);
-    expect(alias.err).toBe(
-      'Warning: archon plugin install is deprecated. Use archon plugin add instead.'
-    );
-    expect(alias.out).toBe(added.out);
-    expect(await snapshot(packTreePath(aliasEnv.pluginsDir, ID, commit('v1')))).toEqual(
-      await snapshot(packTreePath(addedEnv.pluginsDir, ID, commit('v1')))
-    );
-    const [addedReceipt] = await readReceipts(addedEnv.pluginsDir);
-    const [aliasReceipt] = await readReceipts(aliasEnv.pluginsDir);
-    expect({ ...aliasReceipt, installedAt: addedReceipt.installedAt }).toEqual(addedReceipt);
-  });
-
   test('installs the default branch head as one complete tree, then updates, lists and removes it', async () => {
     const env = await environment();
     const installed = await run(env, 'add', ID);
@@ -519,6 +508,13 @@ describe('archon plugin: workflow packs', () => {
     expect(await snapshot(env.pluginsDir)).toEqual(beforeRemove);
   });
 
+  test('installs a pack whose entrypoint sits one group folder deep (#7302)', async () => {
+    const env = await environment();
+    const added = await run(env, 'add', 'owner/packs/packs/grouped@v1');
+    expect(added.err).toBe('');
+    expect(added.code).toBe(0);
+  });
+
   test('refuses a second pack with the same owner and name', async () => {
     const env = await environment();
     expect((await run(env, 'add', `${ID}@v1`)).code).toBe(0);
@@ -538,7 +534,12 @@ describe('archon plugin: workflow packs', () => {
     [
       'a folder with two YAML files',
       'owner/packs/packs/crowded@v1',
-      'must hold exactly one .yaml file (found 2)',
+      'must contain exactly one .yaml or .yml file (found 2)',
+    ],
+    [
+      'a declared group that is missing',
+      'owner/packs/packs/gappy@v1',
+      'declared in .pack/pack.yaml is not a folder of the pack',
     ],
     ['a symlink', `${ID}@crafted-symlink`, '"review/readme" is a symlink'],
     ['a submodule', `${ID}@crafted-submodule`, '"vendor" is a submodule'],

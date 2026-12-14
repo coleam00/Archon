@@ -17,6 +17,7 @@
 // interest in. The subpath is a side-effect-free leaf, mirroring '@archon/paths/env-loader'.
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import type { IDatabase } from './adapters/types';
+import { toIsoTimestamp } from './timestamps';
 
 /**
  * The Archon build recorded as having applied the schema.
@@ -50,11 +51,6 @@ interface SchemaVersionRow {
   applied_at: string | Date | null;
 }
 
-function toIso(value: string | Date | null): string | null {
-  if (value === null || value === undefined) return null;
-  return value instanceof Date ? value.toISOString() : value;
-}
-
 /**
  * Read the recorded schema vintage, or null when no row was ever written (the write
  * is best-effort on SQLite, so its absence is a legitimate state).
@@ -75,7 +71,7 @@ export async function readSchemaVersion(db: IDatabase): Promise<SchemaVersionInf
   return {
     createdAppVersion: row.created_app_version,
     appVersion: row.app_version,
-    createdAt: toIso(row.created_at),
-    appliedAt: toIso(row.applied_at),
+    createdAt: row.created_at === null ? null : toIsoTimestamp(row.created_at),
+    appliedAt: row.applied_at === null ? null : toIsoTimestamp(row.applied_at),
   };
 }

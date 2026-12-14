@@ -1,7 +1,7 @@
 import { GitFailure } from './errors';
-import { readFile, access, realpath } from 'fs/promises';
+import { readFile, access, stat } from 'fs/promises';
 import * as nodePath from 'path';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
+import { isAbsolute, join, relative, resolve } from 'path';
 import {
   createLogger,
   getArchonWorkspacesPath,
@@ -10,8 +10,12 @@ import {
   parseOwnerRepo,
   resolveRepoProjectIdentity,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
+import { isMissingPathError } from '@archon/paths/missing-path';
+import { readIndexHiding } from './branch';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
+import { hasUncommittedChangesStrict } from './branch';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 
@@ -61,10 +65,7 @@ export interface WorktreeBaseOverride {
  *
  * Identity decisions are delegated to `@archon/paths` so the worktree base
  * always agrees with the storage identity that registration writes to disk and
- * that log/artifact path resolution uses (#2227). Historically the fallback
- * derived owner/repo from the last two path segments, inventing a junk "owner"
- * from the checkout's parent directory and disagreeing with the `_local/`
- * storage tree (#2132).
+ * that log/artifact path resolution uses (#2227, #2132).
  */
 function resolveOwnerRepo(
   repoPath: RepoPath,
@@ -141,7 +142,7 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
     await access(worktreePath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       return false;
     }
     getLog().error({ worktreePath, err, code: err.code }, 'worktree.existence_check_failed');
@@ -155,7 +156,7 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
     return true;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       // Directory exists but .git is missing — corruption signal
       getLog().warn({ worktreePath }, 'worktree.corruption_detected');
       return false;
@@ -311,7 +312,7 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
     return { reason: reason.trim() };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       return null;
     }
     getLog().error({ worktreePath, gitDir, err, code: err.code }, 'worktree.lock_read_failed');
@@ -324,14 +325,115 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
   }
 }
 
+/** Why `removeWorktree` would refuse a checkout, as `worktreeRemovalBlocker` predicts it. */
+export type WorktreeRemovalBlocker = {
+  kind: 'absent_but_registered' | 'locked' | 'submodules' | 'uncommitted_changes';
+  message: string;
+};
+
 /**
- * Remove a git worktree
- * Throws if uncommitted changes exist (git's natural guardrail)
+ * What would keep the checkout at `worktreePath` from being removed from `repoPath`, or null
+ * when nothing that can be foreseen would. A checkout that is on disk is refused by `git
+ * worktree remove` (without `--force`, as `removeWorktree` runs it) when it is locked, holds
+ * an initialized submodule, or holds uncommitted or untracked work. One that is gone while Git
+ * still registers it may be on storage that is only unmounted, so it is refused rather than
+ * pruned. Uncommitted work includes an edited file flagged skip-worktree or assume-unchanged
+ * (`hasUncommittedChangesStrict`), which `removeWorktree` refuses. A caller that removes several checkouts asks this of each before removing the
+ * first, so one refusal removes none. The submodule rule is Git's own
+ * (`validate_no_submodules`): a `modules` directory in the worktree's administrative
+ * directory, or a gitlink in its index whose checkout is populated.
+ */
+export async function worktreeRemovalBlocker(
+  repoPath: RepoPath,
+  worktreePath: WorktreePath
+): Promise<WorktreeRemovalBlocker | null> {
+  if (!(await checkoutOnDisk(worktreePath))) {
+    return (await isWorktreeRegistered(repoPath, worktreePath))
+      ? {
+          kind: 'absent_but_registered',
+          message:
+            'it is missing from disk but Git still registers it; its storage may be unmounted',
+        }
+      : null;
+  }
+  const lock = await readWorktreeLock(worktreePath);
+  if (lock)
+    return {
+      kind: 'locked',
+      message: `it is locked${lock.reason ? ` (${lock.reason})` : ''}; run git worktree unlock ${worktreePath}`,
+    };
+  if (await containsSubmodules(worktreePath))
+    return {
+      kind: 'submodules',
+      message: 'it contains initialized submodules, which Git will not remove',
+    };
+  if (await hasUncommittedChangesStrict(worktreePath))
+    return { kind: 'uncommitted_changes', message: 'it has uncommitted or untracked changes' };
+  return null;
+}
+
+/** Whether a checkout is on disk; an error other than its absence propagates. */
+function checkoutOnDisk(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
+  );
+}
+
+async function containsSubmodules(worktreePath: WorktreePath): Promise<boolean> {
+  const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+  if (await isDirectory(join(gitDir, 'modules'))) return true;
+  const { stdout } = await execFileAsync('git', ['-C', worktreePath, 'ls-files', '--stage', '-z'], {
+    timeout: 5 * 60 * 1000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  for (const entry of stdout.split('\0')) {
+    // `<mode> <object> <stage>\t<path>`; a gitlink's mode is 160000.
+    if (!entry.startsWith('160000 ')) continue;
+    const path = entry.slice(entry.indexOf('\t') + 1);
+    if (await pathExists(join(worktreePath, path, '.git'))) return true;
+  }
+  return false;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  return stat(path).then(
+    info => info.isDirectory(),
+    (error: unknown) => {
+      if (isMissingPathError(error)) return false;
+      throw error;
+    }
+  );
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: unknown) => {
+      if (isMissingPathError(error)) return false;
+      throw error;
+    }
+  );
+}
+
+/**
+ * Remove a git worktree without force. Throws if it holds uncommitted changes: Git refuses
+ * the ones its status sees, and this refuses a present file flagged skip-worktree or
+ * assume-unchanged, whose edits Git's status and `worktree remove` both miss.
+ * `worktreeRemovalBlocker` predicts the refusals it can.
  */
 export async function removeWorktree(
   repoPath: RepoPath,
   worktreePath: WorktreePath
 ): Promise<void> {
+  if ((await readIndexHiding(worktreePath)).flaggedFile) {
+    throw new Error(
+      `Worktree ${worktreePath} has a file flagged skip-worktree or assume-unchanged, whose edits Git cannot see; inspect it before removing the worktree`
+    );
+  }
   await execFileAsync('git', ['-C', repoPath, 'worktree', 'remove', worktreePath], {
     timeout: 30000,
   });
@@ -564,7 +666,8 @@ export function toNativeWorktreePath(
  *
  * Git prints Windows paths with forward slashes and its own drive-letter case,
  * so on win32 both sides are normalized and compared case-insensitively.
- * Symlinks are not resolved here; callers that need that resolve first.
+ * Symlinks are not resolved here: compare a path Git printed in canonical form
+ * (`canonicalPath`) on both sides.
  */
 export function isSameWorktreePath(
   a: string,
@@ -596,36 +699,25 @@ export async function isWorktreeRegistered(
  * listed. `lockReason` is null when unlocked and '' for a lock without a reason.
  *
  * Read from Git's admin entry, so it works after the checkout directory is gone.
- * Git prints symlink-resolved paths, so both sides are compared resolved; a path
- * that no longer exists resolves through its nearest existing ancestor.
+ * Git prints symlink-resolved paths, so both sides are compared in their
+ * canonical form (`canonicalPath`), which a removed path keeps too.
  */
 export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
   const stdout = await readWorktreeListing(repoPath);
-  const target = await resolveThroughExistingAncestor(worktreePath);
+  // Resolved before the loop, so a path whose form cannot be known fails even when Git lists none.
+  const target = await canonicalPath(worktreePath);
   // -z ends each field with NUL and each record with an extra NUL.
   for (const record of stdout.split('\0\0')) {
     const fields = record.split('\0');
     const listedPath = fields.find(field => field.startsWith('worktree '));
     if (!listedPath) continue;
-    const listed = await resolveThroughExistingAncestor(listedPath.slice('worktree '.length));
+    const listed = await canonicalPath(listedPath.slice('worktree '.length));
     if (!isSameWorktreePath(listed, target)) continue;
     const locked = fields.find(field => field === 'locked' || field.startsWith('locked '));
     return { lockReason: locked === undefined ? null : locked.slice('locked '.length) };
   }
   return null;
-}
-
-async function resolveThroughExistingAncestor(path: string): Promise<string> {
-  const absolute = resolve(path);
-  try {
-    return await realpath(absolute);
-  } catch (error) {
-    const parent = dirname(absolute);
-    const { code } = error as NodeJS.ErrnoException;
-    if ((code !== 'ENOENT' && code !== 'ENOTDIR') || parent === absolute) throw error;
-    return join(await resolveThroughExistingAncestor(parent), basename(absolute));
-  }
 }

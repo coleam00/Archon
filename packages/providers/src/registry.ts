@@ -2,7 +2,6 @@
  * Provider Registry
  *
  * Typed registry where each entry is a ProviderRegistration record (factory + metadata).
- * Replaces the hardcoded factory switch from Phase 1.
  *
  * Bootstrap: callers must register their providers at process entrypoints
  * (server startup, CLI init) before any provider lookups.
@@ -56,15 +55,14 @@ export function registerProvider(entry: ProviderRegistration): void {
       const provider = entry.factory();
       const resolveCredentialModel = provider.resolveCredentialModel?.bind(provider);
       const diagnose = provider.diagnose?.bind(provider);
-      const listModels = provider.listModels?.bind(provider);
       const adapter = {
         checkCredential: provider.checkCredential.bind(provider),
+        listModels: provider.listModels.bind(provider),
         sendQuery: provider.sendQuery.bind(provider),
         getType: provider.getType.bind(provider),
         getCapabilities: () => registration.capabilities,
         ...(resolveCredentialModel ? { resolveCredentialModel } : {}),
         ...(diagnose ? { diagnose } : {}),
-        ...(listModels ? { listModels } : {}),
       } satisfies IAgentProvider;
       return adapter satisfies Record<Exclude<keyof IAgentProvider, keyof typeof adapter>, never>;
     },
@@ -79,14 +77,7 @@ export function registerProvider(entry: ProviderRegistration): void {
  * @throws UnknownProviderError if not registered
  */
 export function getAgentProvider(id: string): IAgentProvider {
-  const entry = registry.get(id);
-  if (!entry) {
-    throw new UnknownProviderError(
-      id,
-      [...registry.keys()],
-      missingProviderMessage(providerRegistry, id)
-    );
-  }
+  const entry = getRegistration(id);
   getLog().debug({ provider: id }, 'provider_selected');
   return entry.factory();
 }

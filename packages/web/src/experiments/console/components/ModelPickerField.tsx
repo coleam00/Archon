@@ -1,21 +1,22 @@
 import { useState, type ReactElement } from 'react';
-import type { AgentCredentials, PiModelInfo } from '../skills';
+import * as skill from '../skills';
+import type { ProviderModelCatalog, SettingsScope } from '../skills';
+import { useEntity, type EntityView } from '../store/cache';
+import { K } from '../store/keys';
+import { errorDetail } from '../lib/http';
 import {
-  curatedOptionsForAgent,
-  filterModelOptions,
-  findPiModel,
-  modelPickerShape,
-  piDisconnectedBackendHint,
-  piModelHint,
-  piModelOptions,
-  usablePiBackends,
+  catalogOptions,
+  constrainingCatalog,
+  effortOffered,
+  effortOptionsForModel,
+  listedModels,
+  type EffortOption,
   type ModelOption,
-  type PiPickerResult,
 } from '../lib/model-options';
-import { INPUT_CLASS } from './SettingsFormPrimitives';
+import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
 
-/** Cap on rendered Pi suggestions — the catalog is ~920 models. */
-const PI_SUGGESTION_LIMIT = 30;
+/** Cap on rendered suggestions: a connection can offer hundreds of models. */
+const SUGGESTION_LIMIT = 50;
 
 const DROPDOWN_CLASS =
   // Same elevation recipe as ProjectRow's context menu (the console's other
@@ -24,15 +25,27 @@ const DROPDOWN_CLASS =
 const OPTION_CLASS =
   // Stacked two-line row (same shape as ArtifactPanel's list rows): the model
   // name is the primary identifier and keeps the full row width; the
-  // cost/context hint rides a muted second line so it can never crowd the
+  // reasoning hint rides a muted second line so it can never crowd the
   // name out (#2031).
   'flex w-full flex-col gap-0.5 px-3 py-2 text-left font-mono text-console-12 transition-colors hover:bg-surface-hover';
+const NOTE_CLASS = 'px-3 py-2 font-mono text-console-11 text-text-tertiary';
 const FOOTER_BUTTON_CLASS =
   'w-full border-t border-border px-3 py-2 text-left font-mono text-console-11 text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary';
 
+/** The reasoning-level select a model field carries for providers with effort control. */
+export interface EffortField {
+  value: string;
+  onChange: (value: EffortOption | '') => void;
+  /** The provider's effort ladder (`effortOptionsForAgent`); null renders no select. */
+  ladder: readonly EffortOption[] | null;
+  ariaLabel: string;
+}
+
 interface ModelPickerFieldProps {
-  /** Agent provider id ('' renders plain free text — e.g. an unset tier row). */
-  agentId: string;
+  /** Provider whose listing the field offers; '' (an unset tier row) looks nothing up. */
+  providerId: string;
+  /** The Settings scope being edited, whose connection the listing comes from. */
+  scope: SettingsScope;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -40,192 +53,193 @@ interface ModelPickerFieldProps {
   ariaLabel?: string;
   /** Sizing classes for the field wrapper (e.g. 'min-w-40 flex-1'). */
   className?: string;
-  /** Agents matrix (K.providerConnections) — undefined means no readiness data (solo/401). */
-  agents?: AgentCredentials[];
-  /** Pi catalog (K.piModels) — best-effort, undefined/[] means no Pi suggestions. */
-  piModels?: PiModelInfo[];
+  /**
+   * The effort this field's model goes with, or null when the field has none. Required, so every
+   * picker of a field that has an effort applies the same pick rule to it.
+   */
+  effort: EffortField | null;
 }
 
 /**
- * Agent-aware model input (#1957). One component, two shapes:
- * - Pi: searchable picker over the baked catalog, default-filtered to usable
- *   backends per the agents matrix, with an explicit "show all backends"
- *   toggle. Cost/context/reasoning hints ride each suggestion and the exact
- *   match. Custom models.json providers are free-typed.
- * - Claude/Codex (and unknown agents): free text; Claude/Codex surface their
- *   curated common options as suggestions.
+ * A Settings model field (Defaults, Model Tiers, Aliases). Its suggestions are the models the
+ * provider's connection for `scope` offers (GET /api/providers/{id}/models), the only source of
+ * model suggestions in the console, looked up when the field or its effort select is first
+ * opened, never on mount. The dropdown is searchable, can be refreshed, and says why it lists
+ * nothing. The effort select offers the levels the chosen model reports.
  *
- * Pickers guide, never gate: every shape saves arbitrary strings, and a model
- * on a disconnected backend only draws a non-blocking inline hint.
+ * Pickers guide, never gate: the input saves any typed ID in every state.
  */
-export function ModelPickerField(props: ModelPickerFieldProps): ReactElement {
-  return <ModelCombobox {...props} />;
-}
-
-/** Suggestion row; `onMouseDown` is prevented by the list container so the input never blurs. */
-function OptionRow({
-  option,
-  onPick,
-}: {
-  option: ModelOption;
-  onPick: (o: ModelOption) => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        onPick(option);
-      }}
-      className={OPTION_CLASS}
-    >
-      <span className="truncate text-text-primary">{option.value}</span>
-      {option.hint !== undefined ? (
-        <span className="truncate text-console-10 text-text-tertiary">{option.hint}</span>
-      ) : null}
-    </button>
-  );
-}
-
-function ModelCombobox({
-  agentId,
+export function ModelPickerField({
+  providerId,
+  scope,
   value,
   onChange,
   disabled = false,
   placeholder,
   ariaLabel,
   className = '',
-  agents,
-  piModels,
+  effort,
 }: ModelPickerFieldProps): ReactElement {
+  const key = K.providerModels(providerId, scope);
+  // The listing this field asked for. Keyed, so a provider or scope switch waits to be opened again.
+  const [requested, setRequested] = useState<string | null>(null);
+  const listing = useEntity<ProviderModelCatalog>(
+    key,
+    () => skill.listProviderModels(providerId, scope),
+    { enabled: providerId !== '' && requested === key }
+  );
   const [open, setOpen] = useState(false);
-  // Pi only: include backends without a usable credential in the suggestions.
-  const [showAll, setShowAll] = useState(false);
-  const shape = modelPickerShape(agentId);
+  const request = (): void => {
+    setRequested(key);
+  };
 
-  // Suggestions per shape; the field's text doubles as the search query.
-  const backends = shape === 'pi' ? usablePiBackends(agents) : null;
-  const pi =
-    shape === 'pi' ? piModelOptions(piModels, value, backends, showAll, PI_SUGGESTION_LIMIT) : null;
-  const options =
-    pi !== null ? pi.options : filterModelOptions(curatedOptionsForAgent(agentId), value);
+  const offeredFor = (model: string): readonly EffortOption[] | null =>
+    effort === null
+      ? null
+      : effortOptionsForModel(effort.ladder, constrainingCatalog(listing), model);
 
   const pick = (o: ModelOption): void => {
     onChange(o.value);
+    // A pick is where a level meets its new model: one the model does not offer is cleared here.
+    if (effort !== null && !effortOffered(effort.value, offeredFor(o.value))) {
+      effort.onChange('');
+    }
     setOpen(false);
   };
 
-  // Under-field hints (outside the dropdown, so they show while typing too).
-  const exactPi = shape === 'pi' ? findPiModel(piModels, value) : undefined;
-  const disconnectedHint =
-    shape === 'pi' && !disabled ? piDisconnectedBackendHint(value, agents) : null;
-
-  const hasDropdownContent = options.length > 0 || shape === 'pi';
+  const offered = offeredFor(value);
 
   return (
-    <span className={`relative inline-flex flex-col gap-1 ${className}`}>
-      <input
-        value={value}
-        onChange={e => {
-          onChange(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => {
-          setOpen(true);
-        }}
-        onBlur={() => {
-          setOpen(false);
-        }}
-        onKeyDown={e => {
-          if (e.key === 'Escape') setOpen(false);
-        }}
-        disabled={disabled}
-        placeholder={placeholder}
-        aria-label={ariaLabel}
-        autoComplete="off"
-        className={`${INPUT_CLASS} ${disabled ? 'opacity-50' : ''}`}
-      />
-
-      {open && !disabled && hasDropdownContent ? (
-        // preventDefault keeps focus in the input, so option clicks land
-        // before any blur-close — the standard combobox trick.
-        <div
-          className={DROPDOWN_CLASS}
-          onMouseDown={e => {
-            e.preventDefault();
+    <span className={`inline-flex items-center gap-3.5 ${className}`}>
+      <span className="relative inline-flex min-w-0 flex-1 flex-col">
+        <input
+          value={value}
+          onChange={e => {
+            onChange(e.target.value);
+            setOpen(true);
           }}
-        >
-          {options.map(o => (
-            <OptionRow key={o.value} option={o} onPick={pick} />
-          ))}
-
-          {pi !== null ? (
-            <PiDropdownFooter
-              pi={pi}
-              optionCount={options.length}
-              catalogLoaded={piModels !== undefined}
-              filterable={backends !== null}
-              showAll={showAll}
-              onToggleShowAll={() => {
-                setShowAll(s => !s);
-              }}
-            />
-          ) : null}
-        </div>
-      ) : null}
-
-      {exactPi !== undefined ? (
-        <p className="font-mono text-console-11 text-text-tertiary">{piModelHint(exactPi)}</p>
-      ) : null}
-      {disconnectedHint !== null ? (
-        <p className="font-mono text-console-11 text-warning">{disconnectedHint}</p>
+          onFocus={() => {
+            request();
+            setOpen(true);
+          }}
+          onBlur={() => {
+            setOpen(false);
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Escape') setOpen(false);
+          }}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-label={ariaLabel}
+          autoComplete="off"
+          className={`${INPUT_CLASS} ${disabled ? 'opacity-50' : ''}`}
+        />
+        {open && !disabled && providerId !== '' ? (
+          // preventDefault keeps focus in the input, so option clicks land
+          // before any blur-close — the standard combobox trick.
+          <div
+            className={DROPDOWN_CLASS}
+            onMouseDown={e => {
+              e.preventDefault();
+            }}
+          >
+            <Suggestions listing={listing} query={value} onPick={pick} />
+          </div>
+        ) : null}
+      </span>
+      {effort !== null && offered !== null ? (
+        <SelectShell className="w-27.5 shrink-0">
+          <select
+            value={effort.value}
+            onFocus={request}
+            onChange={e => {
+              effort.onChange(offered.find(o => o === e.target.value) ?? '');
+            }}
+            disabled={disabled}
+            aria-label={effort.ariaLabel}
+            className={`${SELECT_CLASS} ${disabled ? 'opacity-50' : ''}`}
+          >
+            <option value="">effort</option>
+            {effortOffered(effort.value, offered) ? null : (
+              // Said on screen: saving drops a level the model does not offer.
+              <option value={effort.value} disabled>
+                {effort.value} (not offered by this model)
+              </option>
+            )}
+            {offered.map(o => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </SelectShell>
       ) : null}
     </span>
   );
 }
 
-/** Pi dropdown footer: overflow count, the two empty states, and the backend filter toggle. */
-function PiDropdownFooter({
-  pi,
-  optionCount,
-  catalogLoaded,
-  filterable,
-  showAll,
-  onToggleShowAll,
+/** The dropdown body: matching models, then why nothing (more) is listed, then Refresh. */
+function Suggestions({
+  listing,
+  query,
+  onPick,
 }: {
-  pi: PiPickerResult;
-  optionCount: number;
-  catalogLoaded: boolean;
-  filterable: boolean;
-  showAll: boolean;
-  onToggleShowAll: () => void;
+  listing: EntityView<ProviderModelCatalog>;
+  query: string;
+  onPick: (o: ModelOption) => void;
 }): ReactElement {
+  const models = listedModels(constrainingCatalog(listing));
+  const { options, matchTotal } = catalogOptions(models ?? [], query, SUGGESTION_LIMIT);
+  const note = listingNote(listing, models?.length ?? 0, matchTotal);
   return (
     <>
-      {pi.matchTotal > optionCount ? (
-        <p className="px-3 py-1.5 font-mono text-console-11 text-text-tertiary">
-          …{pi.matchTotal - optionCount} more — keep typing to narrow.
-        </p>
-      ) : null}
-      {/* Two distinct empty states: an undefined catalog (still
-          loading, or the fetch failed — all panels read K.piModels
-          best-effort and drop the error) is NOT "no match". */}
-      {!catalogLoaded ? (
-        <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">
-          Catalog unavailable — free text is fine.
-        </p>
-      ) : null}
-      {catalogLoaded && pi.matchTotal === 0 && pi.hiddenByFilter === 0 ? (
-        <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">
-          No catalog match — custom models.json refs are fine as free text.
-        </p>
-      ) : null}
-      {filterable ? (
-        <button type="button" onClick={onToggleShowAll} className={FOOTER_BUTTON_CLASS}>
-          {showAll
-            ? 'Show connected backends only'
-            : `Show all backends${pi.hiddenByFilter > 0 ? ` (${String(pi.hiddenByFilter)} more match)` : ''}`}
+      {options.map(o => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => {
+            onPick(o);
+          }}
+          className={OPTION_CLASS}
+        >
+          <span className="truncate text-text-primary">{o.value}</span>
+          {o.hint !== undefined ? (
+            <span className="truncate text-console-10 text-text-tertiary">{o.hint}</span>
+          ) : null}
         </button>
+      ))}
+      {matchTotal > options.length ? (
+        <p className={NOTE_CLASS}>{matchTotal - options.length} more, keep typing to narrow.</p>
       ) : null}
+      {note !== null ? <p className={NOTE_CLASS}>{note}</p> : null}
+      <button type="button" onClick={listing.refetch} className={FOOTER_BUTTON_CLASS}>
+        Refresh
+      </button>
     </>
   );
+}
+
+/** Why the listing shows no (matching) models; null when it shows some. The input takes a typed ID in every case. */
+function listingNote(
+  listing: EntityView<ProviderModelCatalog>,
+  listed: number,
+  matches: number
+): string | null {
+  if (listing.error !== undefined) {
+    return `Model lookup failed: ${errorDetail(listing.error)}`;
+  }
+  const catalog = listing.data;
+  switch (catalog?.state) {
+    case undefined:
+      return 'Loading models…';
+    case 'not_connected':
+      return 'No connection for this scope.';
+    case 'unsupported':
+      return 'This provider does not list its models.';
+    case 'failed':
+      return `Model lookup failed: ${catalog.reason}`;
+    case 'models':
+      if (listed === 0) return 'This connection lists no models.';
+      return matches === 0 ? 'No listed match. The ID you typed is saved as typed.' : null;
+  }
 }

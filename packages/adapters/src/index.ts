@@ -1,2 +1,2 @@
 // Forge adapters
-export { GitHubAdapter } from './forge/github';
+export { GitHubAdapter } from './forge/github/adapter';

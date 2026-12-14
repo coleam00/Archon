@@ -20,10 +20,8 @@ import {
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
   bindingWakeSchema,
-  AT_LIMIT_SELF_TARGET,
   itemMappingSchema,
   resourceStartBindingIntentSchema,
-  startsItselfAtLimit,
 } from '@archon/workflows/schemas/resource-start';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
@@ -132,14 +130,11 @@ export function prHeadCheckout(
   return { checkoutPr: { repo: { host, path }, number } };
 }
 
-/** Why a binding cannot be read, by path within it: its limit's `atLimit`, `wake` and `checkout`. */
+/** Why a binding cannot be read, by path within it: its `wake` and `checkout`. */
 function bindingProblems(
   binding: GitHubSourceBindingConfig
 ): { path: string[]; message: string }[] {
-  const atLimit = startsItselfAtLimit(binding)
-    ? [{ path: ['limit', 'atLimit'], message: AT_LIMIT_SELF_TARGET }]
-    : [];
-  return [...atLimit, ...wakeProblems(binding), ...prHeadProblems(binding)];
+  return [...wakeProblems(binding), ...prHeadProblems(binding)];
 }
 
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */

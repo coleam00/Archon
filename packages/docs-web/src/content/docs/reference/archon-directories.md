@@ -59,9 +59,9 @@ layout below. Existing projects keep their names and storage.
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
-├── worktrees/                      # Legacy global worktrees (repos not in workspaces/)
+├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
-├── plugins/                        # Installed plugins: executables, installed/**/receipt.json, packs/
+├── plugins/                        # Installed plugins: executables and their companion files, installed/**/receipt.json, packs/
 ├── server/<version>/               # Cached server executable (archon serve, binary only)
 ├── web-dist/<version>/             # Cached web UI dist (archon serve, binary only)
 ├── update-check.json               # Update check cache (binary builds only, 1h release-data TTL; 24h CLI notice interval)
@@ -69,8 +69,10 @@ layout below. Existing projects keep their names and storage.
 ├── install.json                    # Last compiled CLI path and version (discovery hint)
 ├── credential-key                  # Auto-provisioned per-user credential encryption key
 ├── store-id                        # Opaque id of this home, returned by GET /api/health
+├── schedules/                      # The OS-scheduled jobs' logs (<label>.log) and records, such as home-backup-<hash>.last-result.json
 ├── server.json                     # The server listening for this home (discovery record)
 ├── server-records/                 # One discovery record per listening server
+├── restores/<time>/replaced/       # What an archon home restore replaced, kept for you to inspect or delete
 ├── archon.db                       # SQLite database (when DATABASE_URL is unset)
 └── config.yaml                     # Global user configuration
 ```
@@ -129,7 +131,7 @@ layout below. Existing projects keep their names and storage.
   workflow sources, artifacts, logs and worktrees take, and what retention would free.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.
-- `worktrees/` - Legacy fallback for repos not registered under `workspaces/`
+- `worktrees/` - Worktrees older versions created here. Archon no longer creates any; `archon home status` reports their size
 - `plugins/` - Everything `archon plugin add` and `archon provider add` write.
   Plugin executables such as `archon-provider-codex` (`.exe` on Windows) sit at the top,
   each plugin's receipt is `installed/<owner>/<repo>[/<path>]/receipt.json`, and
@@ -141,8 +143,10 @@ layout below. Existing projects keep their names and storage.
 - `install.json` - Discovery metadata for the last compiled Archon invoked. GUI and
   service consumers may use its absolute `binary` path when the user has not
   configured one explicitly. Source/Bun runs do not write this file.
-- `store-id` - A random id generated the first time a server starts on this home and kept
-  for the home's life. `GET /api/health` returns it as `storeId`, so a client can compare it
+- `store-id` - A random id generated the first time a server starts on this home, or the
+  [backup schedule](/reference/cli/#home-backup-schedule) first runs, and kept
+  for the home's life. A scheduled backup records it, so the schedule's retention removes only
+  backups of this home. `GET /api/health` returns it as `storeId`, so a client can compare it
   with this file to confirm the server it reached serves this home and not another one.
 - `server.json` - Written by a server once it is listening and removed when it shuts down
   cleanly: `pid`, `port`, `host` (the bound address), `version`, `startedAt` and `storeId`.
@@ -157,6 +161,17 @@ layout below. Existing projects keep their names and storage.
   down cleanly. Records of killed servers are removed by the next server to start, or when
   the server named in `server.json` shuts down cleanly.
 - `config.yaml` - Non-secret user preferences
+
+Nothing in the home is a backup of it. [`archon home backup`](/reference/cli/#home-backup)
+copies the database and the files you own to a directory you name outside the home, and
+`archon update` takes its pre-upgrade backup the same way, into `<home>-backups` beside the
+home (`~/.archon-backups` for `~/.archon`), and
+[`archon home backup-schedule`](/reference/cli/#home-backup-schedule) takes one on an interval
+and keeps the newest. [Back up the install](/getting-started/updating/#back-up-the-install)
+says which entries of the home a backup holds.
+[`archon home restore`](/reference/cli/#home-restore) puts a backup back, and moves what it
+replaces into `restores/<time>/replaced/` rather than deleting it; delete that directory once
+you no longer need it. A backup leaves `restores/` out.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.
@@ -176,7 +191,7 @@ any-repo/.archon/
 
 **Purpose:**
 - `commands/` - Slash commands (auto-loaded on clone)
-- `workflows/` - YAML workflow definitions in flat, one-level grouped, or exact `<pack>/<workflow>/` packaged layouts
+- `workflows/` - YAML workflow definitions in flat, one-level grouped, or `<pack>/[<group>/]<workflow>/` packaged layouts
 - `scripts/` - Named scripts referenced by `script:` nodes
 - `config.yaml` - Project-specific settings
 
@@ -227,7 +242,7 @@ getArchonHome(): string
 getArchonWorkspacesPath(): string
 // Returns: ${ARCHON_HOME}/workspaces
 
-// Get global worktrees directory (legacy fallback)
+// Get the directory older versions put worktrees in (no longer created)
 getArchonWorktreesPath(): string
 // Returns: ${ARCHON_HOME}/worktrees
 

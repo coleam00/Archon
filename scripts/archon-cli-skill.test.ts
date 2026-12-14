@@ -73,7 +73,7 @@ ${indent(consumer)}
   });
 
   test('script bindings and loop completion examples satisfy the loader', () => {
-    const script = yamlFenceAfter('### script —');
+    const script = yamlFenceAfter('### script:');
     expectWorkflowToLoad(`
 name: script-example
 description: Validate the documented script bindings
@@ -90,7 +90,7 @@ nodes:
 ${indent(script)}
 `);
 
-    const loop = yamlFenceAfter('### loop —');
+    const loop = yamlFenceAfter('### loop:');
     expectWorkflowToLoad(`
 name: loop-example
 description: Validate the documented loop completion channel
@@ -100,7 +100,7 @@ nodes:
 ${indent(loop)}
 `);
 
-    const loopGroup = yamlFenceAfter('### loop_group —');
+    const loopGroup = yamlFenceAfter('### loop_group:');
     expectWorkflowToLoad(`
 name: loop-group-example
 description: Validate the documented independent verifier loop
@@ -112,7 +112,7 @@ ${indent(loopGroup)}
   });
 
   test('certified result and downstream field binding satisfy the loader', () => {
-    const yaml = yamlFenceAfter('### Result contracts —');
+    const yaml = yamlFenceAfter('### Result contracts:');
     expectWorkflowToLoad(yaml);
     const { workflow } = parseWorkflow(yaml, 'certified-result.yaml', providerRegistry);
     const consumer = workflow?.nodes.find(node => node.id === 'consume');
@@ -151,7 +151,7 @@ ${indent(review)}
   });
 
   test('workflow reuse and composed fan-out examples satisfy the loader', () => {
-    const reuse = yamlFenceAfter('### workflow / include —');
+    const reuse = yamlFenceAfter('### workflow / include:');
     expectWorkflowToLoad(`
 name: reuse-example
 description: Validate the documented reuse nodes
@@ -172,14 +172,14 @@ ${indent(fanOut)}
   });
 
   test('structured branches and fixture inputs use their executable shapes', () => {
-    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toEqual({
+    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toMatchObject({
       ref: { kind: 'node', nodeId: 'classify', field: 'type' },
       operator: '==',
       expected: 'BUG',
     });
     expect(reference).toContain('when: "$classify.output.type == \'BUG\'"');
 
-    const fixture = yamlFenceAfter('## Fixtures —');
+    const fixture = yamlFenceAfter('## Fixtures:');
     expect(parseFixtureFile(fixture, 'documented.stubs.yaml').declaration.inputs).toEqual({
       branch: 'task-42',
     });

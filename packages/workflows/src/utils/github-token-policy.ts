@@ -6,12 +6,13 @@
  * enabled AND the run was initiated by a specific user, the run's subprocess
  * env is rewritten so:
  *
- *   - User has a personal token → inject it as GH_TOKEN / GITHUB_TOKEN, and point
- *     git's github.com credential helper at it (see {@link connectedGithubEnv}),
- *     so neither the host's stored logins nor the repository's bot helper answer
- *     git over HTTPS to github.com. COPILOT_GITHUB_TOKEN and the GitHub Enterprise
- *     token keys are always cleared (Copilot is a paid SaaS; an OAuth token does
- *     not grant equivalent access, and the host's GHES token is not the user's).
+ *   - User has a personal token → inject it as GH_TOKEN / GITHUB_TOKEN (and the
+ *     Enterprise keys gh reads when the GitHub host is an Enterprise Server), and
+ *     point git's credential helper for the GitHub host at it (see
+ *     {@link connectedGithubEnv}), so neither the host's stored logins nor the
+ *     repository's bot helper answer git over HTTPS to it. COPILOT_GITHUB_TOKEN is
+ *     always cleared (Copilot is a paid SaaS; an OAuth token does not grant
+ *     equivalent access), and so are the Enterprise keys on github.com.
  *   - User has NO personal token:
  *       - ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK=true → keep the org token
  *         (legacy behavior — opt-in).
@@ -30,7 +31,17 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GH_DOTCOM_TOKEN_KEYS, GH_ENTERPRISE_TOKEN_KEYS } from '@archon/paths/github-token-env';
+import { resolveGitHubHost } from '@archon/git';
+import {
+  appendGitConfigParameters,
+  GH_TOKEN_HELPER,
+  gitConfigParameter,
+} from '@archon/git/credential-helper-env';
+import {
+  GH_DOTCOM_TOKEN_KEYS,
+  GH_ENTERPRISE_TOKEN_KEYS,
+  ghTokenKeysForHost,
+} from '@archon/paths/github-token-env';
 
 /**
  * Every env var gh reads a token from: github.com, GitHub Enterprise Server, and
@@ -47,32 +58,6 @@ const STORED_LOGIN_KEYS = ['GH_CONFIG_DIR', 'GIT_CONFIG_PARAMETERS'] as const;
 
 const clearedTokens = (): Record<string, string> =>
   Object.fromEntries(SENSITIVE_KEYS.map(key => [key, '']));
-
-/** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
-function gitConfigParameter(key: string, value: string): string {
-  return `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * Append entries to the GIT_CONFIG_PARAMETERS in `env`, keeping what is already there.
- * Later entries win, and an empty helper resets the list built before it, so an entry
- * appended here also overrides an inherited one.
- */
-function appendGitConfigParameters(env: NodeJS.ProcessEnv, entries: readonly string[]): string {
-  const inherited = env.GIT_CONFIG_PARAMETERS?.trim();
-  return [...(inherited ? [inherited] : []), ...entries].join(' ');
-}
-
-const GITHUB_HELPER_KEY = 'credential.https://github.com.helper';
-
-/**
- * A helper that serves GH_TOKEN as read when git runs; the token never enters the
- * config. It answers only `get`, so git's `store` and `erase` never write the user's
- * token into another helper's store, and with an empty GH_TOKEN it answers nothing,
- * so git fails rather than falling back.
- */
-const GH_TOKEN_HELPER =
-  '!f() { test "$1" = get && test -n "$GH_TOKEN" || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
 export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
@@ -119,22 +104,29 @@ function scrubbedGithubEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 /**
  * The env for a per-user run whose user has a personal token.
  *
- * gh reads GH_TOKEN. git does not: without a helper of its own it would ask the host's
- * helpers (a keychain login) or the repository's bot helper first. So this resets every
- * github.com helper and adds {@link GH_TOKEN_HELPER}, scoped to `https://github.com` so
- * helpers for other hosts are untouched. Appended after an inherited GIT_CONFIG_PARAMETERS,
+ * gh reads GH_TOKEN (the Enterprise keys on an Enterprise Server). git does not: without
+ * a helper of its own it would ask the host's helpers (a keychain login) or the
+ * repository's bot helper first. So this resets every helper for the GitHub host
+ * (`GITHUB_URL`, or github.com) and adds {@link GH_TOKEN_HELPER}, scoped to that host's
+ * web root so helpers for other hosts are untouched. Appended after an inherited GIT_CONFIG_PARAMETERS,
  * it also restores git over HTTPS for a run started from a scrubbed caller, whose
  * `credential.helper=` reset it inherits. GH_CONFIG_DIR is left as inherited: gh uses
  * GH_TOKEN before any stored login.
  */
 function connectedGithubEnv(env: NodeJS.ProcessEnv, userToken: string): Record<string, string> {
+  const github = resolveGitHubHost(env).webUrl;
+  const helperKey = `credential.${github}.helper`;
+  const enterprise = ghTokenKeysForHost(new URL(github).hostname) === GH_ENTERPRISE_TOKEN_KEYS;
   return {
     ...clearedTokens(),
     GH_TOKEN: userToken,
     GITHUB_TOKEN: userToken,
+    ...(enterprise
+      ? Object.fromEntries(GH_ENTERPRISE_TOKEN_KEYS.map(key => [key, userToken]))
+      : {}),
     GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
-      gitConfigParameter(GITHUB_HELPER_KEY, ''),
-      gitConfigParameter(GITHUB_HELPER_KEY, GH_TOKEN_HELPER),
+      gitConfigParameter(helperKey, ''),
+      gitConfigParameter(helperKey, GH_TOKEN_HELPER),
     ]),
   };
 }

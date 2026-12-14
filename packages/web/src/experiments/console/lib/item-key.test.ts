@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { displayItemKey, issueNumber, openAsksOf } from './item-key';
+import { displayItemKey, issueNumber, matchesItemFilter, openAsksOf } from './item-key';
 
 test('an issue key reads #N, in either spelling, and any other key reads as it is', () => {
   expect(
@@ -57,4 +57,11 @@ test('openAsksOf counts the asks the tab lists for an item: either key spelling,
   expect(refs(['198'], ['a2'])).toEqual(['a1']);
   // No filter: every open ask.
   expect(refs([], ['a4'])).toEqual(['a1', 'a2', 'a3']);
+});
+
+test('an item filter names a whole number or key: no prefix, a member by its own key, no item never', () => {
+  const of = (key: string) => ({ item: { key } });
+  expect(matchesItemFilter(of('issue-198'), '19')).toBe(false);
+  expect(matchesItemFilter(of('issue-199-board-card'), 'issue-199-board-card')).toBe(true);
+  expect(matchesItemFilter({}, '198')).toBe(false);
 });

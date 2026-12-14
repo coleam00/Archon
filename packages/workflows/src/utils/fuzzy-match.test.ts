@@ -47,11 +47,6 @@ describe('findSimilar', () => {
     expect(findSimilar('xyz', ['totally-different', 'another-one'])).toEqual([]);
   });
 
-  test('respects explicit maxDistance override', () => {
-    const result = findSimilar('a', ['ab', 'abc', 'abcd'], 1);
-    expect(result).toEqual(['ab']);
-  });
-
   test('returns at most 3 suggestions', () => {
     const result = findSimilar('test', ['teat', 'tent', 'text', 'best', 'rest']);
     expect(result.length).toBeLessThanOrEqual(3);

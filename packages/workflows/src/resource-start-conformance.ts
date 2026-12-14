@@ -105,55 +105,37 @@ export function describeForeignCheckoutAdmission(
         }
       }
     });
-    test('an unclaimed manual run with a known checkout remains an explicit blocker', async () => {
-      const shared = { cwd: '/conformance/pending' };
+    test('an admitted pending holder on another resource blocks at any age, until it ends', async () => {
+      const shared = { cwd: '/conformance/expired' };
+      const holder = start('queue', 'host', 3, shared);
+      await store.admitResourceStart({ ...holder, resource: 'foreign' });
+      const id = holder.launch.run.id;
+      await harness.backdate(id, { started_at: new Date(Date.now() - 600_000) });
+      const queued = start('queue', 'host', 3, shared);
+      for (const intent of [queued, start('skip', 'host', 3, shared)])
+        expect(await store.admitResourceStart(intent)).toMatchObject({
+          status: intent.overlap === 'skip' ? 'skipped' : 'queued',
+          blocker: { kind: 'run', id },
+        });
+      expect(await drain()).toEqual([]);
+      expect((await store.getWorkflowRun(id))?.status).toBe('pending');
+      await store.cancelWorkflowRun(id);
+      expect(await drain()).toMatchObject([{ runId: queued.launch.run.id }]);
+    });
+    test('a pending run nothing admitted blocks no start, however new', async () => {
+      const shared = { cwd: '/conformance/unadmitted' };
       const manual = await store.createWorkflowRun({
         ...launch(undefined, shared).run,
         working_path: shared.cwd,
       });
-      const incoming = start('queue', 'host', 2, shared);
-      expect(await store.admitResourceStart(incoming)).toMatchObject({
-        status: 'queued',
-        blocker: { kind: 'run', id: manual.id },
+      expect(await store.admitResourceStart(start('queue', 'host', 2, shared))).toMatchObject({
+        status: 'admitted',
       });
-      expect((await store.getResourceStartRequest(incoming.launch.run.id))?.blockerRunStatus).toBe(
-        'pending'
-      );
-      expect(await drain()).toEqual([]);
-      expect((await store.getWorkflowRun(manual.id))?.status).toBe('pending');
-      await store.cancelWorkflowRun(manual.id);
-      expect(await drain()).toMatchObject([{ runId: incoming.launch.run.id }]);
+      // The manual start's own claim then finds the admitted run.
+      await expect(store.claimPendingWorkflowRun(manual.id)).rejects.toMatchObject({
+        name: 'CheckoutHeldError',
+      });
     });
-    for (const foreign of ['manual', 'other-resource'] as const) {
-      test(`expired pending ${foreign} holders release foreign admission without changing state`, async () => {
-        const shared = { cwd: '/conformance/expired' };
-        const holder = start('queue', 'host', 3, shared);
-        if (foreign === 'manual')
-          await store.createWorkflowRun({ ...holder.launch.run, working_path: shared.cwd });
-        else {
-          await store.admitResourceStart({ ...holder, resource: 'foreign' });
-          await store.updateWorkflowRun(holder.launch.run.id, { working_path: shared.cwd });
-        }
-        const id = holder.launch.run.id;
-        const queued = start('queue', 'host', 3, shared);
-        expect(await store.admitResourceStart(queued)).toMatchObject({
-          status: 'queued',
-          blocker: { kind: 'run', id },
-        });
-        expect(await drain()).toEqual([]);
-        await harness.backdate(id, { started_at: new Date(Date.now() - 600_000) });
-        const before = await store.getWorkflowRun(id);
-        expect(await store.getActiveWorkflowRunByPath(shared.cwd)).toBeNull();
-        expect(await drain()).toMatchObject([{ runId: queued.launch.run.id }]);
-        await store.cancelWorkflowRun(queued.launch.run.id);
-        for (const overlap of ['queue', 'skip'] as const) {
-          const incoming = start(overlap, 'host', 3, shared);
-          expect(await store.admitResourceStart(incoming)).toMatchObject({ status: 'admitted' });
-          await store.cancelWorkflowRun(incoming.launch.run.id);
-        }
-        expect(await store.getWorkflowRun(id)).toEqual(before);
-      });
-    }
     test('expired local pending admissions retain same-resource checkout serialization', async () => {
       const shared = { cwd: '/conformance/local-pending' };
       const holder = start('queue', 'host', 2, shared);
@@ -179,12 +161,15 @@ export function describeForeignCheckoutAdmission(
           status: guard === false ? 'admitted' : 'queued',
         });
         if (guard === false) {
-          const local = start('queue', 'host', 3, shared);
-          local.launch.run.metadata.admission_checkout_guard = false;
-          expect(await store.admitResourceStart(local)).toMatchObject({
+          // A start that may mutate waits for the admitted read-only one; a read-only start
+          // joins it.
+          expect(await store.admitResourceStart(start('queue', 'host', 3, shared))).toMatchObject({
             status: 'queued',
             blocker: { kind: 'run', id: incoming.launch.run.id },
           });
+          const local = start('queue', 'host', 3, shared);
+          local.launch.run.metadata.admission_checkout_guard = false;
+          expect(await store.admitResourceStart(local)).toMatchObject({ status: 'admitted' });
         }
         await store.cancelWorkflowRun(manual.id);
         if (guard !== false)

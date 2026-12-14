@@ -6,7 +6,6 @@ import {
   type RunActor,
 } from '../run-authorization';
 import { describe, test, expect, mock } from 'bun:test';
-import { workflowWaitContextSchema } from '@archon/workflows/schemas/workflow-run';
 import {
   operator,
   mockReclaimContainerEnv,
@@ -17,7 +16,7 @@ import {
   makePausedRun,
   createWorkflowOperations,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from './test-harness';
 
 describe('run action authorization precedes effects and state validation', () => {
@@ -29,12 +28,7 @@ describe('run action authorization precedes effects and state validation', () =>
       test(`${action} refuses ${actor.kind} before all effects`, async () => {
         const run = makePausedRun({
           user_id: 'starter',
-          status:
-            action === 'cancel' || action === 'pause'
-              ? 'running'
-              : action === 'delete'
-                ? 'completed'
-                : 'paused',
+          status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
         });
         const write = mock(async () => ({ resolved: true, cancelled: true, signaled: true }));
         const stop = mockRequestDetachedRunStop;
@@ -51,35 +45,29 @@ describe('run action authorization precedes effects and state validation', () =>
               await write();
               return { requested, alreadyRequested: false };
             },
-            signalWorkflowWait: write,
-            deleteWorkflowRun: async () => {
-              await write();
-            },
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: stop,
           isRunOwnedByThisProcess,
-          isRunOwnerAnswering,
+          probeRunOwner,
           reclaimRunWorktree: async () => ({ warnings: [] }),
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
           approve: () =>
-            operations.approveWorkflow(run.id, 'secret comment', actor, { via: 'cli' }),
-          reject: () => operations.rejectWorkflow(run.id, 'secret comment', actor, { via: 'cli' }),
+            operations.respondToWorkflow(run.id, 'approve', 'secret comment', actor, {
+              via: 'cli',
+            }),
+          reject: () =>
+            operations.respondToWorkflow(run.id, 'reject', 'secret comment', actor, { via: 'cli' }),
           respond: () =>
             operations.respondToWorkflow(run.id, 'custom', 'secret comment', actor, { via: 'cli' }),
           resume: () => operations.resumeWorkflow(run.id, actor),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
-          signal: () =>
-            operations.signalWorkflowWait(
-              run.id,
-              { event: 'event', resumeAt: 'now', payload: 'secret payload' },
-              actor
-            ),
-          delete: () => operations.deleteWorkflowRun(run.id, actor),
+          // Signal is an operator operation; it asks this rule before it writes.
+          signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -109,7 +97,7 @@ describe('run action authorization precedes effects and state validation', () =>
       hostStore: { isolation: isolationStore },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: cleanup,
       reclaimContainerEnv: mockReclaimContainerEnv,
     });
@@ -129,7 +117,7 @@ describe('run action authorization precedes effects and state validation', () =>
       hostStore: { isolation: isolationStore },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
     });
@@ -156,12 +144,7 @@ describe('starter, admin and operator can act through core', () => {
       test(`${action} allows ${JSON.stringify(actor)}`, async () => {
         const run = makePausedRun({
           user_id: 'starter',
-          status:
-            action === 'cancel' || action === 'pause'
-              ? 'running'
-              : action === 'delete'
-                ? 'completed'
-                : 'paused',
+          status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
           metadata: {
             approval: {
               nodeId: 'review',
@@ -169,15 +152,6 @@ describe('starter, admin and operator can act through core', () => {
               type: 'approval',
               decisionsAuthored: true,
               decisions: [{ id: 'approve' }, { id: 'reject' }, { id: 'custom' }],
-            },
-            wait: {
-              owner: 'node',
-              waitingSince: '2026-10-05T00:00:00.000Z',
-              kind: 'event',
-              nodeId: 'wait',
-              event: 'ready',
-              futureField: true,
-              resumeAt: '2026-10-06T00:00:00.000Z',
             },
           },
         });
@@ -198,41 +172,29 @@ describe('starter, admin and operator can act through core', () => {
               await write();
               return { requested, alreadyRequested: false };
             },
-            signalWorkflowWait: async (id, cursor, payload) => {
-              expect(workflowWaitContextSchema.parse(cursor)).toEqual(cursor);
-              expect(cursor).not.toHaveProperty('futureField');
-              return write(id, cursor, payload);
-            },
-            deleteWorkflowRun: async () => {
-              await write();
-            },
           },
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: mockRequestDetachedRunStop,
           isRunOwnedByThisProcess: () => true,
-          isRunOwnerAnswering: async () => false,
+          probeRunOwner: async () => 'absent',
           reclaimRunWorktree: async () => ({ warnings: [] }),
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          approve: () => operations.approveWorkflow(run.id, undefined, actor, { via: 'cli' }),
-          reject: () => operations.rejectWorkflow(run.id, undefined, actor, { via: 'cli' }),
+          approve: () =>
+            operations.respondToWorkflow(run.id, 'approve', undefined, actor, { via: 'cli' }),
+          reject: () =>
+            operations.respondToWorkflow(run.id, 'reject', undefined, actor, { via: 'cli' }),
           respond: () =>
             operations.respondToWorkflow(run.id, 'custom', undefined, actor, { via: 'cli' }),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),
           abandon: () => operations.abandonWorkflow(run.id, actor),
           resume: () => operations.resumeWorkflow(run.id, actor),
-          signal: () =>
-            operations.signalWorkflowWait(
-              run.id,
-              { event: 'ready', resumeAt: '2026-10-06T00:00:00.000Z' },
-              actor
-            ),
-          delete: () => operations.deleteWorkflowRun(run.id, actor),
+          signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
-        if (action === 'resume') expect(write).not.toHaveBeenCalled();
+        if (action === 'resume' || action === 'signal') expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);
       });
     }

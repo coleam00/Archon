@@ -78,10 +78,12 @@ export function makeLoaderMock(): {
 export function makeCommandValidationMock(): {
   isValidCommandName: Mock<() => boolean>;
   isValidWorkflowName: Mock<() => boolean>;
+  WORKFLOW_NAME_RULE: string;
 } {
   return {
     isValidCommandName: mock(() => true),
     isValidWorkflowName: mock(() => true),
+    WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 }
 

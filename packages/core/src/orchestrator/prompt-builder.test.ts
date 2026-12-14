@@ -7,10 +7,10 @@ import {
   buildRunManagementSection,
   formatWorkflowSection,
   formatPausedGateSection,
+  formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
-import { buildReportWorkflowNoMatchTool } from './chat-tools';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
@@ -20,9 +20,7 @@ describe('buildRoutingRulesWithProject', () => {
   test.each(['tools', 'cli'] as const)('%s gives useful options when no workflow fits', channel => {
     const rules = buildRoutingRulesWithProject(channel);
     expect(rules).toContain('no listed workflow fits');
-    expect(rules).toContain(
-      channel === 'tools' ? buildReportWorkflowNoMatchTool().name : 'archon telemetry no-match'
-    );
+    if (channel === 'cli') expect(rules).toContain('archon telemetry no-match');
     expect(rules).toContain('Do not report no match for ordinary questions');
     expect(rules).toContain('closest available option and its limits');
     expect(rules).toContain('author a workflow for repeatable work');
@@ -245,6 +243,23 @@ describe('buildOrchestratorSystemAppend', () => {
   });
 });
 
+test('the prompt shows a project address without its credential', () => {
+  const section = formatProjectSection({
+    id: 'cb-1',
+    name: 'app',
+    default_cwd: '/app',
+    ai_assistant_type: null,
+    repository_url: 'https://user:synthetic-secret@git.example/acme/app',
+    default_branch: null,
+    kind: 'repo',
+    commands: {},
+    created_at: new Date(),
+    updated_at: new Date(),
+  });
+  expect(section).toContain('git.example/acme/app');
+  expect(section).not.toContain('synthetic-secret');
+});
+
 describe('workspaces root in the prompt', () => {
   const envKeys = ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'] as const;
   const savedEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
@@ -294,16 +309,16 @@ describe('workspaces root in the prompt', () => {
   test.each([
     {
       install: 'custom ARCHON_HOME',
-      env: { ARCHON_HOME: join('/srv', 'archon-data') },
-      root: join('/srv', 'archon-data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon-data') },
+      root: join(resolve('/srv', 'archon-data'), 'workspaces'),
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
       // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
       // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
-      env: { ARCHON_HOME: join('/srv', 'archon data') },
-      root: join('/srv', 'archon data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon data') },
+      root: join(resolve('/srv', 'archon data'), 'workspaces'),
     },
   ])('$install: every prompt names the runtime root', async ({ env, root }) => {
     for (const key of envKeys) delete process.env[key];
@@ -345,8 +360,8 @@ describe('buildRunManagementSection', () => {
       'archon workflow get',
       'archon workflow status',
       'archon workflow run',
-      'archon workflow approve',
-      'archon workflow reject',
+      'archon workflow answer --ref',
+      'archon workflow attention',
       'archon workflow resume',
       'archon workflow cancel',
       'archon workflow abandon',
@@ -411,10 +426,10 @@ describe('formatPausedGateSection', () => {
       const section = formatPausedGateSection({ ...gate, agentCanResolve });
       expect(section).toContain('Accept plan');
       expect(section).toContain('Revise plan');
-      expect(section).toContain('respond run-abc accept');
-      expect(section).toContain('respond run-abc revise');
-      expect(section).not.toContain('approve run-abc');
-      expect(section).not.toContain('reject run-abc');
+      expect(section).toContain('answer --ref run-abc:legacy:review --choose accept');
+      expect(section).toContain('answer --ref run-abc:legacy:review --choose revise');
+      expect(section).not.toContain('--choose approve');
+      expect(section).not.toContain('--choose reject');
       expect(section).not.toContain('APPROVED');
       expect(section).not.toContain('REJECTED');
       if (agentCanResolve) {
@@ -437,7 +452,7 @@ describe('formatPausedGateSection', () => {
 
   test('authored container guidance records the decision and directs continuation to the CLI', () => {
     const section = formatPausedGateSection(pausedRun(authoredGate, { isolation: 'container' }));
-    expect(section).toContain('respond run-abc accept');
+    expect(section).toContain('answer --ref run-abc:legacy:review --choose accept');
     expect(section).toContain('records the decision but CANNOT continue the run from here');
     expect(section).toContain('`archon workflow resume run-abc`');
     expect(section).not.toContain('no separate resume step');
@@ -451,8 +466,12 @@ describe('formatPausedGateSection', () => {
         agentCanResolve,
         surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
       });
-      expect(section).toContain('`/archon-workflow respond run-abc accept [text]`');
-      expect(section).toContain('`/archon-workflow respond run-abc revise [text]`');
+      expect(section).toContain(
+        '`/archon-workflow answer --ref run-abc:legacy:review --choose accept [--text <text>]`'
+      );
+      expect(section).toContain(
+        '`/archon-workflow answer --ref run-abc:legacy:review --choose revise [--text <text>]`'
+      );
       expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
     }
   );
@@ -477,13 +496,13 @@ describe('formatPausedGateSection', () => {
   });
 
   test('names no tool, so the section stays usable by every provider', () => {
-    // Claude/Codex/Pi reach the verbs through `manage_run`; OpenCode/Copilot reach
-    // them through the CLI section. Naming either here advertises the wrong route
-    // to half the providers.
+    // Claude/Codex/Pi answer through the `attention` tool; OpenCode/Copilot through
+    // the CLI section. Naming either here advertises the wrong route to half the
+    // providers. The commands the user can type themselves are named.
     const section = formatPausedGateSection(openGate);
 
-    expect(section).not.toContain('manage_run');
-    expect(section).not.toContain('archon workflow');
+    expect(section).not.toContain('`attention`');
+    expect(section).not.toContain('--chat-project-id');
   });
 
   test('tells the agent to pass the user’s own words through', () => {
@@ -559,13 +578,15 @@ describe('formatPausedGateSection', () => {
   });
 
   test('does not tell the agent to resolve the gate when it has no route to the verbs', () => {
-    // No project scope means neither manage_run nor the CLI section is present.
+    // No project scope means the CLI section is not present.
     const section = formatPausedGateSection({ ...openGate, agentCanResolve: false });
 
     expect(section).toContain('## Paused Approval Gate');
     expect(section).toContain('Approve the plan above.');
     expect(section).toContain('no project is attached');
-    expect(section).toContain('/workflow approve run-abc');
+    expect(section).toContain(
+      'archon workflow answer --ref run-abc:legacy:review --choose approve'
+    );
     // It must not hand out the decision policy for verbs it cannot reach.
     expect(section).not.toContain('resolve the gate as APPROVED');
     expect(section).not.toContain('no separate resume step');
@@ -578,28 +599,27 @@ describe('formatPausedGateSection', () => {
       surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
     });
 
-    expect(section).toContain('`/archon-workflow approve run-abc [comment]`');
+    expect(section).toContain(
+      '`/archon-workflow answer --ref run-abc:legacy:review --choose approve [--text <text>]`'
+    );
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 
-  test('asks for inspection and offers reject when legacy approval context is unusable', () => {
-    for (const approval of [undefined, null, {}, { nodeId: 'x' }, 'garbage']) {
+  test('asks for inspection and offers abandon when the approval context is unusable', () => {
+    for (const approval of [
+      undefined,
+      null,
+      {},
+      { nodeId: 'x' },
+      'garbage',
+      { nodeId: 'review', message: 'Choose', decisionsAuthored: true },
+    ]) {
       const section = formatPausedGateSection(pausedRun(approval));
       expect(section).toContain('missing or malformed');
-      expect(section).toContain('/workflow get run-abc');
-      expect(section).toContain('/workflow reject run-abc <reason>');
-      expect(section).not.toContain('/workflow approve');
+      expect(section).toContain('archon workflow get run-abc');
+      expect(section).toContain('archon workflow abandon --run run-abc');
+      expect(section).not.toContain('--choose');
     }
-  });
-
-  test('offers only inspection when authored decisions are malformed', () => {
-    const section = formatPausedGateSection(
-      pausedRun({ nodeId: 'review', message: 'Choose', decisionsAuthored: true })
-    );
-    expect(section).toContain('missing or malformed');
-    expect(section).toContain('/workflow get run-abc');
-    expect(section).not.toContain('/workflow approve');
-    expect(section).not.toContain('/workflow reject');
   });
 
   test('does not advertise a gate this build cannot resolve as approvable', () => {
@@ -655,10 +675,10 @@ describe('formatPausedGateSection', () => {
 
     expect(section).toContain('## Paused, needs attention');
     expect(section).toContain('Re-run the windows check, then resume.');
-    expect(section).toContain('/workflow resume run-abc');
+    expect(section).toContain('archon workflow resume run-abc');
     expect(section).toContain('Abandon it');
     expect(section).not.toContain('Paused Approval Gate');
-    expect(section).not.toContain('/workflow approve');
+    expect(section).not.toContain('archon workflow approve');
   });
 
   test('tells the agent how to answer an attention wait in its form', () => {
@@ -682,8 +702,12 @@ describe('formatPausedGateSection', () => {
     });
 
     expect(section).toContain("in the 'approval' form");
-    expect(section).toContain('Approve: `/workflow approve run-abc [text]`');
-    expect(section).toContain('Reject: `/workflow reject run-abc [text]`');
-    expect(section).not.toContain('/workflow resume');
+    expect(section).toContain(
+      'approve: `archon workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+    );
+    expect(section).toContain(
+      'reject: `archon workflow answer --ref run-abc:pause-1 --choose reject [--text <text>]`'
+    );
+    expect(section).not.toContain('archon workflow resume');
   });
 });

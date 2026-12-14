@@ -21,22 +21,15 @@ import { resolveNodeModelScope, type WorkflowModelScope } from '../node-model-re
 import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
 import {
-  isGateNode,
   isExecNode,
-  isHaltNode,
-  isAgentNode,
-  isComposeFanOutNode,
-  isLoopGroupNode,
-  isLoopNode,
-  isWaitNode,
-  isWorkflowNode,
   type DagNode,
   type SessionCursor,
   type NodeOutput,
   type SkipCause,
   type ResolvedWorkflow,
 } from '../schemas';
-import type { DryRunNodeType, DryRunResolution, DryRunTraceEntry } from './schemas';
+import type { DryRunResolution, DryRunTraceEntry } from './schemas';
+import { nodeTypeName } from '../node-type-name';
 import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
@@ -45,20 +38,6 @@ import {
   type DryRunIterationStubs,
   type DryRunStubValue,
 } from './stubs';
-
-export function nodeType(node: DagNode): DryRunNodeType {
-  // `include:` is no longer a DagNode member (#2486) — it never reaches this function.
-  if (isAgentNode(node) && node.source.kind === 'command') return 'command';
-  if (isExecNode(node)) return node.runtime === 'sh' ? 'bash' : 'script';
-  if (isLoopNode(node)) return 'loop';
-  if (isLoopGroupNode(node)) return 'loop_group';
-  if (isGateNode(node)) return 'approval';
-  if (isWaitNode(node)) return 'wait';
-  if (isHaltNode(node)) return 'cancel';
-  if (isWorkflowNode(node)) return 'workflow';
-  if (isComposeFanOutNode(node)) return 'compose_fan_out';
-  return 'prompt';
-}
 
 export interface DryRunContext
   extends Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'> {
@@ -271,7 +250,7 @@ export function bindingShellContext(
  * would drift, and a drifted report is worse than no report.
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
-  const type = nodeType(node);
+  const type = nodeTypeName(node);
   if (type !== 'command' && type !== 'prompt' && type !== 'loop' && type !== 'loop_group') {
     return undefined;
   }
@@ -309,7 +288,7 @@ export function recordSkipped(
   outputs.set(node.id, { state: 'skipped', output: '', cause });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'skipped',
     reason,
     cause,
@@ -330,7 +309,7 @@ export function recordFailed(
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'failed',
     reason,
     ...(kind !== undefined ? { kind } : {}),

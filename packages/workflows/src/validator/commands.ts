@@ -1,20 +1,12 @@
 import { join } from 'path';
-import { readFile } from 'fs/promises';
 import { getCommandFolderSearchPaths, getHomeCommandsPath, findCommandFiles } from '@archon/paths';
 import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
-import {
-  parsePackagedResourceReference,
-  type PackagedResourceReference,
-} from '../packaged-workflow';
+import { parsePackagedResourceReference } from '../packaged-workflow';
 import { liveSourceRoots } from '../workflow-source';
-import {
-  packagedCommandProblem,
-  resolvePackagedCommand,
-  type PackagedCommand,
-} from '../packaged-command';
+import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
 import type { ResourceValidation } from './context';
 import type { CommandValidationResult, ValidationConfig, ValidationIssue } from './types';
 import { getLog } from './log';
@@ -59,79 +51,48 @@ export async function discoverAvailableCommands(
 }
 
 /**
- * Resolve a command name to a file path within a single directory, walking at
- * most 1 subfolder deep. Returns the first `.md` file whose basename matches
- * `commandName`, or `null` if nothing matches.
- *
- * Within a single scope, if two files in different subfolders share a basename
- * (e.g. `triage/review.md` and `team/review.md`), the earlier match by the
- * deterministic walk order wins — duplicates within a scope are a user error.
+ * The issue for a command that does not resolve to a body, or undefined when it does.
+ * Resolution and wording are the loader's and the run's (`resolveCommand`); a missing
+ * flat command gets the names it is close to.
  */
-async function resolveCommandInDir(rootDir: string, commandName: string): Promise<string | null> {
-  const entries = await findCommandFiles(rootDir);
-  const match = entries.find(e => e.commandName === commandName);
-  return match ? join(rootDir, match.relativePath) : null;
-}
-
-/**
- * Check if a command file can be resolved via the standard search paths.
- * Returns the resolved path if found, null otherwise.
- *
- * Resolution precedence (first hit wins):
- *   1. Repo-local — `<cwd>/.archon/commands/` and configured folders
- *   2. Home-scoped — `~/.archon/commands/` (personal helpers, reusable across repos)
- *
- * The caller handles packaged references using the packaged resolver.
- */
-async function resolveCommand(
+async function commandIssue(
   commandName: string,
   cwd: string,
-  config?: ValidationConfig
-): Promise<string | null> {
-  // Each scope is walked 1 subfolder deep by basename — so `triage/review.md`
-  // is resolvable as `review`. This matches the workflows/scripts discovery
-  // convention and makes the listed commands in `discoverAvailableCommands`
-  // actually resolvable.
-
-  // 1. Repo search paths
-  const searchPaths = getCommandFolderSearchPaths(config?.commandFolder);
-  for (const folder of searchPaths) {
-    const resolved = await resolveCommandInDir(join(cwd, folder), commandName);
-    if (resolved) return resolved;
-  }
-
-  // 2. Home-scoped commands (~/.archon/commands/).
-  // ENOENT on the home dir already returns null; only wrap for other errors so a
-  // broken home-scope reads as unresolved rather than failing validation.
-  try {
-    const homeResolved = await resolveCommandInDir(getHomeCommandsPath(), commandName);
-    if (homeResolved) return homeResolved;
-  } catch (err) {
-    getLog().warn({ err, commandName }, 'commands.home_resolve_failed');
-  }
-
-  return null;
-}
-
-function validatePackagedCommand(
-  packaged: PackagedResourceReference,
-  cwd: string,
-  config: ValidationConfig | undefined
-): Promise<PackagedCommand> {
-  return resolvePackagedCommand(liveSourceRoots(cwd), packaged, {
+  config: ValidationConfig | undefined,
+  availableCommands: () => Promise<readonly string[]>
+): Promise<(Omit<ValidationIssue, 'field'> & { kind: CommandResolution['kind'] }) | undefined> {
+  const resolved = await resolveCommand(liveSourceRoots(cwd), commandName, {
+    commandFolder: config?.commandFolder,
     loadDefaultCommands: config?.loadDefaultCommands,
   });
-}
-
-function packagedCommandIssue(
-  name: string,
-  resolved: PackagedCommand
-): Pick<ValidationIssue, 'level' | 'message' | 'hint'> | undefined {
   if (resolved.kind === 'found') return undefined;
+  const packaged = parsePackagedResourceReference(commandName) !== null;
+  if (resolved.kind === 'empty') {
+    return {
+      kind: resolved.kind,
+      level: 'error',
+      message: commandProblem(commandName, resolved),
+      hint: `Add a prompt to ${resolved.path}`,
+    };
+  }
+  if (resolved.kind !== 'not_found' || packaged) {
+    return {
+      kind: resolved.kind,
+      level: 'error',
+      message: commandProblem(commandName, resolved),
+      ...(resolved.kind === 'not_found' ? { hint: `Create ${resolved.tried.join(' or ')}` } : {}),
+    };
+  }
+  const similar = findSimilar(commandName, await availableCommands());
   return {
+    kind: resolved.kind,
     level: 'error',
-    message: packagedCommandProblem(name, resolved),
-    ...(resolved.kind === 'not_found' ? { hint: `Create ${resolved.tried.join(' or ')}` } : {}),
+    message: `Command '${commandName}' not found`,
+    hint:
+      similar.length > 0
+        ? `Did you mean: ${similar.map(s => `'${s}'`).join(', ')}? Or create .archon/commands/${commandName}.md`
+        : `Create .archon/commands/${commandName}.md or use an existing command name`,
+    ...(similar.length > 0 ? { suggestions: similar } : {}),
   };
 }
 
@@ -170,32 +131,15 @@ async function validateCommandReference(
     return false;
   }
 
-  const packaged = parsePackagedResourceReference(commandName);
-  if (packaged !== null) {
-    const resolved = await validatePackagedCommand(
-      packaged,
-      validation.sourceRoot,
-      validation.config
-    );
-    const issue = packagedCommandIssue(packaged.name, resolved);
-    if (issue !== undefined) validation.issues.push({ ...issue, nodeId, field });
-    return true;
-  }
-  const resolved = await resolveCommand(commandName, validation.sourceRoot, validation.config);
-  if (!resolved) {
-    const similar = findSimilar(commandName, [...validation.availableCommands]);
-    const issue: ValidationIssue = {
-      level: 'error',
-      nodeId,
-      field,
-      message: `Command '${commandName}' not found`,
-      hint: `Create .archon/commands/${commandName}.md or use an existing command name`,
-    };
-    if (similar.length > 0) {
-      issue.hint = `Did you mean: ${similar.map(s => `'${s}'`).join(', ')}? Or create .archon/commands/${commandName}.md`;
-      issue.suggestions = similar;
-    }
-    validation.issues.push(issue);
+  const issue = await commandIssue(
+    commandName,
+    validation.sourceRoot,
+    validation.config,
+    async () => validation.availableCommands
+  );
+  if (issue !== undefined) {
+    const { kind: _kind, ...reported } = issue;
+    validation.issues.push({ ...reported, nodeId, field });
   }
   return true;
 }
@@ -220,49 +164,12 @@ export async function validateCommand(
     return { commandName, valid: false, issues };
   }
 
-  const packaged = parsePackagedResourceReference(commandName);
-  if (packaged !== null) {
-    const resolved = await validatePackagedCommand(packaged, cwd, config);
-    const issue = packagedCommandIssue(packaged.name, resolved);
-    if (issue !== undefined) issues.push({ ...issue, field: 'file' });
-    return { commandName, valid: issues.length === 0, issues };
-  }
-  const resolved = await resolveCommand(commandName, cwd, config);
-  if (!resolved) {
-    const availableCommands = await discoverAvailableCommands(cwd, config);
-    const similar = findSimilar(commandName, availableCommands);
-    const issue: ValidationIssue = {
-      level: 'error',
-      field: 'file',
-      message: `Command '${commandName}' not found`,
-      hint: `Create .archon/commands/${commandName}.md`,
-    };
-    if (similar.length > 0) {
-      issue.hint = `Did you mean: ${similar.map(s => `'${s}'`).join(', ')}?`;
-      issue.suggestions = similar;
-    }
-    issues.push(issue);
-    return { commandName, valid: false, issues };
-  }
-
-  try {
-    const content = await readFile(resolved, 'utf-8');
-    if (content.trim().length === 0) {
-      issues.push({
-        level: 'error',
-        field: 'content',
-        message: `Command file '${commandName}' is empty`,
-        hint: `Add prompt content to ${resolved}`,
-      });
-    }
-  } catch (e) {
-    const err = e as Error;
-    issues.push({
-      level: 'error',
-      field: 'file',
-      message: `Cannot read command file '${commandName}': ${err.message}`,
-      hint: 'Check file permissions',
-    });
+  const issue = await commandIssue(commandName, cwd, config, () =>
+    discoverAvailableCommands(cwd, config)
+  );
+  if (issue !== undefined) {
+    const { kind, ...reported } = issue;
+    issues.push({ ...reported, field: kind === 'empty' ? 'content' : 'file' });
   }
 
   return {

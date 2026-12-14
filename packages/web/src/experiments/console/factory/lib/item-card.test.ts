@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { ItemAsk } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import type { ForgeSubjects, RunRecord } from '../api';
 import { wordsOf } from './graph-view.test-fixtures';
@@ -83,7 +82,7 @@ const allRead = (list: readonly RunRecord[] = records) => ({
 
 describe('rounds and returns from run records', () => {
   test('#111: the retired deliver loop gives two rounds, returned then approved, sent back once', () => {
-    const card = cardProgress(byKey('111'), PACK, allRead(), []);
+    const card = cardProgress(byKey('111'), PACK, allRead(), null);
     expect(card.round).toEqual({
       dots: [
         { iteration: 1, verdict: 'returned' },
@@ -98,7 +97,7 @@ describe('rounds and returns from run records', () => {
   });
 
   test("#125: stage-check runs are its rounds, numbered by their results; stage-host's return counts", () => {
-    const card = cardProgress(byKey('125'), PACK, allRead(), []);
+    const card = cardProgress(byKey('125'), PACK, allRead(), null);
     expect(card.round?.dots.map(dot => dot.verdict)).toEqual([
       'returned',
       'returned',
@@ -120,14 +119,14 @@ describe('rounds and returns from run records', () => {
         ? { ...record, returns: { ...returns, value: { ...value, allowance: 3 } } }
         : record;
     });
-    const card = cardProgress(byKey('125'), PACK, allRead(atThree), []);
+    const card = cardProgress(byKey('125'), PACK, allRead(atThree), null);
     expect(card.round?.dots).toHaveLength(4);
     expect(card.round?.text).toBe('4 check rounds');
   });
 
   test('a pack that declares no rounds source shows no rounds', () => {
     const words = { ...WORDS, rounds: [] };
-    expect(cardProgress(byKey('111'), { stages: STAGES, words }, allRead(), []).round).toBeNull();
+    expect(cardProgress(byKey('111'), { stages: STAGES, words }, allRead(), null).round).toBeNull();
   });
 
   test('a record that could not be read shows no rounds or returns, and says so', () => {
@@ -136,14 +135,14 @@ describe('rounds and returns from run records', () => {
     const newestCheck = read.runs.filter(run => run.workflow === `${PREFIX}stage-check`).at(-1);
     const partial = records.filter(record => record.id !== newestCheck?.id);
     const reads = { ...allRead(), records: new Map(partial.map(record => [record.id, record])) };
-    const card = cardProgress(read, PACK, reads, []);
+    const card = cardProgress(read, PACK, reads, null);
     expect(card.unread).toBe(true);
     expect(card.round).toBeNull();
     expect(card.returned).toBeNull();
   });
 
   test('a pack that declares nothing has no rounds or returns, and the PR is the recorded merge', () => {
-    const card = cardProgress(byKey('111'), { stages: STAGES, words: wordsOf() }, allRead(), []);
+    const card = cardProgress(byKey('111'), { stages: STAGES, words: wordsOf() }, allRead(), null);
     expect(card.round).toBeNull();
     expect(card.returned).toBeNull();
     expect(card.pr?.url).toBe(byKey('111').merged?.change);
@@ -151,7 +150,7 @@ describe('rounds and returns from run records', () => {
 
   test('the words come from the pack: a pack that says "returned" reads "returned 1x"', () => {
     const words = { ...WORDS, words: { ...WORDS.words, sentBack: 'returned' } };
-    const card = cardProgress(byKey('111'), { stages: STAGES, words }, allRead(), []);
+    const card = cardProgress(byKey('111'), { stages: STAGES, words }, allRead(), null);
     expect(card.returned?.text).toBe('returned 1x');
   });
 
@@ -178,7 +177,7 @@ describe('rounds and returns from run records', () => {
 
   test('a check round running after recorded ones is not numbered: "next one running"', () => {
     const { read, records: all } = checkRunning(byKey('125'));
-    const card = cardProgress(read, PACK, allRead(all), []);
+    const card = cardProgress(read, PACK, allRead(all), null);
     // v1's reading: after a replan or past the allowance, N+1 would be a wrong number.
     expect(card.round?.text).toBe('4 of 4 check rounds, next one running');
     expect(card.round?.dots.at(-1)?.verdict).toBe('running');
@@ -189,7 +188,7 @@ describe('rounds and returns from run records', () => {
     const { read, records: all } = checkRunning(byKey('125'));
     const { 'stage-check': _, ...others } = WORDS.stages;
     const words = { ...WORDS, stages: others };
-    const card = cardProgress(read, { stages: STAGES, words }, allRead(all), []);
+    const card = cardProgress(read, { stages: STAGES, words }, allRead(all), null);
     expect(card.running?.stage).toBe(stageWords('stage-check'));
     expect(card.running?.stage).not.toBe('stage-check');
   });
@@ -200,7 +199,7 @@ describe('rounds and returns from run records', () => {
     const runs = read.runs.filter(
       run => run.id === 'running-check' || run.workflow !== `${PREFIX}stage-check`
     );
-    const card = cardProgress({ ...read, runs }, PACK, allRead(all), []);
+    const card = cardProgress({ ...read, runs }, PACK, allRead(all), null);
     expect(card.round).toEqual({
       dots: [{ iteration: 1, verdict: 'running' }],
       text: 'first check round running',
@@ -236,32 +235,6 @@ describe('which runs are read, and as which workflow', () => {
   });
 });
 
-const ask = (over: Partial<ItemAsk>): ItemAsk =>
-  ({
-    kind: 'attention',
-    ref: 'r1',
-    project: null,
-    revision: 1,
-    labels: {},
-    pausedAt: null,
-    message: 'Which way?',
-    form: 'select',
-    options: [{ id: 'send-back', label: 'Send it back' }, { id: 'take-as-is' }],
-    ...over,
-  }) as ItemAsk;
-
-describe('open asks', () => {
-  test('the count is the open asks; no asks, null', () => {
-    expect(
-      cardProgress(byKey('125'), PACK, allRead(), [
-        ask({ recommendation: { option: 'send-back', why: 'x' } }),
-        ask({ ref: 'r2' }),
-      ]).asks
-    ).toEqual({ count: 2 });
-    expect(cardProgress(byKey('125'), PACK, allRead(), []).asks).toBeNull();
-  });
-});
-
 describe('title', () => {
   const forge = (title: string | null): ForgeSubjects => ({
     issues: [{ number: 111, title, state: 'closed', url: null, pending: false }],
@@ -271,19 +244,24 @@ describe('title', () => {
   test('an empty title column falls back to the forge issue title', () => {
     const read = byKey('111');
     expect(read.item.title ?? null).toBeNull();
-    const card = cardProgress(read, PACK, { ...allRead(), forge: forge('Asks show in full') }, []);
+    const card = cardProgress(
+      read,
+      PACK,
+      { ...allRead(), forge: forge('Asks show in full') },
+      null
+    );
     expect(card).toMatchObject({ title: 'Asks show in full', titleIsKey: false, keyText: '#111' });
   });
 
   test("the item's own title wins over the forge's", () => {
     const read = { ...byKey('111'), item: { ...byKey('111').item, title: 'Own title' } };
-    expect(cardProgress(read, PACK, { ...allRead(), forge: forge('Forge') }, []).title).toBe(
+    expect(cardProgress(read, PACK, { ...allRead(), forge: forge('Forge') }, null).title).toBe(
       'Own title'
     );
   });
 
   test('with no title known, the card reads its key; a split member as its parent and piece', () => {
-    expect(cardProgress(byKey('111'), PACK, allRead(), [])).toMatchObject({
+    expect(cardProgress(byKey('111'), PACK, allRead(), null)).toMatchObject({
       title: '#111',
       titleIsKey: true,
     });
@@ -299,7 +277,7 @@ describe('title', () => {
         },
       ] as unknown as ItemRead['links'],
     };
-    expect(cardProgress(member, PACK, allRead(), []).title).toBe('#199 · board furniture');
+    expect(cardProgress(member, PACK, allRead(), null).title).toBe('#199 · board furniture');
   });
 });
 

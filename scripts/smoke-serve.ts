@@ -61,7 +61,6 @@ try {
       WEB_AUTH_ENABLED: 'false',
       PORT: '',
       LOG_LEVEL: 'info',
-      CLAUDE_USE_GLOBAL_AUTH: 'true',
       ARCHON_TELEMETRY_DISABLED: '1',
     },
     stdin: 'ignore',
@@ -104,6 +103,7 @@ try {
   if (!ready || serverPid === undefined)
     throw new Error('serve did not become ready within 30 seconds');
   const consoleResponse = await fetch(`http://127.0.0.1:${port}/`, {
+    headers: { Accept: 'text/html' },
     signal: AbortSignal.timeout(1000),
   });
   if (!consoleResponse.ok || !(await consoleResponse.text()).includes('<!doctype html>'))

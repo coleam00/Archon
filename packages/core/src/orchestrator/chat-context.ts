@@ -12,6 +12,7 @@ import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { loadConfig, loadRepoConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
+import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
@@ -145,7 +146,7 @@ async function syncCodebaseBeforeDiscovery(
       // auto-detect ('origin' if present, else the sole remote).
       const repoPath = toRepoPath(codebase.default_cwd);
       const repoConf = await loadRepoConfig(codebase.default_cwd);
-      remote = repoConf.worktree?.remote?.trim() || (await getDefaultRemote(repoPath)) || undefined;
+      remote = repoConf.worktree?.remote ?? (await getDefaultRemote(repoPath)) ?? undefined;
       syncResult = await syncWorkspace(
         repoPath,
         codebase.default_branch ? toBranchName(codebase.default_branch) : undefined,
@@ -214,23 +215,14 @@ export async function loadWorkflowResultContext(
     );
     if (recentResultMessages.length > 0) {
       const workflowResults: WorkflowResultContext[] = recentResultMessages.map(msg => {
-        let workflowName = 'unknown';
-        let runId = 'unknown';
-        try {
-          const parsed = typeof msg.metadata === 'string' ? JSON.parse(msg.metadata) : msg.metadata;
-          const meta = parsed as {
-            workflowResult?: { workflowName?: string; runId?: string };
-          };
-          workflowName = meta.workflowResult?.workflowName ?? 'unknown';
-          runId = meta.workflowResult?.runId ?? 'unknown';
-        } catch (metaErr) {
-          // Malformed metadata — use defaults
-          getLog().warn(
-            { err: metaErr as Error, conversationId, messageId: msg.id },
-            'orchestrator.workflow_result_metadata_parse_failed'
-          );
-        }
-        return { workflowName, runId, summary: msg.content };
+        const { workflowResult } = normalizeMetadata(msg.metadata, { messageId: msg.id }) as {
+          workflowResult?: { workflowName?: string; runId?: string };
+        };
+        return {
+          workflowName: workflowResult?.workflowName ?? 'unknown',
+          runId: workflowResult?.runId ?? 'unknown',
+          summary: msg.content,
+        };
       });
       workflowContext = formatWorkflowContextSection(workflowResults);
     }
@@ -248,7 +240,7 @@ export async function loadWorkflowResultContext(
 // branch in the router (#2565). Before #2565 any non-slash message here was
 // recorded as an approval — including an objection — so an interpretation
 // step never existed. Now the agent reads the gate alongside the message and
-// resolves it (or doesn't) through the explicit approve/reject verbs it
+// resolves it (or doesn't) through the attention tool's answer, which it
 // already has. Best-effort: getPausedWorkflowRun swallows DB errors and
 // returns null, and a missing section only means the agent isn't told.
 export async function loadPausedGateContext(
@@ -263,9 +255,8 @@ export async function loadPausedGateContext(
   const pausedGateContext = pausedGateRun
     ? formatPausedGateSection({
         run: pausedGateRun,
-        // The routes this section speaks for — the `manage_run` tool and the
-        // CLI-pointer section — are gated on a scoped project; without one the
-        // section must not instruct the agent to use verbs it does not have. The
+        // The CLI-pointer section is gated on a scoped project; without one the
+        // section must not instruct the agent to use verbs it may not have. The
         // `attention` tool reaches the gate in every native-tools chat, but the
         // provider is not known yet here, so the section stays on the safe side.
         agentCanResolve: conversation.codebase_id !== null,

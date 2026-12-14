@@ -58,7 +58,7 @@ What the check does not prove:
 - It checks only literal specifiers, and refuses a non-literal one.
 - It refuses a module TypeScript cannot read (no type declarations, or a path that does not resolve) unless the site is grandfathered.
 - A grandfathered factory can drop a key that another grandfathered site of the same module already omits.
-- It says nothing about a client a test never stubbed, or about I/O outside `mock.module()`. The adapters package preloads `no-network` (it traps only `globalThis.fetch`) and `no-archon-home-writes` guards for part of that; Bun reads `bunfig.toml` only from the working directory, so those guards apply only when the tests run from `packages/adapters`. Their headers list the limits.
+- It says nothing about a client a test never stubbed, or about I/O outside `mock.module()`. Two guards cover part of that. Every test run refuses requests to hosts other than loopback, in the test process and in each Bun child that inherits its environment (`packages/paths/src/network-guard.ts`); a child started with an environment of its own that leaves out `BUN_OPTIONS` and `ARCHON_TEST_NETWORK` is not guarded, and neither is a native program other than Codex. A file that needs the network calls `allowNetwork()` from `@archon/paths/test-utils`. The adapters package also preloads `no-archon-home-writes`, which applies only when its tests run from `packages/adapters`, because Bun reads `bunfig.toml` only from the working directory. Each guard's header lists its limits.
 - It runs in validate and CI, not inside `bun test`.
 
 ## `mock.module()` Pollution
@@ -133,3 +133,10 @@ without preventing later requested groups from running. Bun can omit JUnit outpu
 successful zero-file runs. An absent report after exit 0 emits a diagnostic and contributes
 no results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
+Every package group writes a private JUnit report, and when a group fails the runner prints
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
+report names no failing test or was never written. A root-owned request with
+`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
+output can be missing from the CI log; the runner's own lines arrive. A request that names
+a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
+only the last `--reporter`.

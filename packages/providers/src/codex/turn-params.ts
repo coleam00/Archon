@@ -3,7 +3,11 @@
  * scoping), the reasoning effort, the output schema and the prompt with its folded-in
  * system prompt.
  */
-import { clampEffort, normalizeJsonSchemaForOpenAiStrict } from '@archon/provider-contract';
+import {
+  clampEffort,
+  normalizeJsonSchemaForOpenAiStrict,
+  systemPromptText,
+} from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 import type {
   CodexProviderDefaults,
@@ -48,9 +52,6 @@ export function resolveModelReasoningEffort(
   if (clamped === undefined) {
     getLog().warn({ effort: declared }, 'codex.effort_unrecognized');
     return configured;
-  }
-  if (clamped !== declared) {
-    getLog().debug({ declared, applied: clamped }, 'codex.effort_clamped');
   }
   return clamped;
 }
@@ -241,18 +242,8 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
   outputSchema: JsonValue | undefined;
   hasOutputFormat: boolean;
 } {
-  // Preserve the original precedence: an explicit `outputFormat` wins over
-  // `nodeConfig.output_format` even when its `.schema` is undefined. Note the
-  // resulting asymmetry: if `outputFormat` is set but `.schema` is undefined,
-  // no schema is sent yet `hasOutputFormat` is still true — the final message
-  // is still JSON.parsed.
-  const rawSchema =
-    requestOptions?.outputFormat !== undefined
-      ? requestOptions.outputFormat.schema
-      : requestOptions?.nodeConfig?.output_format;
-  const hasOutputFormat = !!(
-    requestOptions?.outputFormat ?? requestOptions?.nodeConfig?.output_format
-  );
+  const rawSchema = requestOptions?.outputFormat?.schema;
+  const hasOutputFormat = requestOptions?.outputFormat !== undefined;
   if (rawSchema === undefined) return { outputSchema: undefined, hasOutputFormat };
   // OpenAI Structured Outputs strict-mode requires additionalProperties:false
   // on every object schema (HTTP 400 invalid_json_schema otherwise). Workflow
@@ -272,11 +263,10 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
 }
 
 /**
- * Fold the request/node-level systemPrompt into the user prompt, separated by the
- * same `---` delimiter augmentPromptForJsonSchema uses. See issue #1837.
+ * Fold the request's systemPrompt into the user prompt, separated by a `---`
+ * delimiter. See issue #1837.
  *
- * Precedence mirrors the Pi provider: request-level systemPrompt wins over
- * node-level, which wins over `appendSystemPrompt`. Codex cannot extend its
+ * A systemPrompt wins over `appendSystemPrompt`. Codex cannot extend its
  * own system prompt, so appended instructions are folded in the same way.
  *
  * The prepend intentionally repeats on EVERY turn, including resumed
@@ -285,15 +275,11 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
  * systemPrompt on every query.
  */
 export function buildEffectivePrompt(prompt: string, requestOptions?: SendQueryOptions): string {
-  const raw =
-    requestOptions?.systemPrompt ??
-    requestOptions?.nodeConfig?.systemPrompt ??
-    requestOptions?.appendSystemPrompt;
-  if (raw === undefined) {
-    return prompt;
-  }
-  const systemText = Array.isArray(raw) ? raw.join('\n\n') : raw;
-  if (systemText.trim() === '') {
+  const systemText =
+    requestOptions?.systemPrompt !== undefined
+      ? systemPromptText(requestOptions.systemPrompt)
+      : requestOptions?.appendSystemPrompt;
+  if (systemText === undefined || systemText.trim() === '') {
     return prompt;
   }
   return `${systemText}\n\n---\n\n${prompt}`;

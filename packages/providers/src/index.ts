@@ -42,7 +42,6 @@ export { piEnvVarNames, primaryPiEnvVar } from './community/pi/env-vars';
 export { CODEX_CREDENTIAL_ENV } from './codex/credential-env';
 
 export {
-  singleVendorCatalog,
   normalizeCredentialVendor,
   LEGACY_VENDOR_ALIASES,
 } from './credential-catalog';
@@ -57,4 +56,3 @@ export type {
   CodexProviderDefaults,
   PiProviderDefaults,
 } from './types';
-export type { PiModelInfo } from './community/pi/model-catalog';

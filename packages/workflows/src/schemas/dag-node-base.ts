@@ -117,8 +117,7 @@ export const dagNodeBaseSchema = z.object({
   pi: piNodeConfigSchema.optional(),
   effort: effortLevelSchema.optional(),
   maxBudgetUsd: z.number().positive().optional(),
-  // YAML workflows: string-only. The wider SystemPromptInput (preset object) is used
-  // programmatically by the orchestrator for prompt caching; Zod intentionally stays narrow.
+  // YAML workflows: string-only, though the provider contract also accepts an array.
   systemPrompt: z.string().min(1).optional(),
   fallbackModel: z.string().min(1).optional(),
   // Per-node override for which filesystem setting sources Claude loads
@@ -134,8 +133,8 @@ export const dagNodeBaseSchema = z.object({
   // not capture output validity (e.g. bash that writes a file the consumer parses).
   always_run: z.boolean().optional(),
   // Post-run tree-integrity assertion (#2771): when explicitly `false`, the engine
-  // snapshots the git working tree before the node runs and fails the node with an
-  // error naming it if the snapshot changed — outside the run's engine-owned
+  // snapshots the git working tree and HEAD (commit and branch) before the node runs
+  // and fails the node with an error naming it if the snapshot changed — outside the run's engine-owned
   // directories (artifacts/state/logs). New untracked files alone are moved to the
   // run's artifacts with a warning instead when the run holds its worktree alone
   // (#6750, see assertCheckoutUntouched). Enforced for exec and agent nodes; warned

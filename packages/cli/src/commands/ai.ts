@@ -33,7 +33,6 @@ import { password, text, isCancel, cancel } from '@clack/prompts';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
 import {
-  isPerUserProviderKeysEnabled,
   persistProviderApiKey,
   listUserProviderKeys,
   deleteUserProviderKey,
@@ -53,11 +52,12 @@ import {
   isEffortRung,
   type TiersPatch,
   type EffortRung,
+  type DroppedUserAiPrefs,
   type UserAiPrefs,
 } from '@archon/core';
 import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
 import {
-  TIER_NAMES,
+  aliasNameError,
   buildAiProfile,
   isTierName as isTierNameStrict,
   validEffortsForProvider,
@@ -68,7 +68,8 @@ import {
   listProviderAttemptHolders,
   releaseProviderAttemptHolder,
 } from '@archon/core/db/provider-attempts';
-import { resolveCliUserId } from './auth';
+import { USER_DEFAULT_COVERAGE } from '../help-table/install';
+import { cliUserOrReport, resolveCliUserId } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -90,36 +91,6 @@ function resolveVendorArg(provider: string): string {
     console.log(`(Credential ids are vendor-keyed now: '${provider}' → '${vendor}'.)`);
   }
   return vendor;
-}
-
-/**
- * Defensive guard for the credential vault. Unreachable in normal use after the
- * auto-key change (the vault is always available — see token-crypto.ts), but kept
- * so a future regression that disables the gate fails loudly rather than silently
- * storing unencryptable secrets.
- */
-function ensureEnabled(): boolean {
-  if (!isPerUserProviderKeysEnabled()) {
-    console.error('Credential vault unavailable. Check that ~/.archon is writable.');
-    return false;
-  }
-  return true;
-}
-
-/** Resolve the CLI identity to an Archon user row, or print why we can't. */
-async function resolveUser(): Promise<{ id: string } | null> {
-  const cliId = resolveCliUserId();
-  if (!cliId) {
-    console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
-    return null;
-  }
-  try {
-    return await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-  } catch (err) {
-    getLog().error({ err: err as Error }, 'cli.ai_resolve_user_failed');
-    console.error(`✗ Could not resolve your Archon user: ${(err as Error).message}`);
-    return null;
-  }
 }
 
 /**
@@ -148,7 +119,6 @@ async function readApiKey(provider: string): Promise<string | null> {
 }
 
 export async function aiKeySetCommand(provider: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!provider) {
     console.error('Usage: archon ai key set <provider>');
     console.error(`Providers: ${knownProvidersList()}`);
@@ -159,7 +129,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   const apiKey = await readApiKey(vendor);
@@ -180,8 +150,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
 }
 
 export async function aiListCommand(): Promise<number> {
-  if (!ensureEnabled()) return 1;
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -204,7 +173,6 @@ export async function aiListCommand(): Promise<number> {
 }
 
 export async function aiLogoutCommand(provider: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!provider) {
     console.error('Usage: archon ai logout <provider>');
     return 1;
@@ -216,7 +184,7 @@ export async function aiLogoutCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -246,7 +214,6 @@ function sleep(ms: number): Promise<void> {
  * code or redirect URL; device-code (copilot) prints a user-code and polls.
  */
 export async function aiLoginCommand(providerArg: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!providerArg) {
     console.error('Usage: archon ai login <provider>');
     console.error(`Subscription providers: ${subscriptionProvidersList()}`);
@@ -260,7 +227,7 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
     );
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -323,8 +290,8 @@ async function pollLoginLoop(
 // ---------------------------------------------------------------------------
 // Model tiers + aliases + default assistant — install-wide config (writes
 // config.yaml) OR per-user DB prefs via `--scope user` (Phase 3).
-// These are NOT credentials, so there's NO `ensureEnabled` gate; the install
-// scope works on every install (solo too), mirroring the ungated config routes.
+// These are NOT credentials; the install scope works on every install (solo
+// too), mirroring the config routes.
 // The user scope resolves the CLI identity (like `ai key set`) but needs no
 // TOKEN_ENCRYPTION_KEY — prefs aren't secrets.
 // ---------------------------------------------------------------------------
@@ -380,6 +347,16 @@ function validateEntryInputs(
   return true;
 }
 
+/** Name the stored entries a user-scope write removed because they were not valid. */
+function reportDropped(column: 'tiers' | 'aliases', dropped: DroppedUserAiPrefs | undefined): void {
+  if (!dropped) return;
+  console.log(
+    dropped.kind === 'all'
+      ? `The stored ${column} could not be parsed, so all of them were removed.`
+      : `Also removed stored ${column} that were not valid: ${dropped.names.map(name => `'${name}'`).join(', ')}.`
+  );
+}
+
 /** `archon ai tier set <small|medium|large> <provider> <model> [--effort <e>] [--scope user|install]` */
 export async function aiTierSetCommand(
   tier: string | undefined,
@@ -398,11 +375,12 @@ export async function aiTierSetCommand(
   }
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
-      await setUserTiers(user.id, { [tier]: entry });
+      dropped = await setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = entry;
@@ -412,6 +390,7 @@ export async function aiTierSetCommand(
     console.log(
       `✓ Set tier '${tier}' → ${provider}/${model}${effort ? ` (effort: ${effort})` : ''}${scopeLabel}.`
     );
+    reportDropped('tiers', dropped);
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, tier, scope: resolvedScope }, 'cli.ai_tier_set_failed');
@@ -433,10 +412,11 @@ export async function aiTierUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
-      await setUserTiers(user.id, { [tier]: null });
+      const dropped = await setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
+      reportDropped('tiers', dropped);
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = null;
@@ -521,21 +501,6 @@ export async function aiTierListCommand(json?: boolean): Promise<number> {
   }
 }
 
-/** Validate a custom alias name: must start with '@' and not shadow a tier keyword. */
-function validateAliasName(name: string): boolean {
-  if ((TIER_NAMES as readonly string[]).includes(name)) {
-    console.error(
-      `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`
-    );
-    return false;
-  }
-  if (!name.startsWith('@')) {
-    console.error(`Alias name '${name}' must start with '@' (e.g. '@${name}').`);
-    return false;
-  }
-  return true;
-}
-
 /** `archon ai alias set <@name> <provider> <model> [--effort <e>] [--scope user|install]` */
 export async function aiAliasSetCommand(
   name: string | undefined,
@@ -552,14 +517,19 @@ export async function aiAliasSetCommand(
     );
     return 1;
   }
-  if (!validateAliasName(name)) return 1;
+  const nameError = aliasNameError(name);
+  if (nameError !== null) {
+    console.error(nameError);
+    return 1;
+  }
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
-      await setUserAliases(user.id, { [name]: entry });
+      dropped = await setUserAliases(user.id, { [name]: entry });
     } else {
       await updateGlobalConfig({ aliases: { [name]: entry } });
     }
@@ -567,6 +537,7 @@ export async function aiAliasSetCommand(
     console.log(
       `✓ Set alias '${name}' → ${provider}/${model}${effort ? ` (effort: ${effort})` : ''}${scopeLabel}.`
     );
+    reportDropped('aliases', dropped);
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, name, scope: resolvedScope }, 'cli.ai_alias_set_failed');
@@ -588,10 +559,11 @@ export async function aiAliasUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
-      await setUserAliases(user.id, { [name]: null });
+      const dropped = await setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
+      reportDropped('aliases', dropped);
     } else {
       await updateGlobalConfig({ aliases: { [name]: null } });
       console.log(`✓ Unset alias '${name}'.`);
@@ -691,7 +663,7 @@ export async function aiDefaultCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       await setUserDefault(user.id, provider, model ?? null);
       if (model) {
@@ -701,6 +673,7 @@ export async function aiDefaultCommand(
           `✓ Your default assistant set to '${provider}' (just you; any model pin cleared).`
         );
       }
+      for (const line of USER_DEFAULT_COVERAGE) console.log(`  ${line}`);
     } else {
       await setAndReportInstallDefault(provider, model);
     }

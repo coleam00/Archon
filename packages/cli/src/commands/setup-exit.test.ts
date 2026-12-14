@@ -35,7 +35,7 @@ describe('setupCommand exit', () => {
   test('a cancelled prompt resolves to exit code 0 instead of exiting the process', async () => {
     const repoPath = tempRoots(mkdtempSync(join(tmpdir(), 'archon-setup-exit-')));
     mkdirSync(join(repoPath, '.archon'), { recursive: true });
-    writeFileSync(join(repoPath, '.archon', '.env'), 'CLAUDE_USE_GLOBAL_AUTH=true\n');
+    writeFileSync(join(repoPath, '.archon', '.env'), 'MAX_CONCURRENT_CONVERSATIONS=10\n');
 
     // process.exit would end the CLI before main()'s finally flushes telemetry.
     expect(await setupCommand({ repoPath, scope: 'project' })).toBe(0);

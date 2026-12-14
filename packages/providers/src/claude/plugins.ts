@@ -7,6 +7,11 @@
  * come from Claude Code's own structured inventory, `claude plugin list --json`,
  * run with the session's binary, cwd and env.
  *
+ * Plugins built into Claude Code (`name@builtin`, see {@link isBuiltinPluginId})
+ * are the exception: the overlay leaves them to the user's own settings. They
+ * carry native behaviour such as loading `AGENTS.md` as project guidance, which a
+ * node keeps like any other native setting.
+ *
  * The inventory is the off mechanism, not the guarantee: plugins can also arrive
  * through routes the inventory does not list. The guarantee is
  * {@link withPluginScopeCheck}, which reads the session's `system/init` frame and
@@ -52,6 +57,11 @@ const pluginListSchema = z.array(z.object({ id: z.string().min(1), scope: z.stri
 
 /** The `claude plugin list --json` scope of a plugin the organization's managed settings enforce. */
 const MANAGED_SCOPE = 'managed';
+
+/** Whether a `name@marketplace` plugin id is built into Claude Code: its marketplace is `builtin`. */
+export function isBuiltinPluginId(id: string): boolean {
+  return id.endsWith('@builtin');
+}
 
 /** What `claude plugin list --json` reports, reduced to the ids plugin scoping needs. */
 export interface ClaudePluginInventory {
@@ -219,8 +229,9 @@ function terminatingSignal(error: ExecFileException): string | undefined {
 
 /**
  * The flag-tier settings that turn off every installed plugin except the named
- * ones. Fails when a named id is not installed, because Claude Code would skip it
- * silently and the node would run without it.
+ * and built-in ones; built-ins stay under the user's own settings. Fails when a
+ * named id is not installed, because Claude Code would skip it silently and the
+ * node would run without it.
  */
 export function buildClaudePluginSettings(
   installedIds: readonly string[],
@@ -237,7 +248,7 @@ export function buildClaudePluginSettings(
     );
   }
   const enabledPlugins: Record<string, boolean> = {};
-  for (const id of installedIds) enabledPlugins[id] = false;
+  for (const id of installedIds) if (!isBuiltinPluginId(id)) enabledPlugins[id] = false;
   for (const id of namedIds) enabledPlugins[id] = true;
   // Plugins synced from claude.ai are not in the inventory; this hides them.
   return { enabledPlugins, syncClaudeAiPlugins: false };
@@ -319,7 +330,7 @@ function checkInitPlugins(plugins: unknown, scope: PluginScope): string[] {
     // A row without its id cannot be matched to the named set, so it fails closed.
     const id = plugin.source ?? `${plugin.name} (no source id)`;
     loaded.add(id);
-    if (id.endsWith('@builtin') || named.has(id)) continue;
+    if (isBuiltinPluginId(id) || named.has(id)) continue;
     if (managed.has(id)) managedLoaded.push(id);
     else unexpected.push(id);
   }

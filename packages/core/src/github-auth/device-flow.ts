@@ -12,9 +12,15 @@
  * Ref: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token
  */
 
-const DEVICE_CODE_URL = 'https://github.com/login/device/code';
-const ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token';
-const USER_URL = 'https://api.github.com/user';
+import { resolveGitHubHost } from '@archon/git';
+import { registerSecret } from '@archon/paths/credential-redaction';
+
+// Read per request from the GitHub host (`GITHUB_URL`, or github.com), the same
+// source the adapter and the App use, so the user's token comes from the host
+// their runs work against.
+const deviceCodeUrl = (): string => `${resolveGitHubHost().webUrl}/login/device/code`;
+const accessTokenUrl = (): string => `${resolveGitHubHost().webUrl}/login/oauth/access_token`;
+const userUrl = (): string => `${resolveGitHubHost().apiBaseUrl}/user`;
 
 export interface DeviceCodeResponse {
   device_code: string;
@@ -84,7 +90,7 @@ async function postForm<T>(url: string, params: Record<string, string>): Promise
 
 /** Step 1: request device + user codes. */
 export async function startDeviceFlow(clientId: string): Promise<DeviceCodeResponse> {
-  const data = await postForm<DeviceCodeResponse & { error?: string }>(DEVICE_CODE_URL, {
+  const data = await postForm<DeviceCodeResponse & { error?: string }>(deviceCodeUrl(), {
     client_id: clientId,
   });
   if (data.error) throw new DeviceFlowError(data.error);
@@ -146,14 +152,14 @@ export async function pollDeviceFlowOnce(
   deviceCode: string
 ): Promise<PollOnceResult> {
   const data = await postForm<DeviceAccessToken & { error?: string; interval?: number }>(
-    ACCESS_TOKEN_URL,
+    accessTokenUrl(),
     {
       client_id: clientId,
       device_code: deviceCode,
       grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
     }
   );
-  if (!data.error) return { status: 'authorized', token: data };
+  if (!data.error) return { status: 'authorized', token: registerUserTokens(data) };
   if (data.error === 'authorization_pending') return { status: 'pending' };
   if (data.error === 'slow_down') return { status: 'slow_down', interval: data.interval ?? 5 };
   return { status: 'error', code: data.error };
@@ -164,18 +170,25 @@ export async function refreshUserToken(
   clientId: string,
   refreshToken: string
 ): Promise<DeviceAccessToken> {
-  const data = await postForm<DeviceAccessToken & { error?: string }>(ACCESS_TOKEN_URL, {
+  const data = await postForm<DeviceAccessToken & { error?: string }>(accessTokenUrl(), {
     client_id: clientId,
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
   });
   if (data.error) throw new DeviceFlowError(data.error);
-  return data;
+  return registerUserTokens(data);
+}
+
+/** Every per-user token GitHub hands Archon arrives here; mask it before anything can log it. */
+function registerUserTokens(token: DeviceAccessToken): DeviceAccessToken {
+  registerSecret(token.access_token);
+  if (token.refresh_token) registerSecret(token.refresh_token);
+  return token;
 }
 
 /** Fetch the authenticated user's profile (id is the no-reply-email anchor). */
 export async function fetchGithubUser(accessToken: string): Promise<GithubUserProfile> {
-  const res = await fetch(USER_URL, {
+  const res = await fetch(userUrl(), {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       Accept: 'application/vnd.github+json',

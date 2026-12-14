@@ -24,17 +24,6 @@ export function failureResult(
 }
 
 /**
- * A failed turn whose SDK gave nothing structured to classify it by: class `unknown`.
- * The engine decides whether an unknown failure is worth another attempt.
- */
-export function unknownFailureResult(
-  errorSubtype: string,
-  evidence: string | undefined
-): ResultChunk {
-  return failureResult('unknown', errorSubtype, evidence);
-}
-
-/**
  * An error thrown by provider code that already knows its failure class, because the
  * code that detected the problem knows what it is (a binary that cannot be resolved, an
  * MCP config file that cannot be read). The provider's catch reads the class from here,

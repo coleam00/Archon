@@ -1,35 +1,23 @@
-import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, type z } from '@hono/zod-openapi';
-import { rm, stat } from 'fs/promises';
-import { normalize } from 'path';
 import {
   cloneRepository,
   type CloneOptions,
   inspectProjectBaseBranch,
   ProjectRegistrationError,
-  registerFolder,
-  registerRepository,
 } from '@archon/core';
-import {
-  ActiveContainerEnvironmentsError,
-  ActiveWorktreeEnvironmentsError,
-  WorktreeRegistrationChangedError,
-} from '@archon/core/db/codebase-delete-error';
 import { assertAbsoluteDefaultCwd } from '@archon/core/db/codebase-path';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as envVarDb from '@archon/core/db/env-vars';
 import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
-import { detectProjectKind, ProjectKindDetectionError } from '@archon/core/services/project-kind';
 import {
-  ConfiguredBaseBranchNotFoundError,
-  isWorktreeRegistered,
-  removeWorktree,
-  toRepoPath,
-  toWorktreePath,
-} from '@archon/git';
-import { canonicalizeProjectPath, isInsideArchonWorkspaces } from '@archon/paths';
+  inspectLocalProject,
+  ProjectKindDetectionError,
+  registerLocalProject,
+  type LocalProjectRegistration,
+} from '@archon/core/handlers/register-local-project';
+import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   apiError,
@@ -47,7 +35,6 @@ import {
   renameCodebaseBodySchema,
   inspectBaseBranchBodySchema,
   inspectBaseBranchResponseSchema,
-  deleteCodebaseResponseSchema,
   codebaseEnvVarsResponseSchema,
   setEnvVarBodySchema,
   codebaseEnvVarParamsSchema,
@@ -127,6 +114,7 @@ const addCodebaseRoute = createRoute({
       description: 'Codebase created',
     },
     400: jsonError('Bad request'),
+    422: jsonError('The path is in no git repository and the request did not set "folder": true'),
     500: jsonError('Server error'),
   },
 });
@@ -154,23 +142,6 @@ const renameCodebaseRoute = createRoute({
     400: jsonError('Bad request'),
     404: jsonError('Codebase not found'),
     409: jsonError('Name already used, or the rename would move project storage'),
-    500: jsonError('Server error'),
-  },
-});
-
-const deleteCodebaseRoute = createRoute({
-  method: 'delete',
-  path: '/api/codebases/{id}',
-  tags: ['Codebases'],
-  summary: 'Delete a codebase and clean up associated resources',
-  request: { params: codebaseIdParamsSchema },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: deleteCodebaseResponseSchema } },
-      description: 'Deleted',
-    },
-    404: jsonError('Not found'),
-    409: jsonError('Active container environments or newly registered worktrees require cleanup'),
     500: jsonError('Server error'),
   },
 });
@@ -242,23 +213,15 @@ const getCodebaseEnvironmentsRoute = createRoute({
 async function registerRequestedProject(
   body: z.infer<typeof addCodebaseBodySchema>,
   registration: Pick<CloneOptions, 'githubAppAuth'>
-): ReturnType<typeof cloneRepository> {
+): Promise<LocalProjectRegistration> {
+  const baseBranch = body.base_branch ?? undefined;
   if ('url' in body) {
-    return cloneRepository(body.url, {
-      ...registration,
-      baseBranch: body.base_branch ?? undefined,
-    });
+    return {
+      status: 'registered',
+      result: await cloneRepository(body.url, { ...registration, baseBranch }),
+    };
   }
-  if (body.folder === true) {
-    return registerFolder(body.path, undefined, {
-      baseBranch: body.base_branch ?? undefined,
-    });
-  }
-  const localPath = await canonicalizeProjectPath(body.path);
-  const kind = await detectProjectKind(localPath);
-  return kind === 'repo'
-    ? registerRepository(localPath, { baseBranch: body.base_branch ?? undefined })
-    : registerFolder(localPath, undefined, { baseBranch: body.base_branch ?? undefined });
+  return registerLocalProject(codebaseDb, { path: body.path, folder: body.folder, baseBranch });
 }
 
 export function registerCodebaseRoutes(
@@ -341,7 +304,11 @@ export function registerCodebaseRoutes(
   registerOpenApiRoute(inspectBaseBranchRoute, async c => {
     const body = getValidatedBody(c, inspectBaseBranchBodySchema);
     try {
-      return c.json(await inspectProjectBaseBranch(body, registration), 200);
+      const inspection =
+        'path' in body && body.path !== undefined
+          ? await inspectLocalProject(codebaseDb, body.path, registration)
+          : await inspectProjectBaseBranch(body, registration);
+      return c.json(inspection, 200);
     } catch (error) {
       if (error instanceof ProjectRegistrationError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'inspect_base_branch_failed');
@@ -354,7 +321,16 @@ export function registerCodebaseRoutes(
     const body = getValidatedBody(c, addCodebaseBodySchema);
 
     try {
-      const result = await registerRequestedProject(body, registration);
+      const registered = await registerRequestedProject(body, registration);
+      if (registered.status === 'not_a_repository') {
+        return apiError(
+          c,
+          422,
+          `Not a git repository: ${registered.path}`,
+          'Send "folder": true to register it as a folder project.'
+        );
+      }
+      const { result } = registered;
 
       // Fetch the full codebase record for a consistent response
       const codebase = await codebaseDb.getCodebase(result.codebaseId);
@@ -400,73 +376,6 @@ export function registerCodebaseRoutes(
       }
       getLog().error({ err: error, codebaseId: id }, 'rename_codebase_failed');
       return apiError(c, 500, 'Failed to rename codebase');
-    }
-  });
-
-  // DELETE /api/codebases/:id - Delete a project and clean up
-  registerOpenApiRoute(deleteCodebaseRoute, async c => {
-    const id = c.req.param('id') ?? '';
-    try {
-      const codebase = await codebaseDb.getCodebase(id);
-      if (!codebase) {
-        return apiError(c, 404, 'Codebase not found');
-      }
-
-      const environments = await isolationEnvDb.listByCodebase(id);
-      const containers = environments.filter(env => env.provider === 'container');
-      if (containers.length > 0) {
-        throw new ActiveContainerEnvironmentsError(containers.map(env => env.id));
-      }
-      for (const env of environments.filter(env => env.provider === 'worktree')) {
-        try {
-          await isolationEnvDb.withWorktreeRegistration(env, async markDestroyed => {
-            const exists = await stat(env.working_path).then(
-              () => true,
-              (error: NodeJS.ErrnoException) => {
-                if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
-                throw error;
-              }
-            );
-            if (exists) {
-              await removeWorktree(
-                toRepoPath(codebase.default_cwd),
-                toWorktreePath(env.working_path)
-              );
-            }
-            if (await isWorktreeRegistered(toRepoPath(codebase.default_cwd), env.working_path)) {
-              throw new Error('Checkout is still registered with Git');
-            }
-            await markDestroyed();
-          });
-          getLog().info({ path: env.working_path }, 'worktree_removed');
-        } catch (wtErr) {
-          if (wtErr instanceof WorktreeRegistrationChangedError) {
-            return apiError(c, 409, wtErr.message);
-          }
-          getLog().warn({ err: wtErr, path: env.working_path }, 'worktree_remove_failed');
-          return apiError(
-            c,
-            500,
-            `Failed to clean up worktree ${env.id}. Project kept; resolve the cleanup failure and retry deletion.`
-          );
-        }
-      }
-
-      await codebaseDb.deleteCodebase(id, { requireWorktreeCleanup: true });
-
-      const removalError = await removeManagedWorkspace(c, codebase.default_cwd);
-      if (removalError) return removalError;
-
-      return c.json({ success: true });
-    } catch (error) {
-      if (
-        error instanceof ActiveContainerEnvironmentsError ||
-        error instanceof ActiveWorktreeEnvironmentsError
-      ) {
-        return apiError(c, 409, error.message);
-      }
-      getLog().error({ err: error }, 'delete_codebase_failed');
-      return apiError(c, 500, 'Failed to delete codebase');
     }
   });
 
@@ -534,25 +443,4 @@ export function registerCodebaseEnvironmentRoute(app: OpenAPIHono): void {
       return apiError(c, 500, 'Failed to list environments');
     }
   });
-}
-
-async function removeManagedWorkspace(c: Context, cwd: string): Promise<Response | undefined> {
-  // Remove workspace directory from disk — only for Archon-managed repos
-  const normalizedCwd = normalize(cwd);
-  if (isInsideArchonWorkspaces(normalizedCwd)) {
-    try {
-      await rm(normalizedCwd, { recursive: true, force: true });
-      getLog().info({ path: normalizedCwd }, 'workspace_removed');
-    } catch (rmErr) {
-      getLog().warn({ err: rmErr, path: cwd }, 'workspace_remove_failed');
-      return apiError(
-        c,
-        500,
-        `Project registration deleted, but workspace removal failed at ${normalizedCwd}. Remove this directory manually after resolving the filesystem error.`
-      );
-    }
-  } else {
-    getLog().info({ path: cwd }, 'external_repo_skip_deletion');
-  }
-  return undefined;
 }

@@ -1,8 +1,7 @@
 import { attemptSpend } from '../../../run-budget';
-import { ParentStatusReadError } from '../../../parent-status-read';
-import { BASE_COMPLETION_CHANNELS } from '../../../schemas/loop';
 import { executeWaitNode } from '../wait/wait';
 import { snapshotBodySessionCursorAncestry } from '../../pause';
+import { readRunStatusAtBoundary } from '../../run-control';
 import { nodeInvocationKey, parseNodeInvocationKey } from '../../../node-record-reader';
 import type { NodeInvocation } from '../../../schemas/node-execution';
 import type {
@@ -26,7 +25,6 @@ import {
   isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
-import { detectCompletionSignal, stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
@@ -47,7 +45,11 @@ import {
   type LoopGroupState,
 } from './loop-group-state';
 import { groupUntilBash } from './until-bash';
-import { signaledCompletion } from '../../loop-completion';
+import {
+  checkLoopCompletion,
+  loopCompletedNotice,
+  signaledCompletion,
+} from '../../loop-completion';
 import { restorePreviousIteration } from './previous-iteration';
 
 interface ResumeShape {
@@ -183,7 +185,7 @@ export async function completeInterruptedRound(
   if (round?.done !== true || round.exhausted) return undefined;
   const roundResult = loopGroupIterationOutput(run.bodyNodes, roundOutputs);
   const rawIterationOutput = roundResult?.output ?? '';
-  const completed = await resumedCompletion(run, roundOutputs, rawIterationOutput);
+  const completed = await resumedCompletion(run, roundOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
   return completeResumedIteration(run, roundResult, rawIterationOutput);
@@ -437,12 +439,7 @@ export async function resumeTerminalWait(
       ...snapshotBodySessionCursorAncestry(resume.bodySessionCursorAncestry),
     }
   );
-  let status;
-  try {
-    status = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (cause) {
-    throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-  }
+  const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (ctx.containerPause?.publish !== undefined || status === 'paused') {
     return {
       state: 'running',
@@ -524,7 +521,7 @@ export async function completeEscalatedResume(
   if (terminalNode === undefined || !currentBodyOutputs.has(terminalNode.id)) return undefined;
   const resumedResult = loopGroupIterationOutput(bodyNodes, currentBodyOutputs);
   const rawIterationOutput = resumedResult?.output ?? '';
-  const completed = await resumedCompletion(run, currentBodyOutputs, rawIterationOutput);
+  const completed = await resumedCompletion(run, currentBodyOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
   return completeResumedIteration(run, resumedResult, rawIterationOutput);
@@ -532,29 +529,14 @@ export async function completeEscalatedResume(
 
 async function resumedCompletion(
   run: LoopGroupRun,
-  currentBodyOutputs: Map<string, NodeOutput>,
-  rawIterationOutput: string
+  currentBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | LoopGroupBodyResult> {
-  const group = run.node.loop_group;
-  for (const { field } of BASE_COMPLETION_CHANNELS) {
-    switch (field) {
-      case 'until':
-        if (group.until !== undefined && detectCompletionSignal(rawIterationOutput, group.until)) {
-          return true;
-        }
-        break;
-      case 'until_bash': {
-        if (group.until_bash === undefined) break;
-        const previousBodyOutputs = await restorePreviousIteration(run);
-        return resumedUntilBash(run, group.until_bash, currentBodyOutputs, previousBodyOutputs);
-      }
-      default: {
-        const unhandled: never = field;
-        return unhandled;
-      }
-    }
-  }
-  return false;
+  const completion = await checkLoopCompletion(run.node.loop_group, {
+    runUntilBash: async script =>
+      resumedUntilBash(run, script, currentBodyOutputs, await restorePreviousIteration(run)),
+  });
+  if (completion.kind === 'failed') return completion.failure;
+  return completion.checks.some(check => check.completed);
 }
 
 async function completeResumedIteration(
@@ -563,7 +545,6 @@ async function completeResumedIteration(
   rawIterationOutput: string
 ): Promise<LoopGroupBodyResult> {
   const resumedIteration = run.resume.resumeIteration;
-  const resumedOutput = stripCompletionTags(rawIterationOutput, run.node.loop_group.until);
   const resumedStructuredOutput =
     resumedResult !== undefined && 'structuredOutput' in resumedResult
       ? resumedResult.structuredOutput
@@ -571,12 +552,12 @@ async function completeResumedIteration(
   await safeSendMessage(
     run.ctx.platform,
     run.ctx.conversationId,
-    `Loop-group node '${run.node.id}' completed after ${String(resumedIteration)} iteration${resumedIteration > 1 ? 's' : ''}`,
+    loopCompletedNotice(run.node, resumedIteration),
     run.msgContext
   );
   return {
     state: 'completed',
-    output: resumedOutput,
+    output: rawIterationOutput,
     ...run.progress.usage,
     loopIterations: resumedIteration,
     ...(resumedStructuredOutput !== undefined ? { structuredOutput: resumedStructuredOutput } : {}),
@@ -588,8 +569,8 @@ function resumedUntilBash(
   untilBash: string,
   currentBodyOutputs: Map<string, NodeOutput>,
   previousBodyOutputs: Map<string, NodeOutput>
-): Promise<boolean | LoopGroupBodyResult> {
-  const { ctx, node } = run;
+): Promise<boolean | { failed: LoopGroupBodyResult }> {
+  const { ctx } = run;
   return groupUntilBash(run, untilBash, run.resume.resumeIteration, {
     references: {
       nodeOutputs: new Map([...ctx.nodeOutputs, ...currentBodyOutputs]),
@@ -606,10 +587,7 @@ function resumedUntilBash(
     // Only the legacy interactive gate carries a user input, and it applies to the
     // iteration after the paused one; this check re-runs the paused one.
     loopUserInput: '',
-    loopPrevOutput: stripCompletionTags(
-      loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
-      node.loop_group.until
-    ),
+    loopPrevOutput: loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
   });
 }
 
@@ -623,17 +601,13 @@ export function initialLoopGroupState(
   loopPrevOutputs: Map<string, NodeOutput> | undefined
 ): LoopGroupState {
   const { resume, bodyNodes } = run;
-  const group = run.node.loop_group;
   const prevResult =
     loopPrevOutputs === undefined
       ? undefined
       : loopGroupIterationOutput(bodyNodes, loopPrevOutputs);
   return {
     loopPrevOutputs,
-    lastOutput:
-      loopPrevOutputs === undefined
-        ? ''
-        : stripCompletionTags(prevResult?.output ?? '', group.until),
+    lastOutput: prevResult?.output ?? '',
     // A failure or kill restores the round's payload with its text, so a group that then
     // completes on exhaustion keeps the finished round's structured output. Pause shapes
     // keep their existing state.

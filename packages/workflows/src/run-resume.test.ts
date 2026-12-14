@@ -307,7 +307,7 @@ describe('hydrateResumableRun', () => {
     // Forwarded whole: restoreRunState keeps only rows whose node or group completed.
     expect(result.priorNodeSessions.map(row => row.node_id)).toEqual(['n1', 'not-completed']);
     expect(store.listWorkflowRunNodeSessions).toHaveBeenCalledWith('prior-failed');
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('prior-failed');
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('prior-failed', undefined, undefined);
   });
 
   it('claims a failed run with no completed nodes so it runs again from its first node', async () => {
@@ -328,7 +328,7 @@ describe('hydrateResumableRun', () => {
     const result = await hydrateResumableRun(makeDeps(store), candidate);
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes.size).toBe(0);
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior');
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior', undefined, undefined);
   });
 
   it('#2707 new-mode gate needs no carve-out: resolving it writes node_completed, so priorCompletedNodes already covers resume', async () => {

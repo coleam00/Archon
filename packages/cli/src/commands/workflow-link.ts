@@ -19,7 +19,7 @@ import {
 } from '@archon/workflows/schemas/item-link';
 import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
-import { NoRunItemError, resolveItemTarget } from './item-target';
+import { NoRunItemError, resolveItemTarget, itemWriteFailed } from './item-target';
 import { inheritedWorkflowCodebase } from './workflow-shared';
 
 /**
@@ -115,9 +115,6 @@ export async function workflowLinkCommand(
     else console.log(linkText(result));
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json) await writeJsonLine({ ok: false, error: refusalCode(error) ?? message });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json, refusalCode);
   }
 }

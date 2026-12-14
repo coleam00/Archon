@@ -8,9 +8,27 @@ export function listProviders(): Promise<ProviderInfo[]> {
   return requestJson('/api/providers', 'get').then(r => r.providers);
 }
 
-export type PiModelInfo = components['schemas']['PiModelInfo'];
+export type ProviderModel = components['schemas']['ProviderModel'];
+export type ProviderModelCatalog = components['schemas']['ProviderModelCatalog'];
 
-/** Best-effort: the server returns `{ models: [] }` when the catalog can't load. */
-export function listPiModels(): Promise<PiModelInfo[]> {
-  return requestJson('/api/providers/pi/models', 'get').then(r => r.models);
+/**
+ * The models a provider's connection for `scope` offers: the install's own login, or the
+ * signed-in user's connected credentials. A failed lookup is `failed` with its reason.
+ */
+export function listProviderModels(
+  id: string,
+  scope: components['schemas']['ModelCatalogScope']
+): Promise<ProviderModelCatalog> {
+  return requestJson('/api/providers/{id}/models', 'get', { params: { id }, query: { scope } });
+}
+
+/** The provider's own answer about its native login (CLI login, auth file or env). */
+export type CredentialStatus = components['schemas']['CredentialStatus'];
+
+/**
+ * Run an agent's own credential check. It can start the provider process, so it runs
+ * only on request; GET /api/auth/providers reports such an agent as `not_checked`.
+ */
+export function checkAgentCredential(id: string): Promise<CredentialStatus> {
+  return requestJson('/api/providers/{id}/credential-check', 'post', { params: { id } });
 }

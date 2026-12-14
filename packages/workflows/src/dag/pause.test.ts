@@ -10,7 +10,8 @@ import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../event-emitter';
 import type { DagNode } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { isApprovalContext } from '../schemas/workflow-run';
+import { approvalContextSchema, isApprovalContext } from '../schemas/workflow-run';
+import { pauseGateRespectingExternalTransition } from './pause';
 import type { IWorkflowStore } from '../store';
 import { WorkflowRunPauseConflictError } from '../store';
 import {
@@ -41,6 +42,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -209,7 +211,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                   id,
                   loop: {
                     prompt: 'Review',
-                    until: 'COMPLETE',
+                    until_bash: 'true',
                     interactive: true,
                     gate_message: 'Feedback?',
                     max_iterations: 2,
@@ -219,7 +221,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                 ? {
                     id,
                     loop_group: {
-                      until: 'COMPLETE',
+                      until_bash: 'true',
                       interactive: true,
                       gate_message: 'Feedback?',
                       max_iterations: 2,
@@ -342,14 +344,14 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
               dagNodeSchema.parse({
                 id: 'group',
                 loop_group: {
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                   nodes: [
                     {
                       id: 'review',
                       loop: {
                         prompt: 'Review',
-                        until: 'COMPLETE',
+                        until_bash: 'true',
                         interactive: true,
                         gate_message: 'Feedback?',
                         max_iterations: 2,
@@ -426,7 +428,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
             dagNodeSchema.parse({
               id: 'group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'work', prompt: 'Work' },
@@ -560,7 +562,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                 loop: {
                   fresh_context: false,
                   prompt: 'User said: $LOOP_USER_INPUT. Refine the plan.',
-                  until: 'APPROVED',
+                  until_bash: 'false',
                   max_iterations: 10,
                   interactive: true,
                   gate_message: 'Review the plan and provide feedback.',
@@ -605,7 +607,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
               loop: {
                 fresh_context: false,
                 prompt: 'Refine the plan.',
-                until: 'APPROVED',
+                until_bash: 'false',
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review the plan.',
@@ -641,7 +643,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
             dagNodeSchema.parse({
               id: 'refine',
               loop_group: {
-                until: 'APPROVED',
+                until_bash: 'false',
                 max_iterations: 2,
                 interactive: true,
                 gate_message: 'Review the result.',
@@ -673,14 +675,20 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('workflow: child-pause gate that loses the pause CAS halts cleanly (#2489)', async () => {
-    // Unlike the other three gate types, this one never calls ctx.runChildWorkflow —
+  it('workflow: a parent whose children-wait pause loses to an external stop halts cleanly (#2489)', async () => {
     // findChildRuns already reports an existing PAUSED child, so executeWorkflowNode
-    // re-pauses the parent directly via pauseParentOnChild. Before #2489 this call site
-    // bypassed pauseGateRespectingExternalTransition, so a lost CAS here threw straight
-    // into a node_failed instead of tolerating the external transition like the other
-    // three sites. This proves the unification: the same tolerant outcome now holds.
-    const store = createExternallyFailedStore();
+    // re-pauses the parent on a `children` wait without calling ctx.runChildWorkflow. The
+    // pause lands through pauseWaitRespectingExternalTransition: a run already stopped
+    // from outside keeps that stop, and the node is not failed.
+    const store = createMockStore();
+    let pauseAttempted = false;
+    store.pauseWorkflowRunForWait = mock(() => {
+      pauseAttempted = true;
+      return Promise.reject(new Error('the run is no longer running'));
+    });
+    store.getWorkflowRunStatus = mock(() =>
+      Promise.resolve(pauseAttempted ? ('failed' as const) : ('running' as const))
+    );
     store.findChildRuns = mock(() =>
       Promise.resolve([
         makeWorkflowRun('child-run-id', {
@@ -722,11 +730,10 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
       unsubscribe();
     }
 
-    // The re-pause never actually landed — no approval_pending signal to live UIs, and
-    // no stale "Blocked on sub-run" chat notification (gated on the pause having
-    // succeeded) — unlike the run-stopped notice below, which is unrelated to this
-    // gate and fires generically whenever the between-layer status check observes the
-    // run already left 'running'.
+    // The re-pause never landed, so no stale "Blocked on sub-run" chat notice (gated on
+    // the pause having succeeded) — unlike the run-stopped notice below, which fires
+    // generically whenever the between-layer status check observes the run already left
+    // 'running'.
     expect(emitted).not.toContain('approval_pending');
     const sentMessages = platform.sendMessage.mock.calls.map(([, message]) => message);
     expect(sentMessages.some(message => message.includes('Blocked on sub-run'))).toBe(false);
@@ -807,5 +814,34 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
     ).mock.calls.map((c: unknown[]) => (c[0] as { event_type: string }).event_type);
     expect(events).toContain('node_failed');
     expect(store.failWorkflowRun).toHaveBeenCalled();
+  });
+});
+
+describe('approval_pending', () => {
+  // A parent blocked on sub-runs pauses on a `children` wait and emits none.
+  it('carries the answer a gate takes', async () => {
+    const approval = { nodeId: 'review', message: 'Ship?', type: 'approval' } as const;
+    const emitted: WorkflowEmitterEvent[] = [];
+    const unsubscribe = getWorkflowEventEmitter().subscribe(event => emitted.push(event));
+    try {
+      await pauseGateRespectingExternalTransition(
+        createMockDeps(),
+        'run-1',
+        approvalContextSchema.parse(approval),
+        {
+          event: {
+            workflow_run_id: 'run-1',
+            event_type: 'node_suspended',
+            step_name: approval.nodeId,
+            data: {},
+          },
+        }
+      );
+    } finally {
+      unsubscribe();
+    }
+    const pending = emitted.find(event => event.type === 'approval_pending');
+    expect(pending).toBeDefined();
+    expect(pending?.type === 'approval_pending' && pending.gate !== undefined).toBe(true);
   });
 });

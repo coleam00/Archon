@@ -1,4 +1,5 @@
 import type { Conversation } from '../types';
+import { sqlInList } from './sql-in-list';
 
 /**
  * Operator surfaces whose conversations belong to the user who created them.
@@ -35,10 +36,6 @@ export function isConversationVisible(
 export function visibilityWhere(visibility: ConversationVisibility, params: unknown[]): string {
   if (visibility.kind === 'all') return '';
   // Neither dialect binds arrays, so each platform gets its own placeholder.
-  const platforms = PRIVATE_PLATFORM_TYPES.map(platform => {
-    params.push(platform);
-    return `$${String(params.length)}`;
-  });
-  params.push(visibility.userId);
-  return ` AND (platform_type NOT IN (${platforms.join(', ')}) OR user_id = $${String(params.length)})`;
+  const platforms = sqlInList(params, PRIVATE_PLATFORM_TYPES);
+  return ` AND (platform_type NOT IN (${platforms}) OR user_id = $${String(params.push(visibility.userId))})`;
 }

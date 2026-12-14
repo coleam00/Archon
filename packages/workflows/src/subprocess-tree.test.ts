@@ -2,7 +2,7 @@
 // @archon-test-windows
 /**
  * A node's timeout or abort ends the whole process tree, wrapper and grandchild, on every OS.
- * Windows ends a tree with taskkill rather than a process group, so these run in the Windows
+ * Windows ends a tree from its process table rather than a process group, so these run in the Windows
  * set; the rest of the subprocess tests live in subprocess.test.ts.
  */
 import { expect, test } from 'bun:test';

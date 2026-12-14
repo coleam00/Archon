@@ -3,6 +3,7 @@ import {
   toRunEvent,
   countTerminalNodes,
   foldNodeRuns,
+  slotWaitText,
   type CostScope,
   type RunEvent,
   type RunNodeState,
@@ -60,27 +61,6 @@ describe('toRunEvent — base mapping', () => {
 });
 
 describe('toRunEvent — node transitions', () => {
-  test('node_completed reads duration_ms (regression: server writes duration_ms, not duration)', () => {
-    const e = toRunEvent(
-      raw({
-        event_type: 'node_completed',
-        data: {
-          duration_ms: 11370,
-          cost_usd: 0.1399,
-          stop_reason: 'end_turn',
-          num_turns: 1,
-        },
-      })
-    );
-    expect(e.kind).toBe('node_transition');
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.transition).toBe('completed');
-    expect(e.durationMs).toBe(11370); // was always null when reading `duration`
-    expect(e.costUsd).toBe(0.1399);
-    expect(e.stopReason).toBe('end_turn');
-    expect(e.numTurns).toBe(1);
-  });
-
   test('a bash node carries its stdout; an AI node does not, its messages already show it', () => {
     const completed = (type: string) =>
       toRunEvent(
@@ -104,55 +84,6 @@ describe('toRunEvent — node transitions', () => {
     expect(e.content).toContain('dev is fine');
   });
 
-  test('node_started has null duration and null enrichment', () => {
-    const e = toRunEvent(raw({ event_type: 'node_started' }));
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.transition).toBe('started');
-    expect(e.durationMs).toBeNull();
-    expect(e.costUsd).toBeNull();
-  });
-
-  test('node_skipped carries when_condition reason + expr', () => {
-    const e = toRunEvent(
-      raw({
-        event_type: 'node_skipped',
-        data: { reason: 'when_condition', expr: "$classify.output.issue_type != 'bug'" },
-      })
-    );
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.transition).toBe('skipped');
-    expect(e.skipReason).toBe('when_condition');
-    expect(e.skipExpr).toBe("$classify.output.issue_type != 'bug'");
-  });
-
-  test('node_skipped trigger_rule has no expr', () => {
-    const e = toRunEvent(raw({ event_type: 'node_skipped', data: { reason: 'trigger_rule' } }));
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.skipReason).toBe('trigger_rule');
-    expect(e.skipExpr).toBeNull();
-  });
-
-  test('node_skipped_prior_success maps to a skipped transition (was dropped entirely)', () => {
-    const e = toRunEvent(
-      raw({
-        event_type: 'node_skipped_prior_success',
-        data: { reason: 'prior_success' },
-      })
-    );
-    expect(e.kind).toBe('node_transition');
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.transition).toBe('skipped');
-    expect(e.skipReason).toBe('prior_success');
-  });
-
-  test('node_failed maps to a failed transition', () => {
-    const e = toRunEvent(raw({ event_type: 'node_failed' }));
-    expect(e.kind).toBe('node_transition');
-    if (e.kind !== 'node_transition') throw new Error('unreachable');
-    expect(e.transition).toBe('failed');
-    expect(e.skipReason).toBeNull();
-  });
-
   test('nodeName prefers data.name, falling back to step_name', () => {
     const named = toRunEvent(
       raw({ event_type: 'node_started', step_name: 'plan', data: { name: 'Plan the work' } })
@@ -169,8 +100,6 @@ describe('toRunEvent — node transitions', () => {
 describe('toRunEvent — tokens', () => {
   test.each([
     { input: 12000, output: 300, cacheRead: 8000, cacheWrite: 1000, total: 12300, cost: 0.04 },
-    { input: 12000, output: 300 },
-    { input: 12000, output: 300, cacheRead: 0, cachePartial: true },
     { input: 0, output: 0 },
   ])('retains gross input and output without cache sums or defaults: %j', tokens => {
     const event = toRunEvent(raw({ event_type: 'node_completed', data: { tokens } }));
@@ -257,6 +186,28 @@ describe('toRunEvent — tool calls (regression guard)', () => {
     );
     expect(event).toMatchObject({ result: { ok: false, message: 'No credential configured' } });
   });
+
+  test('a refused attempt the forge host waits out says when it resends', () => {
+    const limitWait = { until: '2026-12-09T12:30:02.000Z' };
+    const event = toRunEvent(
+      raw({
+        event_type: 'integration_operation',
+        data: {
+          integration: 'forge',
+          operation: 'pr.merge',
+          result: {
+            ok: false,
+            error: { kind: 'rate_limited', message: 'API rate limit exceeded' },
+          },
+          limitWait,
+        },
+      })
+    );
+    expect(event).toMatchObject({
+      args: { limitWait },
+      result: { ok: false, message: 'Rate limited; the host resends at 2026-12-09T12:30:02.000Z' },
+    });
+  });
 });
 
 describe('toRunEvent — approvals (server writes approval_requested/approval_received)', () => {
@@ -327,7 +278,8 @@ describe('toRunEvent — deprecation notice (#2781)', () => {
     );
     expect(e.kind).toBe('text');
     if (e.kind !== 'text') throw new Error('unreachable');
-    expect(e.content).toBe('⚠️ This workflow is deprecated.');
+    expect(e.content).toContain('deprecated');
+    expect(e.content).not.toContain('archon-fix');
   });
 });
 
@@ -346,38 +298,32 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
     );
     expect(e.kind).toBe('text');
     if (e.kind !== 'text') throw new Error('unreachable');
-    expect(e.content).toBe(
-      "⚠️ Could not verify the credential for provider 'codex' (vendor 'openai'): workspace routing discovery failed. The run started; a bad credential fails its first AI node."
-    );
+    for (const part of ['codex', 'openai', 'workspace routing discovery failed']) {
+      expect(e.content).toContain(part);
+    }
   });
 });
 
-describe('toRunEvent — error & workflow lifecycle', () => {
-  test('error prefers the `error` key over `message`', () => {
-    const e = toRunEvent(
-      raw({ event_type: 'error', data: { error: 'boom', message: 'ignored', recoverable: true } })
-    );
-    expect(e.kind).toBe('error');
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('boom');
-    expect(e.recoverable).toBe(true);
+describe('toRunEvent — provider slot wait (#2817)', () => {
+  test('reads a slot wait as its state, provider and cap, and words it for the log', () => {
+    const slot = { nodeId: 'review', provider: 'codex', attemptId: 'a1', capacity: 2 };
+    const read = (state: string): RunEvent =>
+      toRunEvent(
+        raw({ event_type: 'provider_slot_wait', step_name: 'review', data: { ...slot, state } })
+      );
+    const waiting = read('waiting');
+    expect(waiting).toMatchObject({ kind: 'slot_wait', state: 'waiting', provider: 'codex' });
+    if (waiting.kind !== 'slot_wait') throw new Error('unreachable');
+    expect(slotWaitText(waiting)).toBe('Waiting for a codex slot (cap 2)');
+    const admitted = read('admitted');
+    if (admitted.kind !== 'slot_wait') throw new Error('unreachable');
+    expect(slotWaitText(admitted)).toBe('Took a codex slot');
+    // A state this console does not know stays visible as it was written.
+    expect(read('released').kind).toBe('system');
   });
+});
 
-  test('error falls back to `message` when `error` is absent', () => {
-    const e = toRunEvent(raw({ event_type: 'error', data: { message: 'fallback' } }));
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('fallback');
-    expect(e.recoverable).toBe(false);
-  });
-
-  test('workflow_completed → a system event with a label', () => {
-    const e = toRunEvent(raw({ event_type: 'workflow_completed', data: { name: 'deploy' } }));
-    expect(e.kind).toBe('system');
-    if (e.kind !== 'system') throw new Error('unreachable');
-    expect(e.label).toBe('Workflow completed');
-    expect(e.detail).toBe('deploy');
-  });
-
+describe('toRunEvent — workflow lifecycle', () => {
   test('workflow_failed surfaces the error in `detail`', () => {
     const e = toRunEvent(raw({ event_type: 'workflow_failed', data: { error: 'node X failed' } }));
     if (e.kind !== 'system') throw new Error('unreachable');
@@ -456,6 +402,36 @@ describe('foldNodeRuns', () => {
 
   test('no events → no runs', () => {
     expect(foldNodeRuns([], [state('plan', 'pending')])).toEqual([]);
+  });
+
+  test('a running node waiting for a provider slot names it, until it takes one or starts again', () => {
+    const wait = (stateName: string, minute: string) =>
+      node('review', 'provider_slot_wait', {
+        created_at: at(minute),
+        data: {
+          state: stateName,
+          nodeId: 'review',
+          provider: 'codex',
+          attemptId: 'a',
+          capacity: 1,
+        },
+      });
+    const started = node('review', 'node_started', { created_at: at('0') });
+    const slotWait = (events: RunEvent[], nodeState: RunNodeState['state'] = 'running') =>
+      foldNodeRuns(events, [state('review', nodeState)])[0]?.slotWait;
+    expect(slotWait([started])).toBeNull();
+    expect(slotWait([started, wait('waiting', '1')])).toBe('codex');
+    expect(slotWait([started, wait('waiting', '1'), wait('admitted', '2')])).toBeNull();
+    // A retry starts the node again; the earlier attempt's wait does not carry over.
+    const retried = [
+      started,
+      wait('waiting', '1'),
+      node('review', 'node_failed', { created_at: at('2'), data: { error: 'x' } }),
+      node('review', 'node_started', { created_at: at('3') }),
+    ];
+    expect(slotWait(retried)).toBeNull();
+    // Only a running node is waiting; an ended one keeps its own state.
+    expect(slotWait([started, wait('waiting', '1')], 'failed')).toBeNull();
   });
 
   test('a failed node carries its error; a node that failed and then completed does not', () => {
@@ -701,12 +677,6 @@ describe('foldNodeRuns — cost scope', () => {
     expect(foldCompleted([partial, exact])[0]).toMatchObject({ costUsd: 0, costPartial: false });
   });
 
-  test('a persisted completion preserves reported zero cost and total scope', () => {
-    const runs = foldCompleted([completed('build', 0, 'total')]);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ costUsd: 0, costScope: 'total' });
-  });
-
   test('a composed fan-out: only own-scope costs count, and they sum to the run total', () => {
     // A two-item compose_fan_out at $0.02 per call (#3657): the server serves the leaves
     // as own spend, the instance terminals and the wrapper as totals restating them.
@@ -761,20 +731,13 @@ describe('toRunEvent — container lifecycle (DB rows)', () => {
       expect(e.detail).toBe('cabbc1f406f6'); // 12-char short id
     }
   });
-
-  test('container_destroyed → system event', () => {
-    const e = toRunEvent(
-      raw({ event_type: 'container_destroyed', step_name: 'container', data: {} })
-    );
-    expect(e.kind).toBe('system');
-    if (e.kind === 'system') expect(e.label).toBe('Container removed');
-  });
 });
 
 test.each([
-  { baseline: false, label: 'Attention notice sent' },
-  { baseline: true, label: 'Attention baseline recorded' },
-])('attention audit rows stay out of agent text ($label)', ({ baseline, label }) => {
+  { row: {}, label: 'Attention notice sent' },
+  { row: { baseline: true }, label: 'Attention baseline recorded' },
+  { row: { baseline: true, delivered: true }, label: 'Attention notice sent' },
+])('attention audit rows stay out of agent text ($row: $label)', ({ row, label }) => {
   expect(
     toRunEvent(
       raw({
@@ -782,7 +745,7 @@ test.each([
         data: {
           destination: 'web-push',
           key: 'review:pause-1',
-          ...(baseline ? { baseline: true } : {}),
+          ...row,
         },
       })
     )

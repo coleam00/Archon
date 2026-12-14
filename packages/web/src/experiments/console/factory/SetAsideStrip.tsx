@@ -14,7 +14,8 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ItemRead } from '../skills/items';
 import { formatDateTime } from '../lib/format';
-import { runPath, runToOpen } from '../routes/board/standing';
+import { runDetailPath } from '../primitives/run';
+import { runToOpen } from '../routes/board/standing';
 import { useForgeTitles } from './FactoryCards';
 import type { SetAside, Surveyed } from './lib/board-numbers';
 import { itemTitle } from './lib/item-card';
@@ -134,7 +135,7 @@ function StripList<Entry extends { read: ItemRead }>({
                 </span>
               ) : (
                 <Link
-                  to={runPath(projectId, run.id)}
+                  to={runDetailPath({ id: run.id, projectId })}
                   aria-label={`${keyText}: open its run log`}
                   className="shrink-0 font-mono text-console-12 text-accent-bright hover:underline"
                 >

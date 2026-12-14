@@ -11,7 +11,7 @@ import {
   type RunAction,
 } from '../run-authorization';
 import type { requestDetachedRunStop } from '../../services/run-owner-stop';
-import type { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../../services/run-live-owner';
+import type { isRunOwnedByThisProcess, probeRunOwner } from '../../services/run-live-owner';
 import type { reclaimRunWorktree as ReclaimRunWorktree } from '../../services/cleanup/run-worktree';
 
 // Lazy logger — NEVER at module scope
@@ -19,10 +19,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 export function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('operations');
   return cachedLog;
-}
-
-export interface RunActionStore {
-  deleteWorkflowRun: (id: string) => Promise<void>;
 }
 
 export interface WorkflowOperationsDeps {
@@ -38,19 +34,16 @@ export interface WorkflowOperationsDeps {
     | 'resolveApprovalGate'
     | 'resolveAndCancelApprovalGate'
     | 'answerAttentionWait'
-    | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
-    | 'signalWorkflowWait'
     | 'getCodebase'
-  > &
-    RunActionStore;
+  >;
   hostStore: { isolation: IIsolationStore };
   requestDetachedRunStop: typeof requestDetachedRunStop;
   isRunOwnedByThisProcess: typeof isRunOwnedByThisProcess;
-  isRunOwnerAnswering: typeof isRunOwnerAnswering;
+  probeRunOwner: typeof probeRunOwner;
   reclaimContainerEnv: (envId: string, store: IIsolationStore) => Promise<void>;
   reclaimRunWorktree: typeof ReclaimRunWorktree;
   releaseRunResources?: WorkflowDeps['releaseRunResources'];

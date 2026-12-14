@@ -65,6 +65,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -613,43 +614,6 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     expect(resumedPrompt).toBe('g=[true] items=[["a","b"]]');
   });
 
-  it('implement pattern (PR #2627): a boolean travels producer → script binding with no artifact file', async () => {
-    // Deliberately overlaps the AC4 script-env test's code path: this one exists as
-    // the issue's named acceptance bar (#2627's `.green` bridge, replicated as a
-    // fixture), so the acceptance claim stays pinned even if the AC4 test evolves.
-    let checkPrompt: string | undefined;
-    mockStructuredProducer(p => {
-      checkPrompt = p;
-    });
-
-    const workflow: WorkflowDefinition = {
-      name: 'transport-implement-pattern',
-      description: 'the .green file bridge, replaced by a binding',
-      nodes: [
-        dagNodeSchema.parse({
-          id: 'impl',
-          prompt: 'PRODUCE the validation verdict',
-          output_format: PRODUCER_SCHEMA,
-        }),
-        dagNodeSchema.parse({
-          id: 'record',
-          script: 'console.log(`green=${process.env.INPUTS_GREEN}`);',
-          runtime: 'bun',
-          depends_on: ['impl'],
-          with: { green: '$impl.output.green' },
-        }),
-        dagNodeSchema.parse({
-          id: 'check',
-          prompt: 'recorded [$record.output]',
-          depends_on: ['record'],
-        }),
-      ],
-    };
-
-    await runDag(workflow, 'transport-implement');
-    expect(checkPrompt).toBe('recorded [green=true]');
-  });
-
   it('deliver pattern (PR #2627): an all_done join binds two mutually exclusive producers via if_skipped, on both branches', async () => {
     const deliverWorkflow = (seed: 'initial' | 'iteration'): WorkflowDefinition => ({
       name: 'transport-deliver-pattern',
@@ -1110,7 +1074,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               kind: 'loop',
               loop: {
                 prompt: 'Previous: [$LOOP_PREV_OUTPUT]',
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
               },
@@ -1142,7 +1106,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 3,
                 fresh_context: true,
                 interactive: true,
@@ -1198,7 +1162,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
                 nodes: [

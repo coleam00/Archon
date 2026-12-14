@@ -1,17 +1,16 @@
 import type { ChatContext, ChatRunEvent, RunActionResult } from '@archon/chat-contract';
 import type { BlockButtonAction, ButtonAction } from '@slack/bolt';
-import { descriptor } from './descriptor';
 import {
   REACTION_FAILURE,
   REACTION_RUNNING,
   REACTION_SUCCESS,
+  GATE_ACTION_PATTERN,
   buildApprovalBlocks,
   buildApprovalResolutionBlocks,
-  parseApprovalValue,
   buildClosedApprovalBlocks,
   buildStatusBlocks,
+  parseNoticeAction,
   shownOutcome,
-  type SlackApprovalAction,
   type NodeSnapshot,
   type NodeState,
   type RunSnapshot,
@@ -23,6 +22,13 @@ import { logFailure } from './log';
 interface ApprovalMessage {
   message: string;
   ts?: string;
+}
+
+/** An approval card a button was clicked on: its run, its gate node and its message. */
+interface ApprovalCard {
+  state: RunState;
+  nodeId: string;
+  approval: ApprovalMessage;
 }
 
 interface RunState {
@@ -38,13 +44,15 @@ interface RunState {
   nodes: Map<string, NodeSnapshot>;
   pendingEdit?: ReturnType<typeof setTimeout>;
   approvals: Map<string, ApprovalMessage>;
+  /** The message that started the run, which its reactions mark. */
+  trigger?: SlackMessageRef;
 }
 
 const STATUS_UPDATE_DEBOUNCE_MS = 500;
 const RESUME_NOT_ACCEPTED_NOTE =
-  'recorded — resume was not accepted; check the run status and resume it manually if still paused';
+  'resume was not accepted; check the run status and resume it manually if still paused';
 const CAPACITY_WAIT_NOTE =
-  'recorded — waiting for capacity; the run stays paused in its place and Archon continues it when its resource frees';
+  'waiting for capacity; the run stays paused in its place and Archon continues it when its resource frees';
 
 export class SlackWorkflowBridge {
   private readonly runs = new Map<string, RunState>();
@@ -80,6 +88,10 @@ export class SlackWorkflowBridge {
     switch (event.type) {
       case 'workflow_started': {
         const [channel, threadTs] = splitConversationId(event.conversationId);
+        // A resumed run starts again without a trigger of its own and keeps the first one.
+        const trigger = event.triggerMessageId
+          ? { channel, ts: event.triggerMessageId }
+          : this.runs.get(event.runId)?.trigger;
         const state: RunState = {
           runId: event.runId,
           workflowName: event.workflowName,
@@ -90,9 +102,9 @@ export class SlackWorkflowBridge {
           status: 'running',
           nodes: new Map(),
           approvals: new Map(),
+          trigger,
         };
         this.runs.set(event.runId, state);
-        const trigger = this.adapter.getTriggeringMessage(event.conversationId);
         if (trigger) await this.addReactionSafe(trigger, REACTION_RUNNING);
         const { blocks, fallbackText } = buildStatusBlocks(this.snapshot(state));
         const result = await this.adapter.getApp().client.chat.postMessage({
@@ -131,7 +143,7 @@ export class SlackWorkflowBridge {
     clearTimeout(state.pendingEdit);
     state.pendingEdit = undefined;
     const closing = this.closeApprovals(state, event.status);
-    const trigger = this.adapter.getTriggeringMessage(state.conversationId);
+    const { trigger } = state;
     if (trigger) {
       await this.removeReactionSafe(trigger, REACTION_RUNNING);
       const execution = event.status === 'completed' ? REACTION_SUCCESS : REACTION_FAILURE;
@@ -152,7 +164,6 @@ export class SlackWorkflowBridge {
       failureKind: event.failureKind,
     });
     await closing;
-    this.adapter.clearTriggeringMessage(state.conversationId);
   }
 
   private async onApprovalPending(
@@ -168,10 +179,10 @@ export class SlackWorkflowBridge {
 
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: event.runId,
-      nodeId: event.nodeId,
+      ...(event.ref !== undefined ? { ref: event.ref } : {}),
       message: event.message,
       decisions: event.decisions,
-      pauseId: event.pauseId,
+      ...(event.answerLines !== undefined ? { answerLines: event.answerLines } : {}),
     });
     const approval: ApprovalMessage = { message: event.message };
     state.approvals.set(event.nodeId, approval);
@@ -187,7 +198,7 @@ export class SlackWorkflowBridge {
       logFailure('slack.bridge_approval_post_failed', err);
       state.approvalDeliveryFailed = true;
       // With neither a card nor recovery text in Slack, only the operator can act on the
-      // pause, so the log names the run for the Web UI or `archon workflow approve`.
+      // pause, so the log names the run for the Web UI or `archon workflow attention`.
       if (!(await this.updateStatusMessage(state)))
         logFailure('slack.bridge_approval_undelivered', err, event.runId);
     }
@@ -318,7 +329,7 @@ export class SlackWorkflowBridge {
 
   private registerActionHandlers(): void {
     const app = this.adapter.getApp();
-    app.action<BlockButtonAction>(/^(approve|reject|respond):/, async ({ ack, body, action }) => {
+    app.action<BlockButtonAction>(GATE_ACTION_PATTERN, async ({ ack, body, action }) => {
       await ack();
       await this.handleApprovalDecision(body, action);
     });
@@ -332,16 +343,13 @@ export class SlackWorkflowBridge {
     body: BlockButtonAction,
     action: ButtonAction
   ): Promise<void> {
-    const parsed = parseApprovalAction(action);
-    if (!parsed) return;
-    const { runId, nodeId, decision, pauseId } = parsed;
+    const runAction = parseNoticeAction(action.value, body.user.id);
+    if (runAction?.action !== 'answer') return;
+    // The card this button is on, and the run and gate it was posted for, while this
+    // process still holds them.
+    const card = this.approvalCard(body.message?.ts);
     try {
-      const result = await this.ctx.runAction({
-        action: 'respond',
-        runId,
-        sender: { platformUserId: body.user.id },
-        response: { nodeId, decision, pauseId },
-      });
+      const result = await this.ctx.runAction(runAction);
       if (result.status === 'rejected') return;
       if (result.status === 'forbidden') {
         await this.postForbiddenAction(body, result.message);
@@ -350,28 +358,36 @@ export class SlackWorkflowBridge {
       if (result.status === 'refused') {
         await this.postActionNote(
           body,
-          runId,
+          card?.state.runId,
           `:warning: ${result.message}` + (result.abandonHint ? `\n${result.abandonHint}` : '')
         );
         return;
       }
       await this.applyResolutionEdit({
-        runId,
-        nodeId,
-        decision,
+        card,
+        decision: runAction.choose?.[0] ?? '',
         actorId: body.user.id,
         messageTs: body.message?.ts,
         channel: body.channel?.id,
         outcomeNote: resolutionNote(result.result),
       });
     } catch (err) {
-      logFailure('action.respond', err);
+      logFailure('action.answer', err);
       await this.postActionNote(
         body,
-        runId,
-        ':warning: Could not record the gate response. Check the current run status and server logs.'
+        card?.state.runId,
+        ':warning: Could not record the gate answer. Check the current run status and server logs.'
       );
     }
+  }
+
+  /** The run and gate an approval card posted as `ts` belongs to. */
+  private approvalCard(ts: string | undefined): ApprovalCard | undefined {
+    if (ts === undefined) return undefined;
+    for (const state of this.runs.values())
+      for (const [nodeId, approval] of state.approvals)
+        if (approval.ts === ts) return { state, nodeId, approval };
+    return undefined;
   }
 
   private async postForbiddenAction(body: BlockButtonAction, text: string): Promise<void> {
@@ -432,7 +448,7 @@ export class SlackWorkflowBridge {
     let note = `Stopped the run's live owner process (pid ${String(result.pid)}), then cancelled the run.`;
     for (const warning of result.cleanupWarnings ?? []) note += `\n:warning: ${warning}`;
     if (result.cascadeFailures > 0)
-      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`${descriptor.workflowCommand.prefix}status\`.`;
+      note += `\n:warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`;
     if (result.blockedParentRunId)
       note += `\n:warning: Parent run \`${result.blockedParentRunId}\` was blocked on this sub-run and stays paused. Resume it so it reads this sub-run's outcome, or abandon it too.`;
     await this.postActionNote(body, runId, note);
@@ -451,10 +467,10 @@ export class SlackWorkflowBridge {
 
   private async postActionNote(
     body: BlockButtonAction,
-    runId: string,
+    runId: string | undefined,
     text: string
   ): Promise<void> {
-    const state = this.runs.get(runId);
+    const state = runId === undefined ? undefined : this.runs.get(runId);
     const fallbackChannel = body.channel?.id;
     const fallbackThreadTs = body.message?.ts;
     const target = state
@@ -480,8 +496,7 @@ export class SlackWorkflowBridge {
   }
 
   private async applyResolutionEdit(args: {
-    runId: string;
-    nodeId: string;
+    card: ApprovalCard | undefined;
     decision: string;
     actorId: string;
     messageTs?: string;
@@ -489,18 +504,13 @@ export class SlackWorkflowBridge {
     outcomeNote?: string;
   }): Promise<void> {
     if (!args.messageTs || !args.channel) return;
-    const state = this.runs.get(args.runId);
-    const approval = state?.approvals.get(args.nodeId);
-    const originalMessage = approval?.message ?? '(approval gate)';
-    if (state) {
-      state.approvals.delete(args.nodeId);
-    }
+    const { card } = args;
+    if (card) card.state.approvals.delete(card.nodeId);
     const { blocks, fallbackText } = buildApprovalResolutionBlocks({
-      runId: args.runId,
-      nodeId: args.nodeId,
+      ...(card ? { runId: card.state.runId } : {}),
       decision: args.decision,
       actorUserId: args.actorId,
-      originalMessage,
+      originalMessage: card?.approval.message ?? '(approval gate)',
       outcomeNote: args.outcomeNote,
     });
     try {
@@ -516,46 +526,32 @@ export class SlackWorkflowBridge {
   }
 }
 
-function parseApprovalAction(action: ButtonAction): SlackApprovalAction | undefined {
-  if (action.value !== undefined) return parseApprovalValue(action.value);
-  const [prefix, runId, ...path] = action.action_id.split(':');
-  if (!runId) return undefined;
-  const decision = prefix === 'respond' ? path.pop() : prefix;
-  if (!decision || !['respond', 'approve', 'reject'].includes(prefix ?? '')) return undefined;
-  const nodeId = path.join(':');
-  return nodeId ? { runId, nodeId, decision } : undefined;
-}
-
-function notResumedNote(result: { waitingForCapacity?: true }): string {
-  return result.waitingForCapacity ? CAPACITY_WAIT_NOTE : RESUME_NOT_ACCEPTED_NOTE;
-}
-
-function rejectionNote(result: Extract<RunActionResult, { kind: 'rejected' }>): string {
-  if (result.cancelled)
-    return [
-      result.maxAttemptsReached ? 'cancelled — max reject attempts reached' : 'cancelled',
-      ...(result.cleanupWarnings ?? []).map(warning => `warning: ${warning}`),
-    ].join(' — ');
-  if (!result.resumed) return notResumedNote(result);
-  if (result.writeBack) return 'recorded — workflow resumed to discard the container changes';
-  return result.newMode
-    ? 'recorded — workflow resumed'
-    : 'recorded — workflow resumed and will retry with feedback';
+/**
+ * Why the run did not continue. `recorded` is true when the action recorded an answer or a
+ * decision first; a plain resume records nothing.
+ */
+function notResumedNote(
+  result: Pick<Extract<RunActionResult, { resumed: boolean }>, 'waitingForCapacity' | 'refusal'>,
+  recorded: boolean
+): string {
+  const note = result.waitingForCapacity
+    ? CAPACITY_WAIT_NOTE
+    : result.refusal
+      ? `not resumed: ${result.refusal.message}`
+      : RESUME_NOT_ACCEPTED_NOTE;
+  return recorded ? `recorded — ${note}` : note;
 }
 
 export function resolutionNote(result: RunActionResult): string | undefined {
   switch (result.kind) {
-    case 'approved':
-      return !result.resumed
-        ? notResumedNote(result)
-        : result.type === 'interactive_loop'
-          ? 'workflow resumed — finalizes if the gate paused after a completion condition was met, otherwise the loop runs another iteration'
-          : 'workflow resumed';
-    case 'rejected':
-      return rejectionNote(result);
     case 'answered':
+      if (result.cancelled === true)
+        return ['cancelled', ...(result.cleanupWarnings ?? []).map(w => `warning: ${w}`)].join(
+          ' — '
+        );
+      return result.resumed ? 'workflow resumed' : notResumedNote(result, true);
     case 'resumed':
-      return result.resumed ? 'workflow resumed' : notResumedNote(result);
+      return result.resumed ? 'workflow resumed' : notResumedNote(result, false);
     case 'pending':
     case 'cooperative':
     case 'stopped':

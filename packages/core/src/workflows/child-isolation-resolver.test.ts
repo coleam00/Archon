@@ -54,6 +54,7 @@ const mockIsolationDbCreate = mock((_env: { metadata: Record<string, unknown> })
 );
 
 mock.module('../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   create: mockIsolationDbCreate,
 }));
 

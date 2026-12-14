@@ -19,6 +19,11 @@ export const chatEmptySchema = z.strictObject({});
 export const chatStartFailureSchema = z.object({ retryable: z.boolean() });
 export const chatInboundSchema = z.object({
   conversationId: z.string().min(1),
+  /**
+   * The platform's id for this message, unique within its conversation. A run the message
+   * starts names it in its `workflow_started` event (`triggerMessageId`).
+   */
+  messageId: z.string().min(1).optional(),
   parentConversationId: z.string().min(1).optional(),
   text: z.string(),
   threadContext: z.string().optional(),

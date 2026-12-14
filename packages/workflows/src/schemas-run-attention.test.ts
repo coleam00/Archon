@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import { approvalContextSchema, continuablePause } from './schemas/workflow-run';
-import { runAttention, isRunBlockedOnChild, isFanOutBlockReleased } from './schemas';
+import { runAttention, isRunBlockedOnChild, isChildBlockReleased, readChildBlock } from './schemas';
 import type { RunAttentionInput, SuspendReason, WorkflowRunStatus } from './schemas';
 
 describe('runAttention', () => {
@@ -70,6 +70,7 @@ describe('runAttention', () => {
         runId: 'run-1',
         nodeId: 'recover-ci.operator-action',
         occurrence: 'legacy:recover-ci.operator-action',
+        ref: 'run-1:legacy:recover-ci.operator-action',
         message: 'Rerun the failing check, then resume.',
         form: 'message',
         options: [],
@@ -93,6 +94,7 @@ describe('runAttention', () => {
           runId: 'run-1',
           nodeId: 'ask',
           occurrence: 'pause-1',
+          ref: 'run-1:pause-1',
           message: 'Which base?',
           form: 'select',
           options: [{ id: 'use-main', label: 'Main' }],
@@ -110,16 +112,6 @@ describe('runAttention', () => {
           answeredVia: 'cli',
           answeredAt: '2026-08-28T10:05:00.000Z',
         })
-      ).toBeNull();
-    });
-
-    test('a resolved child_workflow gate is still nobody’s decision', () => {
-      // Order matters: resolution is checked before the child redirect, so a gate
-      // already resolved never re-addresses a human at the child.
-      expect(
-        runAttention(
-          pausedOn(gate({ type: 'child_workflow', childRunId: 'kid', resolved: 'approved' }))
-        )
       ).toBeNull();
     });
   });
@@ -166,7 +158,9 @@ describe('runAttention', () => {
         runId: 'run-1',
         respondTo: { runId: 'run-1', nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: 'run-1:legacy:review',
         message: 'Approve the plan.',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       });
     });
   });
@@ -183,33 +177,45 @@ describe('runAttention', () => {
     }
   );
 
-  describe('blocked on a child', () => {
-    test('reports the block and never claims a human is needed', () => {
-      // The parent row cannot tell "child on a gate" from "child still running",
+  describe('blocked on sub-runs', () => {
+    const childrenWait = (childRunIds: string[]) => ({
+      owner: 'node',
+      nodeId: 'sub',
+      kind: 'children',
+      pauseId: 'p1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      childRunIds,
+    });
+
+    test('a children wait reports the block and never claims a human is needed', () => {
+      // The parent row cannot tell "child at its own pause" from "child still running",
       // so asserting awaiting_response here would wake a host for normal progress.
+      const attention = runAttention({
+        id: 'run-1',
+        status: 'paused',
+        metadata: { wait: childrenWait(['kid']), pause_cause: 'child' },
+      });
+      expect(attention).toEqual({
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'sub',
+        childRunIds: ['kid'],
+      });
+    });
+
+    test('a legacy child_workflow gate reads as a block on its one child', () => {
       const attention = runAttention(
         pausedOn(gate({ type: 'child_workflow', nodeId: 'sub', childRunId: 'kid' }))
       );
       expect(attention).toEqual({
-        kind: 'blocked_on_child',
+        kind: 'blocked_on_children',
         runId: 'run-1',
-        childRunId: 'kid',
         nodeId: 'sub',
+        childRunIds: ['kid'],
       });
     });
 
-    test('a block pointer with nothing to follow is unreadable, not a redirect', () => {
-      for (const childRunId of [undefined, '']) {
-        const attention = runAttention(
-          pausedOn(gate({ type: 'child_workflow', nodeId: 'sub', childRunId }))
-        );
-        expect(attention).toMatchObject({ kind: 'unreadable', reason: 'child_pointer_missing' });
-      }
-    });
-  });
-
-  describe('blocked on fan-out children', () => {
-    test('reports every child it waits on, never its own item', () => {
+    test('a legacy fan_out gate reports every child it waits on', () => {
       const attention = runAttention(
         pausedOn(gate({ type: 'fan_out', nodeId: 'work', childRunIds: ['k0', 'k2'] }))
       );
@@ -221,13 +227,38 @@ describe('runAttention', () => {
       });
     });
 
-    test('a fan-out block with no children recorded is unreadable', () => {
+    test('a legacy block pointer with nothing to follow is unreadable, not a redirect', () => {
+      for (const childRunId of [undefined, '']) {
+        const attention = runAttention(
+          pausedOn(gate({ type: 'child_workflow', nodeId: 'sub', childRunId }))
+        );
+        expect(attention).toMatchObject({ kind: 'unreadable', reason: 'child_pointer_missing' });
+      }
       for (const childRunIds of [undefined, []]) {
         const attention = runAttention(
           pausedOn(gate({ type: 'fan_out', nodeId: 'work', childRunIds }))
         );
         expect(attention).toMatchObject({ kind: 'unreadable', reason: 'child_pointer_missing' });
       }
+    });
+
+    test('an operator pause or a source release beside a children wait is no block', () => {
+      const operatorPaused = {
+        id: 'run-1',
+        status: 'paused' as const,
+        metadata: { wait: childrenWait(['kid']), pause_cause: 'operator' },
+      };
+      expect(runAttention(operatorPaused)).toBeNull();
+      expect(readChildBlock(operatorPaused)).toBeUndefined();
+      const released = {
+        id: 'run-1',
+        status: 'paused' as const,
+        metadata: {
+          wait: childrenWait(['kid']),
+          source_release: { nodeId: 'sub', releasedAt: '2026-08-28T10:00:00.000Z' },
+        },
+      };
+      expect(readChildBlock(released)).toBeUndefined();
     });
   });
 
@@ -313,51 +344,72 @@ describe('runAttention', () => {
   });
 });
 
-describe('fan-out block predicates (#4044)', () => {
-  const fanOutGate = (childRunIds: string[], unspawnedItems = 0) =>
-    approvalContextSchema.parse({
-      type: 'fan_out',
-      nodeId: 'work',
-      message: 'waiting',
-      childRunIds,
-      unspawnedItems,
+describe('child block predicates', () => {
+  const blockOf = (childRunIds: string[], unspawnedItems = 0) => {
+    const block = readChildBlock({
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'work',
+          kind: 'children',
+          pauseId: 'p1',
+          waitingSince: '2026-08-28T10:00:00.000Z',
+          childRunIds,
+          unspawnedItems,
+        },
+      },
     });
+    if (block?.kind !== 'block') throw new Error('Expected a child block');
+    return block;
+  };
   const statuses =
     (map: Record<string, WorkflowRunStatus>) =>
     (id: string): WorkflowRunStatus | undefined =>
       map[id];
 
-  test('isRunBlockedOnChild is true only for a listed child of a paused fan-out parent', () => {
-    const parent = { status: 'paused' as const, metadata: { approval: fanOutGate(['a', 'b']) } };
+  test('isRunBlockedOnChild is true only for a listed child of a paused parent', () => {
+    const wait = { owner: 'node', nodeId: 'work', kind: 'children', pauseId: 'p1' };
+    const parent = {
+      status: 'paused' as const,
+      metadata: {
+        wait: { ...wait, waitingSince: '2026-08-28T10:00:00.000Z', childRunIds: ['a', 'b'] },
+      },
+    };
     expect(isRunBlockedOnChild(parent, 'b')).toBe(true);
     expect(isRunBlockedOnChild(parent, 'c')).toBe(false);
     expect(isRunBlockedOnChild({ ...parent, status: 'running' }, 'b')).toBe(false);
+    // A run paused on the gate an older build wrote still reads as blocked.
+    const legacy = approvalContextSchema.parse({
+      type: 'fan_out',
+      nodeId: 'work',
+      message: 'waiting',
+      childRunIds: ['a'],
+    });
+    expect(isRunBlockedOnChild({ status: 'paused', metadata: { approval: legacy } }, 'a')).toBe(
+      true
+    );
+  });
+
+  test('a single child releases its parent only once it is terminal', () => {
+    expect(isChildBlockReleased(blockOf(['a']), statuses({ a: 'paused' }))).toBe(false);
+    expect(isChildBlockReleased(blockOf(['a']), statuses({ a: 'completed' }))).toBe(true);
   });
 
   test('released once every listed child is terminal', () => {
-    const gate = fanOutGate(['a', 'b']);
-    expect(isFanOutBlockReleased(gate, statuses({ a: 'completed', b: 'failed' }))).toBe(true);
-    expect(isFanOutBlockReleased(gate, statuses({ a: 'completed', b: 'paused' }))).toBe(false);
+    const block = blockOf(['a', 'b']);
+    expect(isChildBlockReleased(block, statuses({ a: 'completed', b: 'failed' }))).toBe(true);
+    expect(isChildBlockReleased(block, statuses({ a: 'completed', b: 'paused' }))).toBe(false);
   });
 
   test('a missing child row counts as finished', () => {
-    expect(isFanOutBlockReleased(fanOutGate(['a', 'b']), statuses({ a: 'cancelled' }))).toBe(true);
+    expect(isChildBlockReleased(blockOf(['a', 'b']), statuses({ a: 'cancelled' }))).toBe(true);
   });
 
   test('with unspawned items, one finished child frees a slot', () => {
-    const gate = fanOutGate(['a', 'b'], 3);
-    expect(isFanOutBlockReleased(gate, statuses({ a: 'completed', b: 'paused' }))).toBe(true);
-    expect(isFanOutBlockReleased(gate, statuses({ a: 'running', b: 'paused' }))).toBe(false);
-  });
-
-  test('never releases a gate of another type', () => {
-    const gate = approvalContextSchema.parse({
-      type: 'child_workflow',
-      nodeId: 'sub',
-      message: 'blocked',
-      childRunId: 'a',
-    });
-    expect(isFanOutBlockReleased(gate, statuses({ a: 'completed' }))).toBe(false);
+    const block = blockOf(['a', 'b'], 3);
+    expect(isChildBlockReleased(block, statuses({ a: 'completed', b: 'paused' }))).toBe(true);
+    expect(isChildBlockReleased(block, statuses({ a: 'running', b: 'paused' }))).toBe(false);
   });
 });
 

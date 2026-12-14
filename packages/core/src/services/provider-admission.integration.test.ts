@@ -71,7 +71,10 @@ beforeAll(() => {
       },
       async listModels({ signal }) {
         signal.throwIfAborted();
-        return { models: [{ id: `${this.getType()}/model` }] };
+        return {
+          state: 'models' as const,
+          models: [{ id: `${this.getType()}/model`, label: 'Model' }],
+        };
       },
       async resolveCredentialModel(request): Promise<string> {
         return `${this.getType()}/${request.model ?? 'default'}`;
@@ -291,6 +294,35 @@ describe('provider admission wrapper', () => {
     first.release();
     await firstRun;
     expect(await holderCount()).toBe(0);
+  });
+
+  test('a cancel that lands while the admission is in flight gives the slot straight back', async () => {
+    await writeCaps({ [PROVIDER]: 1 });
+    scripts.set('a', async function* () {
+      yield { type: 'result' };
+    });
+    // Not aborted when the waiter checks before admitting, aborted by the time it is admitted.
+    let reads = 0;
+    const signal = {
+      get aborted() {
+        reads += 1;
+        return reads > 1;
+      },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    } as unknown as AbortSignal;
+    const events: ProviderAdmissionEvent[] = [];
+    await expect(
+      drain(
+        getAgentProvider(PROVIDER, POLL_MS).sendQuery('a', '/tmp', undefined, {
+          abortSignal: signal,
+          onAdmission: event => events.push(event),
+        })
+      )
+    ).rejects.toBeInstanceOf(ProviderAdmissionAbortedError);
+    expect(calls).toHaveLength(0);
+    expect(await holderCount()).toBe(0);
+    expect(events.map(event => event.state)).toEqual(['released']);
   });
 
   test('the slot is released only after the provider stream has closed', async () => {
@@ -522,6 +554,24 @@ describe('attempt holder liveness', () => {
     expect((await listProviderAttemptHolders()).map(h => h.attemptId)).toEqual([local]);
   });
 
+  test('a holder is listed with its stored acquisition time in ISO 8601 UTC', async () => {
+    const holder = await insertAttempt(currentProcessOwner);
+    // The column holds datetime('now') text: UTC with no zone marker.
+    await getDatabase().query(
+      `UPDATE remote_agent_resource_slot_holders SET acquired_at = '2026-01-01 00:00:00'
+        WHERE holder_id = $1`,
+      [holder]
+    );
+    const [listed] = await listProviderAttemptHolders();
+    expect(listed).toMatchObject({ attemptId: holder, acquiredAt: '2026-01-01T00:00:00.000Z' });
+    // Read side only: the stored text is not rewritten.
+    const stored = await getDatabase().query<{ acquired_at: string }>(
+      'SELECT acquired_at FROM remote_agent_resource_slot_holders WHERE holder_id = $1',
+      [holder]
+    );
+    expect(stored.rows[0]?.acquired_at).toBe('2026-01-01 00:00:00');
+  });
+
   test.each([-999999, 1.5])(
     'a holder row with pid %p blocks admission but is listed and released on its own',
     async pid => {
@@ -691,13 +741,13 @@ test('forwards provider diagnostics and model listing without acquiring capacity
   expect(await provider.diagnose?.({ signal: new AbortController().signal })).toEqual({
     checks: [{ id: PROVIDER, label: 'Provider', status: 'ok', message: 'Ready' }],
   });
-  expect(await provider.listModels?.({ signal: new AbortController().signal })).toEqual({
-    models: [{ id: `${PROVIDER}/model` }],
-  });
+  expect(
+    await provider.listModels({ scope: 'install', env: {}, signal: new AbortController().signal })
+  ).toEqual({ state: 'models', models: [{ id: `${PROVIDER}/model`, label: 'Model' }] });
   const controller = new AbortController();
   controller.abort(new Error('cancelled'));
   const error = await provider
-    .listModels?.({ signal: controller.signal })
+    .listModels({ scope: 'install', env: {}, signal: controller.signal })
     .catch((cause: unknown) => cause);
   expect(error).toEqual(new Error('cancelled'));
   expect(calls).toHaveLength(0);

@@ -5,30 +5,25 @@ import { Readable, Writable } from 'node:stream';
 import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { z } from 'zod';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { type ProviderLog, connectProvider } from '@archon/provider-contract/plugin';
-import type { ProviderConfigParser } from '@archon/provider-contract';
 import { descriptor as claude } from './claude/descriptor';
 import { descriptor as codex } from './codex/descriptor';
 import { descriptor as pi } from './community/pi/descriptor';
-import { parseClaudeConfigStrict } from './claude/config';
-import { parseCodexConfigStrict } from './codex/config';
-import { parsePiConfigStrict } from './community/pi/config';
+import { descriptorRegistration } from './descriptor-registration';
 
 const trackTempRoot = trackTempRoots();
 const providers = [
   {
     descriptor: claude,
     path: 'claude',
-    parse: parseClaudeConfigStrict,
     valid: { model: 'sonnet', settingSources: ['project'], claudeBinaryPath: '/binary' },
     invalid: [{ settingSources: ['bad'] }, { claudeBinaryPath: '' }],
   },
   {
     descriptor: codex,
     path: 'codex',
-    parse: parseCodexConfigStrict,
     valid: {
       model: 'gpt-5',
       modelReasoningEffort: 'high',
@@ -45,7 +40,6 @@ const providers = [
   {
     descriptor: pi,
     path: 'community/pi',
-    parse: parsePiConfigStrict,
     valid: {
       model: 'google/gemini',
       interactive: false,
@@ -61,42 +55,31 @@ const providers = [
   },
 ];
 
-for (const { descriptor, path, parse, valid, invalid } of providers) {
-  test(`${descriptor.id} descriptor validates the strict parser's config fixtures in every scope`, () => {
-    const parser: ProviderConfigParser = parse;
+function rejects(parse: () => unknown): boolean {
+  try {
+    parse();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+for (const { descriptor, path, valid, invalid } of providers) {
+  test(`${descriptor.id} registration accepts valid config and rejects invalid config in every scope`, () => {
+    const { parseConfig } = descriptorRegistration(descriptor, () => {
+      throw new Error('not started');
+    });
     for (const scope of ['install', 'run', 'snapshot'] as const) {
-      const schema = z.fromJSONSchema(descriptor.config![scope]);
-      const fixtures: Record<string, unknown>[] = [
-        {},
-        valid,
-        { model: ' ' },
-        { model: 1 },
-        { unknown: true },
-        ...invalid,
-      ];
-      if (descriptor.id === 'pi')
-        fixtures.push(
-          { env: { TOKEN: 'secret' }, maxConcurrent: 2 },
-          { env: { TOKEN: 1 } },
-          { maxConcurrent: 0 }
-        );
-      for (const fixture of fixtures) {
-        let accepted = true;
-        try {
-          parser(fixture, scope);
-        } catch {
-          accepted = false;
-        }
-        expect({ scope, fixture, accepted: schema.safeParse(fixture).success }).toEqual({
+      expect(() => parseConfig(valid, scope)).not.toThrow();
+      for (const fixture of [{ model: ' ' }, { model: 1 }, { unknown: true }, ...invalid]) {
+        expect({ scope, fixture, rejected: rejects(() => parseConfig(fixture, scope)) }).toEqual({
           scope,
           fixture,
-          accepted,
+          rejected: true,
         });
       }
-      expect(schema.safeParse(valid).success).toBe(true);
-      expect(schema.safeParse({ model: ' ' }).success).toBe(false);
       if (scope === 'snapshot') {
-        const snapshot = parser(valid, scope);
+        const snapshot = parseConfig(valid, scope);
         expect(snapshot).not.toHaveProperty(`${descriptor.id}BinaryPath`);
         expect(snapshot).not.toHaveProperty('settingSources');
         expect(snapshot).not.toHaveProperty('env');
@@ -216,6 +199,20 @@ test('binary diagnostics report resolution failures with redacted evidence and s
       status: 'fail',
       message: 'Provider binary could not resolve or spawn: resolver failed: [REDACTED]',
     });
+    // Not in the env and not passed by the caller: only registration masks it.
+    const token = 'registered-diagnostic-token-0123';
+    registerSecret(token);
+    const registered = await diagnoseBinary(
+      'binary',
+      'Provider binary',
+      () => {
+        throw new Error(`resolver failed: ${token}`);
+      },
+      new AbortController().signal
+    );
+    expect(registered.checks[0]?.message).toBe(
+      'Provider binary could not resolve or spawn: resolver failed: [REDACTED]'
+    );
     const absent = await diagnoseBinary(
       'binary',
       'Provider binary',

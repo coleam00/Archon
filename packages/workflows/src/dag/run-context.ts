@@ -5,6 +5,7 @@ import type { InteractionAdmission } from '../interaction-admission';
 import { newNodeInvocation, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
 import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
+import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
@@ -26,6 +27,7 @@ import type {
   WorkflowRun,
 } from '../schemas';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
+import type { ReplayPlan } from './replay-plan';
 import type { RunBudgetLedger } from '../run-budget';
 import {
   isExportedSessionKey,
@@ -247,6 +249,11 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * deletion still stop between layers, and unclaimed instances still cannot start.
    */
   claimedWorkPausePolicy?: ClaimedWorkPausePolicy;
+  /**
+   * What this pass does with each node of `layers`: reuse, replay a failure, run, or decide
+   * live. Run-start preflight checks the same plan, so a node it did not check never dispatches.
+   */
+  replayPlan: ReplayPlan;
   /** Resume cache: node ids that completed in a prior run (top-level only; undefined for body). */
   priorCompletedNodes?: Map<string, PersistedNodeOutput>;
   /**
@@ -372,7 +379,9 @@ export function aiNodeEnvironment(
 ): Record<string, string> {
   return buildAiNodeEnvironment(
     execution,
-    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {})
+    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {}),
+    // The engine's own home: project env cannot move the install a node acts on.
+    agentArchonHomeEnv()
   );
 }
 

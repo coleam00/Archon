@@ -37,8 +37,10 @@ export function declaredSkillRoots(
   cwd: string,
   scope: SkillRootScope = {}
 ): string[] {
-  // `HOME` first: Bun's os.homedir() ignores it, which tests with a staged home rely on.
-  const home = process.env.HOME ?? homedir();
+  // Read `HOME` before `homedir()`: Bun's homedir() reads `HOME` once at process
+  // start, so a HOME set later in the process (tests staging a temp home) would
+  // be ignored. An empty HOME is no home, so it falls through to homedir().
+  const home = process.env.HOME || homedir();
   const { userDirectory } = discovery;
   const userRoot = userDirectory
     ? scope.env?.[userDirectory.env] ||

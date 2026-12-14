@@ -187,6 +187,17 @@ describe('forge plugin discovery and dispatch', () => {
     });
   });
 
+  test('a failed plugin that prints the address it was given shows no credential', async () => {
+    const remote = 'https://user:synthetic-secret@forge.example/a/b';
+    const { response } = await dispatchForge(
+      { operationId: 'failed', op: 'resolve', remote },
+      { discovery: await discoverPlugins({ config: config('remote-error') }) }
+    );
+    if (response.ok) throw new Error('expected the plugin to fail');
+    expect(response.error.message).toContain('forge.example/a/b');
+    expect(response.error.message).not.toContain('synthetic-secret');
+  });
+
   test('does not execute an undeclared operation', async () => {
     const discovery = await discoverPlugins({
       config: config('unsupported'),

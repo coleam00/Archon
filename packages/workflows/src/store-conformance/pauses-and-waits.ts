@@ -20,6 +20,7 @@ import {
   type WorkflowRun,
 } from '../schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from '../schemas/pause-cause';
+import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '../schemas/continuation-give-up';
 import { heldRunOf, listAttentionQueue } from '../attention-queue';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
@@ -127,6 +128,49 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       });
       expect(await types(store, run.id)).toEqual(['workflow_unpaused', 'node_suspended']);
     });
+    test('a children wait pauses blocked on sub-runs with its node row, waits on no clock, and ends at admission', async () => {
+      const run = await running(store, { metadata: { approval } });
+      const children: WorkflowWaitContext = {
+        owner: 'node',
+        nodeId: 'sub',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        childRunIds: ['kid-1', 'kid-2'],
+        unspawnedItems: 1,
+      };
+      await store.pauseWorkflowRunForWait(run.id, children, {
+        kind: 'started',
+        stepName: 'sub',
+        nodeEvent: {
+          workflow_run_id: run.id,
+          event_type: 'node_suspended',
+          step_name: 'sub',
+          data: {},
+        },
+      });
+      const paused = await store.getWorkflowRun(run.id);
+      if (!paused) throw new Error('Expected the paused run');
+      expect(paused.status).toBe('paused');
+      expect(paused.metadata.approval).toBeUndefined();
+      expect(paused.metadata.wait).toEqual(children);
+      expect(paused.metadata[PAUSE_CAUSE_METADATA_KEY]).toBe('child');
+      const events = await store.listWorkflowEvents(run.id);
+      expect(events.map(event => event.event_type)).toEqual(['wait_started', 'node_suspended']);
+      expect(events[0]?.data).toEqual({ kind: 'children', child_run_ids: ['kid-1', 'kid-2'] });
+      // Nothing continues it on a clock or an answer: its children's hooks do.
+      expect(pendingWorkflowWaitDeadline(paused)).toBeUndefined();
+      expect(continuablePauseCursor(paused)).toBeUndefined();
+      expect(
+        (await store.listDueWorkflowContinuations(new Date('2100-01-01T00:00:00.000Z'), 10)).map(
+          row => row.id
+        )
+      ).not.toContain(run.id);
+      const resumed = await store.resumeWorkflowRun(run.id);
+      expect(resumed.metadata.wait).toBeUndefined();
+      expect((await store.getWorkflowRun(run.id))?.metadata.wait).toBeUndefined();
+    });
+
     test('refuses unknown wait fields without changing the run or events', async () => {
       const run = await running(store);
       const before = await store.getWorkflowRun(run.id);
@@ -448,6 +492,32 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         earlier.id,
         later.id,
       ]);
+    });
+    test('a run whose checkout is gone is due no more, while a source give-up stays due', async () => {
+      const giveUp = (reason?: 'checkout_gone') => ({
+        ...(reason === undefined ? {} : { reason }),
+        at: wait.resumeAt,
+        attempts: 1,
+        path: '/worktrees/gone',
+        cursor: deadlineWaitCursor(wait),
+      });
+      const gone = await running(store);
+      await store.pauseWorkflowRunForWait(gone.id, wait, { kind: 'started', stepName: 'wait' });
+      await store.updateWorkflowRun(gone.id, {
+        metadata: { [CONTINUATION_GIVEN_UP_METADATA_KEY]: giveUp('checkout_gone') },
+      });
+      const unreadable = await running(store);
+      await store.pauseWorkflowRunForWait(unreadable.id, wait, {
+        kind: 'started',
+        stepName: 'wait',
+      });
+      await store.updateWorkflowRun(unreadable.id, {
+        metadata: { [CONTINUATION_GIVEN_UP_METADATA_KEY]: giveUp() },
+      });
+      const now = new Date(Date.parse(wait.resumeAt) + 1000);
+      const due = (await store.listDueWorkflowContinuations(now, 10)).map(run => run.id);
+      expect(due).toContain(unreadable.id);
+      expect(due).not.toContain(gone.id);
     });
     test('an answered gate is due once, at its exact occurrence, and an open one never is', async () => {
       const due = async (): Promise<string[]> =>

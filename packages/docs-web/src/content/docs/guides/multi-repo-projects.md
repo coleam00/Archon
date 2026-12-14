@@ -22,7 +22,7 @@ archon workflow run archon-investigate --folder "How do these services call each
 # → Folder project — running in place (no worktree isolation).
 ```
 
-You can also register before the first run from the CLI (`archon project add ~/platform --folder`), from chat (`/register-project --folder platform ~/platform`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without an explicit choice, web and chat auto-detect non-git paths as folders and git paths as repos. An existing repo registration is not converted.
+You can also register before the first run from the CLI (`archon project add ~/platform --folder`), from chat (`/register-project --folder platform ~/platform`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
 
 ## How work happens across repos
 
@@ -38,7 +38,7 @@ You can also register before the first run from the CLI (`archon project add ~/p
 
 ## When you want isolation for one service
 
-Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected, and `/worktree` reports "not applicable". If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
+Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected. If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
 
 ```bash
 cd ~/platform/auth-service       # a real git repo

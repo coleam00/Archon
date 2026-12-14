@@ -51,13 +51,13 @@ import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
 import { validateDagStructure } from './loader/dag-structure';
-import {
-  validateLoopGroupProseCompletion,
-  validateRunBudgetShape,
-  validateWorkflowResultContract,
-} from './loader/contracts';
+import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
 import { resolveWorkflow } from './graph-plan';
-import { attachForwardedFanOutWith, type IncludeCommandContent } from './compiled-command';
+import {
+  attachComposedFanOutBody,
+  attachForwardedFanOutWith,
+  type IncludeCommandContent,
+} from './compiled-command';
 import { IncludeExpansionError } from './include/expansion-error';
 import {
   boundaryIdComponent,
@@ -206,10 +206,9 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
 
   // Collapse this workflow's own node-affecting scope onto its own nodes BEFORE
   // anything is inlined, so each node carries what its AUTHOR declared and the
-  // workflow-level layer is gone by the time a parent's could reach it. This replaces
-  // the old byte-for-byte fast path for include-free workflows — every workflow is
-  // cloned now, deliberately: the alternative is a workflow that behaves differently
-  // depending on whether it happens to contain an `include:`.
+  // workflow-level layer is gone by the time a parent's could reach it. Every workflow is
+  // cloned, include-free ones too, so behaviour never depends on whether a workflow
+  // contains an `include:`.
   const collapsed = collapseWorkflowScope(raw);
   // Capability requirements union UPWARD (#1764): a composed workflow's `requires:` is
   // a fact about what its nodes need, not a choice the composing run makes. Dropping it
@@ -229,7 +228,6 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
       includeAliases: expanded.includeAliases,
       commandContents: expansion.commandContents,
     }) ||
-    validateLoopGroupProseCompletion(expanded.nodes) ||
     // Only here: a producer inside an included block is invisible before flattening.
     validateTypedOutputOrder(expanded.nodes);
   if (structureError) {
@@ -400,7 +398,7 @@ function expandComposeFanOut(
   // Exercise the exact ordinary-include instantiation once at load time. Width is
   // still deferred, but the block's input contract and packaged command resources
   // are static and must fail before upstream nodes can spend.
-  const { forwardedSettings } = instantiateResolvedInclude(
+  const { forwardedSettings, namespaced } = instantiateResolvedInclude(
     {
       id: node.id,
       kind: 'include',
@@ -420,6 +418,7 @@ function expandComposeFanOut(
   // supply, and each runtime item receives what it supplied. A forward still standing at
   // run time is left to each item's own same-pack instantiation (planComposeInstances).
   if (forwardedSettings.length === 0) {
+    attachComposedFanOutBody(node, namespaced);
     list.expandedNodes.push(node);
     return;
   }
@@ -431,6 +430,7 @@ function expandComposeFanOut(
     },
   };
   attachForwardedFanOutWith(forwarding, forwardedSettings);
+  attachComposedFanOutBody(forwarding, namespaced);
   list.expandedNodes.push(forwarding);
 }
 

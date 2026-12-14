@@ -1,6 +1,5 @@
 import { requireProvider } from '@archon/provider-contract';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/provider-contract';
-import { DEFAULT_SETTING_SOURCES, parseSettingSources } from '@archon/paths/skills';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { isSourceReadFailure } from '../../../workflow-source';
@@ -19,6 +18,7 @@ import {
 import type { ResumeFork } from '../../resume-lineage';
 import { isInsideAny } from '../../checkout-guard';
 import {
+  nodeSkillSources,
   resolveNodeMcp,
   resolveNodeSkills,
   type NodeMcpResolution,
@@ -75,7 +75,7 @@ export async function bindAgentNode(
     cwd,
     discovery: descriptor.skillDiscovery,
     env: ctx.config.envVars,
-    sources: skillSources(node, capabilities, ctx.config.assistants[provider]),
+    sources: nodeSkillSources(node, capabilities, ctx.config.assistants[provider]),
   });
   const nodeMcp = await resolveNodeMcp(
     node.mcp,
@@ -161,19 +161,6 @@ async function reportOptionalSkills(
     optionalSkillsLine(nodeId, provider, unavailable),
     nodeContext
   );
-}
-
-function skillSources(
-  node: AgentNode,
-  capabilities: ProviderCapabilities,
-  assistant: unknown
-): readonly ('project' | 'user')[] | undefined {
-  if (!capabilities.settingSources) return undefined;
-  const configured =
-    assistant !== null && typeof assistant === 'object' && 'settingSources' in assistant
-      ? assistant.settingSources
-      : undefined;
-  return node.settingSources ?? parseSettingSources(configured) ?? DEFAULT_SETTING_SOURCES;
 }
 
 function optionalSkillsLine(

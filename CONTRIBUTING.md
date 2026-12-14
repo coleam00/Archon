@@ -7,7 +7,7 @@ Thank you for your interest in contributing to Archon!
 1. Fork the repository
 2. Clone your fork
 3. Install dependencies: `bun install`
-4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations](packages/docs-web/src/content/docs/reference/configuration.md#env-file-locations) for precedence and the distinction from a target repository's `.env`.
+4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. It is for development settings only. If any file at the checkout root whose name starts with `.env` (`.env.local`, `.envrc`, ...) names `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or a GitHub App key (`GITHUB_APP_*`), the source CLI and server refuse to start and name the file and key. Set those in `~/.archon/.env` (or `ARCHON_HOME/.env`) or export them in your shell; an export is used as is. See [environment file locations](packages/docs-web/src/content/docs/reference/configuration.md#env-file-locations) for precedence and the distinction from a target repository's `.env`.
 5. Start development: `bun run dev`. It uses `~/.archon` unless `ARCHON_HOME` is set; see [Running a checkout](#running-a-checkout) before you run a branch.
 
 ## Development Workflow
@@ -54,6 +54,13 @@ contributes a runner error; later requested groups still run. Bun can omit JUnit
 zero-file runs. An absent report after exit 0 emits a diagnostic and contributes no
 results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
+Every package group writes a private JUnit report, and when a group fails the runner prints
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
+report names no failing test or was never written. A root-owned request with
+`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
+output can be missing from the CI log; the runner's own lines arrive. A request that names
+a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
+only the last `--reporter`.
 
 CI is the full validation gate. While working and before you push, run
 `bun run check:changed`. It finds the packages your change touches against the merge base
@@ -104,11 +111,13 @@ tracked and untracked TypeScript sources outside `packages/providers/`. Import S
 types instead of declaring copies. Independent same-name types and necessary SDK-free
 boundary copies belong in `scripts/sdk-type-exceptions.ts`, one named type per entry
 with a reason. Boundary entries identify the SDK module and the required relationship:
-matching declared fields, an SDK subset, or a local subset. Their conformance test is
-`scripts/sdk-type-conformance.test.ts`, which generates TypeScript assertions importing
-the exact named local declaration and SDK export from each entry. Comparisons compile
-as implementation source; arbitrary proof files and keyed placeholder assertions are
-not accepted. Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
+matching declared fields, an SDK subset, or a local subset. `bun run
+scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
+`scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
+Every type-check compiles it, with `FieldDrift` and its own cases from
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
+Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
@@ -150,6 +159,11 @@ script they import, or the two scripts that decide and judge the run.
 `EVERY_JOB_INPUTS` and `PUSH_ONLY_MODES` in `scripts/should-run-test-suite.ts` are the
 authoritative lists.
 
+On a pull request the jobs run in stages: `static`, then the Linux tests, then Windows, macOS,
+Docker, the built binaries and the scheduled-only files. A stage starts only when nothing before
+it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
+schedule and a dispatch run every stage whatever failed.
+
 To run every job on a branch before it merges, for example when a change touches path
 handling, process spawning or anything else that differs on Windows or macOS, dispatch the
 workflow on the branch: `gh workflow run test.yml --ref <branch>`. The results appear in the
@@ -172,14 +186,16 @@ lists the non-prose files no check reads. On a pull request, `workspaceTestInput
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
 root `scripts/` files that no package test or CI entry point reads skips them, the
 `test-scripts` job still runs, and the `test-suite` check accepts the skip because the gate
-said so. A push to `dev` or `main` skips its jobs only when
-a pull request run already passed every job on the same tree, the ones that wait for the push
-included, and otherwise runs them, so a prose change's test-visible effects are checked on `dev`.
+said so. A push to `dev` or `main` always runs its jobs, so a prose change's test-visible
+effects are checked on `dev`. Pushes to `dev` queue: one run goes at a time, the newest push waits
+behind it, and a newer push replaces the waiting one. One `dev` run can therefore verify several
+merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
+necessarily a run of the merge commit itself.
 
 The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
 run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) when a pull request or an unproven push changes the pack or a
-contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
+`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
+the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
 those paths. Run them locally with `bun run test --plan pack` and
 `bun run validate --only workflow-fixtures`; a single test file runs with
 `bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch

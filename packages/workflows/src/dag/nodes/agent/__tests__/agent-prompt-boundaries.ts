@@ -23,6 +23,7 @@ export function registerToolPromptTests(fixture: ReturnType<typeof setupToolRest
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     }));
@@ -71,6 +72,7 @@ export function registerToolPromptTests(fixture: ReturnType<typeof setupToolRest
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     });
@@ -177,6 +179,7 @@ export function registerToolPromptTests(fixture: ReturnType<typeof setupToolRest
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'codex',
       getCapabilities: mockCodexCapabilities,
     });

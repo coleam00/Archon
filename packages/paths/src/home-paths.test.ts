@@ -1,14 +1,16 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from 'bun:test';
 import { homedir, tmpdir } from 'os';
-import { join, posix, sep, win32 } from 'path';
+import { join, posix, resolve, sep, win32 } from 'path';
 import { existsSync, readFileSync } from 'fs';
 import { lstat } from 'fs/promises';
 import {
+  ARCHON_HOME_INPUT_KEYS,
   expandTilde,
   isDocker,
   isWSL,
   getWSLDistroName,
   getArchonHome,
+  agentArchonHomeEnv,
   getArchonWorkspacesPath,
   isPathInside,
   isInsideArchonWorkspaces,
@@ -116,7 +118,7 @@ describe('home-paths', () => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
       process.env.ARCHON_HOME = '/custom/archon';
-      expect(getArchonHome()).toBe('/custom/archon');
+      expect(getArchonHome()).toBe(resolve('/custom/archon'));
     });
 
     test('expands tilde in ARCHON_HOME', () => {
@@ -131,6 +133,83 @@ describe('home-paths', () => {
       delete process.env.ARCHON_HOME;
       delete process.env.ARCHON_DOCKER;
       expect(getArchonHome()).toBe(join(homedir(), '.archon'));
+    });
+
+    test("reads the install's home from ARCHON_INSTALL_HOME only when ARCHON_HOME is empty", () => {
+      expect(getArchonHome({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        resolve('/inst')
+      );
+      expect(getArchonHome({ ARCHON_INSTALL_HOME: '/inst' })).toBe(resolve('/inst'));
+      // A scratch home an agent exports still wins.
+      expect(getArchonHome({ ARCHON_HOME: '/scratch', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        resolve('/scratch')
+      );
+      expect(getArchonHome({ ARCHON_DOCKER: 'true', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        '/.archon'
+      );
+    });
+
+    test('resolves a relative home against the cwd', () => {
+      expect(getArchonHome({ ARCHON_HOME: 'rel' })).toBe(join(process.cwd(), 'rel'));
+      expect(getArchonHome({ ARCHON_INSTALL_HOME: 'rel' })).toBe(join(process.cwd(), 'rel'));
+    });
+  });
+
+  describe('agentArchonHomeEnv', () => {
+    test("blanks ARCHON_HOME and carries the install's resolved home", () => {
+      const home = join(tmpdir(), 'custom-home');
+      const handoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: home };
+      expect(agentArchonHomeEnv({ ARCHON_HOME: home })).toEqual(handoff);
+      // A nested engine running on the carrier carries the same home on.
+      expect(agentArchonHomeEnv(handoff)).toEqual(handoff);
+    });
+  });
+
+  describe('ARCHON_HOME_INPUT_KEYS', () => {
+    // usePathEnvSnapshot (top of this file) restores every home input after each test.
+    // The check runs in afterAll so the test still proves it when run alone by name.
+    const before: Record<string, string | undefined> = {};
+    beforeAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) before[key] = process.env[key];
+    });
+    afterAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) expect(process.env[key]).toBe(before[key]);
+    });
+
+    test('usePathEnvSnapshot restores every home input a test changes', () => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) process.env[key] = `leaked-${key}`;
+    });
+
+    function keysRead(env: NodeJS.ProcessEnv): Set<string> {
+      const read = new Set<string>();
+      getArchonHome(
+        new Proxy(env, {
+          get(target, key) {
+            if (typeof key === 'string') read.add(key);
+            return Reflect.get(target, key);
+          },
+        })
+      );
+      return read;
+    }
+
+    test('lists exactly the env keys getArchonHome reads', () => {
+      const read = new Set<string>();
+      // One env per branch: homedir fallback, ARCHON_HOME, and each Docker marker.
+      for (const env of [
+        {},
+        { ARCHON_HOME: '/x' },
+        { WORKSPACE_PATH: '/workspace' },
+        { HOME: '/root', WORKSPACE_PATH: '/w' },
+        { ARCHON_DOCKER: 'true' },
+      ]) {
+        for (const key of keysRead(env)) read.add(key);
+      }
+      // os.homedir() reads process.env.HOME (USERPROFILE on Windows), not the env passed
+      // in, so its keys are stated here rather than observed.
+      for (const key of ['HOME', 'USERPROFILE']) read.add(key);
+
+      expect(read).toEqual(new Set(ARCHON_HOME_INPUT_KEYS));
     });
   });
 
@@ -182,7 +261,7 @@ describe('home-paths', () => {
   describe('getCredentialKeyPath', () => {
     test('returns credential-key inside ARCHON_HOME', () => {
       process.env.ARCHON_HOME = '/custom/archon';
-      expect(getCredentialKeyPath()).toBe(join('/custom/archon', 'credential-key'));
+      expect(getCredentialKeyPath()).toBe(join(resolve('/custom/archon'), 'credential-key'));
     });
   });
 

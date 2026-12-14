@@ -408,7 +408,7 @@ describe('dagNodeSchema — per-node Pi posture (pi:)', () => {
   test('preserves a pi: block on a loop node (the plannotator leak seam, #2073)', () => {
     const result = dagNodeSchema.parse({
       id: 'implement',
-      loop: { prompt: 'do work', until: 'DONE', max_iterations: 5 },
+      loop: { prompt: 'do work', until_bash: 'true', max_iterations: 5 },
       pi: { interactive: false, extensionFlags: { plan: false } },
     });
     expect(isLoopNode(result as DagNode)).toBe(true);
@@ -448,13 +448,13 @@ describe('dagNodeSchema — output_format survival by node type', () => {
 
   test('a loop node KEEPS output_format (#2563 — it runs its own sendQuery)', () => {
     expect(
-      parsedNode({ loop: { until: 'DONE', max_iterations: 3, prompt: 'go' } }).output_format
+      parsedNode({ loop: { until_bash: 'true', max_iterations: 3, prompt: 'go' } }).output_format
     ).toEqual(outputFormat);
   });
 
   test('a loop_group node KEEPS output_format (aiOnly is spread)', () => {
     const node = parsedNode({
-      loop_group: { until: 'DONE', max_iterations: 3, nodes: [{ id: 'body', prompt: 'x' }] },
+      loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'body', prompt: 'x' }] },
     });
     expect(node.output_format).toEqual(outputFormat);
   });

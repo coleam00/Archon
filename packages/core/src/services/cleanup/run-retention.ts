@@ -27,8 +27,9 @@ import type { RemovePath, RunFileKind, RunPath } from './run-files';
 
 /**
  * Why a pass left a run's files: a store guard, a path of it that is a link the pass does
- * not follow (`containment`), or a
- * database other Archon homes may share (`runRetentionPass` decides that once per pass).
+ * not follow (`containment`), or a database other Archon homes may share
+ * (`runRetentionPass` decides that once per pass, and on such a database it replaces a
+ * store guard's reason).
  */
 export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'shared_database';
 
@@ -221,25 +222,30 @@ export async function runRetentionPass(
   { days, apply, remove }: { days: number; apply: boolean; remove?: RemovePath }
 ): Promise<RetentionReport> {
   const { eligible, kept } = await store.listRunFilesRetention(days);
+  // On PostgreSQL several Archon homes may share the database, and nothing records which
+  // home ran a run, so no run is provably this install's: keep every one. A run a guard also
+  // holds is reported as shared_database too, since its files stay after the guard clears.
+  // A SQLite database and the file store live in this home, so every run in them is this
+  // install's. A home-owner record that lets PostgreSQL installs retire their own runs is a
+  // later item. Loaded here so a file-store wake does not load the database adapters.
+  const shared = (await import('../../db/connection')).getDatabaseType() === 'postgresql';
   const report: RetentionReport = {
     days,
     applied: apply,
     projects: [],
-    kept: kept.map(({ run, reason }) => ({ runId: run.id, reason })),
+    // The listing puts each run in `eligible` or `kept`, never both.
+    kept: shared
+      ? [...kept.map(({ run }) => run), ...eligible].map(run => ({
+          runId: run.id,
+          reason: 'shared_database' as const,
+        }))
+      : kept.map(({ run, reason }) => ({ runId: run.id, reason })),
     failed: [],
     unlocated: [],
     events: { removed: 0 },
   };
   report.events = await compactRunEvents(store, report);
-  // On PostgreSQL several Archon homes may share the database, and nothing records which
-  // home ran a run, so no run is provably this install's: keep every one. A SQLite database
-  // and the file store live in this home, so every run in them is this install's. A
-  // home-owner record that lets PostgreSQL installs retire their own runs is a later item.
-  // Loaded here so a file-store wake does not load the database adapters.
-  if ((await import('../../db/connection')).getDatabaseType() === 'postgresql') {
-    report.kept.push(
-      ...eligible.map(run => ({ runId: run.id, reason: 'shared_database' as const }))
-    );
+  if (shared) {
     logReport(report);
     return report;
   }

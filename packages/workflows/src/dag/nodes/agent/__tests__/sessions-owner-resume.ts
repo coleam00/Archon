@@ -127,7 +127,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
         loop: {
           ...(source === 'prompt' ? { prompt: 'a' } : { command: 'source' }),
           max_iterations: 2,
-          until: 'DONE',
+          until_bash: 'true',
           interactive: true,
           gate_message: 'Continue?',
         },

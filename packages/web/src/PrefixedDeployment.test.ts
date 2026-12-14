@@ -161,10 +161,12 @@ describe('the app under a base path', () => {
     const { act, createElement } = await import('react');
     const { createRoot } = await import('react-dom/client');
     const { App } = await import('./App');
-    const { queryClient } = await import('./lib/query-client');
+    const { invalidate } = await import('./experiments/console/store/cache');
+    const { AUTH_STATUS_KEY } = await import('./lib/auth-status');
     render = async path => {
       dom.history.replaceState(null, '', path);
-      queryClient.clear();
+      // Each render sets its own auth mode; the previous render's status must not read warm.
+      invalidate(AUTH_STATUS_KEY);
       requested.length = 0;
       const container = dom.document.createElement('div');
       dom.document.body.appendChild(container);
@@ -190,6 +192,8 @@ describe('the app under a base path', () => {
     await settle(() => location.pathname.endsWith('/login'));
     expect(location.pathname).toBe('/tools/archon/login');
     expect(requested.some(url => url.includes('/api/auth/get-session'))).toBe(true);
+    // The gate and the login page share one status read.
+    expect(requested.filter(url => url.endsWith('/api/auth/status'))).toHaveLength(1);
     expect(requested.filter(url => !underBasePath(url))).toEqual([]);
     unmount();
   });

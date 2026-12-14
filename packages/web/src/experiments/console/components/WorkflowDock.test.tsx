@@ -25,6 +25,7 @@ const parallelRun: Run = {
   workingPath: null,
   userMessage: 'Implement the change',
   activeNodes: ['parallel-a', 'parallel-b'],
+  queuedNodes: [],
 };
 
 describe('WorkflowDock', () => {

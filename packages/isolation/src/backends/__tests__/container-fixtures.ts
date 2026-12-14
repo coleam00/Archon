@@ -65,11 +65,11 @@ export function fakeStore(): IIsolationStore & {
       const row = rows.get(id);
       if (row) row.status = status;
     },
-    withWorktreeRegistration: async () => {
-      throw new Error('Unexpected worktree removal');
+    async readCheckoutHolder() {
+      return null;
     },
-    async markWorktreeDestroyed() {
-      throw new Error('Unexpected worktree retirement');
+    withCheckoutRemoval: async () => {
+      throw new Error('Unexpected worktree removal');
     },
     async countActiveByCodebase() {
       return 0;

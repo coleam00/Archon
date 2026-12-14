@@ -1,11 +1,10 @@
 import { useState, type ReactElement } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { authStatusQuery } from '@/lib/auth-status';
+import { useAuthStatus } from '@/lib/auth-status';
 import { signOut, useSession } from '@/lib/auth-client';
 import { withBasePath } from '@/lib/base-path';
 
 export function SessionMenu(): ReactElement | null {
-  const { data: status } = useQuery(authStatusQuery);
+  const { data: status } = useAuthStatus();
   const { data: session } = useSession();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -20,7 +20,7 @@ This file is the canonical project guidance for coding agents. Keep it short, du
 
 - Archon is a governed automation engine, not a replacement for the coding agents it orchestrates.
 - One install serves one operator or client. Client isolation belongs at the deployment layer. Multiple users within one install are supported and are not multi-tenancy.
-- Keep the conversation layer platform-agnostic. Platform adapters translate transport details; core behavior should not depend on Slack, Telegram, GitHub, Discord, CLI, or Web UI semantics.
+- Keep the conversation layer platform-agnostic. Platform adapters translate transport details; core behavior should not depend on any one platform's semantics.
 - Keep the core self-hostable. Do not make a proprietary hosted service a runtime dependency.
 - Keep the core small and flexible. Agentic engineering changes too quickly for one monolith to encode every useful workflow or integration; give users stable seams to assemble and extend the rest.
 - Treat bundled workflows as reference implementations, not a frozen compatibility surface.
@@ -116,7 +116,6 @@ The governing rule is: **YAML coordinates. Code computes. Agents judge.** Read [
 - The Web client consumes generated API types through its local API layer; it does not import server or workflow runtime packages.
 - The engine (`packages/`) and the bundled SDLC pack (`.archon/workflows`, `.archon/scripts`) don't import each other's code, in source or in tests. They meet through the workflow language, the CLI, the `archon:script` module a workflow script imports, and the provider and forge contracts.
 - Shared schemas are the source of truth for persisted and API shapes. Keep OpenAPI generation and runtime validation on the same schema path.
-- Use the type system, schema validation, and package boundaries to enforce architecture before adding prose rules.
 
 ## Data and compatibility
 
@@ -185,6 +184,7 @@ what you changed — a thin brief is cheaper to correct before a run than after 
 - Branch from `dev` and open the pull request back to `dev`.
 - Use [`.github/pull_request_template.md`](.github/pull_request_template.md). Keep its required sections, remove instructional comments and irrelevant conditional sections, and describe the problem before the implementation.
 - Review the complete diff against the actual base branch before opening the pull request.
+- Do not edit `CHANGELOG.md`; the release skill drafts entries from merged pull requests. State the user-visible change, and any break, in the title and **Problem and outcome**.
 - Link the source issue as [`CONTRIBUTING.md`](CONTRIBUTING.md) says: a closing keyword, or `Refs` when the issue's dated ruling keeps it open after the pull request.
 - When a commit answers review findings, list each finding under the reviewer's own label, say what changed, and give a one-line reason for each deferral.
 - Keep titles concise and outcome-focused. Do not add AI attribution to commits or pull requests.

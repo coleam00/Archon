@@ -9,9 +9,9 @@ export const descriptor = {
   capabilities: {
     attentionNotices: true,
     canDetachProject: true,
-    defaultWorkflowDispatch: 'foreground',
     resultFooter: true,
     runEvents: true,
+    stallNotices: true,
   },
   workflowCommand: { prefix: '/archon-workflow ' },
   policy: {

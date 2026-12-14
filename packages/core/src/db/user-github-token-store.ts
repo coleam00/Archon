@@ -13,10 +13,27 @@
  */
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
 import { refreshUserToken, type DeviceAccessToken } from '../github-auth/device-flow';
 import { loadDeviceFlowConfig } from '../github-auth/config';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+
+/**
+ * A `remote_agent_user_github_tokens` row. Timestamps read back as `Date` on PostgreSQL and
+ * as text on SQLite.
+ */
+export interface UserGithubTokenRow {
+  id: string;
+  user_id: string;
+  github_user_id: number;
+  github_login: string;
+  access_token_encrypted: string;
+  refresh_token_encrypted: string | null;
+  access_token_expires_at: Date | string | null;
+  refresh_token_expires_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
 
 /** Refresh the access token if it expires within this window. */
 const REFRESH_BUFFER_MS = 5 * 60 * 1000;
@@ -163,6 +180,7 @@ async function resolveAccessToken(userId: string): Promise<string | null> {
   let refreshToken: string;
   try {
     refreshToken = decryptToken(row.refresh_token_encrypted, key);
+    registerSecret(refreshToken);
   } catch (err) {
     getLog().error({ err: err as Error, userId }, 'user_github_token.decrypt_failed');
     return null;
@@ -197,7 +215,9 @@ function decryptStoredToken(
   key: ReturnType<typeof getEncryptionKey>
 ): string | null {
   try {
-    return decryptToken(encrypted, key);
+    const token = decryptToken(encrypted, key);
+    registerSecret(token);
+    return token;
   } catch (err) {
     // Wrong keys or damaged ciphertext mean unconnected to the requires:[github] gate.
     getLog().error({ err: err as Error, userId }, 'user_github_token.decrypt_failed');

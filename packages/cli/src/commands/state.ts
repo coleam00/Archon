@@ -1,10 +1,10 @@
 import { z } from '@hono/zod-openapi';
 import {
-  canonicalizeProjectPath,
   projectKeyForCodebase,
   projectKeyForStorageRoot,
   resolveRunStorageRoot,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registerRepository } from '@archon/core/handlers/clone';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -28,6 +28,7 @@ import {
   type StateWriter,
 } from '@archon/workflows/state-document-store';
 import { readCallingNode } from '../utils/calling-node';
+import { readStdin } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 
 export class StateProjectResolutionError extends Error {}
@@ -57,15 +58,6 @@ const EXIT = { usage: 1, noneClaimed: 2, conflict: 3, invalid: 4, storeMismatch:
 const commands = ['get', 'put', 'patch', 'log', 'delete', 'list', 'claim'] as const;
 /** Commands that address the scope, not one document. */
 const unnamed: readonly StateCommand[] = ['list', 'claim'];
-
-// Windows CI: `Bun.stdin.text()` on a piped stdin stayed pending without holding the
-// event loop open, so the CLI exited 0 having written nothing. The Node stream keeps
-// the pipe handle alive until EOF.
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString('utf8');
-}
 
 type StateHost = Pick<WorkflowHost, 'deps' | 'records'>;
 type StateCommand = (typeof commands)[number];
@@ -166,7 +158,7 @@ async function resolveOperatorProjectKey(
 ): Promise<string> {
   // Folder registration stores the canonical path (#2927), so look up the same
   // spelling: a symlinked or Windows 8.3 cwd would otherwise miss its project.
-  const cwd = await canonicalizeProjectPath(options.cwd);
+  const cwd = await canonicalPath(options.cwd);
   let { codebase, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
   if (repoRoot && !codebase) {
     const registered = await registerRepository(host.records.codebases, repoRoot);
