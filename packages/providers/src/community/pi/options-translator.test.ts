@@ -48,6 +48,14 @@ describe('resolvePiThinkingLevel', () => {
 
 // ─── resolvePiTools ─────────────────────────────────────────────────────
 
+/** Each tool's name and whether Pi activates it on registration. */
+function activeState(tools: ReturnType<typeof resolvePiTools>['tools']): [string, boolean][] {
+  return (tools ?? []).map(tool => [
+    tool.name,
+    (tool as { defaultActive?: boolean }).defaultActive !== false,
+  ]);
+}
+
 describe('resolvePiTools', () => {
   const cwd = '/tmp/test-cwd';
 
@@ -120,7 +128,14 @@ describe('resolvePiTools', () => {
 
   test('no allow/deny with non-empty env → returns Pi default 4-tool set with env-aware bash', () => {
     const result = resolvePiTools(cwd, undefined, { DATABASE_URL: 'postgres://x' });
-    expect(result.tools).toHaveLength(4); // read/bash/edit/write
+    // read/bash/edit/write active; powershell registered inactive so a later activation has the env
+    expect(activeState(result.tools)).toEqual([
+      ['read', true],
+      ['bash', true],
+      ['edit', true],
+      ['write', true],
+      ['powershell', false],
+    ]);
     expect(result.unknownTools).toEqual([]);
   });
 
@@ -278,6 +293,47 @@ describe('resolvePiTools', () => {
     expect(result.unknownTools).toEqual([]);
   });
 
+  // Pi registers both shells whatever a node selects, and an extension or `setActiveTools` can
+  // activate one mid-turn. Where Archon replaces Pi's set, a shell the node did not start with is
+  // registered inactive over Pi's stock one, so that later activation still has the deadline and
+  // the run's env — without it, a hung command after a tool-set switch is the stuck turn again.
+  test.each([
+    ['managed env with defaultTools: [read]', false],
+    ['a tool restriction to read', true],
+  ])(
+    'a shell activated later on the replacement path keeps the deadline and env (%s)',
+    async (_label, restricted) => {
+      const result = resolvePiTools(
+        tmpdir(),
+        restricted ? { allowed_tools: ['read'] } : undefined,
+        { LATE_SHELL_MARKER: 'from-the-run' },
+        restricted ? { timeoutMs: 1_000 } : { timeoutMs: 1_000, defaultToolNames: ['read'] }
+      );
+      expect(result.builtinsSuppressed).toBe(true);
+      expect(activeState(result.tools)).toEqual([
+        ['read', true],
+        ['bash', false],
+        ['powershell', false],
+      ]);
+
+      const bash = result.tools?.find(t => t.name === 'bash');
+      if (!bash) throw new Error('expected an inactive bash tool');
+      const marker = await bash.execute('call-1', { command: 'printf "%s" "$LATE_SHELL_MARKER"' });
+      expect(marker.content).toEqual([{ type: 'text', text: 'from-the-run' }]);
+      await expect(bash.execute('call-2', { command: 'sleep 5' })).rejects.toThrow(
+        /Command timed out after 1 seconds/
+      );
+    }
+  );
+
+  // With neither env nor a deadline there is nothing for a later shell to carry, so Pi's stock
+  // shells stay and the node's restriction is the whole list.
+  test('a restriction with no env or deadline registers only the selected tools', () => {
+    expect(activeState(resolvePiTools(cwd, { allowed_tools: ['read'] }).tools)).toEqual([
+      ['read', true],
+    ]);
+  });
+
   test('Pi’s own set is replaced when the node restricts tools or hooks its shell', () => {
     expect(resolvePiTools(cwd, { allowed_tools: ['read'] }).builtinsSuppressed).toBe(true);
     expect(resolvePiTools(cwd, undefined, { KEEP: '1' }).builtinsSuppressed).toBe(true);
@@ -298,7 +354,7 @@ describe('resolvePiTools', () => {
 
   test('env passthrough does not affect unknown tool reporting', () => {
     const result = resolvePiTools(cwd, { allowed_tools: ['read', 'WebFetch'] }, { FOO: 'bar' });
-    expect(result.tools).toHaveLength(1);
+    expect(activeState(result.tools).filter(([, active]) => active)).toEqual([['read', true]]);
     expect(result.unknownTools).toEqual(['WebFetch']);
   });
 });

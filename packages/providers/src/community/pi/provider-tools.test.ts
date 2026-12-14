@@ -137,7 +137,15 @@ describe('PiProvider tools', () => {
     const tools = callArgs.customTools as Array<{ __piTool: string }>;
     expect(Array.isArray(tools)).toBe(true);
     expect(callArgs.noTools).toBe('builtin');
-    expect(tools.map(t => t.__piTool).sort()).toEqual(['bash', 'edit', 'read', 'write']);
+    // powershell is not in Pi's default four, so it is registered inactive: a later activation
+    // still gets the env.
+    expect(tools.map(t => t.__piTool).sort()).toEqual([
+      'bash',
+      'edit',
+      'powershell',
+      'read',
+      'write',
+    ]);
 
     const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
     expect(bashCall).toBeDefined();
@@ -284,8 +292,14 @@ describe('PiProvider tools', () => {
 
     const [callArgs] = mockCreateAgentSession.mock.calls[0] as [Record<string, unknown>];
     expect(callArgs.noTools).toBe('builtin');
-    const tools = callArgs.customTools as { name: string }[];
-    expect(tools.map(tool => tool.name)).toEqual(['read']);
+    // Only `read` starts active; the shells are registered inactive over Pi's stock ones, so one
+    // an extension or `setActiveTools` activates later still carries the deadline.
+    const tools = callArgs.customTools as { name: string; defaultActive?: boolean }[];
+    expect(tools.map(tool => [tool.name, tool.defaultActive])).toEqual([
+      ['read', undefined],
+      ['bash', false],
+      ['powershell', false],
+    ]);
   });
 
   test('no shellTimeoutMs leaves the bash tool untouched', async () => {

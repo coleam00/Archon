@@ -147,9 +147,7 @@ function buildBashSpawnHook(env: Record<string, string> | undefined): BashSpawnH
  * default shell.
  *
  * `timeoutMs` is a default, not a cap: a command that names its own `timeout` keeps it, so an
- * agent that knows it needs longer still can. Without it, a command that never returns (a blocked
- * pipe, a FIFO open, a read on a terminal) holds the node's turn until the idle watchdog gives up
- * on the whole turn — and the agent never learns which command hung.
+ * agent that knows it needs longer still can.
  */
 export interface PiToolSettings {
   /** Pi's `defaultTools` setting; Pi's own four when unset. */
@@ -215,23 +213,6 @@ function powerShellToolOptions(
   return Object.keys(options).length === 0 ? undefined : options;
 }
 
-/**
- * The two shells, with the deadline, to register over Pi's own tools.
- *
- * Only the deadline forces this: Pi builds its defaults from its settings when it creates the
- * session, so a node with managed env or a tool restriction still gets the full replacement list,
- * while a node whose only difference is the deadline keeps Pi's set — its own `read` with
- * `images.autoResize`, and any tool an extension or a later `setActiveTools` adds.
- */
-function shellOverlayTools(cwd: string, toolSettings: PiToolSettings): PiTool[] {
-  const bash = createBashTool(cwd, bashToolOptions(undefined, toolSettings));
-  const powerShell = createPowerShellTool(cwd, powerShellToolOptions(undefined, toolSettings));
-  return [
-    Object.assign(bash, { defaultActive: false }),
-    Object.assign(powerShell, { defaultActive: false }),
-  ];
-}
-
 /** Map a normalized (lowercase) Pi tool name to its Pi-internal factory. */
 function buildPiTool(
   name: PiBuiltinToolName,
@@ -270,6 +251,30 @@ function buildPiTool(
   }
 }
 
+/** The two shell tools, which are what the run's env and the deadline reach. */
+const PI_SHELL_TOOL_NAMES = ['bash', 'powershell'] as const satisfies readonly PiBuiltinToolName[];
+
+/**
+ * The shells a node did not select, built with the run's env and the deadline and registered
+ * inactive over Pi's own definitions.
+ *
+ * Pi registers every built-in whatever a node selects, and an extension or `setActiveTools` can
+ * activate one later; without these, a shell activated after startup is Pi's stock tool, with
+ * neither the deadline nor the env. Registering one changes what a later activation reaches, not
+ * what the node starts with. With neither to carry, Pi's stock shells are already right.
+ */
+function lateShellTools(
+  cwd: string,
+  selected: readonly string[],
+  spawnHook: BashSpawnHook | undefined,
+  toolSettings: PiToolSettings
+): PiTool[] {
+  if (spawnHook === undefined && toolSettings.timeoutMs === undefined) return [];
+  return PI_SHELL_TOOL_NAMES.filter(name => !selected.includes(name)).map(name =>
+    Object.assign(buildPiTool(name, cwd, spawnHook, toolSettings), { defaultActive: false })
+  );
+}
+
 export interface ResolvedTools {
   /**
    * The built-in tools payload, or `undefined` to leave Pi's defaults in place.
@@ -281,7 +286,7 @@ export interface ResolvedTools {
   unknownTools: string[];
   /**
    * Whether `tools` replaces Pi's built-in set, so Pi must be told not to activate its own. A
-   * shell overlay is registered over them instead, so Pi keeps building everything else.
+   * deadline alone registers the two shells over Pi's set instead, so Pi keeps building the rest.
    */
   builtinsSuppressed: boolean;
 }
@@ -312,9 +317,13 @@ export function buildDefaultPiTools(
   toolSettings: PiToolSettings = {}
 ): PiTool[] {
   const spawnHook = buildBashSpawnHook(env);
-  return (toolSettings.defaultToolNames ?? PI_DEFAULT_TOOL_NAMES)
-    .filter(isPiBuiltinToolName)
-    .map(name => buildPiTool(name, cwd, spawnHook, toolSettings));
+  const names = (toolSettings.defaultToolNames ?? PI_DEFAULT_TOOL_NAMES).filter(
+    isPiBuiltinToolName
+  );
+  return [
+    ...names.map(name => buildPiTool(name, cwd, spawnHook, toolSettings)),
+    ...lateShellTools(cwd, names, spawnHook, toolSettings),
+  ];
 }
 
 /**
@@ -348,7 +357,7 @@ export function freshPiToolNames(
  * Semantics:
  *   - neither allow/deny set, no env, no shell deadline → return undefined (Pi's default tools)
  *   - neither allow/deny set, shell deadline only → return the two shells, inactive, to register
- *     over Pi's own definitions (see `shellOverlayTools`), so Pi keeps building the rest
+ *     over Pi's own definitions (see `lateShellTools`), so Pi keeps building the rest
  *   - neither allow/deny set, but env present → return the session's default tools (see
  *     `buildDefaultPiTools`), because the bash tool Archon builds has to carry the env
  *   - allowed_tools: [] → return [] (no selected built-in tools)
@@ -356,6 +365,8 @@ export function freshPiToolNames(
  *   - denied_tools subtracts from allowed_tools (or full set if allowed_tools absent)
  *   - tool names not in PI_TOOL_NAMES are dropped from this payload but reported
  *     via `unknownTools` so the caller can surface a warning.
+ *   - with env or a deadline, any shell not selected is added inactive (see `lateShellTools`),
+ *     so a shell activated later carries them too
  *
  * The `env` parameter is the caller's `requestOptions.env` merged with any
  * relevant defaults; when non-empty, it is injected into every bash spawn via
@@ -384,7 +395,7 @@ export function resolvePiTools(
       if (toolSettings.timeoutMs === undefined)
         return { tools: undefined, unknownTools: [], builtinsSuppressed: false };
       return {
-        tools: shellOverlayTools(cwd, toolSettings),
+        tools: lateShellTools(cwd, [], undefined, toolSettings),
         unknownTools: [],
         builtinsSuppressed: false,
       };
@@ -431,7 +442,10 @@ export function resolvePiTools(
   });
 
   return {
-    tools: unique.map(n => buildPiTool(n, cwd, spawnHook, toolSettings)),
+    tools: [
+      ...unique.map(n => buildPiTool(n, cwd, spawnHook, toolSettings)),
+      ...lateShellTools(cwd, unique, spawnHook, toolSettings),
+    ],
     unknownTools,
     builtinsSuppressed: true,
   };
