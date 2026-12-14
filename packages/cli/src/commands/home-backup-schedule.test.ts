@@ -24,7 +24,13 @@ import {
 } from './home-backup-schedule';
 
 const track = trackTempRoots();
-const SAVED = ['ARCHON_HOME', 'DATABASE_URL'] as const;
+const SAVED = [
+  'ARCHON_HOME',
+  'DATABASE_URL',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_PRIVATE_KEY_PATH',
+  'ARCHON_WEBHOOK_SOURCES',
+] as const;
 const saved = Object.fromEntries(SAVED.map(key => [key, process.env[key]]));
 
 let home: string;
@@ -36,8 +42,8 @@ beforeEach(async () => {
   home = join(root, 'home');
   to = join(root, 'backups');
   await mkdir(home);
+  for (const key of SAVED) delete process.env[key];
   process.env.ARCHON_HOME = home;
-  delete process.env.DATABASE_URL;
   // Every scheduler command succeeds, so an installed job reads as loaded.
   scheduler = {
     platform: 'darwin',
@@ -75,6 +81,22 @@ describe('install', () => {
     expect(
       await installHomeBackupSchedule({ ...inside, 'inside-home': true }, scheduler)
     ).toMatchObject({ ok: true });
+  });
+
+  test("refuses a key the job's environment would not hold, naming it but not its value", async () => {
+    const value = 'inline-app-key-7566';
+    process.env.GITHUB_APP_PRIVATE_KEY = value;
+    const outcome = await installHomeBackupSchedule(settings(), scheduler);
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'setting_outside_home_env' } });
+    const message = outcome.ok ? '' : outcome.refusal.message;
+    expect(message).toContain('GITHUB_APP_PRIVATE_KEY');
+    expect(message).toContain(join(home, '.env'));
+    expect(message).not.toContain(value);
+    expect(existsSync(scheduler.launchAgentsDirectory ?? '')).toBe(false);
+
+    // The same key in the home's `.env` is what the job sees too.
+    await writeFile(join(home, '.env'), `GITHUB_APP_PRIVATE_KEY=${value}\n`);
+    expect(await installHomeBackupSchedule(settings(), scheduler)).toMatchObject({ ok: true });
   });
 
   test('refuses a count that is not a whole number of at least one', async () => {

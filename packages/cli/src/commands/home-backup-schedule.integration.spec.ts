@@ -65,6 +65,10 @@ function createFixture() {
     DATABASE_URL: '',
     ARCHON_TELEMETRY_DISABLED: '1',
     GITHUB_TOKEN: SECRET,
+    // The shell's own App key and sources file settings, which install compares with the job's.
+    GITHUB_APP_PRIVATE_KEY: '',
+    GITHUB_APP_PRIVATE_KEY_PATH: '',
+    ARCHON_WEBHOOK_SOURCES: '',
     ARCHON_FAKE_SCHEDULER_DIR: state,
   };
   process.env.ARCHON_HOME = home;
@@ -75,10 +79,12 @@ function createFixture() {
     runCommand: async () => undefined,
   };
   /** The public CLI, as an operator runs it in that user home. */
-  const cli = (...args: string[]) => {
+  const cli = (...args: string[]) => cliWith({}, ...args);
+  /** The same, with `extra` added to the shell's environment. */
+  const cliWith = (extra: Record<string, string>, ...args: string[]) => {
     const result = Bun.spawnSync(
       [process.execPath, '--preload', FAKE_SCHEDULER, CLI_ENTRY, ...args],
-      { cwd: home, env }
+      { cwd: home, env: { ...env, ...extra } }
     );
     return {
       exitCode: result.exitCode,
@@ -94,7 +100,7 @@ function createFixture() {
     streams.push(text.stdout, text.stderr, json.stdout, json.stderr);
     return { text: text.stdout, json: JSON.parse(json.stdout) as Record<string, unknown> };
   };
-  return { root, home, cli, scheduler, state, status, streams };
+  return { root, home, cli, cliWith, scheduler, state, status, streams };
 }
 
 type Fixture = ReturnType<typeof createFixture>;
@@ -296,5 +302,50 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     expect(status().json).toMatchObject({
       lastResult: { ok: false, refusal: { code: 'destination_inside_home' } },
     });
+  }, 60_000);
+
+  test('a key file named only in the shell is refused at install, and held once the home names it', async () => {
+    const fixture = createFixture();
+    const { root, home, cli, cliWith } = fixture;
+    const key = join(root, 'app.pem');
+    writeFileSync(key, 'fake key');
+    const to = join(root, 'backups');
+    const shell = { GITHUB_APP_PRIVATE_KEY_PATH: key };
+
+    // `home backup` from this shell holds the key; a job started with only the home's `.env`
+    // would not, so install refuses and installs nothing.
+    const refused = cliWith(
+      shell,
+      'home',
+      'backup-schedule',
+      'install',
+      '--to',
+      to,
+      '--keep',
+      '1',
+      '--json'
+    );
+    expect(refused.exitCode).toBe(2);
+    expect(JSON.parse(refused.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'setting_outside_home_env' },
+    });
+    expect(refused.stdout).toContain('GITHUB_APP_PRIVATE_KEY_PATH');
+    expect(existsSync(fixture.scheduler.launchAgentsDirectory ?? '')).toBe(false);
+
+    // Named in the home's `.env`, the job's environment holds it too, and its backup holds the key.
+    writeFileSync(
+      join(home, '.env'),
+      `ANTHROPIC_API_KEY=${SECRET}\nGITHUB_APP_PRIVATE_KEY_PATH=${key}\n`
+    );
+    install(cli, '--to', to, '--keep', '1');
+    expect((await runJob(fixture)).exitCode).toBe(0);
+    const [backup] = readdirSync(to);
+    expect(
+      readFileSync(
+        join(to, backup ?? '', 'files', 'external', 'GITHUB_APP_PRIVATE_KEY_PATH', 'app.pem'),
+        'utf8'
+      )
+    ).toBe('fake key');
   }, 60_000);
 });

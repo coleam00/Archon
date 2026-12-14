@@ -12,8 +12,10 @@
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { getArchonHome } from '@archon/paths';
+import { getArchonEnvPath, getArchonHome } from '@archon/paths';
+import { loadArchonEnv } from '@archon/paths/env-loader';
 import { envPath } from '@archon/paths/env-path';
+import { envFileBackupSources, type HomeBackupSource } from '@archon/paths/home-backup';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { ensureStoreId } from '@archon/paths/server-discovery';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
@@ -232,14 +234,53 @@ export async function installHomeBackupSchedule(
     ...(settings.insideHome ? { 'inside-home': true as const } : {}),
   });
   if (refused) return refused;
-  const { path, log } = await installNativeSchedule(
-    homeBackupScheduleConfig(settings, intervalSeconds),
-    scheduler
-  );
+  const config = homeBackupScheduleConfig(settings, intervalSeconds);
+  const unheld = jobEnvironmentRefusal(config);
+  if (unheld) return unheld;
+  const { path, log } = await installNativeSchedule(config, scheduler);
   return {
     ok: true,
     result: { path, log },
     text: `Installed the home backup schedule (every ${String(intervalSeconds)}s, keeping ${String(settings.keep)} backups in ${settings.to}): ${path}`,
+  };
+}
+
+/** What a backup holds for one environment-named file: where it reads it from, or its value. */
+function heldAs(source: HomeBackupSource): string {
+  return 'contents' in source ? `contents:${source.contents}` : `path:${source.path}`;
+}
+
+/**
+ * The refusal of a schedule whose job would not hold what `archon home backup` holds here.
+ * The timer starts the job with only ARCHON_HOME, PATH and its launch key, so the job's
+ * environment is what the CLI loads on top of that from the home's `.env`. A GitHub App key
+ * or event-sources file this command's environment names otherwise (the shell, or a
+ * repository's `.archon/.env`) would be missing from every scheduled backup while each run
+ * reported success, so it is refused, by env key only: an inline key's value is never printed.
+ */
+function jobEnvironmentRefusal(config: NativeScheduleConfig): ScheduleOutcome | undefined {
+  const jobEnv: NodeJS.ProcessEnv = { ARCHON_HOME: config.archonHome, PATH: config.path };
+  loadArchonEnv(config.workingDirectory, { env: jobEnv });
+  const held = (env: NodeJS.ProcessEnv) =>
+    new Map(
+      envFileBackupSources(config.archonHome, env).map(source => [source.name, heldAs(source)])
+    );
+  const job = held(jobEnv);
+  const here = held(process.env);
+  const differ = [...new Set([...job.keys(), ...here.keys()])].filter(
+    name => job.get(name) !== here.get(name)
+  );
+  if (differ.length === 0) return undefined;
+  const envFile = getArchonEnvPath(jobEnv);
+  return {
+    ok: false,
+    refusal: {
+      code: 'setting_outside_home_env',
+      message:
+        `${differ.join(' and ')} differ between this command's environment and ${envFile}. ` +
+        `The scheduled job sees only ${envFile} (with ARCHON_HOME and PATH), so its backups would not hold what \`archon home backup\` holds here. ` +
+        `Set ${differ.join(' and ')} in ${envFile}, then install again.`,
+    },
   };
 }
 

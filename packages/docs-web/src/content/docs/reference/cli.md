@@ -266,6 +266,16 @@ inside the home (`destination_inside_home`), with the backup's own message, exit
 with `--json`, `{ ok: false, action, refusal }`. A SQLite database that does not exist yet
 is not refused: the job reports `store_absent` as its result until it does.
 
+The timer starts the job with only `ARCHON_HOME`, `PATH` and its launch key in its
+environment, so the job sees the settings in `ARCHON_HOME/.env` and nothing from your shell
+or a service's environment. `install` therefore also refuses (`setting_outside_home_env`) when
+the GitHub App private key (`GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`) or
+`ARCHON_WEBHOOK_SOURCES` is set in its own environment differently from `ARCHON_HOME/.env`:
+`home backup` from that shell would hold the file, and the scheduled job would not. The
+refusal names the settings, never their values; set them in `ARCHON_HOME/.env` and install
+again. A setting made only in another process's environment, such as the server's service
+definition, is not visible to `install`, and the scheduled backups do not hold it.
+
 The job runs `archon home backup-schedule run --to <dir> --keep <n> --schedule-id <id>` (with
 `--inside-home` when it was installed so), at load (so `install` takes a first backup at once)
 and then every interval, from the Archon home. Its command line holds every setting `install`

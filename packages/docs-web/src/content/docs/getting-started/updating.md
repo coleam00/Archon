@@ -210,9 +210,13 @@ archon home backup-schedule remove
 ```
 
 The operating system's scheduler (launchd, systemd or Task Scheduler) runs it,
-with no server needed. Each run takes a backup exactly as `archon home backup`
-does, with the same checks and refusals, and installing on PostgreSQL or the
-file store is refused for the same reasons. Only after the new backup checked
+with no server needed. Each run takes a backup through the same code as
+`archon home backup`, with the same checks and refusals, and installing on
+PostgreSQL or the file store is refused for the same reasons. The job's
+environment holds only `ARCHON_HOME/.env`, not your shell's: set the GitHub
+App private key and `ARCHON_WEBHOOK_SOURCES` there, or the scheduled backups
+do not hold those files. `install` refuses when its own environment sets them
+differently from `ARCHON_HOME/.env`. Only after the new backup checked
 does the run remove backups, and only the oldest ones this schedule took of
 this home beyond `--keep`, counting the new one. It never removes a backup you
 or `archon update` took, one another home or schedule took, or anything it
