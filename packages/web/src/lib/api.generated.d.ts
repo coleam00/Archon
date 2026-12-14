@@ -10957,7 +10957,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
