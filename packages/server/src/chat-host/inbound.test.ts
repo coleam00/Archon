@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { RunTriggers } from './run-triggers';
 import { mkdtemp } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -13,6 +14,8 @@ import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/conne
 import * as userDb from '@archon/core/db/users';
 import { createWorkflowRun, getWorkflowRun } from '@archon/core/db/workflows';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { runLiveOwnerPath } from '@archon/core/services/run-owner-endpoint';
+import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { descriptor } from './fixtures/descriptor';
@@ -522,14 +525,34 @@ test('a refused cancel carries an abandon hint exactly when the engine names aba
   });
   expect((await getWorkflowRun(started.id))?.status).toBe('running');
 
-  const paused = await run(true);
-  const refused = await action({
-    runId: paused.id,
-    action: 'cancel',
-    sender: { platformUserId: 'starter' },
+  // Two `not_stopped` refusals, one each way, so a rule read from the code cannot pass.
+  // A container run whose container is not tracked: the engine names abandon next.
+  const container = await run();
+  await getDatabase().query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+    JSON.stringify({ [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value }),
+    container.id,
+  ]);
+  expect(
+    await action({ runId: container.id, action: 'cancel', sender: { platformUserId: 'starter' } })
+  ).toMatchObject({ status: 'refused', abandonHint: expect.any(String) });
+
+  // An owner in another process that answers but is not detached: no abandon.
+  const foreground = await run();
+  const owner = createServer(socket => {
+    socket.on('data', () => socket.end(`${JSON.stringify({ kind: 'unsupported' })}\n`));
   });
-  expect(refused).toMatchObject({ status: 'refused' });
-  expect(refused).not.toHaveProperty('abandonHint');
+  await new Promise<void>(resolve => owner.listen(runLiveOwnerPath(foreground.id), resolve));
+  try {
+    const refused = await action({
+      runId: foreground.id,
+      action: 'cancel',
+      sender: { platformUserId: 'starter' },
+    });
+    expect(refused).toMatchObject({ status: 'refused' });
+    expect(refused).not.toHaveProperty('abandonHint');
+  } finally {
+    await new Promise(resolve => owner.close(resolve));
+  }
 });
 
 test('message failures send an error reply despite the lock swallowing handler failures', async () => {
