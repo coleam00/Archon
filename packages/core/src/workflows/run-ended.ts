@@ -47,13 +47,13 @@ import {
   type StartRefusalReason,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import {
   readsItemAnswers,
   type AsksSettledInputSource,
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { undeclaredInputReads } from './declared-inputs';
+import { undeclaredEndedReads, type RebuildReads } from './rebuild-reads';
 import { readItemAnswers, type ItemAnswers } from './item-answers';
 
 export {
@@ -69,11 +69,11 @@ export {
 } from './trigger-files';
 import {
   bindingReport,
+  mayBindEnd,
   readOnBindings,
   type OnBinding,
   type OnBindingFile,
   type RunEndedBinding,
-  type UnreadTriggerFile,
 } from './trigger-files';
 
 /**
@@ -269,19 +269,6 @@ export async function runEndStarts(
 }
 
 /**
- * Whether a trigger file that does not read may bind what the end of a run of `workflowName`
- * hands on: a start from its end, or from the asks it leaves, which may need the checkout the
- * run ends on. It names that workflow loosely, or no `on` workflow a reader can tell. A file
- * that names another workflow is about that one's end, and its own end records it; a
- * run-failed file is about a failure, which attention lists as it is.
- */
-export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boolean {
-  const on = file.loose.on;
-  if (on?.kind === 'runFailed') return false;
-  return on?.workflowName === undefined || on.workflowName === workflowName;
-}
-
-/**
  * What a matched binding causes: a receipt on the ended run's item, a linked start for
  * the completing write to resolve, or nothing when the run names no items to start.
  */
@@ -339,22 +326,6 @@ export function bindsRunEnd(
     runEnded.workflowName === end.workflowName &&
     runEnded.outcome === end.outcome
   );
-}
-
-/** What a rebuild reads a waiting start's recorded cause through. */
-export interface RebuildReads {
-  store: Pick<
-    IWorkflowStore,
-    | 'getWorkflowRun'
-    | 'getItem'
-    | 'getItemRuns'
-    | 'listItemAsks'
-    | 'listItemLinks'
-    | 'listItemRulings'
-    | 'listWorkflowEvents'
-  >;
-  projectKeyOf: (cwd: string) => Promise<string | null>;
-  now: Date;
 }
 
 export type RebuiltStart =
@@ -419,22 +390,15 @@ export async function rebuildRunEndedStart(
   reads: RebuildReads
 ): Promise<RebuiltStart> {
   const runId = receipt.sourceActor?.id ?? '';
-  const run = await reads.store.getWorkflowRun(runId);
-  const item = run?.item_id ? await reads.store.getItem(run.item_id) : null;
-  const end = run &&
-    item && {
-      workflowName: run.workflow_name,
-      outcome: receipt.sourceActor?.display ?? '',
-      projectKey: item.projectKey,
-    };
-  if (
-    !run ||
-    !item ||
-    !end ||
-    !bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
-  )
-    return noLongerBinds(file, runId, receipt.itemKey);
+  const bound = await boundRunEnd(file, receipt, reads);
+  if (bound === undefined) return noLongerBinds(file, runId, receipt.itemKey);
+  const { run, item } = bound;
   const sources = Object.values(file.runEnded.inputs ?? {});
+  const undeclared = await undeclaredEndedReads(file.runEnded.inputs, run, reads);
+  if (undeclared !== undefined)
+    return 'missing' in undeclared
+      ? rebuiltStart(file, receipt, undeclared, stored, reads.now)
+      : { refused: { reason: 'launch_preparation_failed', detail: undeclared.refused } };
   const result =
     file.runEnded.linked?.items !== undefined || sources.some(source => 'result' in source)
       ? readCompletedRunResult(run, await reads.store.listWorkflowEvents(run.id))
@@ -454,6 +418,25 @@ export async function rebuildRunEndedStart(
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
+}
+
+/** The ended run and its item a waiting start was matched on, while `file` still binds that end. */
+async function boundRunEnd(
+  file: RunEndedBinding,
+  receipt: Pick<StartReceiptInspection, 'sourceActor'>,
+  reads: RebuildReads
+): Promise<{ run: WorkflowRun; item: WorkflowItem } | undefined> {
+  const run = await reads.store.getWorkflowRun(receipt.sourceActor?.id ?? '');
+  const item = run?.item_id ? await reads.store.getItem(run.item_id) : null;
+  if (!run || !item) return undefined;
+  const end = {
+    workflowName: run.workflow_name,
+    outcome: receipt.sourceActor?.display ?? '',
+    projectKey: item.projectKey,
+  };
+  return bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
+    ? { run, item }
+    : undefined;
 }
 
 /**

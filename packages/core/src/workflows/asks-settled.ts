@@ -43,16 +43,16 @@ import {
   bindingProjectKey,
   bindingReceipt,
   mappedInputs,
-  mayBindEnd,
   readAsksSettledBindings,
   rebuiltStart,
   type AsksSettledBinding,
   type MappedSources,
-  type RebuildReads,
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { type RebuildReads } from './rebuild-reads';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
+import { mayBindEnd } from './trigger-files';
 import {
   selectStartedWorkflow,
   startedWorkflowInputProblems,

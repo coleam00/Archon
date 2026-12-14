@@ -10,8 +10,11 @@ import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { listAttentionQueue, readAttentionQueueItemByRef } from '@archon/workflows/attention-queue';
-import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
-import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { itemStoppedMetadata, readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import {
+  RUN_ENDED_SOURCE_ACTOR,
+  sourceReceiptAcceptanceSchema,
+} from '@archon/workflows/schemas/resource-start';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -666,6 +669,71 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(listed).toContainEqual(
         expect.objectContaining({ stoppedIn: expect.objectContaining({ runId: stop }) })
       );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('two retries of one incomplete hand-off race: one writes its start, the other replays it', async () => {
+    const harness = await makeHarness();
+    try {
+      const file = '/triggers/build.json';
+      const runId = await createOnItem(harness, 'plan');
+      await harness.store.claimPendingWorkflowRun(runId);
+      await harness.store.completeWorkflowRun(
+        runId,
+        { duration_ms: 1 },
+        itemStoppedMetadata('Planned.', {
+          handOffIncomplete: [{ file, reason: 'is not readable JSON', fix: 'fix it' }],
+        }),
+        { outcome: { kind: 'enum', value: 'planned' } }
+      );
+      // What the hand-off writes for the file: a receipt keyed by the binding and the run.
+      const handOn = {
+        runId,
+        files: [
+          {
+            file,
+            receipts: [
+              sourceReceiptAcceptanceSchema.parse({
+                receipt: {
+                  id: crypto.randomUUID(),
+                  sourceInstanceId: 'build',
+                  deliveryId: runId,
+                  contentDigest: 'digest',
+                  receivedAt: new Date().toISOString(),
+                  occurredAt: null,
+                  sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId, display: 'planned' },
+                  itemKey: 'pr-7',
+                },
+                outcome: 'unmatched',
+                reason: 'nothing to start',
+                bindings: [],
+              }),
+            ],
+            linked: [],
+          },
+        ],
+      };
+      const raced = await Promise.all([
+        harness.store.completeHandOff(handOn),
+        harness.store.completeHandOff(handOn),
+      ]);
+      // The one that took the file wrote its receipt; the other found it gone and replays.
+      expect(raced.map(({ handedOn }) => handedOn.map(entry => entry.file)).sort()).toEqual([
+        [],
+        [file],
+      ]);
+      expect(raced.flatMap(({ replayed }) => replayed)).toEqual([file]);
+      expect(
+        raced.flatMap(({ handedOn }) => handedOn.flatMap(entry => entry.written))
+      ).toHaveLength(1);
+      expect((await harness.store.listStartReceipts()).map(found => found.deliveryId)).toEqual([
+        runId,
+      ]);
+      // The stop no longer owes the file a hand-off, and keeps everything else.
+      const run = await harness.store.getWorkflowRun(runId);
+      expect(readItemStopped(run?.metadata ?? {})).toEqual({ summary: 'Planned.' });
     } finally {
       await harness.close();
     }

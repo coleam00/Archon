@@ -13,7 +13,6 @@
  * receipt keeps the delivery key the hand-off gives it (the run's id), so nothing it starts
  * can be written twice. What it writes goes through the one start path, as any hand-off's.
  */
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   declaredOutcome,
   recordedOutcome,
@@ -28,10 +27,9 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import { inItemProject, readSettledSet, settledReceipts } from './asks-settled';
 import { readItemAnswers } from './item-answers';
-import { rebuildReads } from './resource-start-host';
-import { resolveRunWorkflow } from './resolve-run-workflow';
 import { checkoutNow, hostEndedCheckout } from './retry-start';
 import { runEndStarts, type RunEndedStartsDependencies } from './run-ended';
+import { endedRunWorkflow, rebuildReads } from './rebuild-reads';
 import {
   getTriggersPath,
   readOnBindings,
@@ -159,22 +157,13 @@ function handOffEvaluation(
 
 /**
  * The end of `run` as its completion read it: the outcome it recorded in its declared form,
- * its result and inputs, read through the workflow it ran (`resolveRunWorkflow`), which
+ * its result and inputs, read through the workflow it ran (`endedRunWorkflow`), which
  * alone knows the inputs it declares. A run that recorded no outcome ends with none.
  */
 async function runEndOf(host: Host, run: WorkflowRun): Promise<RunEnd | { refused: string }> {
   if (run.completed_outcome === null) return { run };
-  const codebase = run.codebase_id
-    ? await host.records.codebases.getCodebase(run.codebase_id)
-    : null;
-  if (!codebase) return { refused: `run ${run.id} is in no registered project` };
-  const resolved = await resolveRunWorkflow(
-    host.deps,
-    run,
-    codebase.default_cwd,
-    CLI_WORKFLOW_SURFACE
-  );
-  if (!resolved.ok) return { refused: resolved.message };
+  const resolved = await endedRunWorkflow(host, run);
+  if ('refused' in resolved) return resolved;
   const declared = declaredOutcome(resolved.workflow);
   const outcome =
     declared === undefined ? undefined : recordedOutcome(declared.form, run.completed_outcome);

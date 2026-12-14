@@ -31,7 +31,6 @@ import {
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
-import { rebuildReads } from './resource-start-host';
 import {
   getTriggersPath,
   onForm,
@@ -39,6 +38,7 @@ import {
   refusedAcceptance,
   type OnBinding,
 } from './run-ended';
+import { rebuildReads } from './rebuild-reads';
 import { rebuildStart, retryStartFile } from './waiting-start';
 
 /**
