@@ -217,7 +217,7 @@ function storeUnreadable(error: unknown) {
  * The refusal while a connection has the store open, in this process or another, that no record
  * names: a server whose discovery record did not write, a command. It is checked once every
  * record says idle, so a refusal names what the records know first, and again just before the
- * swap. The probe changes nothing while it finds the store open; see `isSqliteStoreOpen`.
+ * swap. The probe changes neither the store nor its WAL; see `isSqliteStoreOpen`.
  */
 async function storeInUseRefusal() {
   const path = getSqliteDbPath();

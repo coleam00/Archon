@@ -39,25 +39,38 @@ export async function backupSqlite(path: string, dest: string): Promise<string> 
  * is. With no `-wal` file no WAL connection is open, and the check opens nothing, since opening
  * would create one.
  *
- * While another connection has the store open, the check changes nothing: its transaction is
- * rolled back and, not being the last connection, it does not checkpoint on close. When it finds
- * none, its close is the last and checkpoints the WAL into the file, as any last connection does,
- * so a caller asks last, once every check that refuses without writing has passed.
+ * The check changes neither the file nor its WAL. The last read-write connection to close
+ * checkpoints the WAL into the file and deletes it (SQLite's bundled build does; Apple's keeps
+ * the WAL), so the probe never closes last: it reads first in normal mode, so its WAL index is
+ * the shared `-shm` and it can leave exclusive mode again, takes and drops the exclusive lock,
+ * then opens a read-only connection that is still open when the probe closes. A read-only
+ * connection does not checkpoint on close.
  */
 export async function isSqliteStoreOpen(path: string): Promise<boolean> {
   if (!existsSync(`${path}-wal`)) return false;
   const { Database } = await import('bun:sqlite');
   const probe = new Database(path, { readwrite: true, create: false });
+  let reader: InstanceType<typeof Database> | undefined;
   try {
     probe.run('PRAGMA busy_timeout = 0');
+    probe.query('SELECT 1 FROM sqlite_master').get();
     probe.run('PRAGMA locking_mode = EXCLUSIVE');
-    probe.run('BEGIN EXCLUSIVE');
-    probe.run('ROLLBACK');
-    return false;
-  } catch (error) {
-    if (isSqliteBusy(error)) return true;
-    throw error;
+    let open = false;
+    try {
+      probe.run('BEGIN EXCLUSIVE');
+      probe.run('ROLLBACK');
+    } catch (error) {
+      if (!isSqliteBusy(error)) throw error;
+      open = true;
+    }
+    probe.run('PRAGMA locking_mode = NORMAL');
+    // Releases the exclusive lock, so the reader can open.
+    probe.query('SELECT 1 FROM sqlite_master').get();
+    reader = new Database(path, { readonly: true });
+    reader.query('SELECT 1 FROM sqlite_master').get();
+    return open;
   } finally {
     probe.close();
+    reader?.close();
   }
 }
