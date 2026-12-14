@@ -17,7 +17,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { homeBackupScheduleRecordPath } from '@archon/core/operations/home-backup-schedule-record';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { inspectInstalledSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
+import {
+  inspectInstalledSchedule,
+  SCHEDULE_KEY_ENV,
+  scheduleLabel,
+  type NativeScheduleOptions,
+} from '../triggers/native-schedule';
 import { homeBackupScheduleTarget } from './home-backup-schedule';
 
 const trackTempRoot = trackTempRoots();
@@ -33,9 +38,10 @@ afterEach(() => {
 
 /**
  * A scratch install, and a scratch user home in which the public CLI writes the schedule's
- * definition (launchd's `~/Library/LaunchAgents`, systemd's user units). The CLI runs with the
- * scheduler commands faked (`fake-scheduler.preload.ts`), so nothing reaches this machine's
- * scheduler, and with a credential in its environment and in the home's `.env`.
+ * definition (launchd's `~/Library/LaunchAgents`, systemd's user units). The CLI runs against a
+ * fake scheduler (`fake-scheduler.preload.ts`) whose loaded jobs are files in `state`, so nothing
+ * reaches this machine's scheduler, and with a credential in its environment and in the home's
+ * `.env`. The database holds a NULL in a column `failQuickCheck` can declare NOT NULL.
  */
 function createFixture() {
   const root = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-backup-schedule-'))));
@@ -44,9 +50,12 @@ function createFixture() {
   mkdirSync(home);
   mkdirSync(user);
   const db = new Database(join(home, 'archon.db'));
-  db.run('CREATE TABLE runs (id TEXT)');
+  db.run('CREATE TABLE runs (id TEXT /*nullable*/)');
   db.run("INSERT INTO runs VALUES ('committed')");
+  db.run('INSERT INTO runs VALUES (NULL)');
   db.close();
+  const state = join(root, 'scheduler');
+  mkdirSync(state);
   writeFileSync(join(home, '.env'), `ANTHROPIC_API_KEY=${SECRET}\n`);
   const env = {
     ...process.env,
@@ -56,6 +65,7 @@ function createFixture() {
     DATABASE_URL: '',
     ARCHON_TELEMETRY_DISABLED: '1',
     GITHUB_TOKEN: SECRET,
+    ARCHON_FAKE_SCHEDULER_DIR: state,
   };
   process.env.ARCHON_HOME = home;
   // Where the installing CLI's scheduler keeps the definition; never the real `~`.
@@ -84,7 +94,7 @@ function createFixture() {
     streams.push(text.stdout, text.stderr, json.stdout, json.stderr);
     return { text: text.stdout, json: JSON.parse(json.stdout) as Record<string, unknown> };
   };
-  return { root, home, cli, scheduler, status, streams };
+  return { root, home, cli, scheduler, state, status, streams };
 }
 
 type Fixture = ReturnType<typeof createFixture>;
@@ -96,24 +106,28 @@ function install(cli: Fixture['cli'], ...flags: string[]): string {
   return (JSON.parse(installed.stdout) as { path: string }).path;
 }
 
+/** Whether the fake scheduler has the installed job loaded. */
+const loaded = (fixture: Fixture) =>
+  existsSync(join(fixture.state, scheduleLabel(homeBackupScheduleTarget().id)));
+
 /**
- * Run the job as the scheduler would: the executable, arguments, `ARCHON_HOME` and `PATH` of the
- * installed timer, read as `status` reads it, from the home, under a user home other than the
- * one it was installed from. `edit` changes the argv, as a hand run would.
+ * Run the installed timer's job: its executable, arguments, `ARCHON_HOME`, `PATH` and launch key,
+ * read as `status` reads them, from the home, as the scheduler does, which it does only for a
+ * loaded job. `hand` runs the job's command by hand instead, with no launch key and `hand`
+ * applied to its argv.
  */
-async function runJob(
-  scheduler: NativeScheduleOptions,
-  edit: (argv: string[]) => string[] = argv => argv
-) {
-  const job = (await inspectInstalledSchedule(homeBackupScheduleTarget(), scheduler))?.job;
+async function runJob(fixture: Fixture, hand?: (argv: string[]) => string[]) {
+  const job = (await inspectInstalledSchedule(homeBackupScheduleTarget(), fixture.scheduler))?.job;
   if (!job?.path) throw new Error('no backup schedule is installed');
-  const result = Bun.spawnSync(edit(job.programArguments), {
+  if (!hand && !loaded(fixture)) throw new Error('the scheduler has not loaded the job');
+  const result = Bun.spawnSync(hand ? hand(job.programArguments) : job.programArguments, {
     cwd: realpathSync(job.archonHome),
     env: {
       ARCHON_HOME: job.archonHome,
       PATH: job.path,
       HOME: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-backup-schedule-job-home-'))),
       ARCHON_TELEMETRY_DISABLED: '1',
+      ...(hand ? {} : { [SCHEDULE_KEY_ENV]: job.key ?? '' }),
     },
   });
   return {
@@ -122,16 +136,23 @@ async function runJob(
   };
 }
 
-/** `argv` with `--to` naming `to` instead. */
-const toward = (to: string) => (argv: string[]) =>
-  argv.map((arg, index) => (argv[index - 1] === '--to' ? to : arg));
+/** Make the database one SQLite copies but whose copy fails quick_check: a NULL in a NOT NULL. */
+function failQuickCheck(home: string): void {
+  const path = join(home, 'archon.db');
+  const bytes = readFileSync(path);
+  bytes.write('NOT NULL    ', bytes.indexOf('/*nullable*/'));
+  writeFileSync(path, bytes);
+}
 
-/** The backups in `to`, and those the schedule took, oldest first. */
-function listed(cli: Fixture['cli'], to: string) {
+/** `argv` with each flag in `flags` (such as `--to`) given that value instead. */
+const withFlags = (flags: Record<string, string>) => (argv: string[]) =>
+  argv.map((arg, index) => flags[argv[index - 1] ?? ''] ?? arg);
+
+/** The backups in `to`, and those schedule `id` (the installed one by default) took, oldest first. */
+function listed(cli: Fixture['cli'], to: string, id = homeBackupScheduleTarget().id) {
   const { backups } = JSON.parse(cli('home', 'backups', '--from', to, '--json').stdout) as {
     backups: { path: string; schedule?: string; database: { quickCheck: string } }[];
   };
-  const id = homeBackupScheduleTarget().id;
   return { all: backups, own: backups.filter(backup => backup.schedule === id) };
 }
 
@@ -146,7 +167,8 @@ function snapshot(dir: string): Record<string, string> {
 
 describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
   test('the installed job keeps its newest backups, never another, and a failed run removes nothing', async () => {
-    const { root, home, cli, scheduler, status, streams } = createFixture();
+    const fixture = createFixture();
+    const { root, home, cli, status, streams } = fixture;
     const to = join(root, 'backups');
     const other = join(root, 'other-backups');
     const byHand = cli('home', 'backup', '--to', to, '--json');
@@ -155,12 +177,15 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
 
     // An earlier definition, saved aside before it was replaced: nothing reads it.
     const stale = install(cli, '--to', to, '--keep', '1');
+    expect(loaded(fixture)).toBe(true);
     const saved = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-stale-'))), 'stale');
     cpSync(stale, saved);
     expect(JSON.parse(cli('home', 'backup-schedule', 'remove', '--json').stdout)).toMatchObject({
       removed: true,
     });
+    expect(loaded(fixture)).toBe(false);
     install(cli, '--to', to, '--keep', '3', '--interval', '3600');
+    expect(loaded(fixture)).toBe(true);
     const fresh = status();
     expect(fresh.json).toMatchObject({
       ok: true,
@@ -172,18 +197,24 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     expect(fresh.text).toContain(`backing up every 3600s to ${to} and keeping its newest 3`);
     expect(fresh.text).toContain('It has not run yet.');
 
-    // A hand run of the job's command at another destination does what its flags say.
+    // Hand runs of the job's command do what their flags say, and record nothing for status.
     const outputs: string[] = [];
-    for (let pass = 0; pass < 2; pass++) {
-      const ran = await runJob(scheduler, toward(other));
+    const handRun = async (flags: Record<string, string>) => {
+      const ran = await runJob(fixture, withFlags(flags));
       outputs.push(ran.output);
       if (ran.exitCode !== 0) throw new Error(ran.output);
-    }
+    };
+    for (let pass = 0; pass < 2; pass++) await handRun({ '--to': other });
+    // Another schedule id marks its own backups and prunes only those.
+    for (let pass = 0; pass < 2; pass++)
+      await handRun({ '--to': other, '--schedule-id': 'home-backup-by-hand', '--keep': '1' });
+    expect(listed(cli, other).own.length).toBe(2);
+    expect(listed(cli, other, 'home-backup-by-hand').own.length).toBe(1);
+    expect(status().text).toContain('It has not run yet.');
     const otherBefore = snapshot(other);
-    expect(Object.keys(otherBefore).length).toBe(2);
 
     for (let pass = 0; pass < 4; pass++) {
-      const ran = await runJob(scheduler);
+      const ran = await runJob(fixture);
       outputs.push(ran.output);
       if (ran.exitCode !== 0) throw new Error(ran.output);
     }
@@ -206,41 +237,50 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     );
     expect(listed(cli, to).own.length).toBe(4);
 
-    // A database that is not one: the backup is refused, and retention never runs.
+    // A database whose copy does not check: the backup is refused, and retention never runs.
     const database = readFileSync(join(home, 'archon.db'));
-    rmSync(join(home, 'archon.db'));
-    writeFileSync(join(home, 'archon.db'), 'not a database');
+    failQuickCheck(home);
     const before = snapshot(to);
-    const failed = await runJob(scheduler);
+    const failed = await runJob(fixture);
     outputs.push(failed.output);
     expect(failed.exitCode).toBe(1);
     expect(snapshot(to)).toEqual(before);
+    expect(status().json).toMatchObject({
+      lastResult: {
+        ok: false,
+        refusal: { code: 'copy_failed', message: expect.stringContaining('NULL') },
+      },
+    });
+
+    // A hand run that succeeds while investigating leaves the timer's failure in status.
+    writeFileSync(join(home, 'archon.db'), database);
+    await handRun({ '--to': other });
     const refused = status();
     expect(refused.text).toContain('failed: copy_failed');
-    expect(refused.json).toMatchObject({
-      lastResult: { ok: false, refusal: { code: 'copy_failed' } },
-    });
+    expect(refused.json).toMatchObject({ lastResult: { ok: false, to } });
     const record = readFileSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()), 'utf8');
 
     // Installed at the other destination, it prunes only there.
-    writeFileSync(join(home, 'archon.db'), database);
     expect(cli('home', 'backup-schedule', 'remove').exitCode).toBe(0);
+    expect(loaded(fixture)).toBe(false);
     const afterRemove = cli('home', 'backup-schedule', 'status', '--json');
     streams.push(afterRemove.stdout, afterRemove.stderr);
     expect(JSON.parse(afterRemove.stdout)).toMatchObject({ ok: true, installed: false });
     expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
     install(cli, '--to', other, '--keep', '1');
-    const atOther = await runJob(scheduler);
+    const atOther = await runJob(fixture);
     outputs.push(atOther.output);
     expect(atOther.exitCode).toBe(0);
     expect(listed(cli, other).own.length).toBe(1);
+    expect(listed(cli, other, 'home-backup-by-hand').own.length).toBe(1);
     expect(snapshot(to)).toEqual(before);
 
     for (const seen of [record, ...outputs, ...streams]) expect(seen).not.toContain(SECRET);
   }, 120_000);
 
   test('a destination that comes to resolve inside the home is refused at run time', async () => {
-    const { root, home, cli, scheduler, status } = createFixture();
+    const fixture = createFixture();
+    const { root, home, cli, status } = fixture;
     const outside = join(root, 'outside');
     mkdirSync(outside);
     const link = join(root, 'backups');
@@ -250,7 +290,7 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     rmSync(link);
     mkdirSync(join(home, 'backups'));
     symlinkSync(join(home, 'backups'), link);
-    const ran = await runJob(scheduler);
+    const ran = await runJob(fixture);
     expect(ran.exitCode).toBe(1);
     expect(readdirSync(join(home, 'backups'))).toEqual([]);
     expect(status().json).toMatchObject({

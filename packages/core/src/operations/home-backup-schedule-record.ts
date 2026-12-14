@@ -9,6 +9,12 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
 const recordSchema = z.object({
+  /**
+   * The launch key of the timer that ran (`ARCHON_SCHEDULE_KEY`). Only a run a timer started
+   * records, and `status` reports a record only when this is the installed timer's key, so a
+   * run by hand or by an earlier definition is never shown as the installed timer's result.
+   */
+  key: z.string(),
   at: z.string(),
   /** The backup checked, and retention removed every backup it meant to. */
   ok: z.boolean(),

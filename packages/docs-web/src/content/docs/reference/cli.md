@@ -272,7 +272,9 @@ and then every interval, from the Archon home. Its command line holds every sett
 gave it, and the job reads nothing else, so it runs the same whatever user home the scheduler
 starts it with. Started by hand, `run` does what its flags say: it marks its backup with
 `--schedule-id` and prunes that schedule's backups of this home at `--to` down to `--keep`,
-after the new backup checked. Each run:
+after the new backup checked. `--schedule-id` takes letters, digits, dots, underscores and
+hyphens, starting and ending with a letter or digit; anything else is refused before any work.
+Each run:
 
 1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
    are exactly those of `home backup`, and records the schedule's id and the home's store id
@@ -282,8 +284,10 @@ after the new backup checked. Each run:
 2. only when that backup checked, removes the oldest backups this schedule took of this home
    beyond `--keep`, counting the new one among those kept, so the new backup is never
    removed;
-3. records the result in `ARCHON_HOME/schedules/home-backup-<hash>.last-result.json`, and
-   prints it as one JSON line to the job's log.
+3. prints its result as one JSON line (to the job's log, for the timer's run) and, when the
+   timer started it, records it in `ARCHON_HOME/schedules/<schedule id>.last-result.json` with
+   the timer's launch key (`ARCHON_SCHEDULE_KEY`). A run by hand records nothing, so it never
+   replaces the timer's result that `status` shows.
 
 Retention removes only a backup whose manifest names this schedule's id and this home's
 store id. It never removes a backup taken by hand or by `archon update`, one another schedule
@@ -293,17 +297,18 @@ definition lives outside the home, but gets a new store id, so the schedule does
 the backups of the home it replaced. A failed backup removes nothing.
 
 `status` prints the interval, the destination and the count, read from the installed timer's
-command line, and the job's last result: when it ran, and either the backup it wrote and the
+command line, and the job's last result, only from a record whose key is the installed
+timer's (a record an earlier definition wrote reads as not run yet): when it ran, and either the backup it wrote and the
 backups it removed, or why it failed (the refusal's code and message, or the error).
 `status --json` prints `installed` and, for an installed job, the fields
 [`isolation cleanup schedule status`](#isolation-cleanup-schedule) prints,
 `settings: { to, keep, insideHome, scheduleId }` from that command line, `lastResult`
-(`at`, `ok`, `to`, `keep`, `backup: { path, takenAt }`, `refusal: { code, message }`,
+(`key`, `at`, `ok`, `to`, `keep`, `backup: { path, takenAt }`, `refusal: { code, message }`,
 `error`, `retention: { removed, failed }`), or `lastResultUnreadable` with the reason when
 the record does not read. `ok` is true only when the backup checked and every backup
 retention meant to remove was removed; a run that is not ok exits 1. The record and the log
-hold paths, backup names, codes and messages, never a file's contents or an environment
-value. `remove` removes the job and its record, and keeps the backups and the log.
+hold paths, backup names, codes, messages and the launch key, never a file's contents or an
+environment value. `remove` removes the job and its record, and keeps the backups and the log.
 
 There is one backup schedule per install, keyed on the real path of `ARCHON_HOME`. Its
 settings are in the installed timer's command line, so to change the destination, the count or the

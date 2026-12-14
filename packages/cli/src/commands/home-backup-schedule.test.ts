@@ -85,7 +85,7 @@ describe('install', () => {
     ).rejects.toThrow('absolute path');
   });
 
-  test("installs an unkeyed job whose argv holds every setting, this install's schedule id among them", async () => {
+  test("installs a keyed job whose argv holds every setting, this install's schedule id among them", async () => {
     const outcome = await installHomeBackupSchedule({ ...settings(), interval: '3600' }, scheduler);
     expect(outcome).toMatchObject({ ok: true });
     const scheduleId = homeBackupScheduleTarget().id;
@@ -101,10 +101,10 @@ describe('install', () => {
       '--schedule-id',
       scheduleId,
     ]);
-    expect(scheduledJob(config, 'darwin').key).toBeUndefined();
     const installed = await inspectInstalledSchedule(homeBackupScheduleTarget(), scheduler);
     expect(installed?.job?.programArguments).toEqual([...config.programArguments]);
-    expect(installed?.job?.key).toBeUndefined();
+    expect(installed?.job?.key).toBe(scheduledJob(config, 'darwin').key);
+    expect(installed?.job?.key).toBeDefined();
   });
 });
 
@@ -113,6 +113,17 @@ describe('run', () => {
     await expect(runHomeBackupSchedule({ to, keep: '1' })).rejects.toThrow('--schedule-id');
     expect(existsSync(to)).toBe(false);
     expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
+  });
+
+  test('a schedule id that is not a native schedule id is refused before anything is written', async () => {
+    const outside = join(home, '..', 'owned.last-result.json');
+    await writeFile(outside, 'kept');
+    for (const id of ['../../owned', '../owned', 'a/b', '.hidden', ''])
+      await expect(runHomeBackupSchedule({ to, keep: '1', 'schedule-id': id })).rejects.toThrow(
+        '--schedule-id'
+      );
+    expect(await Bun.file(outside).text()).toBe('kept');
+    expect(existsSync(to)).toBe(false);
   });
 });
 
@@ -135,7 +146,9 @@ describe('status', () => {
       },
     });
 
+    const key = (await inspectInstalledSchedule(target, scheduler))?.job?.key ?? '';
     await writeHomeBackupScheduleRecord(record(target), {
+      key,
       at,
       ok: true,
       to,
@@ -148,6 +161,7 @@ describe('status', () => {
     );
 
     await writeHomeBackupScheduleRecord(record(target), {
+      key,
       at,
       ok: false,
       to,
@@ -161,6 +175,18 @@ describe('status', () => {
       result: { installed: true, registered: true, lastResult: { ok: false } },
     });
 
+    // A run another definition's key, or a hand-set one, recorded is not this timer's result.
+    await writeHomeBackupScheduleRecord(record(target), {
+      key: `${key}x`,
+      at,
+      ok: true,
+      to,
+      keep: 1,
+    });
+    expect(await text()).toContain('It has not run yet.');
+    const shown = await homeBackupScheduleStatus(scheduler);
+    expect(shown.ok && 'lastResult' in shown.result).toBe(false);
+
     await writeFile(record(target), '{"at": 1}');
     expect(await text()).toContain('Its last-result record does not read');
   });
@@ -168,7 +194,7 @@ describe('status', () => {
   test('remove deletes the definition and the record', async () => {
     await installHomeBackupSchedule(settings(), scheduler);
     const target = homeBackupScheduleTarget();
-    await writeHomeBackupScheduleRecord(record(target), { at, ok: true, to, keep: 3 });
+    await writeHomeBackupScheduleRecord(record(target), { key: 'k', at, ok: true, to, keep: 3 });
     expect(await removeHomeBackupSchedule(scheduler)).toMatchObject({
       ok: true,
       result: { removed: true },
