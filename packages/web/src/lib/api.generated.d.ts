@@ -3128,6 +3128,15 @@ export interface paths {
             'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
