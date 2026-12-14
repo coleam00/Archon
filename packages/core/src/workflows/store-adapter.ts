@@ -36,6 +36,7 @@ import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
 import * as itemMergesDb from '../db/item-merges';
 import * as itemLandingsDb from '../db/item-landings';
+import * as itemRunConfigsDb from '../db/item-run-configs';
 import * as itemChangesDb from '../db/item-changes';
 import * as itemPrioritiesDb from '../db/item-priorities';
 import * as itemAsksDb from '../db/item-asks';
@@ -352,10 +353,13 @@ export function createWorkflowStore(): IWorkflowStore {
     getHoldingItemEnd: itemEndsDb.getHoldingItemEnd,
     recordItemEnd: itemEndsDb.recordItemEnd,
     listItemsInWindow: itemsDb.listItemsInWindow,
+    listProjectItems: itemsDb.listProjectItems,
     getItemMerge: itemMergesDb.getItemMerge,
     recordItemMerge: itemMergesDb.recordItemMerge,
     getItemLanding: itemLandingsDb.getItemLanding,
     recordItemLanding: itemLandingsDb.recordItemLanding,
+    getItemRunConfig: itemRunConfigsDb.getItemRunConfig,
+    recordItemRunConfigs: itemRunConfigsDb.recordItemRunConfigs,
     getItemChange: itemChangesDb.getItemChange,
     recordItemChange: itemChangesDb.recordItemChange,
     recordItemTitle: itemsDb.recordItemTitle,

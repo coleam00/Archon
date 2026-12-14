@@ -361,6 +361,13 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'config',
+      spec: 'workflow config --project <project> [--item <key>] --config <absolute path>',
+      description:
+        'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }',
+    },
+    {
+      command: 'workflow',
       subcommand: 'change',
       spec: 'workflow change --item <key> --change <ref>',
       description:

@@ -746,6 +746,10 @@ Commands:
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
                              Recording again replaces it. With --from, first create the branch on the remote
+  workflow config --project <project> [--item <key>] --config <absolute path>
+                             Set the run config an item runs on from its next start; without --item, every open item
+                             of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow change --item <key> --change <ref>
                              Record the change proposed for an item, such as its pull request URL. A run's end on
                              the item records a merge the forge reports for it, however it was merged.
@@ -836,7 +840,7 @@ Options:
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input
   --model <name>=<spec>      Rebind small/medium/large or @alias for one run; repeat per binding
-  --config <path>            Load a sparse YAML config layer for one fresh workflow run
+  --config <path>            Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's
   --config-from-run <run-id> Start a fresh run with the run config another run was started with
   --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
   --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,

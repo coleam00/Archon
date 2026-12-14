@@ -106,7 +106,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--config <path>',
-    description: 'Load a sparse YAML config layer for one fresh workflow run',
+    description:
+      "Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {

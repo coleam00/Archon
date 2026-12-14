@@ -137,6 +137,7 @@ export async function launchDetachedOwnedRun(
     base
   );
 
+  await admission.recordRunConfig?.();
   await launchDetachedRun({
     host,
     cwd,

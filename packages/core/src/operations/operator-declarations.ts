@@ -447,6 +447,40 @@ export const operatorDeclarations = {
       failure: 'Failed to pause the run',
     },
   },
+  itemConfigSet: {
+    name: 'itemConfigSet',
+    cli: {
+      command: ['workflow', 'config'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'The project the items are in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'The item to set; without it, every open item of the project',
+        },
+        config: {
+          kind: 'string',
+          value: '<absolute path>',
+          description: 'The run config file the items run on from their next start',
+        },
+      },
+      usage:
+        'Usage: archon workflow config --project <project> [--item <key>] --config <absolute path> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/items/config',
+      summary:
+        'Set the run config one item, or every open item of a project, runs on from its next start',
+      names: { input: 'SetItemConfigBody', result: 'SetItemConfigResponse' },
+      failure: 'Failed to set the item config',
+    },
+  },
   capacityList: {
     name: 'capacityList',
     cli: {

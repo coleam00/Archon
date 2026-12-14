@@ -3512,6 +3512,24 @@ declare module 'archon:script' {
         };
       };
     } | null;
+    readonly runConfig: {
+      readonly source: {
+        readonly kind: 'cli' | 'http';
+        readonly label: string;
+      };
+      readonly keys: ReadonlyArray<string>;
+      readonly at: string;
+      readonly via: string;
+      readonly by: {
+        readonly declared: string;
+      } | {
+        readonly userId: string;
+      } | null;
+      readonly fromRun: {
+        readonly runId: string;
+        readonly nodePath: string;
+      } | null;
+    } | null;
     readonly priority: {
       readonly own: boolean;
       readonly inheritedFrom: ReadonlyArray<{
@@ -3578,6 +3596,10 @@ declare module 'archon:script' {
       readonly type: 'degraded';
       readonly reason: 'landing_unresolved';
       readonly message: string;
+    } | {
+      readonly type: 'degraded';
+      readonly reason: 'run_config_unreadable';
+      readonly itemId: string;
     } | {
       readonly type: 'degraded';
       readonly reason: 'end_unreadable';
@@ -4610,6 +4632,24 @@ declare module 'archon:script' {
           };
         };
       } | null;
+      readonly runConfig: {
+        readonly source: {
+          readonly kind: 'cli' | 'http';
+          readonly label: string;
+        };
+        readonly keys: ReadonlyArray<string>;
+        readonly at: string;
+        readonly via: string;
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly fromRun: {
+          readonly runId: string;
+          readonly nodePath: string;
+        } | null;
+      } | null;
       readonly priority: {
         readonly own: boolean;
         readonly inheritedFrom: ReadonlyArray<{
@@ -4676,6 +4716,10 @@ declare module 'archon:script' {
         readonly type: 'degraded';
         readonly reason: 'landing_unresolved';
         readonly message: string;
+      } | {
+        readonly type: 'degraded';
+        readonly reason: 'run_config_unreadable';
+        readonly itemId: string;
       } | {
         readonly type: 'degraded';
         readonly reason: 'end_unreadable';
