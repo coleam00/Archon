@@ -9121,11 +9121,13 @@ export interface components {
               kind: 'readd_label';
               label: string;
             };
+        problem?: string;
         reasonText: string;
         causedBy?: {
           runId: string;
           workflow: string;
         };
+        restartOf?: string;
         retryable: boolean;
       };
     };
@@ -9815,6 +9817,7 @@ export interface components {
                   kind: 'readd_label';
                   label: string;
                 };
+            problem?: string;
           };
           bindingRevision: string | null;
           snapshot: boolean;
@@ -10890,6 +10893,7 @@ export interface components {
                   kind: 'readd_label';
                   label: string;
                 };
+            problem?: string;
           };
         }
       | {

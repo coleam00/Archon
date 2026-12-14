@@ -68,7 +68,9 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the event was rejected before a start
  * was recorded, by the source plugin while mapping it or while its wake was resolved (its
  * reason stays in `preparation_error`, and `route` names how the event reaches the binding
- * again). An item's stop records the limit
+ * again). A preparation refused at a bare stage (`launch_preparation_failed` and the like)
+ * records what failed as `problem`: the error's text with credentials masked. An older binary
+ * drops it and reads the stage alone. An item's stop records the limit
  * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
  * reads here.
  */
@@ -79,6 +81,7 @@ export const bindingRefusalSchema = z.object({
   checkoutHeld: checkoutHeldSchema.optional(),
   binding: triggerFileReportSchema.optional(),
   route: sourceRefusalRouteSchema.optional(),
+  problem: z.string().optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**
@@ -168,14 +171,16 @@ export function rejectedPreparationRefusal(input: {
   fileSetting?: BindingRefusal['fileSetting'];
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
+  problem?: string;
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding } = input;
+  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem } = input;
   if (retryable || refusal === undefined) return undefined;
   return {
     reason: refusal,
     ...(fileSetting === undefined ? {} : { fileSetting }),
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
+    ...(problem === undefined ? {} : { problem }),
   };
 }
 

@@ -1065,6 +1065,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       refusal: { reason: 'no_default_provider' },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
+      restartOf: null,
       retryable: true,
     },
   ]);
@@ -1103,6 +1104,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       },
       refusedAt: '2026-12-01T10:00:00.000Z',
       causedBy: null,
+      restartOf: null,
       retryable: true,
     },
   ]);

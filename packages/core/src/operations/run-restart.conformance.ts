@@ -310,17 +310,26 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(await call('run_restart', { run: missing.runId })).toEqual(refused('source_missing'));
     });
 
-    test('a restart its preparation refuses is refused refused, naming its receipt', async () => {
+    test('a restart its preparation refuses is refused refused, naming its receipt and what failed', async () => {
       // The run's definitions source no longer holds its workflow.
+      const item = newItem();
       const failed = await failedRun({
+        item,
         metadata: sourceRecord(join(host.home, 'restart-project')),
       });
-      expect(await call('run_restart', { run: failed.runId })).toEqual(
+      const missing = expect.stringContaining(`'${failed.workflow}'`);
+      const outcome = await call('run_restart', { run: failed.runId });
+      expect(outcome).toEqual(
         refused('refused', {
           receiptId: expect.any(String),
-          reason: expect.any(String),
-          refusal: { reason: 'launch_preparation_failed' },
+          reason: missing,
+          refusal: { reason: 'launch_preparation_failed', problem: missing },
         })
+      );
+      expect(outcome.ok ? '' : outcome.refusal.message).toEqual(missing);
+      // Attention lists it as the restart of the run, read from its receipt's start cause.
+      expect(await host.store.listRefusedStarts()).toContainEqual(
+        expect.objectContaining({ itemKey: item, restartOf: failed.runId })
       );
       expect(await statusOf(failed.runId)).toBe('failed');
     });

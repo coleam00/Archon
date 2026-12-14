@@ -371,10 +371,9 @@ async function prepareClaimedBinding(
         error
       );
     // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
-    // Configuration and provider errors can contain secret values, so persist the
-    // failed boundary, not the exception text. A forge refusal and a missing file setting
-    // are the exceptions: they hold only remote names, typed reasons, project configuration
-    // and text written to be shown. The original cause reaches the caller.
+    // Configuration and provider errors can contain secret values, so the refusal stores the
+    // error's text only with them masked (`preparationRefusal`). The original cause reaches
+    // the caller.
     try {
       const binding =
         error instanceof BindingStartsNothingError && source !== undefined

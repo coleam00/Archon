@@ -3173,11 +3173,13 @@ declare module 'archon:script' {
           readonly kind: 'readd_label';
           readonly label: string;
         };
+        readonly problem?: string;
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly restartOf?: string;
         readonly retryable: boolean;
       };
     } | {
@@ -4255,11 +4257,13 @@ declare module 'archon:script' {
             readonly kind: 'readd_label';
             readonly label: string;
           };
+          readonly problem?: string;
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
             readonly workflow: string;
           };
+          readonly restartOf?: string;
           readonly retryable: boolean;
         };
       } | {

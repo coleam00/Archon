@@ -262,6 +262,11 @@ const refusedStartItemSchema = z
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
       /**
+       * The run this start restarts, when `archon workflow restart` recorded it (its start
+       * cause is `restart`): it is started again by restarting that run, not by a trigger.
+       */
+      restartOf: z.string().optional(),
+      /**
        * `archon trigger retry` can start it again: it recorded the start it would have made
        * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
        * for one its source refused while mapping its event, `route` names what starts it.

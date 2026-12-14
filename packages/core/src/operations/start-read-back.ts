@@ -47,7 +47,8 @@ export async function readStartBack(
   if (rejected === undefined && inspected.outcome === 'matched') return { start, inspected };
   const { refusal, error = null } = rejected ?? {};
   // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
-  // refusal in preparation stores only the stage, which the typed refusal says better.
+  // refusal in preparation stores only the stage there, and the typed refusal says it with
+  // what failed (`problem`).
   const detail = error === null || isPreparationStageFailure(error) ? undefined : error;
   const reason =
     refusal === undefined
