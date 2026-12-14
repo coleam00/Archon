@@ -4,8 +4,8 @@
  * argv check, to the operation over the deps given, and the outcome is read back from stdout
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
- * command's flags cannot spell (a key it does not take, a value no flag carries, or no flag
- * selecting the operation) goes in as `--data-file`, after the operation's mode flag.
+ * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
+ * fraction for a whole-number flag, or no flag selecting the operation) goes in as `--data-file`, after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,7 +47,11 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
   const argv: string[] = [...cli.command];
   if (cli.modeFlag !== undefined) argv.push(`--${cli.modeFlag.flag}`);
   for (const key of Object.keys(input)) {
-    const flags = key in cli.input ? flagsOf(inputFlag(key), input[key]) : undefined;
+    const flag = cli.input[key];
+    // An integer flag carries only a whole number; the CLI refuses any other text as a flag
+    // error before the operation runs, so the schema's refusal of it is reached by --data-file.
+    const carried = flag?.kind !== 'integer' || Number.isSafeInteger(input[key]);
+    const flags = flag !== undefined && carried ? flagsOf(inputFlag(key), input[key]) : undefined;
     if (flags === undefined) return undefined;
     argv.push(...flags);
   }
