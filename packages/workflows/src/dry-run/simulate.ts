@@ -26,7 +26,6 @@ import {
   type DryRunContext,
 } from './context';
 import { simulateAgentOrExec } from './nodes/agent-exec';
-import { simulateGate } from './nodes/gate';
 import { simulateHalt } from './nodes/halt';
 import { simulateLoop } from './nodes/loop';
 import { simulateLoopGroup } from './nodes/loop-group';
@@ -118,8 +117,6 @@ function simulateNodeKind(
       return simulateLoopGroup(node, outputs, ctx, iteration);
     case 'wait':
       return simulateWait(node, outputs, ctx, iteration);
-    case 'gate':
-      return simulateGate(node, outputs, ctx, iteration);
     case 'halt':
       return simulateHalt(node, outputs, ctx, iteration);
     case 'workflow':
@@ -139,7 +136,7 @@ async function simulateNode(
   execution?: NodeExecutionMetadata
 ): Promise<void> {
   if (!isReached(node, outputs, ctx, iteration)) return;
-  if (node.kind === 'gate' || node.kind === 'wait') {
+  if (node.kind === 'wait') {
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();

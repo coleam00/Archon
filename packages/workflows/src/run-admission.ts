@@ -517,7 +517,7 @@ async function heldCheckoutTurn(
   if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
   // A `workflow:` sub-run is not a hand start: its node fails naming the holder, because the
   // holder may be what the sub-run's own run waits on (two read-only parents each starting a
-  // writing child, or a sibling paused at a gate).
+  // writing child, or a sibling paused at a wait).
   if (workflowRun.parent_run_id !== null) return { done: await refuse(hold.refusal, hold.message) };
   return { held: hold };
 }

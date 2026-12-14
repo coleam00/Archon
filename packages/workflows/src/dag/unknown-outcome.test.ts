@@ -163,12 +163,6 @@ describe('a failure whose outcome is unknown', () => {
       if (row !== null) rows.push(row);
       await writeFile(marker, '');
     };
-    const pause = store.pauseWorkflowRun.bind(store);
-    spyOn(store, 'pauseWorkflowRun').mockImplementation(async (id, ...rest) => {
-      const result = await pause(id, ...rest);
-      await committed(id);
-      return result;
-    });
     const wait = store.pauseWorkflowRunForWait.bind(store);
     spyOn(store, 'pauseWorkflowRunForWait').mockImplementation(async (id, ...rest) => {
       const result = await wait(id, ...rest);
@@ -243,22 +237,15 @@ describe('a failure whose outcome is unknown', () => {
     }
   );
 
-  it('ends a run that a parallel approval gate already paused', async () => {
+  it('ends a run that a parallel attention wait already paused', async () => {
     spy = failingWithOutcomeUnknown(['write']);
     const marker = join(testDir, 'paused');
     const rows: WorkflowRun[] = [];
-    const gate = {
-      id: 'review',
-      kind: 'gate',
-      message: 'Review',
-      decisions: [{ id: 'approve' }],
-      decisionsAuthored: false,
-      captureResponse: false,
-    } as DagNode;
-    const { store, runId } = await run('unknown-gate', pausedSibling(marker, gate), {
+    const attention = { id: 'review', kind: 'wait', wait: { attention: 'Review' } } as DagNode;
+    const { store, runId } = await run('unknown-attention', pausedSibling(marker, attention), {
       prepare: store => pausing(store, marker, rows),
     });
-    // The gate's pause committed, then the writer's failure turned the paused row failed.
+    // The wait's pause committed, then the writer's failure turned the paused row failed.
     expect(rows.map(row => row.status)).toEqual(['paused']);
     await expectEnded(store, runId);
   });

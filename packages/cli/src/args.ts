@@ -133,7 +133,6 @@ const commandArgOptions = {
   'stubs-init': { type: 'string' },
   'default-stubs': { type: 'boolean' },
   'exec-code': { type: 'boolean' },
-  'pause-at-gates': { type: 'boolean' },
   // Repeatable: `--input a=1 --input b=2` yields ['a=1', 'b=2'] (#2554).
   input: { type: 'string', multiple: true },
   // Repeatable `name=path`: the input's value is the file's contents, read once at the

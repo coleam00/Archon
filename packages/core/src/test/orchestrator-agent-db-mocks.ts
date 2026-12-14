@@ -143,20 +143,10 @@ export const mockCancelWorkflowRun = mock<typeof WorkflowDb.cancelWorkflowRun>((
 export const mockCancelResumableRunsForConversation = mock<
   typeof WorkflowDb.cancelResumableRunsForConversation
 >(() => Promise.resolve([]));
-// approveWorkflow stamps the resolution atomically via this CAS (#2113), not
-// updateWorkflowRun. Defaults to "won the race".
-export const mockResolveApprovalGate = mock<typeof WorkflowDb.resolveApprovalGate>(() =>
-  Promise.resolve({ resolved: true })
-);
-// approveWorkflow (operations/workflow-operations, called by the NL approval
-// path) re-reads the run via getWorkflowRun before recording the resolution.
+// The run lookups operations make before acting.
 export const mockGetWorkflowRunDb = mock<typeof WorkflowDb.getWorkflowRun>(() =>
   Promise.resolve(null)
 );
-// rejectWorkflow's terminal path (no on_reject staged) resolves + cancels in one CAS.
-export const mockResolveAndCancelApprovalGate = mock<
-  typeof WorkflowDb.resolveAndCancelApprovalGate
->(() => Promise.resolve({ resolved: true }));
 // The project-scoped run-id prefix lookup (`resolveProjectRun`).
 export const mockFindWorkflowRunsByIdPrefix = mock<typeof WorkflowDb.findWorkflowRunsByIdPrefix>(
   () => Promise.resolve([])

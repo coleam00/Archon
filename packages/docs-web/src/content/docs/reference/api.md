@@ -305,7 +305,7 @@ The list route requires `cwd` and resolves it the way Archon resolves a path eve
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
-- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
+- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `wait`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
 
@@ -509,7 +509,7 @@ A refused resume leaves the run unchanged and says why:
 
 #### Answer a paused run
 
-A run's gate or attention wait is answered by its ref through
+A run's attention wait is answered by its ref through
 [`POST /api/attention/answer`](#attention-queue), the same operation every surface calls. The
 ref is `run.attention.ref` in the run detail response, and each attention queue item's `ref`:
 
@@ -536,8 +536,8 @@ started it, whichever surface answered; a container run is the exception, and th
 | GET | `/api/runs/attention` | List attention queue items or count them with `countBy` |
 | GET | `/api/runs/attention/stream` | Stream the attention queue as server-sent events; `level=quiet\|notices\|protocol` selects how much, and `Last-Event-ID` resumes ([stream over HTTP](/getting-started/operate/#stream-over-http)) |
 | GET | `/api/attention/item` | Read the open item the queue `ref` query parameter names, exactly as the list shows it, for any caller. 200 with `{ item }`; a refusal otherwise, as below |
-| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The one HTTP answer: it decides a run's gate or attention wait, and answers an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues`, `cancelled` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
-| POST | `/api/waits/signal` | Signal the [event wait](/reference/workflow-language/#durable-waits) a `ref` names, from `{ ref, data? }`; `data` is the payload the wait's node reads. A run paused at an event wait shows its ref as `event_wait_ref` on `GET /api/workflows/runs/{runId}` and in the run lists; it is null otherwise. 200 with `{ ref, action: "signal", runId, event }`; the server's continuation scheduler, or the run's owning process, continues the run. A refusal otherwise, as below; `run_deleted` is the run deleted while the signal was written |
+| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The one HTTP answer: it decides a run's attention wait, and answers an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
+| POST | `/api/waits/signal` | Signal the [event wait](/reference/workflow-language/#durable-waits) a `ref` names, from `{ ref, data? }`; `data` is the payload the wait's node reads. A run paused at an event wait shows its ref as `event_wait_ref` on `GET /api/workflows/runs/{runId}` and in the run lists; it is null otherwise. 200 with `{ ref, action: "signal", runId, event }`; the server's continuation scheduler, or the run's owning process, continues the run. A refusal otherwise, as below; `run_deleted` is the run deleted while the signal was written. A ref on a run an older version paused at an approval gate, or at an event wait recorded without a `pauseId`, is refused `not_event_wait`, naming why and `archon workflow abandon --run <run-id>`. |
 | POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`, as for an answer; a refusal otherwise, as below |
 | POST | `/api/attention/label` | Set or remove labels on the attention wait a queue `ref` names, from `{ ref, set?, unset? }`, without answering it. 200 with `{ ref, action: "label", runId, revision, labels }`, the labels after the write; a refusal otherwise, as below |
 | POST | `/api/triggers/retry` | Start a refused start again from the start it recorded, from `{ receipt, binding? }`, as [`archon trigger retry`](/reference/cli/#trigger) does: a `refused_start` item, or a refusal on a run's stop, whose `retryable` is true. 200 with `{ receiptId, retries, bindingId, replay, bindingRevision, snapshot, start }`. Or, from `{ ref }`, a `stopped:<run-id>` ref whose stop lists `handOffIncomplete`: hand the run's end on to those files as they read now, once per run and file; 200 with `{ ref, runId, files }`, each file with its `status` and, when `handed_on`, the `starts` it made. The server prepares a start on its trigger host's next drain, so a start is often still `pending`. A refusal otherwise, as below |
@@ -593,7 +593,12 @@ Healthy responses omit `degraded`.
 Queue items include answerable pauses, `usage_limit` waits that continue automatically
 when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), `stalled` running runs whose open tool calls made no
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
-only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
+only `attention` accepts answers. An `unreadable` item's `reason` says why: among them
+`removed_approval_gate` (an older version paused it at an approval gate, interactive loop
+gate, or old sub-run or write-back gate) and `wait_without_pause_id` (an older version
+paused it at an event or attention wait recorded without a pause identity). Nothing
+resumes, answers, labels or signals those two, and any ref on such a run, including one an
+older version handed out, reads this item rather than `item_moved`; abandon the run. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
 and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
 one that only observes its item, one on no item or one that failed at launch (`failedIn`,
@@ -655,7 +660,7 @@ provider's default model carries no `model`. A started `bash:` or `script:` step
 provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
 (`last_activity_at`) and the time of its newest event. Only an agent node and a `loop:` node
 record events while they run. Every other kind records nothing until it ends: a `bash:` or
-`script:` node, a `workflow:` node waiting on its child run, an `approval:` gate, a `wait:`
+`script:` node, a `workflow:` node waiting on its child run, a `wait:`
 node, a `cancel:` node, an `include:` node with `fan_out:`, and a `loop_group:` container.
 `progress.silent_by_design` is `true` while the run has running nodes and all of them, nested
 ones included, are of those kinds. The Console does not raise its quiet warning for such a run

@@ -100,10 +100,9 @@ type EventInsertQuery = (sql: string, params?: unknown[]) => Promise<QueryResult
  * Insert one workflow-event row via `query` and THROW on failure. This is the
  * single source of truth for the event columns and dialect UUID; the autocommit
  * writers below queue it in run order, while callers that
- * need the write to be atomic with another mutation (the approval-gate CAS in
- * db/workflows.ts, #2146) pass a transaction-scoped query so a failed event
- * write rolls back the enclosing UPDATE instead of stranding a resolved gate
- * with no audit trail.
+ * need the write to be atomic with another mutation (a resume or wait CAS) pass a
+ * transaction-scoped query so a failed event write rolls back the enclosing UPDATE
+ * instead of leaving a transition with no audit trail.
  */
 export async function insertWorkflowEvent(
   query: EventInsertQuery,

@@ -8,7 +8,11 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
-import { getWorkflowRun, pauseWorkflowRun, resumeWorkflowRun } from '@archon/core/db/workflows';
+import {
+  getWorkflowRun,
+  pauseWorkflowRunForWait,
+  resumeWorkflowRun,
+} from '@archon/core/db/workflows';
 import * as git from '@archon/git';
 import { execFileAsync } from '@archon/git';
 /**
@@ -844,7 +848,18 @@ describe('server resource-start host', () => {
       input.options?.onExecutionClaimed?.('original-claim');
       expect(getExecutionClaim()).toBe('original-claim');
       const result = await submit(input);
-      await pauseWorkflowRun(requestId, { nodeId: 'review', type: 'approval', message: '' });
+      await pauseWorkflowRunForWait(
+        requestId,
+        {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          pauseId: 'review-1',
+          waitingSince: new Date().toISOString(),
+          message: 'Review?',
+        },
+        { kind: 'started', stepName: 'review' }
+      );
       await resumeWorkflowRun(requestId);
       expect(getExecutionClaim()).toBe('original-claim');
       return result;

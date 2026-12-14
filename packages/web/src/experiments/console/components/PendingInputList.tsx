@@ -2,10 +2,8 @@ import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { StatusStrip } from './StatusStrip';
 import { OriginBadge } from './OriginBadge';
-import { ApprovalContext } from './ApprovalContext';
 import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
-import { ApprovalPanel } from './ApprovalPanel';
 import { AttentionEntryList } from './AttentionEntryList';
 import { AskRows, type AskName } from './AskRows';
 import { StuckRunActions, StuckRunReason } from './StuckRunActions';
@@ -123,12 +121,7 @@ function PendingInputCard({ run, showProject }: PendingInputCardProps): ReactEle
             </p>
             <RunActionBar run={run} />
           </>
-        ) : (
-          <>
-            <ApprovalContext run={run} />
-            <ApprovalPanel run={run} />
-          </>
-        )}
+        ) : null}
       </div>
     </article>
   );

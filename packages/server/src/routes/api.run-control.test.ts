@@ -9,8 +9,6 @@ import {
   mockGetConversationById,
   mockHandleMessage,
   type MockWorkflowRun,
-  mockResolveApprovalGate,
-  mockResolveAndCancelApprovalGate,
   mockResolveRunWorkflow,
   realResolveRunWorkflow,
   mockRequestDetachedRunStop,
@@ -750,16 +748,6 @@ describe('authenticated web run-action actor forwarding', () => {
           user_id: `user-from-${identity}-clicker`,
           status: action === 'resume' ? 'failed' : 'paused',
           parent_conversation_id: 'parent-conv-uuid',
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review-gate',
-              message: 'Approve?',
-              onRejectPrompt: 'Fix: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_count: 0,
-          },
         } satisfies MockWorkflowRun;
         mockGetWorkflowRun.mockResolvedValue(run);
         mockGetConversationById.mockResolvedValue({
@@ -864,8 +852,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         };
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
-        mockResolveApprovalGate.mockClear();
-        mockResolveAndCancelApprovalGate.mockClear();
         mockRequestDetachedRunStop.mockClear();
         mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
@@ -881,8 +867,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
         expect(response.status).toBe(403);
         expect(await response.text()).toContain('Only the user who started this run or an admin');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-        expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-        expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
         expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
         expect(run).toEqual({

@@ -104,7 +104,6 @@ nodes:
   for (const [label, sourceNode] of [
     ['bash', '  - id: source\n    bash: echo scope'],
     ['script', '  - id: source\n    script: console.log(1)\n    runtime: bun'],
-    ['approval', "  - id: source\n    approval:\n      message: 'Approve?'"],
     ['workflow', '  - id: source\n    workflow: child'],
   ] as const) {
     it(`rejects a ${label} source`, () => {

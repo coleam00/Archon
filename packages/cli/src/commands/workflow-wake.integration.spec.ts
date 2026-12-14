@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * A cold continuation host: `workflow wake`, `signal`, `answer` and `respond` continue a
+ * A cold continuation host: `workflow wake`, `signal` and `answer` continue a
  * run another host paused, from the store and the run's captured workflow source alone.
  *
  * The seed pauses a run with its own engine and owner, then rewrites the live workflow
@@ -212,7 +212,6 @@ async function seed(first: string, second = ''): Promise<Fixture> {
 }
 function metadata(f: Fixture): {
   wait: { resumeAt: string; pauseId: string; signaledAt?: string; payload?: unknown };
-  approval: { pauseId: string };
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   workflow_source: { root: string };
@@ -382,35 +381,6 @@ describe('cold CLI continuation host', () => {
       expect(row(f).status).toBe('completed');
     }, 30_000);
   }
-
-  test('an answer recorded without resuming is continued by the next wake', async () => {
-    const f = await seed(
-      '    approval:\n      message: Continue?\n      decisions:\n        - id: approve\n        - id: reject'
-    );
-    const id = row(f).id;
-    const before = await wake(f);
-    expect(before.exitCode).toBe(0);
-    expect(before.doc.accepted).toBe(0);
-    // An answer records the decision and returns; it never continues the run itself.
-    const ref = `${id}:${metadata(f).approval.pauseId}`;
-    const answered = await command(f, host =>
-      operatorOperationCommand(
-        host,
-        'answer',
-        { ref, choose: ['approve'], text: 'ship it' },
-        true,
-        process.env
-      )
-    );
-    expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
-    expect(row(f).status).toBe('paused');
-    const woken = await wake(f);
-    expect(woken.exitCode).toBe(0);
-    expect(woken.doc.accepted).toBe(1);
-    expect(row(f).status).toBe('completed');
-    expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
-    expect((await wake(f)).doc.accepted).toBe(0);
-  }, 30_000);
 
   for (const { form, options, refused, choose, reads, recorded } of [
     {

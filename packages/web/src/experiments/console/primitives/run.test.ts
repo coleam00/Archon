@@ -226,160 +226,8 @@ describe('toRun — cost', () => {
   );
 });
 
-describe('toRun — approval parsing', () => {
-  test.each(['child-full-id', undefined])(
-    'normalizes legacy child command prose using structured child ID %s',
-    childRunId => {
-      const run = toRun(
-        raw({
-          id: 'parent',
-          workflow_name: 'parent',
-          status: 'paused',
-          metadata: {
-            approval: {
-              nodeId: 'sub',
-              type: 'child_workflow',
-              childRunId,
-              message: 'Blocked on child. Approve it: /workflow approve legacy-prose-id',
-            },
-          },
-        })
-      );
-      expect(run.approval?.message).toBe(
-        childRunId
-          ? `Waiting on sub-run ${childRunId}. Review the child run to continue.`
-          : 'Waiting on a sub-run. Review the child run to continue.'
-      );
-      expect(run.approval?.message).not.toContain('/workflow');
-      expect(run.approval?.message).not.toContain('legacy-prose-id');
-    }
-  );
-
-  test('keeps an authored vocabulary and its labels without synthesizing default choices', () => {
-    const decisions = [
-      { id: 'accept', label: 'Accept plan' },
-      { id: 'revise', label: 'Revise plan' },
-    ];
-    const run = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: { nodeId: 'gate', message: 'Choose', decisionsAuthored: true, decisions },
-        },
-      })
-    );
-    expect(run.approval?.decisions).toEqual(decisions);
-    expect(run.approval?.decisionsAuthored).toBe(true);
-  });
-
-  test('keeps default decisions supplied by the API', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'gate',
-            message: 'Approve?',
-            decisions: [{ id: 'approve' }, { id: 'reject' }],
-          },
-        },
-      })
-    );
-    expect(r.approval).toEqual({
-      nodeId: 'gate',
-      message: 'Approve?',
-      completionSignaled: false,
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
-      decisionsAuthored: false,
-    });
-  });
-
-  test('surfaces completionSignaled on a signal-bearing interactive-loop gate (#2074)', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'validate',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'refine',
-            message: 'gate',
-            type: 'interactive_loop',
-            completionSignaled: true,
-            signaledOutput: 'REPORT',
-          },
-        },
-      })
-    );
-    expect(r.approval?.completionSignaled).toBe(true);
-  });
-
-  test('approval is null when absent', () => {
-    expect(toRun(raw({ id: 'r1', workflow_name: 'review', status: 'paused' })).approval).toBeNull();
-  });
-});
-
-describe('toRun — resolved gate (approved/rejected awaiting resume)', () => {
-  test('resolved approval hides the pending gate and sets gateResolved', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'approved' } },
-      })
-    );
-    // No stale approve/reject buttons for an already-resolved gate.
-    expect(r.approval).toBeNull();
-    expect(r.gateResolved).toBe('approved');
-  });
-
-  test('resolved rejection maps to gateResolved: rejected', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'rejected' } },
-      })
-    );
-    expect(r.approval).toBeNull();
-    expect(r.gateResolved).toBe('rejected');
-  });
-
-  test('explicit null resolved (fresh pause) keeps the gate pending', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'gate',
-            message: 'Approve?',
-            resolved: null,
-            decisions: [{ id: 'approve' }, { id: 'reject' }],
-          },
-        },
-      })
-    );
-    expect(r.approval).toEqual({
-      nodeId: 'gate',
-      message: 'Approve?',
-      completionSignaled: false,
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
-      decisionsAuthored: false,
-    });
-    expect(r.gateResolved).toBeNull();
-  });
-});
-
 describe('toRun — operator pause', () => {
-  test('a gate and wait left beside an operator pause show as neither pending nor resolved', () => {
+  test('a wait left beside an operator pause does not show', () => {
     const r = toRun(
       raw({
         id: 'r1',
@@ -390,12 +238,18 @@ describe('toRun — operator pause', () => {
           requested: { by: null, via: 'cli', at: '2026-10-05T10:00:00Z', fromRun: null },
           pausedAt: '2026-10-05T10:01:00Z',
         },
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'approved' } },
+        metadata: {
+          wait: {
+            owner: 'node',
+            kind: 'time',
+            nodeId: 'w',
+            waitingSince: '2026-10-05T09:00:00Z',
+            resumeAt: '2026-10-05T11:00:00Z',
+          },
+        },
       })
     );
-    expect(r.approval).toBeNull();
     expect(r.wait).toBeNull();
-    expect(r.gateResolved).toBeNull();
   });
 });
 
@@ -461,8 +315,8 @@ describe('toRun — durable wait', () => {
         runId: 'r1',
         nodeId: 'rerun-ci',
         message: 'Re-run CI, then resume.',
-        occurrence: 'legacy:rerun-ci',
-        ref: 'r1:legacy:rerun-ci',
+        occurrence: 'p-rerun',
+        ref: 'r1:p-rerun',
         form: 'message',
         options: [],
       },
@@ -568,8 +422,8 @@ describe('toRun — durable wait', () => {
         runId: 'r1',
         nodeId: 'recover-ci.pause',
         message: 'Re-run CI, then resume.',
-        occurrence: 'legacy:recover-ci.pause',
-        ref: 'r1:legacy:recover-ci.pause',
+        occurrence: 'p-recover',
+        ref: 'r1:p-recover',
         form: 'message',
         options: [],
       },
@@ -584,16 +438,12 @@ describe('toRun — durable wait', () => {
           id: 'r1',
           workflow_name: 'durable-wait',
           status: 'paused',
-          metadata: {
-            approval: { nodeId: 'old-gate', message: 'Stale approval' },
-            wait: waitCase.wait,
-          },
+          metadata: { wait: waitCase.wait },
           attention: waitCase.attention ?? null,
         })
       );
 
       expect(r.wait).toEqual(waitCase.expected);
-      expect(r.approval).toBeNull();
       expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }

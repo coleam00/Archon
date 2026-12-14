@@ -4,6 +4,7 @@
  * start's claim and slot, and the resume of a failed run. Called from each backend's
  * conformance test with its harness factory.
  */
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
@@ -209,12 +210,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
         codebase_id: held.id,
       });
       await store.claimPendingWorkflowRun(paused.id);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const { hold } = await holdOn(store, scope);
 
       const handId = crypto.randomUUID();

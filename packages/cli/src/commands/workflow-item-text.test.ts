@@ -74,7 +74,7 @@ const read: ItemRead = {
   waits: [],
   questions: [
     {
-      kind: 'awaiting_response',
+      kind: 'attention',
       project: null,
       priority: false,
       revision: 1,
@@ -91,7 +91,8 @@ const read: ItemRead = {
         occurrence: 'gate-3',
       },
       message: 'Ship the fix?',
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
+      form: 'approval',
+      options: [{ id: 'approve' }, { id: 'reject' }],
     },
   ],
   answers: [

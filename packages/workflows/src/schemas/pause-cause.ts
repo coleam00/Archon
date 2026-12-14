@@ -10,12 +10,13 @@
  */
 import { z } from 'zod';
 import { readSourceRelease } from './run-metadata';
-import type { ApprovalContext, WorkflowRun, WorkflowWaitContext } from './workflow-run';
+import type { WorkflowRun, WorkflowWaitContext } from './workflow-run';
 
 export const PAUSE_CAUSE_METADATA_KEY = 'pause_cause';
 
 export const pauseCauseSchema = z.enum([
   'wait',
+  // Written by older versions at an approval gate, which 0.20 removed.
   'gate',
   'child',
   'quota',
@@ -31,11 +32,6 @@ export type PauseCause = z.infer<typeof pauseCauseSchema>;
 export function pauseCauseOfWait(wait: WorkflowWaitContext): PauseCause {
   if (wait.kind === 'quota') return 'quota';
   return wait.kind === 'children' ? 'child' : 'wait';
-}
-
-/** The cause a gate pause records: blocked on children, or a gate someone answers. */
-export function pauseCauseOfApproval(approval: ApprovalContext): PauseCause {
-  return approval.type === 'child_workflow' || approval.type === 'fan_out' ? 'child' : 'gate';
 }
 
 /**

@@ -25,7 +25,7 @@ together with `store: files` is refused because it selects two stores. Switching
 starts a separate, empty history; Archon does not import existing data. Returning to the
 previous store reveals its existing history again.
 
-File storage supports workflow runs, approval, resume, events, node sessions, codebases
+File storage supports workflow runs, attention waits, resume, events, node sessions, codebases
 and isolation records without creating `archon.db`. It stores records under
 `$ARCHON_HOME/store`:
 
@@ -83,9 +83,9 @@ is limited by the platform's `fsync` guarantees; macOS does not force drive cach
 Triggers work with file storage: `archon trigger whoami` records a local run-as identity,
 and timer fire, admission, queueing, inspection and drain use the file store. Admission
 commits the run, request and resource holder together. A terminal or missing run releases
-its slot, and so does a run paused at a host-continued wait or gate. A run paused because
+its slot, and so does a run paused at a host-continued wait. A run paused because
 its source is unreadable keeps its slot, including while waiting for a host that can read it.
-A wait or gate resume takes a slot again ahead of queued requests. When a resume of a run whose wait is due or
+A wait resume takes a slot again ahead of queued requests. When a resume of a run whose wait is due or
 signaled, or whose pause is answered, is refused, the run records `capacity_wait` and
 waits; a refused early resume records nothing.
 Failed-run resume respects live holders, those waiting runs and queued requests.
@@ -247,6 +247,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - The `item_stopped` key of `metadata`, `{ summary }`, is written by the write that completes a top-level run on an item that stopped the item: its outcome is not in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) and it left no ask or wait, whether or not its end started a stage. The attention queue lists the item as `stopped` while that run is the item's last step, no step start on the item still waits to be prepared or in a resource queue, no ask or wait on the item is open, no other step of it is pending, running or paused, and no readable merge is recorded on the item. An older binary ignores the key, but lists such a run as stopped while the stage it started is still waiting
   - The `observes_item` key of `metadata`, `true`, is written when a run of a workflow that declares [`observes: true`](/reference/workflow-language/#workflow-fields) is created. Such a run is not a step of its item: it is never listed as stopped, it does not close a stop, and it neither opens an end nor keeps one from holding. Older binaries ignore the key and count the run as a step
   - The `run_failed` key of `metadata`, `true`, is written in the update that marks a top-level run failed when its failure stopped no item: a run that observes its item, or a run with no `item_id`. Attention lists the run by it. A resume removes it, and so does deleting the later run of the same workflow that closed it (on the same item, or for a run on no item a top-level run on no item of the same codebase). A failed run without it is never listed as `run_failed`; an older binary writes and reads none
+  - The `approval` key of `metadata` is written only by versions before 0.20, at the approval gate, interactive loop gate, sub-run gate or write-back gate those versions paused on. 0.20 keeps the key and reads only whether it is present, to list such a paused run in attention as `unreadable` with reason `removed_approval_gate`; nothing continues, answers or fails that run.
   - Nullable `parent_run_id` (#2121 Phase 2) — self-referential FK (`ON DELETE SET NULL`) linking a `workflow:` sub-run to the run that spawned it; null for top-level runs. Makes the run tree walkable (`findChildRuns`/`getRunAncestry`) for the abandon cascade and cost roll-up.
   - `conversation_id` cascades on conversation delete: a hard `DELETE` of a conversation would erase its run rows and silently drop the live-run cleanup pin for their isolation environments (#2868). Soft delete is the only supported path — a future hard-delete must resolve live runs first.
   - The partial indexes `idx_workflow_runs_live` on `(started_at, id)` and `idx_workflow_runs_live_path` on `working_path` hold only runs that are not terminal. Resource and run-limit admission read the live runs through the first inside their write transaction, and the checkout rule looks up one checkout's live runs through the second, so neither reads the run history. Their predicate, and the term these reads state, names the live statuses (`status IN ('pending', 'running', 'paused')`) rather than excluding the terminal ones. SQLite uses a partial index only when the query states its predicate as written. PostgreSQL, before it has statistics for a restored or bulk-loaded history, estimates a `NOT IN` as matching nearly every row and would scan that history. The admission read of one item's live runs also names `idx_workflow_runs_live` with `INDEXED BY` on SQLite, which would otherwise search `idx_workflow_runs_item_started` through every terminal run of a long-lived item

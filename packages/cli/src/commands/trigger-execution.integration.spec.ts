@@ -376,7 +376,7 @@ test('preparation passes literal inputs through to a workflow that declares none
   expect(prepared?.launch.run.metadata).toMatchObject({ inputs: { mode: 'nightly' } });
 });
 
-test('a triggered run pauses at a gate and an attention wait and continues after each answer', async () => {
+test('a triggered run pauses at two attention waits and continues after each answer', async () => {
   const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-pause-')));
   const project = join(await realpath(root), 'project');
   await writeTriggerProject(
@@ -388,8 +388,9 @@ test('a triggered run pauses at a gate and an attention wait and continues after
       '  enabled: false',
       'nodes:',
       '  - id: review',
-      '    approval:',
-      '      message: Approve the draft?',
+      '    wait:',
+      '      attention: Approve the draft?',
+      '      form: approval',
       '  - id: ask',
       '    depends_on: [review]',
       '    wait:',
@@ -448,7 +449,7 @@ test('a triggered run pauses at a gate and an attention wait and continues after
     });
     expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
       status: 'paused',
-      metadata: { approval: { nodeId: 'review' } },
+      metadata: { wait: { kind: 'attention', nodeId: 'review' } },
     });
 
     const operator = { kind: 'operator' } as const;
@@ -467,7 +468,9 @@ test('a triggered run pauses at a gate and an attention wait and continues after
     };
 
     await answerAndContinue(() =>
-      host.operations.respondToWorkflow(runId, 'approve', 'approved', operator, { via: 'cli' })
+      host.operations.answerWorkflow(runId, { choose: ['approve'], text: 'approved' }, operator, {
+        via: 'cli',
+      })
     );
     expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
       status: 'paused',

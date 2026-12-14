@@ -4,6 +4,7 @@ import {
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
+  removedPauseRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -105,8 +106,12 @@ export async function resumeWorkflow(
         'whose owner is gone can be resumed.'
     );
   }
-  // A bare resume continues a message-form wait with empty text, which keeps waits from
-  // before answers continuable. Any other form has no answer to continue with.
+  // A pause an older version recorded in a shape this build removed takes only abandon, as
+  // attention says; the engine's claim refuses it too, by the same rule.
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) throw notResumableError(removed);
+  // A bare resume continues a message-form wait with empty text. Any other form has no
+  // answer to continue with.
   const wait = pausedAttentionWait(run);
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
     throw new ResumeRefusedError({

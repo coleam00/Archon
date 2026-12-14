@@ -10,7 +10,7 @@ mock.module('../db/connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
-const { pauseWorkflowRun } = await import('../db/workflows');
+const { pauseWorkflowRunForWait } = await import('../db/workflows');
 const { updateConversation, getConversationById } = await import('../db/conversations');
 const { loadPausedGateContext, buildFullPrompt } = await import('./chat-context');
 afterAll(() => db.close());
@@ -35,7 +35,19 @@ async function seedRun(
      VALUES ($1, 'test', $2, $3, $4, 'running', 'test', $5)`,
     [id, conversationId, parentId, project, `2026-10-21 ${String(hour)}:00:00`]
   );
-  await pauseWorkflowRun(id, { nodeId: `gate-${id}`, type: 'approval', message: `Review ${id}` });
+  await pauseWorkflowRunForWait(
+    id,
+    {
+      owner: 'node',
+      nodeId: 'review',
+      kind: 'attention',
+      form: 'approval',
+      pauseId: `pause-${id}`,
+      waitingSince: '2026-10-21T00:00:00.000Z',
+      message: `Review ${id}`,
+    },
+    { kind: 'started', stepName: 'review' }
+  );
 }
 
 const storedRuns = async () =>
@@ -50,7 +62,7 @@ async function promptInProject(chat: string, project: string | null) {
 }
 
 test.each(['direct', 'parent'] as const)(
-  '%s gate context follows project rebinding without changing runs',
+  '%s pause context follows project rebinding without changing runs',
   async association => {
     const chat = `${association}-chat`;
     const worker = `${association}-worker`;
@@ -75,7 +87,7 @@ test.each(['direct', 'parent'] as const)(
     expect(await promptInProject(chat, 'project-a')).toContain(`Review ${a}`);
     expect(await storedRuns()).toEqual(before);
     const empty = await promptInProject(chat, 'project-b');
-    expect(empty).not.toContain('## Paused Approval Gate');
+    expect(empty).not.toContain('## Paused');
     expect(empty).not.toContain(a);
     expect(await storedRuns()).toEqual(before);
 
@@ -83,21 +95,19 @@ test.each(['direct', 'parent'] as const)(
     before = await storedRuns();
     const inB = await promptInProject(chat, 'project-b');
     expect(inB).toContain(`Review ${b}`);
-    expect(inB).toContain(`gate-${b}`);
+    expect(inB).toContain(`${b}:pause-${b}`);
     expect(inB).not.toContain(a);
     expect(await storedRuns()).toEqual(before);
     const inA = await promptInProject(chat, 'project-a');
     expect(inA).toContain(`Review ${a}`);
-    expect(inA).toContain(`gate-${a}`);
+    expect(inA).toContain(`${a}:pause-${a}`);
     expect(inA).not.toContain(b);
     expect(await storedRuns()).toEqual(before);
 
     const projectless = await promptInProject(chat, null);
     expect(projectless).toContain(`Review ${a}`);
-    expect(projectless).toContain('no project is attached');
     expect(projectless).toContain(`archon workflow answer --ref ${a}:`);
     expect(projectless).toContain('--choose approve');
-    expect(projectless).not.toContain('resolve the gate as APPROVED');
     expect(await storedRuns()).toEqual(before);
   }
 );

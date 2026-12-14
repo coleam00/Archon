@@ -126,8 +126,6 @@ export interface WorkflowRunOptions {
   defaultStubs?: boolean;
   /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
   execCode?: boolean;
-  /** Stop at the first approval gate instead of auto-approving it. */
-  pauseAtGates?: boolean;
   /**
    * Raw `--input name=value` assignments (#2554), one per occurrence of the flag.
    * Parsed and validated against the workflow's declared `inputs:` at the invocation

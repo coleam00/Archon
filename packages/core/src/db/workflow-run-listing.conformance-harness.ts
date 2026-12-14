@@ -56,7 +56,19 @@ export function describeRunItemListingConformance(
       for (const id of [onItem.id, child.id]) {
         await db.query(
           "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-          [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?' } }), id]
+          [
+            JSON.stringify({
+              wait: {
+                owner: 'node',
+                nodeId: 'review',
+                kind: 'attention',
+                pauseId: 'review-1',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                message: 'Approve?',
+              },
+            }),
+            id,
+          ]
         );
       }
       const { listAttentionQueueRows } = await import('./workflow-run-lists');

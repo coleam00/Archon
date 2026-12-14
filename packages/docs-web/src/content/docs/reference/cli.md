@@ -502,7 +502,7 @@ archon serve --download-only
 archon serve --no-wake
 ```
 
-By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (`approve`, `reject` and `respond` with `--detach` start their own process, and an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -777,10 +777,10 @@ Workflow execution handed off. Observed status: <status>.
 This output omits recorded usage and authored outcome. Exit `0` means this execution handed
 off without observing `failed` or `cancelled`; it does not prove the workflow completed.
 An observed `failed` or `cancelled` status exits non-zero. Use
-[`workflow wait <run-id>`](#workflow-wait) to wait for the next terminal or gate transition,
+[`workflow wait <run-id>`](#workflow-wait) to wait for the next terminal transition or pause,
 and [`workflow get <run-id>`](#workflow-get) to read current status, usage, and authored outcome.
 
-Progress events (node start/complete/fail/skip, approval gates) are written to stderr during execution. The workflow-start output also names the absolute local path of the run's JSONL transcript. Use [`workflow logs`](#workflow-logs) when you have a run ID and want the content rather than the path.
+Progress events (node start/complete/fail/skip, pauses) are written to stderr during execution. The workflow-start output also names the absolute local path of the run's JSONL transcript. Use [`workflow logs`](#workflow-logs) when you have a run ID and want the content rather than the path.
 
 If the workflow's YAML declares keys the engine ignores, a warning naming each one goes to stderr before the run starts, even under `--json`, so stdout stays exactly the JSON payload. See [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected).
 
@@ -799,7 +799,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--no-worktree` | Run directly in the live checkout, without isolation |
 | `--folder` | Register the current directory, git or not, as a folder project on first use and run in place, without a worktree. Rejects `--branch`, `--from` and `--base`. |
 | `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until the run's [write-back attention wait](/guides/container-isolation/#running) is answered `apply` and the run resumes). Folder-only; a repo project errors. Requires the runner image (`bun run build:runner-image`). Normal gate pauses `docker stop` the container; `workflow answer --ref` records the decision, and `workflow resume` rediscovers and restarts it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
-| `--input <name>=<value>` | Supply one value for the workflow's declared `inputs:`. **Repeat the flag per input.** Splits on the first `=`, so the value may itself contain `=`; `--input name=` supplies an empty string. Omitted inputs take their declared `default:`. A missing **required** input or an **undeclared** name is refused before any worktree, clone, or AI cost, through the same contract a composing `with:` map goes through. Works with `--dry-run` (inputs resolve exactly as in a real run). A continuation (`workflow resume`, `approve`, `reject`, `respond`, `answer`) keeps the inputs recorded on the run and refuses `--input`. A value that looks like a path stays that string; for a large value, use `--input-file`. See [Running a workflow that declares inputs](/reference/workflow-language/#running-a-workflow-that-declares-inputs). |
+| `--input <name>=<value>` | Supply one value for the workflow's declared `inputs:`. **Repeat the flag per input.** Splits on the first `=`, so the value may itself contain `=`; `--input name=` supplies an empty string. Omitted inputs take their declared `default:`. A missing **required** input or an **undeclared** name is refused before any worktree, clone, or AI cost, through the same contract a composing `with:` map goes through. Works with `--dry-run` (inputs resolve exactly as in a real run). A continuation (`workflow resume`, `answer`) keeps the inputs recorded on the run and refuses `--input`. A value that looks like a path stays that string; for a large value, use `--input-file`. See [Running a workflow that declares inputs](/reference/workflow-language/#running-a-workflow-that-declares-inputs). |
 | `--input-file <name>=<path>` | Supply one declared input from a file. **Repeat the flag per input.** The value is the file's exact contents read as UTF-8, trailing newline included (unlike `$(cat file)`), and the run records it exactly as it would record the same value given with `--input`. A relative path resolves from `--cwd`, like `--config`. A missing or unreadable file is refused before any worktree, clone, or AI cost, naming the input and the path; so is a name given by both `--input` and `--input-file`, naming the input. Only `workflow run` takes it; any other command refuses it. The launching command reads the file once: a `--detach` child takes the inputs recorded on its run, so the file may be removed as soon as the command returns. Works with `--dry-run`; continuations refuse it like `--input`. Use it for a large value: on Linux a single command-line argument over 128 KiB fails with "Argument list too long", and an argument shows in process listings and shell history. `trigger fire --inputs <file>` takes a different shape on purpose: one JSON object of event inputs that the binding maps onto its workflow, not the workflow's declared inputs; `trigger fire --input` sets those event inputs too. |
 | `--model <name>=<spec>` | Rebind one `small`, `medium`, `large`, or `@alias` for this run. **Repeat the flag per binding.** An Archon agent prefix selects that agent (`codex/gpt-6.1-sol`); another valid vendor/model ref selects Pi (`openai/gpt-5.6`); an unqualified model keeps the binding's current provider, so binding an `@alias` no config defines (one a workflow's model preference list names, such as `@reviewer`) needs a prefixed model, a tier, or another alias; a tier or alias RHS copies that preset. Unspecified names keep their user → repo → global → built-in values. Literal `model:` pins and nodes that never reference the rebound name do not change. Bare `--model <spec>` is invalid and there is no run-wide `--provider`. A resume keeps the run's own bindings. Works with `--dry-run`. |
 | `--config <path>` | Load one sparse YAML config layer for this fresh run. Relative paths resolve from the directory named by `--cwd`, even when it is a repository subdirectory. Values in the file override persistent config and user AI preferences; explicit `--model` flags then replace only their named bindings. Works with `--dry-run` and `--detach`; the parent validates and seals the layer before handing it to a detached child, so later file edits cannot change that launch. A continuation restores the sealed layer recorded when the run started instead. On an [item](#items), the layer becomes the item's run config: later starts on the item that name none run on it. A fresh start on an item given neither `--config` nor `--config-from-run` runs on the config the item records. |
@@ -817,7 +817,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--stubs-init <path>` | Write a stub scaffold for the expanded workflow and exit. Omits child-workflow nodes; add their stubs manually as described [below](#deterministic-dry-run). Refuses to overwrite an existing file. Relative paths resolve from `--cwd`. |
 | `--default-stubs` | Fill reachable AI, bash, and script nodes omitted from `--stubs` with schema-valid placeholders. Never substitutes for child-workflow stubs. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit stubs still win; without either flag, a missing reachable AI, bash, or script stub remains an error unless that node declares `trigger_rule: all_done`. Reached child-workflow nodes require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. |
 | `--exec-code` | During `--dry-run`, execute trusted unstubbed `bash:`/`script:` bodies and declared loop `until_bash` probes locally, even with `--default-stubs`. Explicit stubs suppress bodies, not probes. Default is no code execution. |
-| `--pause-at-gates` | During `--dry-run`, stop at the first deprecated `approval:` gate instead of auto-approving it. An [attention wait](/reference/workflow-language/#attention-waits) needs no flag: it pauses the simulation unless the stubs answer it. |
+
 
 Fresh CLI runs do not create a chat conversation, message history, or title. Execution output stays in stdout and the run's transcript, events, and artifacts. Resuming a run with an existing chat origin keeps recording into that conversation.
 
@@ -961,7 +961,7 @@ A workflow's declared `inputs:` resolve exactly as in a real run: omitted inputs
 
 With `--exec-code`, child processes inherit Archon's process environment, then apply file-configured `env`, registered-project environment values, and per-run `env` overrides from `--config`, in that order (later values win). Node input variables and engine-owned variables such as `ARTIFACTS_DIR` take precedence over those layers. Registered-project values come from the project resolved for the invocation's working directory. See [configuration](/reference/configuration/) for file configuration and [managed environment variables](/reference/security/#secrets-handling) for stored credentials. Executable fixtures use the same layers, without per-run CLI overrides.
 
-By default, bash/script bodies and loop probes are never executed. `--exec-code` is an explicit opt-in for trusted local workflow code and is the only dry-run mode that can cause code-level side effects. An executed node that declares `output_format` is certified exactly as in a real run: stdout must be one JSON document that satisfies the schema, and downstream `$node.output.field` references read that certified value. Executed bodies and probes receive `$ARTIFACTS_DIR` and `$STATE_DIR` under an ephemeral per-simulation directory in `~/.archon/temp/` (honoring `ARCHON_HOME`), created lazily and removed when the simulation ends. Engine-owned observations stay outside the repository; authored executable code can write to its execution checkout or external paths. With execution enabled, authored typed stubs are also published to disposable simulation storage even when no body or probe executes; publication failures fail the simulation. Disabled execution creates no simulation directory. If a probe process tree cannot be confirmed stopped, the simulation fails and retains its writable scratch and fixture checkout, reporting their paths for cleanup. An attention wait pauses the simulation where a real run would pause, unless the stub file gives that wait node a stub; the stub then stands in for its answer and must match the form's output, for example `review: { decision: approve, text: "" }`. Deprecated `approval:` nodes auto-complete unless `--pause-at-gates` is set. Dry-run is incompatible with lifecycle and isolation flags such as `--branch`, `--no-worktree`, `--folder`, `--container`, and `--detach`.
+By default, bash/script bodies and loop probes are never executed. `--exec-code` is an explicit opt-in for trusted local workflow code and is the only dry-run mode that can cause code-level side effects. An executed node that declares `output_format` is certified exactly as in a real run: stdout must be one JSON document that satisfies the schema, and downstream `$node.output.field` references read that certified value. Executed bodies and probes receive `$ARTIFACTS_DIR` and `$STATE_DIR` under an ephemeral per-simulation directory in `~/.archon/temp/` (honoring `ARCHON_HOME`), created lazily and removed when the simulation ends. Engine-owned observations stay outside the repository; authored executable code can write to its execution checkout or external paths. With execution enabled, authored typed stubs are also published to disposable simulation storage even when no body or probe executes; publication failures fail the simulation. Disabled execution creates no simulation directory. If a probe process tree cannot be confirmed stopped, the simulation fails and retains its writable scratch and fixture checkout, reporting their paths for cleanup. An attention wait pauses the simulation where a real run would pause, unless the stub file gives that wait node a stub; the stub then stands in for its answer and must match the form's output, for example `review: { decision: approve, text: "" }`.  Dry-run is incompatible with lifecycle and isolation flags such as `--branch`, `--no-worktree`, `--folder`, `--container`, and `--detach`.
 
 An attention wait's question, referenced options and recommendation, and labels are resolved and validated with the same code a real pause uses, before the dry run checks for an answer stub. Invalid asks fail on the wait with the real run's reason, including when no answer is supplied. A legal unanswered wait still pauses the simulation, while its `resolvedText` and structured `attentionAsk` show the resolved question, form, options, recommendation, labels, and reserved `other` option. A fixture can assert one wait's complete resolved label map with `fixture.wait-labels.<node-id>`; equality is exact. Failed fixture summaries retain only their narrow trace projection, not the resolved ask values.
 
@@ -1062,8 +1062,7 @@ fixed, so `--base` or the item's landing branch changes only the PR target. Arch
 naming which of the two it was.
 
 **A continuation keeps the base it started with.** A run records its resolved
-`$BASE_BRANCH` when it starts, and every continuation of it (`workflow resume`, an approved
-gate, or the automatic resume of a parent whose sub-run gate was approved) reports that
+`$BASE_BRANCH` when it starts, and every continuation of it (`workflow resume`, an answered attention wait, or the automatic resume of a parent whose sub-run finished) reports that
 value rather than re-running levels 2--5 against whatever config, items and git say later.
 Continuations refuse `--base`, and recording a new landing branch on the item does not move
 a run already started. A run started before Archon
@@ -1132,7 +1131,7 @@ whose owner reads `unknown` is never listed. JSON carries `ownerFilter: "unreach
 on two reads; a live process whose endpoint is unresponsive reads the same way, so check before
 `abandon`.
 
-Each run that needs something says what, with the commands that answer it: a gate or an attention wait, with one `archon workflow answer --ref <run-id>:<occurrence>` command per choice it accepts (a sub-run's gate by the sub-run's own ref), a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as gate prompts and pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the ref names the pause shown, so an answer to a pause the run has moved past is refused. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause, and for a gate it lists the decisions the gate accepts as `decisions`.
+Each run that needs something says what, with the commands that answer it: an attention wait, with one `archon workflow answer --ref <run-id>:<occurrence>` command per choice it accepts (a sub-run's wait by the sub-run's own ref), a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the ref names the pause shown, so an answer to a pause the run has moved past is refused. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause.
 
 Tool-call advisories appear in nonverbose text and in the JSON `attention` field. The run remains `running`; every overdue tool shows its node, provider, sanitized command/title, and elapsed/no-progress duration. The default is 30 minutes without reported progress; see [workflow attention settings](/reference/configuration/#workflow-attention-and-continuation-settings).
 
@@ -1216,11 +1215,11 @@ The run-list JSON uses the same `active_nodes` contract as `workflow status`.
   run with no recorded graph (it has not started executing, or an older Archon ran it) lists
   only the nodes that ran.
 - `attention`: what the run needs from outside, if anything: `null`, or an object whose `kind`
-  is `terminal`, `awaiting_response` (an approval or response gate), `attention` (a
+  is `terminal`, `attention` (a
   `wait: attention` waiting for its answer), `usage_limit` (node `nodeId` hit a provider
   usage limit, or a rate limit that outlasted its retries; the run continues by itself at `resumeAt`), `blocked_on_children` (a `workflow:` or `fan_out`
   node waiting on the listed sub-runs; each is its own attention item, and the run continues by itself when they finish), `stalled_tool_calls` (still-running
-  work with overdue provider tools or reported subtasks), or `unreadable`.
+  work with overdue provider tools or reported subtasks), or `unreadable` (a paused run nothing here can describe or will continue, `reason` says why).
   It is read from the run row alone.
 
 Without `--throughput`, the node events for every listed run are read in one query.
@@ -1271,8 +1270,7 @@ usage summary: output tokens divided by execution duration in seconds (`tok/s`).
 terminal agent attempt has its own row identified by node path, invocation, loop iteration
 path and attempt ID. Failed attempts count too. Run and model totals divide summed output
 tokens by the summed durations of those same eligible attempts, rather than averaging
-rates. Tool work and thinking within an attempt are included; durable waits, approval
-pauses and wrapper durations are excluded. Concurrent attempts each contribute their own
+rates. Tool work and thinking within an attempt are included; durable waits, pauses and wrapper durations are excluded. Concurrent attempts each contribute their own
 duration, so this measures model work rather than scheduler throughput. Only attempts
 physically recorded on the run count; child runs are separate rows in `workflow runs`.
 Running and paused runs show terminal agent attempts and exclusions for terminal or
@@ -1302,17 +1300,7 @@ rates, eligible `outputTokens`/`durationMs`, `measuredExecutions`, `nodesWithout
 `nodesWithoutDuration` and `loopNodesNotMeasured`. It combines with `--verbose` and
 `--events` without replacing the existing `nodes`, `events` or metadata usage fields. No new persistence is written.
 
-For a paused gate, human-readable output lists each decision it accepts, with its optional
-label and an exact `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`
-command. JSON exposes these choices in `metadata.approval.decisions`.
 
-Once answered, `metadata.approval` also records the surface the answer came through as
-`answeredVia` (`cli`, `api`, `attention_tool`, or a chat platform id such as `slack`) and the
-time as `answeredAt`. The `approval_received` event carries the same surface as `via`, and
-the `occurrence` it answered.
-A reject that cancels the run leaves no resumable gate context, so on that path the
-`approval_received` event (with its `via`, `occurrence` and timestamp) is the record.
-These are audit facts. They never name who answered, and nothing routes on them.
 
 `workflow status`, `workflow runs`, and `workflow get` report two independent facts:
 
@@ -1397,12 +1385,12 @@ work and invalid reported numbers. A reported zero stays zero. Historical nodes 
 when their rows lack these facts; they do not receive a guessed model or start time.
 
 `timing.durationMs` is elapsed wall time, not active compute time. Resumed loop durations can
-include time spent paused; bare approval retains the duration observed before the pause.
+include time spent paused.
 `execution.binding.sessionPreview` holds at most eight session-ID characters; the full id is
 in the node's `sessionIds`, described below. JSONL
 transcripts retain the names `node_start`, `node_complete` and `node_error`; their `execution`
 metadata describes the same fact as the durable node event. Suspended nodes remain active and
-appear as running until their gate or wait resolves.
+appear as running until their wait resolves.
 
 A `workflow:` fan-out node whose children did not all complete prints a `Fan-out work:`
 line with the tally, then up to 10 unfinished slots (item index, outcome, child run and
@@ -1559,10 +1547,9 @@ Without `--follow`, the command copies the snapshot that exists at invocation ti
 stdout and exits. With `--follow`, it announces the resolved local path on stderr, waits
 for a live run's file to appear, and streams appended bytes until the run becomes
 `completed`, `failed`, or `cancelled`. A paused run is still live: the follower stays
-attached across approval gates and resumes, reading the same file. Each resume appends one
-`workflow_resume` row (the run's first execution writes `workflow_start`), and each gate
-approval or rejection appends a `gate_decision` row with the gate's `step`, the
-`decision`, and the operator's comment or rejection reason in `content`.
+attached across pauses and resumes, reading the same file. Each resume appends one
+`workflow_resume` row (the run's first execution writes `workflow_start`). A transcript
+an older version wrote may also hold `gate_decision` rows from the removed approval gate.
 
 Stdout is the transcript's exact JSONL, with no log messages or wrapper document. Each
 line is one persisted event and fields may be added over time, so consumers should parse
@@ -1580,8 +1567,7 @@ already JSONL and a live stream cannot satisfy the CLI's one-document JSON contr
 
 `--format text` reads the same transcript, with the same snapshot and follow behaviour,
 and prints it for a person instead: workflow start, resume, completion and failure; node
-start, completion with its duration, failure and skip with its cause; gate waits and
-decisions; and each subprocess's retained output with its exit code. Each node is named
+start, completion with its duration, failure and skip with its cause; and each subprocess's retained output with its exit code. Each node is named
 by its node id, and a command node's start line also names its command.
 
 A node's provider activity is indented beneath it: agent text in full, thinking on one
@@ -1607,8 +1593,7 @@ access to the local file as access to the run's input and execution data.
 
 ### `workflow wait`
 
-Block until a run reports attention: it finished, awaits a gate response or an answer
-to an attention wait, has an overdue live tool call, or lost its execution owner while still
+Block until a run reports attention: it finished, awaits an answer to an attention wait, has an overdue live tool call, or lost its execution owner while still
 non-terminal. Then print what it needs. This is the intended
 partner of `--detach --json`: take the `runId` from the launch ack and wait on it,
 instead of polling `workflow get` in a loop.
@@ -1682,30 +1667,33 @@ the host the run recorded and says when it is not this one. The console applies 
 `attention.kind` is one of:
 
 - `terminal`: the run finished; `status` is `completed`, `failed`, or `cancelled`.
-- `awaiting_response`: a gate is waiting for a decision. `respondTo` names the run and
-  node where that response is recorded. **That run is not always the one you waited on**:
-  a parent blocked on a `workflow:` sub-run wakes when the chain below it reaches a gate,
-  and `respondTo.runId` is the child you answer. A parent blocked on a child that is
-  merely still running wakes nobody.
+
 - `attention`: a `wait: attention` needs an answer to `message`, in its `form`
   (`message`, `approval`, `select` or `multi_select`). `options` lists the ids an answer may
   choose (none for `message`, `approve` and `reject` for `approval`), each with its `does`
   text and `value` when the wait declares them; `recommendation` is the option the wait
   recommends, when it declares one; and `occurrence`
-  identifies this pause. A wait paused before attention waits took answers reports a
-  `legacy:<node>` occurrence and the `message` form; it takes no answer and continues
-  with `workflow resume <run-id>`.
+  identifies this pause. A parent blocked on a `workflow:` sub-run wakes when the chain
+  below it reaches a wait, and `runId` is the sub-run you answer; a parent blocked on a
+  sub-run that is merely still running wakes nobody.
 - `usage_limit`: node `nodeId` hit a provider usage limit, or a rate limit that outlasted
   its retries. Nothing needs an answer: the run continues by itself at `resumeAt`. Resume
   it to try sooner, or cancel or abandon it to stop it.
-- `unreadable`: the run is parked but cannot describe itself (corrupt gate metadata, a
-  gate type this build does not know, a sub-run pointer with no row). `detail` says which.
+- `unreadable`: the run is parked but nothing here can describe or continue it. `reason`
+  says why and `detail` says what: `malformed_gate` (paused with nothing recorded),
+  `child_run_missing` or `child_chain_too_deep` (a sub-run it waits on cannot be followed),
+  `continuation_given_up`, or a pause an older version recorded that this version does not
+  interpret: `removed_approval_gate` (an approval gate, interactive loop gate, old sub-run
+  or write-back gate) or `wait_without_pause_id` (an event or attention wait from before
+  pauses had an identity). Nothing resumes, answers, labels or signals those two, and any
+  ref on such a run, including a `legacy:` or gate ref an older version handed out, reads
+  this item, never `item_moved`; their text names only `workflow abandon --run <run-id>`.
   It also reports `reason: source_release_not_continued` for a container paused by a
   host-local captured-source read failure. Resume that container by hand on a host
   that can read its source; see [Operate runs](/getting-started/operate/).
 
-Two pauses deliberately do **not** wake a waiter, because neither is owed a response: a
-gate or attention wait that has already been answered and is awaiting continuation, and a
+Two pauses deliberately do **not** wake a waiter, because neither is owed a response: an
+attention wait that has already been answered and is awaiting continuation, and a
 [`wait:` node](/reference/workflow-language/) whose timer or event has not fired.
 
 Once the wait is watching, it says so once on stderr: one plain sentence, or under `--json` the
@@ -1733,7 +1721,7 @@ inspect the run normally with `workflow get <run-id>`.
 List, count, stream or read the [attention queue](/getting-started/operate/): readable paused
 runs that need an answer or inspection, stalled running runs, and observable provider usage- and rate-limit waits.
 Batch reads report unreadable stored rows and affected paused parents through `degraded` warnings, described below.
-Branch on `kind`: `attention` and `awaiting_response` accept answers, `usage_limit`
+Branch on `kind`: `attention` accepts answers, `usage_limit`
 continues automatically after reset, and `unreadable` needs inspection. `stalled` is a node of
 a running run whose open `calls` made no progress since `quietSince`; it takes no answer, and
 [`workflow end-turn`](#workflow-end-turn) ends the turn and discards its unfinished work.
@@ -2301,7 +2289,7 @@ for `archon forge pr.merge`, however the change was merged. A completing run rea
 its completion write, so a stage that run's end starts sees the merge; a run that fails or is
 cancelled while it executes reads it after its terminal write. A paused run is not read,
 and neither is a run an operator ends with no executor left to finish it:
-a gate rejection that cancels a paused run, [`workflow abandon`](#workflow-abandon),
+[`workflow abandon`](#workflow-abandon),
 or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its
 item's merge is read when the next run on the item ends. The read uses the env the run's own
 nodes run with, so a forge credential the project's configuration supplies reaches it. A run
@@ -2368,7 +2356,7 @@ queued.
 
 ### `workflow answer`
 
-Answer a paused gate or [attention wait](/reference/workflow-language/#attention-waits) by its
+Answer a paused [attention wait](/reference/workflow-language/#attention-waits) by its
 ref, `<run-id>:<occurrence>` with the full run id, as [`workflow attention`](#workflow-attention)
 lists it. Every surface that shows a pause (`workflow status`, `get`, `attention`, `wait`, the
 run's notices, chat) prints this command once per choice the pause accepts; a sub-run or
@@ -2377,23 +2365,14 @@ earlier pause is refused. `answer` takes no other address: a run id with an occu
 refused with the usage.
 
 ```bash
-archon workflow answer --ref <run-id>:<occurrence> --choose ship --text "Looks good"   # gate
+archon workflow answer --ref <run-id>:<occurrence> --choose approve --text "Looks good" # approval
 archon workflow answer --ref <run-id>:<occurrence> --text "Rotated the key"            # message
 archon workflow answer --ref <run-id>:<occurrence> --choose use-dev                    # select
 archon workflow answer --ref <run-id>:<occurrence> --choose lint --choose test --json  # multi_select
 archon workflow answer --ref <run-id>:<occurrence> --recommended --as triage-agent     # accept the recommendation
 ```
 
-At a gate, `--choose` names one decision the gate accepts: its authored decisions, else
-`approve` or `reject`; `--text` is optional, and `--recommended` and `--as` are refused. The
-text is available as `$<gate-id>.output.text` for authored decisions, or as
-`$LOOP_USER_INPUT` at an interactive-loop gate. `reject` at a legacy `approval:` gate without
-authored decisions or `on_reject` cancels the run; with `on_reject`, it stages rework, with the
-text as `$REJECTION_REASON`, until the attempt limit is reached, when it cancels the run. A
-reject that cancels a managed container run reclaims its container once no executor can still
-run in it; if that fails, the run stays cancelled, the text prints a warning, and `--json`
-carries it in `cleanupWarnings`.
-At an attention wait, `--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
+`--choose` names a declared option id; repeat it for a `multi_select`, and omit it for a
 `message`. `--text` is free text recorded with the answer. An undeclared option, the wrong
 number of options, or an option on a `message` wait is refused and the run stays paused.
 The next node reads the answer as `$<wait-id>.output`: `{ text }`, `{ decision, text }`, or
@@ -2406,8 +2385,7 @@ recommendation, and when the wait's form is `message` or `multi_select`.
 
 `--as <name>` records the name the answerer declares for itself, 1 to 64 characters on
 one line. It is a claim: Archon does not check it and no permission depends on it. Use
-it to tell an agent's answers from a person's. A gate's answer records the surface only, so
-`--as` is refused at a gate and the run stays paused.
+it to tell an agent's answers from a person's.
 
 The answer records `answeredVia` and `answeredAt` on the run's `metadata.wait`, and
 `answeredBy` when the answerer is known: `{ declared }` is the name `--as` claimed, and
@@ -2425,9 +2403,8 @@ due continuation: a running `archon serve` (unless started with `--no-wake`) or
 [`workflow wake`](#workflow-wake) continues it, and `workflow resume <run-id>` continues it by
 hand. A container run is only continued by hand; the result names the `resume` command for it.
 
-**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child. A run paused by an older build on its `child_workflow` or `fan_out` gate still continues when its children finish.
+**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
 
-**Interactive-loop gates, finalize or iterate:** when the gate paused on an iteration where any declared completion channel fired (`workflow get <run-id> --json` → `.metadata.approval.completionSignaled` is `true`), answering `--choose approve` with **no text** accepts the completion: the node finalizes from the already-computed output on resume, with no re-run. Answering **with** `--text` runs another iteration using it as `$LOOP_USER_INPUT`. When no completion condition met, both forms run another iteration. On the final iteration (`max_iterations`), only text runs one more; approving with no text fails the node with `max_iterations`, or completes it with the paused iteration's text output when the loop sets `on_exhausted: complete`.
 
 #### Answering by ref
 
@@ -2491,8 +2468,8 @@ the starts on its own install's hosts before it returns; a server prepares only 
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
 stands, and `archon trigger inspect <receipt>` shows it. For the pause a run holds,
-`answered: "run"` with `{ ref, action: "answer", item, runId, cancelled, continues, resumeCommand? }`:
-`cancelled` when a gate was rejected with no rework path, `continues` when a continuation host
+`answered: "run"` with `{ ref, action: "answer", item, runId, continues, resumeCommand? }`:
+`continues` when a continuation host
 continues the run by itself, and `resumeCommand` when neither holds: the command that
 continues the run (`archon workflow resume <run-id>`, from the CLI in the run's project), as
 for a container run. The text names, for each start
@@ -2512,9 +2489,9 @@ on `code`, never on `message`:
 | `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
 | `not_event_wait` | Only an event wait takes a [signal](#workflow-signal); the ref names another pause or item |
-| `not_labelable` | Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a completed run left, or a pause from before pause identities |
+| `not_labelable` | Only an open `wait: attention` pause a run holds takes labels, not an ask a completed run left |
 | `already_answered` | The ask was answered differently; that answer stands |
-| `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
+| `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, or `--recommended` with no recommendation |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
 
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
@@ -2548,7 +2525,7 @@ already withdrawn exits `0` with `unchanged: true`. A refusal exits `2` with
 `{ ok: false, refusal }`: `unknown_ref`, `not_permitted`, `run_deleted`, `item_moved` (the pause the ref named is over, with `movedTo`), `item_closed` (an ask answered or replaced, or waits
 already met or replaced, with `closedAs`), `takes_no_answer` (an open item no answer moves,
 such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
-(any other item, such as a paused gate). The HTTP
+(any other item). The HTTP
 equivalent is `POST /api/attention/withdraw`.
 
 ### `workflow label`
@@ -2563,8 +2540,9 @@ echo '{"ref":"<ref>","set":{"class":"ci-other"},"unset":["urgency"]}' | archon w
 ```
 
 `--set k=v` splits at the first `=`; a set key replaces the same key, and every other label
-stays. Only an open `wait: attention` pause a run holds takes labels: a gate, an ask a completed
-run left, and a pause from before pause identities are refused. The write is pinned to the pause
+stays. Only an open `wait: attention` pause a run holds takes labels: an ask a completed
+run left is refused, and a run an older version paused at a removed pause is refused
+`takes_no_answer` with its reason. The write is pinned to the pause
 the ref was handed out at, so a run that has moved to another pause refuses it. Each write
 bumps the item's `revision` and commits an `attention_labeled` event in the same transaction,
 carrying the occurrence, the keys set and unset, the surface as `via`, and the new revision.
@@ -2614,7 +2592,7 @@ A paused run keeps its checkout and worktree, the results of the nodes it finish
 
 End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). `workflow cancel` refuses a paused run.
 
-A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a gate or wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
+A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
 Under `--json` a pause prints `{ "ok": true, "runs": [...] }`, one entry per run, in start
 order: `{ "runId", "workflowName", "requestedAt", "alreadyRequested" }`. `alreadyRequested` is
@@ -2824,7 +2802,7 @@ and can report the same cascade failures or blocked parent described below.
 On Windows a detached owner runs in a Job Object that every process it starts inherits, so
 cancel and abandon stop and confirm the whole tree even when an intermediate process has
 already exited. The job ends with its owner: when the owner process exits for any reason,
-including a normal finish, a failure or a pause at an approval, Windows ends every process
+including a normal finish, a failure or a pause, Windows ends every process
 still in it, so background work a node left running does not outlive the owner. An owner
 started by an Archon version without this reports no job, and its
 tree cannot be confirmed, so cancel and abandon refuse it while it runs: stop the owner
@@ -3023,8 +3001,7 @@ Exit `0` means the request was recorded, not that an owner accepted it or the ru
 progressed. The owner might exit or the run might finish before it reads the request.
 Use `workflow wait <run-id>` to inspect attention or the terminal result; it can
 return the same advisory while recovery is pending. An `owner_lost` result requires
-operator recovery of the run's ownership. The CLI itself kills nothing and does not
-cancel the run or answer a gate.
+operator recovery of the run's ownership. The CLI itself kills nothing and does not cancel the run or answer a pause.
 
 Exit `1` refuses an unknown run, any run outside `running` (including paused runs),
 no stalled work, or unreadable attention. `--json` prints
@@ -3036,14 +3013,14 @@ supplied argument if resolution failed.
 
 ### `workflow wake`
 
-Without running a server, wake due durable time waits, event deadlines, signaled events, scheduled quota resumes, answered gates, and runs released because their host could not read their frozen source, and meet open item waits that a source observes:
+Without running a server, wake due durable time waits, event deadlines, signaled events, scheduled quota resumes, answered attention waits, and runs released because their host could not read their frozen source, and meet open item waits that a source observes:
 
 ```bash
 archon workflow wake --json
 archon workflow wake --watch --json
 ```
 
-A pass scans up to 25 due continuations across the configured install database, regardless of the current directory. It awaits each admitted execution segment. A segment can complete, fail, or pause at another wait or gate; later occurrences belong to another pass. A run released for an unreadable source is due 60 seconds after its release and retries the failed source read. This can include restoring the captured source before any node starts. Concurrent CLI and server hosts use the engine's existing occurrence claim, so only one executes a continuation.
+A pass scans up to 25 due continuations across the configured install database, regardless of the current directory. It awaits each admitted execution segment. A segment can complete, fail, or pause at another wait; later occurrences belong to another pass. A run released for an unreadable source is due 60 seconds after its release and retries the failed source read. This can include restoring the captured source before any node starts. Concurrent CLI and server hosts use the engine's existing occurrence claim, so only one executes a continuation.
 
 Once it has tried to admit its due continuations, so a due paused run takes a freed slot before a queued new start, and without waiting for them to finish, each pass also drains every trigger host this install serves, as a CLI run end does ([`trigger`](#trigger)): the hosts its trigger files in `ARCHON_HOME/triggers` name. `ARCHON_TRIGGER_HOST` does not add a host. A start whose admitting process died, after a run end or an answer, is admitted at the next pass. Each admitted start runs in its own detached `trigger execute` process. A drain that fails, or a trigger file that does not read, makes the pass fail: its one result has `ok: false` and lists each failure, redacted, under `drainErrors` (printed to stderr without `--json`); the other hosts still drain.
 
@@ -3088,7 +3065,7 @@ archon workflow signal --ref '<ref>' --json
 echo '{"ref":"<ref>","data":{"conclusion":"success"}}' | archon workflow signal --data-file - --json
 ```
 
-A run paused at an event wait shows its ref: `event_wait_ref` in `workflow get --json` and `workflow status --json`, and a `signal it with:` line in their text and in the run's pause output. The ref names the run and the wait's occurrence, so it cannot signal a later wait of the same run. Event data, any JSON value, goes in the `--data-file` input as `data`; the wait's node reads it as its `payload`. `--as <name>` declares who signals, and `--chat-project-id` is refused, as for [answering by ref](#answering-by-ref).
+A run paused at an event wait shows its ref: `event_wait_ref` in `workflow get --json` and `workflow status --json`, and a `signal it with:` line in their text and in the run's pause output. The ref names the run and the wait's occurrence, so it cannot signal a later wait of the same run. Event data, any JSON value, goes in the `--data-file` input as `data`; the wait's node reads it as its `payload`. `--as <name>` declares who signals, and `--chat-project-id` is refused, as for [answering by ref](#answering-by-ref). A ref on a run an older version paused at an approval gate, or at an event wait recorded without a `pauseId`, is refused `not_event_wait`, naming why and `archon workflow abandon --run <run-id>`.
 
 The command records the signal, then tries to continue the run at once in its own process, as [`workflow wake`](#workflow-wake) continues a due wait. With `--json` the result is `{ ok: true, ref, action: "signal", runId, event, continuation }`, where `continuation` is that attempt's outcome in the shape of one of `workflow wake`'s `outcomes` (`not-accepted` when the owner or another waker already continued the run). The signal stands whatever the attempt reports, so the command exits 0: a refused or failed attempt leaves the run to its owner, a running `archon serve` or a later `workflow wake`. A refusal exits 2 with its code, as for [answering by ref](#answering-by-ref): `unknown_ref` (including a run deleted before the signal: nothing is left to tell it from a ref never issued), `not_permitted`, `run_deleted` (the run was deleted while the signal was written), `item_closed` (the wait was already signaled, expired, or the run is no longer paused), `item_moved` (with `movedTo`, the ref of the wait its run is at now), `not_event_wait` (the ref names a pause or an item that is not an event wait) and `input_invalid`.
 

@@ -1008,52 +1008,6 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     expect(failure).toContain("Did you mean: 'gate'?");
   });
 
-  it('sends a rejection reason exactly as written to the rework prompt', async () => {
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-reject',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'gate',
-              message: 'Approve this plan?',
-              decisions: [
-                { id: 'approve' },
-                {
-                  id: 'reject',
-                  rework: { prompt: 'Fix based on: $REJECTION_REASON', maxAttempts: 3 },
-                },
-              ],
-              captureResponse: true,
-              decisionsAuthored: false,
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-reject-run', {
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review',
-              message: 'Approve this plan?',
-              onRejectPrompt: 'Fix based on: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_reason: quoted,
-            rejection_count: 1,
-          },
-        }),
-      })
-    );
-
-    expect(prompts()).toEqual([`Fix based on: ${quoted}`]);
-    // The rework succeeded, so the gate re-pauses for another review.
-    expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
   it("sends a loop node's previous output exactly as written", async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1086,60 +1040,6 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     );
 
     expect(prompts()[1]).toBe(`Previous: [${quoted}]`);
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it('sends an interactive loop_group reply exactly as written to a body prompt', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'DONE' };
-      yield { type: 'result', sessionId: 'verbatim-reply' };
-    });
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-reply',
-          nodes: [
-            {
-              id: 'grp',
-              kind: 'loop_group',
-              loop_group: {
-                until_bash: 'true',
-                max_iterations: 3,
-                fresh_context: true,
-                interactive: true,
-                gate_message: 'Review and reply.',
-                nodes: [
-                  {
-                    id: 'revise',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'Reply: [$LOOP_USER_INPUT]' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-reply-run', {
-          metadata: {
-            approval: {
-              type: 'interactive_loop',
-              nodeId: 'grp',
-              iteration: 0,
-              message: 'Review and reply.',
-            },
-            loop_user_input: quoted,
-            loop_feedback_given: true,
-          },
-        }),
-      })
-    );
-
-    expect(prompts()).toEqual([`Reply: [${quoted}]`]);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 

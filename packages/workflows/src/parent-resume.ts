@@ -97,14 +97,6 @@ export async function maybeResumeParentRun(
   // "Parent blocked on THIS child" has one reader (readChildBlock), shared with the
   // abandon-strand detector (isRunBlockedOnChild) so the two can't drift.
   const block = readChildBlock(parent);
-  if (block?.kind === 'malformed') {
-    // A legacy gate that names no child would wedge the parent forever; make it loud.
-    getLog().error(
-      { parentRunId, childRunId: childRun.id },
-      'workflow.parent_resume_malformed_gate_missing_child_run_id'
-    );
-    return;
-  }
   // Paused on something else, or blocked on other children: not this hook's to continue.
   if (block === undefined || !block.childRunIds.includes(childRun.id)) return;
 
@@ -147,7 +139,7 @@ export async function isChildBlockReleasedNow(
   run: WorkflowRun
 ): Promise<boolean> {
   const block = readChildBlock(run);
-  if (block?.kind !== 'block') return false;
+  if (block === undefined) return false;
   const statusById = new Map(
     (await deps.store.findChildRuns(run.id)).map(child => [child.id, child.status])
   );

@@ -45,7 +45,6 @@ export function itemDeps(harness: Harness, store: IWorkflowStore = harness.store
     }),
     operations: {
       answerWorkflow: notUsed,
-      respondToWorkflow: notUsed,
       assertRunActionAllowed: async () => undefined,
     },
   };

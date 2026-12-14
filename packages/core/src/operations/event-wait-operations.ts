@@ -7,7 +7,7 @@
  */
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait, type WorkflowEventWaitContext } from '@archon/workflows/schemas/run-wait';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { removedPauseRefusal, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import {
@@ -98,7 +98,10 @@ function notThisWait(read: AttentionItemRead, current: string | undefined, ref: 
     case 'found':
       return refuse({
         code: 'not_event_wait',
-        message: `Item '${ref}' (${read.item.kind}) is not an event wait, so it takes no signal.`,
+        // A run an older version paused at a removed pause says why, and that abandon ends it.
+        message:
+          (read.run && removedPauseRefusal(read.run)) ??
+          `Item '${ref}' (${read.item.kind}) is not an event wait, so it takes no signal.`,
       });
     // A run deleted before the read leaves no row, so its ref reads as one never issued.
     case 'unknown':

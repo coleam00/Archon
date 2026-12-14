@@ -8,7 +8,6 @@ import {
   useTempWorkflowRoot,
 } from './test-utils';
 import { describe, it, expect } from 'bun:test';
-import { nodeFieldDeprecations } from '../schemas/dag-node';
 
 /**
  * Most warnings are raised by `parseWorkflow` and are asserted on its result. The
@@ -173,12 +172,9 @@ describe('parse warnings channel (#3444)', () => {
     mockLogger.warn.mockClear();
     const yaml = `
 name: parse-warnings
-description: Deprecated interactive declaration, a legacy gate, and a typo
-interactive: true
+description: A workflow-level typo and a node typo
+modle: sonnet
 nodes:
-  - id: gate
-    approval:
-      message: "Review?"
   - id: typo
     bash: echo hi
     contxt: fresh
@@ -186,7 +182,7 @@ nodes:
     for (let parse = 0; parse < 2; parse++) {
       const result = parseWorkflow(yaml, 'parse-warnings.yaml');
       expect(result.error).toBeNull();
-      expect(result.warnings).toHaveLength(3);
+      expect(result.warnings).toHaveLength(2);
     }
     expect(mockLogger.warn).not.toHaveBeenCalled();
   });
@@ -276,37 +272,6 @@ describe('unknown key warnings (#2213)', () => {
       expect(result.workflows.length).toBe(1);
       return [...(result.workflows[0].parseWarnings ?? [])];
     };
-
-    it('should warn on an unknown key inside approval:', () => {
-      const unknownKeyWarnings = parsedWarnings([
-        'nodes:',
-        '  - id: gate',
-        '    approval:',
-        '      message: ok?',
-        '      capture_reponse: true', // typo for capture_response
-      ]).filter(w => w.includes('unknown key'));
-      expect(unknownKeyWarnings.length).toBe(1);
-      expect(unknownKeyWarnings[0]).toContain("Node 'gate'");
-      expect(unknownKeyWarnings[0]).toContain("unknown key 'approval.capture_reponse'");
-    });
-
-    it('should warn on an unknown key inside approval.on_reject (two levels down)', () => {
-      const pw = parsedWarnings([
-        'nodes:',
-        '  - id: gate',
-        '    approval:',
-        '      message: ok?',
-        '      on_reject:',
-        '        prompt: try again',
-        '        max_retries: 2', // real field is max_attempts
-      ]);
-      // Also carries the on_reject deprecation warning — the unknown-key warning
-      // under test is asserted independently of it.
-      const unknownKeyWarnings = pw.filter(w => w.includes('unknown key'));
-      expect(unknownKeyWarnings.length).toBe(1);
-      expect(unknownKeyWarnings[0]).toContain("unknown key 'approval.on_reject.max_retries'");
-      expect(pw.some(w => w.includes("'approval.on_reject' and '$REJECTION_REASON'"))).toBe(true);
-    });
 
     it.each([
       [
@@ -435,33 +400,14 @@ describe('unknown key warnings (#2213)', () => {
         '    loop_group:',
         '      until_bash: "exit 0"',
         '      max_iterations: 3',
-        '      interactive: true',
-        '      gate_message: continue?',
         '      nodes:',
         '        - id: check',
         '          prompt: check it',
         '          retry:',
         '            max_attempts: 2',
         '            delay_ms: 1000',
-        '  - id: gate',
-        '    depends_on: [refine]',
-        '    approval:',
-        '      message: ok?',
-        '      capture_response: true',
-        '      on_reject:',
-        '        prompt: again',
-        '        max_attempts: 2',
       ]);
-      // Every key used here IS valid — none should trip the unknown-key check.
-      // The interactive loop, `on_reject` and `capture_response` are deliberately
-      // deprecated, so this fixture legitimately produces THOSE warnings too, asserted
-      // in their own describe block below.
-      expect(pw.some(w => w.includes('unknown key'))).toBe(false);
-      expect(pw).toEqual([
-        expect.stringContaining("Node 'refine': 'loop_group.interactive'"),
-        expect.stringContaining("Node 'gate': 'approval.on_reject'"),
-        expect.stringContaining("Node 'gate': 'approval.capture_response'"),
-      ]);
+      expect(pw).toEqual([]);
     });
 
     it('should not treat free-form output_format keys as unknown', () => {
@@ -535,10 +481,7 @@ nodes:
     ).toEqual([]);
   });
 
-  it.each([
-    ['an attention wait', 'wait:\n            attention: "Continue?"'],
-    ['a legacy gate', 'approval:\n            message: "Continue?"'],
-  ])("warns when until_bash does not reference the loop_group's terminal %s", async (_, pause) => {
+  it("warns when until_bash does not reference the loop_group's terminal attention wait", async () => {
     const pw = (
       await discoveredWarnings(`
 name: loop-group-pause-completion-not-referenced
@@ -553,7 +496,8 @@ nodes:
           prompt: "do work"
         - id: check
           depends_on: [work]
-          ${pause}
+          wait:
+            attention: "Continue?"
 `)
     ).filter(w => w.includes('does not reference'));
     expect(pw).toHaveLength(1);
@@ -562,7 +506,7 @@ nodes:
   });
 });
 
-describe('legacy pause and loop deprecation warnings', () => {
+describe('loop_group sinks and the attention wait migration', () => {
   const root = useTempWorkflowRoot();
 
   const discoveredWarnings = async (lines: string[]): Promise<string[]> => {
@@ -571,225 +515,7 @@ describe('legacy pause and loop deprecation warnings', () => {
     return [...(result.workflows[0].parseWarnings ?? [])];
   };
 
-  const deprecationCases: [string, string[], string[]][] = [
-    [
-      'approval',
-      ['  - id: gate', '    approval:', '      message: ok?'],
-      [
-        "Node 'gate': 'approval:' is deprecated. Write 'wait: { attention: <message>, form: approval }' instead; the next node reads '$<id>.output.decision' and '$<id>.output.text'. A legacy reject cancels the run, while an attention wait continues with decision 'reject', so add a 'cancel:' node with when: \"$<id>.output.decision == 'reject'\" where rejecting should end the run. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'approval.decisions',
-      [
-        '  - id: gate',
-        '    approval:',
-        '      message: ok?',
-        '      decisions:',
-        '        - id: approve',
-        '        - id: needs-work',
-      ],
-      [
-        "Node 'gate': 'approval.decisions' is deprecated. Write 'wait: { attention: <message>, form: select, options: <the same decisions> }' instead; the output is the same {decision, text}. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'approval.capture_response',
-      ['  - id: gate', '    approval:', '      message: ok?', '      capture_response: false'],
-      [
-        "Node 'gate': 'approval:' is deprecated. Write 'wait: { attention: <message>, form: approval }' instead; the next node reads '$<id>.output.decision' and '$<id>.output.text'. A legacy reject cancels the run, while an attention wait continues with decision 'reject', so add a 'cancel:' node with when: \"$<id>.output.decision == 'reject'\" where rejecting should end the run. It keeps running as before until rewritten.",
-        "Node 'gate': 'approval.capture_response' is deprecated. An attention wait always records the answer; the next node reads '$<id>.output.text'. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'approval.on_reject',
-      [
-        '  - id: gate',
-        '    approval:',
-        '      message: ok?',
-        '      on_reject:',
-        '        prompt: fix it',
-      ],
-      [
-        "Node 'gate': 'approval.on_reject' and '$REJECTION_REASON' are deprecated. Write 'wait: { attention: <message>, form: approval }' followed by a rework node with when: \"$<id>.output.decision == 'reject'\" that reads '$<id>.output.text'. To repeat the rework, write a 'loop_group' whose body ends in the wait; the rework node comes first and reads '$LOOP_PREV.<id>.output.text'. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'loop.interactive',
-      [
-        '  - id: iterate',
-        '    loop:',
-        '      prompt: work',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 5',
-        '      interactive: true',
-        '      gate_message: continue?',
-      ],
-      [
-        "Node 'iterate': 'loop.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'loop_group.interactive',
-      [
-        '  - id: iterate',
-        '    loop_group:',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 5',
-        '      interactive: true',
-        '      gate_message: continue?',
-        '      nodes:',
-        '        - id: work',
-        '          prompt: work',
-      ],
-      [
-        "Node 'iterate': 'loop_group.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'. It keeps running as before until rewritten.",
-      ],
-    ],
-  ];
-
-  it('covers every live deprecated path', () => {
-    expect(deprecationCases.map(([path]) => path).sort()).toEqual(
-      nodeFieldDeprecations()
-        .map(field => field.path.join('.'))
-        .sort()
-    );
-  });
-
-  it.each(deprecationCases)('warns on %s with its replacement', async (_, nodeLines, expected) => {
-    expect(await discoveredWarnings(['nodes:', ...nodeLines])).toEqual(expected);
-  });
-
-  it.each(['loop', 'loop_group'])('warns only on authored %s interactive values', mode => {
-    for (const value of [undefined, false, true]) {
-      const warnings = parsedWarnings([
-        'nodes:',
-        '  - id: iterate',
-        `    ${mode}:`,
-        '      until_bash: "exit 0"',
-        '      max_iterations: 3',
-        ...(value === undefined ? [] : [`      interactive: ${value}`]),
-        ...(value === true ? ['      gate_message: ok?'] : []),
-        ...(mode === 'loop'
-          ? ['      prompt: work']
-          : ['      nodes:', '        - id: work', '          prompt: work']),
-      ]);
-      expect(warnings).toEqual(
-        value === undefined
-          ? []
-          : [expect.stringContaining(`Node 'iterate': '${mode}.interactive'`)]
-      );
-    }
-  });
-
-  it.each(['loop', 'loop_group'])('groups authored %s interactive values by path', mode => {
-    const result = parseWorkflowYaml(
-      workflowLines([
-        'nodes:',
-        ...[false, true].flatMap((value, i) => [
-          `  - id: iterate-${i}`,
-          ...(i === 0 ? [] : ['    depends_on: [iterate-0]']),
-          `    ${mode}:`,
-          '      until_bash: "exit 0"',
-          '      max_iterations: 3',
-          `      interactive: ${value}`,
-          ...(value ? ['      gate_message: ok?'] : []),
-          ...(mode === 'loop'
-            ? ['      prompt: work']
-            : ['      nodes:', '        - id: work', '          prompt: work']),
-        ]),
-      ])
-    );
-    expect(result.warnings).toEqual([
-      expect.stringContaining(`Nodes 'iterate-0', 'iterate-1': '${mode}.interactive'`),
-    ]);
-    expect(
-      result.workflow.nodes.map(node =>
-        node.kind === 'loop'
-          ? node.loop.interactive
-          : node.kind === 'loop_group'
-            ? node.loop_group.interactive
-            : undefined
-      )
-    ).toEqual([false, true]);
-  });
-
-  it.each([true, false])('warns on authored capture_response %s with each gate shape', capture => {
-    for (const shape of [
-      [],
-      ['      decisions: [{ id: approve }]'],
-      ['      on_reject: { prompt: fix }'],
-    ]) {
-      const warnings = parsedWarnings([
-        'nodes:',
-        '  - id: gate',
-        '    approval:',
-        '      message: ok?',
-        ...shape,
-        `      capture_response: ${capture}`,
-      ]);
-      expect(warnings).toHaveLength(2);
-      expect(warnings[1]).toContain("'approval.capture_response' is deprecated.");
-      expect(warnings.some(warning => warning.includes('unknown key'))).toBe(false);
-    }
-  });
-
-  it('groups interactive loop modes together and skips include directives', () => {
-    expect(
-      parsedWarnings([
-        'nodes:',
-        '  - id: first',
-        '    loop:',
-        '      prompt: work',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 3',
-        '      interactive: true',
-        '      gate_message: ok?',
-        '  - id: second',
-        '    depends_on: [first]',
-        '    loop_group:',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 3',
-        '      interactive: true',
-        '      gate_message: ok?',
-        '      nodes:',
-        '        - id: work',
-        '          prompt: work',
-        '  - id: inc',
-        '    depends_on: [second]',
-        '    include: reusable',
-      ])
-    ).toEqual([
-      expect.stringMatching(
-        /Node 'first': 'loop\.interactive'.*Node 'second': 'loop_group\.interactive'/
-      ),
-    ]);
-  });
-
-  it('warns once per file per shape, naming every node that uses it, loop_group bodies included', async () => {
-    expect(
-      await discoveredWarnings([
-        'nodes:',
-        '  - id: first',
-        '    approval:',
-        '      message: ok?',
-        '  - id: grp',
-        '    depends_on: [first]',
-        '    loop_group:',
-        '      until_bash: \'decision=$second.output.decision; test "$decision" = approve\'',
-        '      max_iterations: 2',
-        '      nodes:',
-        '        - id: work',
-        '          prompt: work',
-        '        - id: second',
-        '          depends_on: [work]',
-        '          approval:',
-        '            message: again?',
-      ])
-    ).toEqual([expect.stringContaining("Nodes 'first', 'second': 'approval:' is deprecated.")]);
-  });
-
-  it("the on_reject replacement repeats rework by reading $LOOP_PREV, keeping the wait as the body's sink", async () => {
+  it("a rework that repeats reads $LOOP_PREV, keeping the wait as the body's sink", async () => {
     const groupLines = (bodyLines: string[]): string[] => [
       'nodes:',
       '  - id: grp',
@@ -847,142 +573,6 @@ describe('legacy pause and loop deprecation warnings', () => {
     ).toEqual([]);
   });
 
-  it('does not warn about nested group pauses when an enclosing group owns a named session', async () => {
-    const pw = await discoveredWarnings([
-      'nodes:',
-      '  - id: source',
-      '    prompt: Start the owner session',
-      '  - id: outer',
-      '    depends_on: [source]',
-      '    loop_group:',
-      '      until_bash: "exit 1"',
-      '      max_iterations: 2',
-      '      nodes:',
-      '        - id: owner',
-      '          prompt: Continue',
-      '          context: { resume: source }',
-      '        - id: middle',
-      '          depends_on: [owner]',
-      '          loop_group:',
-      '            until_bash: "exit 1"',
-      '            max_iterations: 2',
-      '            nodes:',
-      '              - id: inner',
-      '                loop_group:',
-      '                  until_bash: "exit 1"',
-      '                  max_iterations: 2',
-      '                  interactive: true',
-      '                  gate_message: Review',
-      '                  nodes:',
-      '                    - id: work',
-      '                      prompt: Work',
-    ]);
-    expect(pw.some(w => w.includes('#2753'))).toBe(false);
-  });
-
-  it('warns on an interactive loop nested inside a loop_group body', async () => {
-    // Exercises the recursion into loop_group.nodes — the outer group's own
-    // body-terminal sink is 'inner-loop' (a plain interactive `loop:` node).
-    // That makes two warnings: the deprecation notice on 'inner-loop', and —
-    // #2753 — 'outer' itself, whose only escalatable sink is an interactive
-    // loop and therefore can't stop on a pause inside it.
-    const pw = await discoveredWarnings([
-      'nodes:',
-      '  - id: outer',
-      '    loop_group:',
-      '      until_bash: "exit 0"',
-      '      max_iterations: 2',
-      '      nodes:',
-      '        - id: inner-loop',
-      '          loop:',
-      '            prompt: work',
-      '            until_bash: "exit 0"',
-      '            max_iterations: 5',
-      '            interactive: true',
-      '            gate_message: continue?',
-    ]);
-    expect(pw).toHaveLength(2);
-    expect(pw.some(w => w.includes("Node 'inner-loop'") && w.includes('interactive'))).toBe(true);
-    expect(
-      pw.some(w => w.includes("Node 'outer'") && w.includes('inner-loop') && w.includes('#2753'))
-    ).toBe(true);
-  });
-
-  it('warns on a loop_group whose sole terminal sink is a gate-terminated nested loop_group (#2753)', async () => {
-    const escalation = (
-      await discoveredWarnings([
-        'nodes:',
-        '  - id: outer',
-        '    loop_group:',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 2',
-        '      nodes:',
-        '        - id: inner',
-        '          loop_group:',
-        '            until_bash: test "$review.output.decision" = approve',
-        '            max_iterations: 3',
-        '            nodes:',
-        '              - id: review',
-        '                approval:',
-        '                  message: ok?',
-      ])
-    ).filter(w => w.includes('#2753'));
-    expect(escalation).toHaveLength(1);
-    expect(escalation[0]).toContain("Node 'outer'");
-    expect(escalation[0]).toContain("'inner'");
-  });
-
-  it('warns at every level of a 3-deep nested loop_group chain (#2753)', async () => {
-    const escalation = (
-      await discoveredWarnings([
-        'nodes:',
-        '  - id: grandparent',
-        '    loop_group:',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 2',
-        '      nodes:',
-        '        - id: middle',
-        '          loop_group:',
-        '            until_bash: "exit 0"',
-        '            max_iterations: 2',
-        '            nodes:',
-        '              - id: inner',
-        '                loop_group:',
-        '                  until_bash: test "$review.output.decision" = approve',
-        '                  max_iterations: 3',
-        '                  nodes:',
-        '                    - id: review',
-        '                      approval:',
-        '                        message: ok?',
-      ])
-    ).filter(w => w.includes('#2753'));
-    expect(escalation).toHaveLength(2);
-    expect(escalation.some(w => w.includes("Node 'grandparent'") && w.includes("'middle'"))).toBe(
-      true
-    );
-    expect(escalation.some(w => w.includes("Node 'middle'") && w.includes("'inner'"))).toBe(true);
-  });
-
-  it('does not warn when a nested loop_group has nothing interactive to escalate (#2753)', async () => {
-    expect(
-      await discoveredWarnings([
-        'nodes:',
-        '  - id: outer',
-        '    loop_group:',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 2',
-        '      nodes:',
-        '        - id: inner',
-        '          loop_group:',
-        '            until_bash: "exit 0"',
-        '            max_iterations: 3',
-        '            nodes:',
-        '              - id: work',
-        '                prompt: do work',
-      ])
-    ).toEqual([]);
-  });
-
   /**
    * The sink-shape checks judge the EXPANDED graph (#2756). An `include:` is a
    * legal loop_group body entry, so the shape these checks exist to catch can
@@ -1017,41 +607,21 @@ describe('legacy pause and loop deprecation warnings', () => {
       `          include: ${target}`,
       '          depends_on: [step-a]',
     ];
-    const gateBlock = [
-      'name: gate-block',
+    const waitBlock = [
+      'name: wait-block',
       'description: reusable approval',
       'nodes:',
       '  - id: check',
-      '    approval:',
-      '      message: ok?',
+      '    wait:',
+      '      attention: ok?',
+      '      form: approval',
     ];
 
-    it("warns when an include's own terminal sink makes it an unescalatable loop_group sink", async () => {
-      const pw = await parentWarningsFor(parentIncluding('review-block'), [
-        'name: review-block',
-        'description: reusable interactive review',
-        'nodes:',
-        '  - id: iterate',
-        '    loop_group:',
-        '      interactive: true',
-        '      gate_message: continue?',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 3',
-        '      nodes:',
-        '        - id: work',
-        '          prompt: do work',
-      ]);
-      expect(pw).toHaveLength(1);
-      expect(pw[0]).toContain("Node 'outer'");
-      expect(pw[0]).toContain("'review__iterate'");
-      expect(pw[0]).toContain('#2753');
-    });
-
-    it("rejects an included gate that is not the expanded body's sole terminal sink", async () => {
+    it("rejects an included wait that is not the expanded body's sole terminal sink", async () => {
       const result = await discoverFiles(root(), {
         'parent.yaml': [
           'name: parent',
-          'description: composes a gate block mid-body',
+          'description: composes a wait block mid-body',
           'nodes:',
           '  - id: outer',
           '    loop_group:',
@@ -1059,27 +629,27 @@ describe('legacy pause and loop deprecation warnings', () => {
           '      max_iterations: 5',
           '      nodes:',
           '        - id: review',
-          '          include: gate-block',
+          '          include: wait-block',
           '        - id: after',
           '          depends_on: [review]',
           '          bash: "echo more work"',
         ].join('\n'),
-        'block.yaml': gateBlock.join('\n'),
+        'block.yaml': waitBlock.join('\n'),
       });
       expect(result.workflows.some(w => w.workflow.name === 'parent')).toBe(false);
       expect(result.errors.find(e => e.filename === 'parent.yaml')?.error).toContain(
-        "approval node 'review__check' must be the body's sole terminal sink"
+        "wait node 'review__check' must be the body's sole terminal sink"
       );
     });
 
-    it("accepts a composed gate sink whose decision the group's until_bash reads", async () => {
-      // The gate is the expanded body's sole terminal sink and 'until_bash' reaches it
+    it("accepts a composed wait sink whose decision the group's until_bash reads", async () => {
+      // The wait is the expanded body's sole terminal sink and 'until_bash' reaches it
       // through the include alias, which expansion rewrites to the namespaced id — the
       // completion-reference half of the #2707 step 3 check has to see it rewritten.
       expect(
         await parentWarningsFor(
-          parentIncluding('gate-block', 'test "$review.output.decision" = approve'),
-          gateBlock
+          parentIncluding('wait-block', 'test "$review.output.decision" = approve'),
+          waitBlock
         )
       ).toEqual([]);
     });
@@ -1095,28 +665,6 @@ describe('legacy pause and loop deprecation warnings', () => {
         ])
       ).toEqual([]);
     });
-  });
-
-  it('rejects a gate node sharing terminal-sink status with another body node', () => {
-    expect(
-      parseError(
-        workflowLines([
-          'nodes:',
-          '  - id: grp',
-          '    loop_group:',
-          '      until_bash: "exit 0"',
-          '      max_iterations: 3',
-          '      nodes:',
-          '        - id: check',
-          '          approval:',
-          '            message: ok?',
-          '        - id: also-terminal',
-          '          prompt: an independent branch',
-        ])
-      )
-    ).toContain(
-      "loop_group 'grp' body: approval node 'check' must be the body's sole terminal sink"
-    );
   });
 
   it('does NOT warn on until_bash or until_field alone', async () => {
@@ -1138,19 +686,5 @@ describe('legacy pause and loop deprecation warnings', () => {
         '          prompt: do work',
       ])
     ).toEqual([]);
-  });
-
-  it('warns on a typo inside a decisions: entry (R5 fix — array typo protection)', () => {
-    const pw = parsedWarnings([
-      'nodes:',
-      '  - id: gate',
-      '    approval:',
-      '      message: ok?',
-      '      decisions:',
-      '        - id: approve',
-      '        - id: reject',
-      '          lable: Needs work', // typo for 'label'
-    ]);
-    expect(pw.some(w => w.includes("unknown key 'approval.decisions.1.lable'"))).toBe(true);
   });
 });

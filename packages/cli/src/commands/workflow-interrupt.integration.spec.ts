@@ -526,9 +526,7 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
     const resumed = runCli(fixture, ['workflow', 'resume', parent.id, '--cwd', fixture.repo]);
     expect(readRun(fixture, 'first-parent')?.status).toBe('paused');
     // The parent waits on its sub-run, so it must name the command that moves the sub-run.
-    // `approve` is refused for a sub-run that is still marked running.
     expect(resumed.output).toContain(`resume ${child.id}`);
-    expect(resumed.output).not.toContain(`approve ${child.id}`);
 
     const recovered = runCli(fixture, ['workflow', 'resume', child.id, '--cwd', fixture.repo]);
     if (recovered.status !== 0) throw new Error(`sub-run resume failed: ${recovered.output}`);

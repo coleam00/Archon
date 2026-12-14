@@ -6,12 +6,6 @@ import type { RunAttentionInput } from './schemas/run-attention';
 const CHAT = {};
 const ID = 'run-1';
 
-const gateRun = (approval: Record<string, unknown>): RunAttentionInput => ({
-  id: ID,
-  status: 'paused',
-  metadata: { approval: { nodeId: 'review', message: 'Ship it?', ...approval } },
-});
-
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 
 describe('runAttentionLines', () => {
@@ -118,13 +112,26 @@ describe('runAttentionLines', () => {
 
   test('a run blocked on many sub-runs stays one size and points at the attention list', () => {
     const childRunIds = Array.from({ length: 500 }, (_, index) => `child-${String(index)}`);
-    const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
+    const lines = runAttentionLines(CHAT, {
+      id: ID,
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'children',
+          pauseId: 'p1',
+          waitingSince: '2026-12-01T10:00:00.000Z',
+          childRunIds,
+        },
+      },
+    });
     // Two lines however wide: the count, then the attention list, from its project or anywhere.
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('500 sub-runs');
     expect(lines[1]).toContain('`archon workflow attention --all`');
     expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
-    // It names no stored field: this parent, paused by an older build, has no `metadata.wait`.
+    // It names no stored field.
     expect(lines.join('\n')).not.toContain('metadata');
   });
 

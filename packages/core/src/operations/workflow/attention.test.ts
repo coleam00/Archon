@@ -13,9 +13,9 @@ import {
 import { validateStructuredOutput } from '@archon/workflows/structured-output';
 import {
   ResumeRefusedError,
-  StaleGateAnswerError,
+  StalePauseAnswerError,
   createWorkflowOperations,
-  expectedGateForOccurrence,
+  expectedPauseForOccurrence,
   type WorkflowOperations,
 } from '../workflow-operations';
 
@@ -160,13 +160,13 @@ describe('answering an attention wait', () => {
     const id = await paused('select');
     const run = await store.getWorkflowRun(id);
     if (!run) throw new Error('missing run');
-    const stale = { via: 'cli' as const, expectedGate: expectedGateForOccurrence(run, 'old') };
+    const stale = { via: 'cli' as const, expectedPause: expectedPauseForOccurrence(run, 'old') };
     const refusal = operations.answerWorkflow(id, { choose: ['undeclared'] }, operator, stale);
-    await expect(refusal).rejects.toBeInstanceOf(StaleGateAnswerError);
+    await expect(refusal).rejects.toBeInstanceOf(StalePauseAnswerError);
     await expect(refusal).rejects.toThrow("It is now awaiting occurrence 'pause-1'");
     const current = {
       via: 'cli' as const,
-      expectedGate: expectedGateForOccurrence(run, 'pause-1'),
+      expectedPause: expectedPauseForOccurrence(run, 'pause-1'),
     };
     await operations.answerWorkflow(id, { choose: ['a'] }, operator, current);
     await expect(operations.answerWorkflow(id, { choose: ['b'] }, operator, cli)).rejects.toThrow(
@@ -211,13 +211,32 @@ describe('answering an attention wait', () => {
     });
   });
 
-  test('a wait from before answers resumes; an unanswered form wait refuses resume', async () => {
+  test('a wait an older version recorded without a pause id takes only abandon: an answer names why, and changes nothing', async () => {
     await setup();
     const legacy = await paused(undefined, null);
-    await expect(operations.answerWorkflow(legacy, { choose: [] }, operator, cli)).rejects.toThrow(
-      'Continue it with resume'
+    const before = await storedWait(legacy);
+    const takesOnlyAbandon = new RegExp(
+      `^Run ${legacy} takes only abandon: .*without a pause identity\\. Abandon it with: archon workflow abandon --run ${legacy}$`
     );
-    expect((await operations.resumeWorkflow(legacy, operator)).id).toBe(legacy);
+    await expect(
+      operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, cli)
+    ).rejects.toThrow(takesOnlyAbandon);
+    // Its `legacy:<step>` occurrence, as older versions named it, is refused the same way.
+    const run = await store.getWorkflowRun(legacy);
+    if (!run) throw new Error('missing run');
+    const legacyRef = {
+      via: 'cli' as const,
+      expectedPause: expectedPauseForOccurrence(run, 'legacy:ask'),
+    };
+    await expect(
+      operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, legacyRef)
+    ).rejects.toThrow(takesOnlyAbandon);
+    expect(await storedWait(legacy)).toEqual(before);
+    expect((await store.getWorkflowRun(legacy))?.status).toBe('paused');
+  });
+
+  test('an unanswered form wait refuses resume', async () => {
+    await setup();
     const refusal = operations.resumeWorkflow(await paused('select'), operator);
     await expect(refusal).rejects.toBeInstanceOf(ResumeRefusedError);
     await expect(refusal).rejects.toThrow("waiting for an answer to its 'select' attention wait");

@@ -236,12 +236,9 @@ export async function loadWorkflowResultContext(
   return workflowContext;
 }
 
-// A human gate paused in this conversation is CONTEXT for the agent, not a
-// branch in the router (#2565). Before #2565 any non-slash message here was
-// recorded as an approval — including an objection — so an interpretation
-// step never existed. Now the agent reads the gate alongside the message and
-// resolves it (or doesn't) through the attention tool's answer, which it
-// already has. Best-effort: getPausedWorkflowRun swallows DB errors and
+// A run paused in this conversation is CONTEXT for the agent, not a branch in
+// the router (#2565). The agent reads the pause alongside the message and answers
+// it (or doesn't) through the attention tool's answer, which it already has. Best-effort: getPausedWorkflowRun swallows DB errors and
 // returns null, and a missing section only means the agent isn't told.
 export async function loadPausedGateContext(
   platform: IPlatformAdapter,
@@ -255,11 +252,6 @@ export async function loadPausedGateContext(
   const pausedGateContext = pausedGateRun
     ? formatPausedGateSection({
         run: pausedGateRun,
-        // The CLI-pointer section is gated on a scoped project; without one the
-        // section must not instruct the agent to use verbs it may not have. The
-        // `attention` tool reaches the gate in every native-tools chat, but the
-        // provider is not known yet here, so the section stays on the safe side.
-        agentCanResolve: conversation.codebase_id !== null,
         surface: platform,
       }) || undefined
     : undefined;

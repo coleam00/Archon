@@ -27,7 +27,7 @@ import { formatWaitOutcome } from './workflow-inspect';
 
 function pause(run: WorkflowRun) {
   const attention = runAttention(run);
-  if (attention?.kind !== 'awaiting_response' && attention?.kind !== 'attention')
+  if (attention?.kind !== 'attention')
     throw new Error(`fixture ${run.id} holds no answerable pause`);
   return attention;
 }

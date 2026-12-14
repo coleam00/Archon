@@ -386,14 +386,14 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
   });
 });
 
-describe('expandWorkflowIncludes — composed approval gates carry their origin (#1764)', () => {
+describe('expandWorkflowIncludes — composed attention waits carry their origin (#1764)', () => {
   const gateBlock = (): WorkflowDefinition =>
     wf('gate-blk', [
       { id: 'plan', prompt: 'plan' },
-      { id: 'gate', approval: { message: 'Approve?' }, depends_on: ['plan'] },
+      { id: 'gate', wait: { attention: 'Approve?' }, depends_on: ['plan'] },
     ]);
 
-  test('a composed gate carries its origin', () => {
+  test('a composed attention wait carries its origin', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'gate-blk' }]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(gateBlock(), parent));
 
@@ -401,7 +401,7 @@ describe('expandWorkflowIncludes — composed approval gates carry their origin 
     expect(composedOrigin(nodeById(workflows.get('parent')!, 'inc__gate'))).toBe('gate-blk');
   });
 
-  test('a gate composed through an intermediate block names the file that authored it', () => {
+  test('a wait composed through an intermediate block names the file that authored it', () => {
     const mid = wf('mid', [{ id: 'i', include: 'gate-blk' }]);
     const top = wf('top', [{ id: 'm', include: 'mid' }]);
 
@@ -409,29 +409,29 @@ describe('expandWorkflowIncludes — composed approval gates carry their origin 
     expect(errors).toHaveLength(0);
     expect(workflows.has('top')).toBe(true);
     expect(workflows.has('mid')).toBe(true);
-    // The stamp names the file that authored the gate, three levels down.
+    // The stamp names the file that authored the wait, three levels down.
     expect(composedOrigin(nodeById(workflows.get('top')!, 'm__i__gate'))).toBe('gate-blk');
   });
 
-  test("a parent's OWN approval node carries no composed origin", () => {
+  test("a parent's OWN attention wait carries no composed origin", () => {
     const plain = wf('plain-blk', [{ id: 'work', prompt: 'work' }]);
     const parent = wf('parent', [
       { id: 'inc', include: 'plain-blk' },
-      { id: 'gate', approval: { message: 'Approve?' }, depends_on: ['inc'] },
+      { id: 'gate', wait: { attention: 'Approve?' }, depends_on: ['inc'] },
     ]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(plain, parent));
     expect(errors).toHaveLength(0);
     expect(composedOrigin(nodeById(workflows.get('parent')!, 'gate'))).toBeUndefined();
   });
 
-  test('a composed gate nested inside a loop_group body is stamped too', () => {
+  test('a composed wait nested inside a loop_group body is stamped too', () => {
     const block = wf('lg-gate-blk', [
       {
         id: 'group',
         loop_group: {
           until_bash: 'false',
           max_iterations: 2,
-          nodes: [{ id: 'gate', approval: { message: 'Approve?' } }],
+          nodes: [{ id: 'gate', wait: { attention: 'Approve?' } }],
         },
       },
     ]);

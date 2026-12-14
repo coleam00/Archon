@@ -1,4 +1,5 @@
 import { create as createIsolationEnvironment } from './isolation-environments';
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { toBranchName } from '@archon/git';
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -1247,13 +1248,7 @@ describe('durable resource starts', () => {
       launch: launch(id),
     });
     await claimPendingWorkflowRun(id);
-    const approval = {
-      nodeId: 'review',
-      message: 'Choose',
-      type: 'approval',
-      pauseId: 'p',
-    } as const;
-    await store.pauseWorkflowRun(id, approval);
+    await pauseAtAttention(store, id, { pauseId: 'p' });
     await writeFile(
       join(root, 'config.yaml'),
       'concurrency:\n  resources:\n    paused-release: 0\n'

@@ -211,8 +211,8 @@ export async function getActiveWorkflowRun(
 
 /**
  * Find the newest paused run associated with a conversation, optionally within a project.
- * Used by the message handler to give the chat agent the open approval gate as
- * context for the turn (#2565).
+ * Used by the message handler to give the chat agent the open pause as context for
+ * the turn (#2565).
  * Non-throwing: returns null on DB error so the caller can fall through to normal routing.
  */
 export async function getPausedWorkflowRun(

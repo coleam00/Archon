@@ -303,24 +303,3 @@ export type NodeStateEventInput = SerializedNodeEvent;
 export type ObservabilityEventInput = WorkflowEventInput<
   Exclude<WorkflowEventType, DurableWorkflowEventType>
 >;
-
-/**
- * The event a gate pause commits with its write, so the pause reaches the event feed: the
- * gate node's `node_suspended`.
- */
-export type GatePauseEventInput = NodeStateEventInput;
-
-/**
- * An audit event written atomically with a gate resolution (#2146). The winning
- * resolver inserts these in the SAME transaction as the resolution UPDATE, so a
- * failed event write rolls the resolution back — a resolved gate can never be
- * left with no audit trail, which the fast-path guard would then wrongly block
- * from retrying. `workflow_run_id` is supplied by the CAS function.
- */
-export type GateResolutionEvent =
-  | Omit<NodeStateEventInput, 'workflow_run_id'>
-  | {
-      event_type: Exclude<WorkflowEventType, NodeStateEventInput['event_type']>;
-      step_name: string;
-      data: Record<string, unknown>;
-    };

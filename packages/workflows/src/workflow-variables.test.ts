@@ -39,8 +39,6 @@ describe('user-controlled runtime variable delivery', () => {
       const values: UserControlledVariableContext = populated
         ? {
             userMessage: `message${literal}`,
-            loopUserInput: `feedback${literal}`,
-            rejectionReason: `rejection${literal}`,
             loopPrevOutput: `previous${literal}`,
             issueContext: `issue${literal}`,
           }
@@ -52,8 +50,6 @@ describe('user-controlled runtime variable delivery', () => {
         workflowId: 'run-1',
         baseBranch: 'dev',
         ...values,
-        loopUserInput: values.loopUserInput ?? '',
-        rejectionReason: values.rejectionReason ?? '',
         loopPrevOutput: values.loopPrevOutput ?? '',
         typedArtifactsFile: '/listing.json',
         nodeOutcomesFile: '/outcomes.json',
@@ -71,8 +67,6 @@ describe('user-controlled runtime variable delivery', () => {
           'dev',
           'docs/',
           values.issueContext,
-          values.loopUserInput,
-          values.rejectionReason,
           values.loopPrevOutput,
           { shellSafe }
         );
@@ -99,8 +93,6 @@ describe('user-controlled runtime variable delivery', () => {
         BASE_BRANCH: 'dev',
         USER_MESSAGE: value('message'),
         ARGUMENTS: value('message'),
-        LOOP_USER_INPUT: value('feedback'),
-        REJECTION_REASON: value('rejection'),
         LOOP_PREV_OUTPUT: value('previous'),
         CONTEXT: value('issue'),
         EXTERNAL_CONTEXT: value('issue'),
@@ -119,20 +111,16 @@ describe('user-controlled runtime variable delivery', () => {
 describe('substituteWorkflowVariables', () => {
   it('retains prefix matching for ordinary user variables', () => {
     const { prompt } = substituteWorkflowVariables(
-      '$USER_MESSAGE_SUFFIX $ARGUMENTS_SUFFIX $LOOP_USER_INPUT_SUFFIX $REJECTION_REASON_SUFFIX $LOOP_PREV_OUTPUT_SUFFIX',
+      '$USER_MESSAGE_SUFFIX $ARGUMENTS_SUFFIX $LOOP_PREV_OUTPUT_SUFFIX',
       'run-1',
       'message',
       '/tmp',
       'main',
       'docs/',
       undefined,
-      'feedback',
-      'rejection',
       'previous'
     );
-    expect(prompt).toBe(
-      'message_SUFFIX message_SUFFIX feedback_SUFFIX rejection_SUFFIX previous_SUFFIX'
-    );
+    expect(prompt).toBe('message_SUFFIX message_SUFFIX previous_SUFFIX');
   });
 
   it('replaces $NODE_SCRATCH_DIR with the node scope directory', async () => {
@@ -183,8 +171,6 @@ describe('substituteWorkflowVariables', () => {
       'docs/',
       undefined,
       undefined,
-      undefined,
-      undefined,
       { stateDir: '/home/u/.archon/workspaces/acme/widget/state' }
     );
     expect(prompt).toBe('Read /home/u/.archon/workspaces/acme/widget/state/triage-state.json');
@@ -198,8 +184,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       undefined,
       { shellSafe: true, stateDir: '/state/root' }
@@ -219,8 +203,6 @@ describe('substituteWorkflowVariables', () => {
       'docs/',
       undefined,
       undefined,
-      undefined,
-      undefined,
       { adoptedRunDir: '/root/artifacts/runs/run-1' }
     );
     expect(prompt).toBe('Read /root/artifacts/runs/run-1/report.md');
@@ -237,8 +219,6 @@ describe('substituteWorkflowVariables', () => {
         '/a',
         'main',
         'docs/',
-        undefined,
-        undefined,
         undefined,
         undefined,
         { shellSafe: true }
@@ -284,8 +264,6 @@ describe('substituteWorkflowVariables', () => {
       'docs/',
       undefined,
       undefined,
-      undefined,
-      undefined,
       { typedArtifactsFile: '/tmp/artifacts/.archon/typed-artifacts/list.json' }
     );
     expect(prompt).toBe('Read /tmp/artifacts/.archon/typed-artifacts/list.json');
@@ -299,8 +277,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       undefined,
       { shellSafe: true, typedArtifactsFile: '/listings/l.json' }
@@ -331,8 +307,6 @@ describe('substituteWorkflowVariables', () => {
       'docs/',
       undefined,
       undefined,
-      undefined,
-      undefined,
       { nodeOutcomesFile: '/tmp/artifacts/.archon/node-outcomes/o.json' }
     );
     expect(prompt).toBe('Read /tmp/artifacts/.archon/node-outcomes/o.json');
@@ -349,8 +323,6 @@ describe('substituteWorkflowVariables', () => {
         'docs/',
         undefined,
         undefined,
-        undefined,
-        undefined,
         { typedArtifactsFile: '/listing.json' }
       )
     ).toThrow(/has no node-outcome listing/);
@@ -364,8 +336,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       undefined,
       { typedArtifactsFile: '' }
@@ -420,8 +390,6 @@ describe('substituteWorkflowVariables', () => {
       'docs/',
       undefined,
       undefined,
-      undefined,
-      undefined,
       { inputs: { plan: 'do the thing', mode: 'fast' } }
     );
     expect(prompt).toBe('Plan: do the thing and mode fast');
@@ -438,8 +406,6 @@ describe('substituteWorkflowVariables', () => {
         'docs/',
         undefined,
         undefined,
-        undefined,
-        undefined,
         { inputs: { plan: 'x' } }
       )
     ).toThrow('$INPUTS.plan');
@@ -453,8 +419,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       undefined,
       { shellSafe: true, inputs: { plan: 'x' } }
@@ -599,33 +563,6 @@ describe('substituteWorkflowVariables', () => {
     expect(contextSubstituted).toBe(false);
   });
 
-  it('replaces $REJECTION_REASON with rejection reason', () => {
-    const { prompt } = substituteWorkflowVariables(
-      'Fix based on: $REJECTION_REASON',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      'docs/',
-      undefined,
-      undefined,
-      'Missing error handling'
-    );
-    expect(prompt).toBe('Fix based on: Missing error handling');
-  });
-
-  it('clears $REJECTION_REASON when not provided', () => {
-    const { prompt } = substituteWorkflowVariables(
-      'Fix: $REJECTION_REASON',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      'docs/'
-    );
-    expect(prompt).toBe('Fix: ');
-  });
-
   it('replaces $LOOP_PREV_OUTPUT with the previous iteration output', () => {
     const { prompt } = substituteWorkflowVariables(
       'Last pass said:\n$LOOP_PREV_OUTPUT',
@@ -634,8 +571,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       'QA failed: 2 type errors in users.ts'
     );
@@ -663,8 +598,6 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       undefined,
-      undefined,
-      undefined,
       'unused previous output'
     );
     expect(prompt).toBe('Plain prompt with no loop variable.');
@@ -672,21 +605,17 @@ describe('substituteWorkflowVariables', () => {
 
   it('skips user-controlled variables when shellSafe is true', () => {
     const { prompt } = substituteWorkflowVariables(
-      'echo $USER_MESSAGE $ARGUMENTS $LOOP_USER_INPUT $REJECTION_REASON $LOOP_PREV_OUTPUT $CONTEXT',
+      'echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT',
       'run-1',
       'dangerous; rm -rf /',
       '/tmp',
       'main',
       'docs/',
       'issue-context',
-      'loop-input',
-      'rejection',
       'prev-output',
       { shellSafe: true }
     );
-    expect(prompt).toBe(
-      'echo $USER_MESSAGE $ARGUMENTS $LOOP_USER_INPUT $REJECTION_REASON $LOOP_PREV_OUTPUT $CONTEXT'
-    );
+    expect(prompt).toBe('echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT');
   });
 
   it('still replaces system-controlled variables when shellSafe is true', () => {
@@ -697,8 +626,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
-      undefined,
       undefined,
       undefined,
       { shellSafe: true }
@@ -715,8 +642,6 @@ describe('substituteWorkflowVariables', () => {
       'main',
       'docs/',
       'issue $ARGUMENTS',
-      undefined,
-      undefined,
       undefined,
       { inputs: { plan: 'plan $ARGUMENTS $$' } }
     );

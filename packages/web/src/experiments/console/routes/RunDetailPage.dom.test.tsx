@@ -92,92 +92,83 @@ test('an admitted start no process runs is not shown as running, and cannot be r
   expect(actions(root)).toEqual(['Abandon']);
 });
 
-test('a pause the server cannot read opens, and asks for repair instead of an approval', async () => {
+test('a run an older version paused at a removed gate opens, and asks for repair instead of an approval', async () => {
   const root = await page(
     {
       status: 'paused',
-      // What a stored gate this build cannot read looks like.
-      metadata: { approval: { nodeId: 7 } } as unknown as RawRun['metadata'],
+      // What a gate an older version stored looks like: the server reports it, never reads it.
+      metadata: {
+        approval: { nodeId: 'review', message: 'Ship it?' },
+      } as unknown as RawRun['metadata'],
       attention: {
         kind: 'unreadable',
         runId: 'run-1',
-        reason: 'malformed_gate',
-        detail: 'no gate recorded',
+        reason: 'removed_approval_gate',
+        detail: 'paused by an older version at an approval gate, which 0.20 removed',
       },
     },
     []
   );
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
-  expect(root.textContent).not.toContain('Waiting for approval');
+  expect(root.textContent).not.toMatch(/approve|reject|resume/i);
   expect(actions(root)).toEqual([]);
 });
 
-test.each([
-  [
-    'a children wait',
+test('a parent blocked on sub-runs links each one on its page, and nothing else', async () => {
+  const root = await page(
     {
-      wait: {
-        owner: 'node',
-        nodeId: 'fan',
-        kind: 'children',
-        pauseId: 'children-1',
-        waitingSince: '2026-12-07T00:01:00.000Z',
-        childRunIds: ['child-one', 'child-two'],
-      },
-    },
-  ],
-  [
-    'the gate an older build wrote',
-    {
-      approval: {
-        nodeId: 'fan',
-        message: 'Waiting on sub-runs',
-        type: 'fan_out',
-        childRunIds: ['child-one', 'child-two'],
-      },
-    },
-  ],
-] as const)(
-  'a parent blocked on sub-runs by %s links each one on its page, and nothing else',
-  async (_name, metadata) => {
-    const root = await page(
-      {
-        status: 'paused',
-        metadata: metadata as unknown as RawRun['metadata'],
-        attention: {
-          kind: 'blocked_on_children',
-          runId: 'run-1',
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
           nodeId: 'fan',
+          kind: 'children',
+          pauseId: 'children-1',
+          waitingSince: '2026-12-07T00:01:00.000Z',
           childRunIds: ['child-one', 'child-two'],
         },
+      } as unknown as RawRun['metadata'],
+      attention: {
+        kind: 'blocked_on_children',
+        runId: 'run-1',
+        nodeId: 'fan',
+        childRunIds: ['child-one', 'child-two'],
       },
-      []
-    );
-    const links = [...root.querySelectorAll('[data-sub-run]')].map(link =>
-      link.getAttribute('href')
-    );
-    expect(links).toEqual(['/console/r/child-one', '/console/r/child-two']);
-    expect(root.textContent).toContain('continues by itself when its sub-runs finish');
-    // One panel: the approval panel, which would render the block too, stands down.
-    expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
-    expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
-  }
-);
+    },
+    []
+  );
+  const links = [...root.querySelectorAll('[data-sub-run]')].map(link => link.getAttribute('href'));
+  expect(links).toEqual(['/console/r/child-one', '/console/r/child-two']);
+  expect(root.textContent).toContain('continues by itself when its sub-runs finish');
+  expect(root.querySelectorAll('[data-sub-runs]')).toHaveLength(1);
+  expect(root.textContent).not.toMatch(/approve|reject|respond|--ref/i);
+});
 
 test('a list that could not be read again does not hide the question the run asks now', async () => {
   const root = await page(
     {
       status: 'paused',
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: 'run-1',
-        respondTo: { runId: 'run-1', nodeId: 'review' },
+        nodeId: 'review',
         message: 'Ship it?',
         occurrence: 'p2',
         ref: 'run-1:p2',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
       },
-      metadata: { approval: { nodeId: 'review', message: 'Ship it?', pauseId: 'p2' } },
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          waitingSince: '2026-12-07T00:01:00.000Z',
+          message: 'Ship it?',
+          pauseId: 'p2',
+          form: 'approval',
+        },
+      } as unknown as RawRun['metadata'],
     },
     [stuck({})]
   );

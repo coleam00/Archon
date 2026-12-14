@@ -50,13 +50,11 @@ export const ATTENTION_OPERATION_TEXT: {
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
           : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
-      const after = result.cancelled
-        ? ' The gate has no rework path, so the run is cancelled.'
-        : result.resumeCommand !== undefined
+      const after =
+        result.resumeCommand !== undefined
           ? ` Continue it with ${result.resumeCommand}.`
           : ' The run continues on its own while an Archon server is running.';
-      const warnings = (result.cleanupWarnings ?? []).map(warning => `\nWarning: ${warning}`);
-      return `Answered ${result.ref} (run ${result.runId}).${after}${warnings.join('')}`;
+      return `Answered ${result.ref} (run ${result.runId}).${after}`;
     },
     refusal: refusalText,
   },
