@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { type StateCommandOptions, stateCommand } from './state';
 import { triggerCommand } from './trigger';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import {
   type Fixture,
@@ -253,7 +254,7 @@ test('a run paused at its attention wait is answered and resumed by later hosts 
     answered: 'run',
     runId: id,
   });
-  const resumed = await workflow(f, ['resume', id]);
+  const resumed = await workflow(f, ['run'], { 'internal-resume-run': id });
   expect(resumed.code, resumed.output + resumed.error).toBe(0);
   expect(resumed.error).toContain('[after] Started\n');
   expect(resumed.error).toMatch(/\[after\] Completed \(\d/);
@@ -310,18 +311,18 @@ test('trigger check refuses a run-ended binding on the file store', async () => 
   expect(checked.code, checked.output + checked.error).not.toBe(0);
   expect(checked.output + checked.error).toContain('store: files does not support it');
 }, 60000);
-test('detached JSON resume returns a refusal status to the process', async () => {
+test('JSON resume returns a refusal status to the process', async () => {
   const f = fixture();
   const started = await workflow(f, ['run', 'portable'], inPlace);
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const id = randomUUID();
-  const result = await workflow(f, ['resume', id], { detach: true, json: true });
-  expect(result.code).toBe(1);
-  expect(JSON.parse(result.output)).toEqual({
+  const result = await inProcess(host =>
+    operatorOperationCommand(host, 'run_resume', { run: id }, true, process.env, f.project)
+  );
+  expect(result.code).toBe(2);
+  expect(JSON.parse(result.output)).toMatchObject({
     ok: false,
-    runId: id,
-    action: 'resume',
-    error: `Workflow run not found: ${id}`,
+    refusal: { code: 'unknown_run' },
   });
 }, 30000);
 test('timer fire admits, queues, skips and drains through files without SQL', async () => {
@@ -563,7 +564,7 @@ test('independent questions survive separate hosts over the store and apply seco
     const answered = await workflow(f, ['answer'], { ref: item.ref, choose: [choose] });
     expect(answered, answered.output + answered.error).toMatchObject({ code: 0 });
     // An answer only records; the resume continues the sub-run.
-    const resumed = await workflow(f, ['resume', item.run.id]);
+    const resumed = await workflow(f, ['run'], { 'internal-resume-run': item.run.id });
     expect(resumed, resumed.output + resumed.error).toMatchObject({ code: 0 });
   };
   await answer(second, 'defer');

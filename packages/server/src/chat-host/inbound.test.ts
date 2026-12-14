@@ -29,6 +29,9 @@ const target = { kind: 'unavailable', reason: 'test destination' };
 mock.module('../services/workflow-resume-service', () => ({
   workflowResumeTargetForRun: async () => target,
   resumeWorkflowRunFromServer: resume,
+  serverContinueRun: () => async () => {
+    throw new Error('Chat resumes through resumeWorkflowRunFromServer');
+  },
 }));
 const { readChatAllowlist, registerChatInbound } = await import('./inbound');
 /** A resume refused for capacity, with the refusal the store derives from the run's state. */

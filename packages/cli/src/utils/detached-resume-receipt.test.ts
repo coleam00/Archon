@@ -6,11 +6,19 @@ import { PassThrough } from 'node:stream';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
 import {
   DETACHED_RESUME_CONFIRMATION_MS,
-  DETACHED_RESUME_RECEIPT,
   DETACHED_RESUME_RECEIPT_ENV,
+  detachedResumeReceipt,
   consumeDetachedResumeReceiptRequest,
   waitForDetachedResumeReceipt,
 } from './detached-resume-receipt';
+
+const ACCEPTED = detachedResumeReceipt({ ok: true });
+const REFUSAL = {
+  code: 'item_held',
+  message: 'Run r-1 holds the item.',
+  final: false,
+  holderRunId: 'r-1',
+} as const;
 
 afterEach(() => {
   jest.useRealTimers();
@@ -21,7 +29,7 @@ function fixture(): {
   child: ChildProcess;
   pipe: PassThrough;
   unref: ReturnType<typeof spyOn>;
-  result: Promise<void>;
+  result: ReturnType<typeof waitForDetachedResumeReceipt>;
 } {
   const child = new ChildProcess();
   const pipe = new PassThrough();
@@ -57,33 +65,48 @@ describe('detached resume acceptance', () => {
     jest.advanceTimersByTime(501);
     await Promise.resolve();
     expect(accepted).toBe(false);
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.write(ACCEPTED.slice(0, 5));
     expect(accepted).toBe(false);
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(5));
-    await f.result;
+    f.pipe.write(ACCEPTED.slice(5));
+    expect(await f.result).toEqual({ ok: true });
     expectReleased(f);
     jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
+    expectReleased(f);
+  });
+
+  it('carries the refusal the child met before acceptance', async () => {
+    const f = fixture();
+    f.pipe.write(detachedResumeReceipt({ ok: false, refusal: REFUSAL }));
+    f.child.emit('close', 1, null);
+    expect(await f.result).toEqual({ ok: false, refusal: REFUSAL });
     expectReleased(f);
   });
 
   it('lets buffered acceptance win over process exit', async () => {
     const f = fixture();
     f.child.emit('exit', 0, null);
-    f.pipe.write(DETACHED_RESUME_RECEIPT);
+    f.pipe.write(ACCEPTED);
     f.child.emit('close', 0, null);
     await f.result;
     expectReleased(f);
   });
 
-  it('counts a receipt that arrives after the child closes', async () => {
-    const f = fixture();
-    f.child.emit('exit', 0, null);
-    f.child.emit('close', 0, null);
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(5));
-    await f.result;
-    expectReleased(f);
-  });
+  // A child writes its receipt and exits at once; Bun can emit its close before the data.
+  for (const [name, outcome] of [
+    ['an acceptance', { ok: true }],
+    ['a refusal', { ok: false, refusal: REFUSAL }],
+  ] as const) {
+    it(`counts ${name} that arrives after the child closes`, async () => {
+      const f = fixture();
+      f.child.emit('exit', 0, null);
+      f.child.emit('close', 0, null);
+      const receipt = detachedResumeReceipt(outcome);
+      f.pipe.write(receipt.slice(0, 5));
+      f.pipe.write(receipt.slice(5));
+      expect(await f.result).toEqual(outcome);
+      expectReleased(f);
+    });
+  }
 
   for (const code of [0, 1, DETACHED_RUN_FAILED_EXIT_CODE]) {
     it(`refuses exit ${String(code)} without acceptance`, async () => {
@@ -115,7 +138,7 @@ describe('detached resume acceptance', () => {
 
   it('preserves the exit signal after drainage without a complete receipt', async () => {
     const f = fixture();
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.write(ACCEPTED.slice(0, 5));
     f.pipe.end();
     f.child.emit('exit', null, 'SIGTERM');
     f.child.emit('close', null, 'SIGTERM');
@@ -123,9 +146,9 @@ describe('detached resume acceptance', () => {
     expectReleased(f);
   });
 
-  it('refuses malformed receipt bytes', async () => {
+  it('refuses a receipt line that is no outcome', async () => {
     const f = fixture();
-    f.pipe.write('no');
+    f.pipe.write('{"ok":false}\n');
     await expect(f.result).rejects.toThrow('Malformed');
     expectReleased(f);
   });
@@ -187,11 +210,11 @@ describe('detached resume acceptance', () => {
       const notify = consumeDetachedResumeReceiptRequest(report);
       expect(process.env[DETACHED_RESUME_RECEIPT_ENV]).toBeUndefined();
       expect(notify).toBeDefined();
-      notify?.('run-1');
-      notify?.('run-1');
+      notify?.({ ok: true });
+      notify?.({ ok: true });
       expect(write).toHaveBeenCalledTimes(1);
       expect(close).toHaveBeenCalledTimes(1);
-      expect(report).toHaveBeenCalledWith('run-1', error);
+      expect(report).toHaveBeenCalledWith(error);
     } finally {
       write.mockRestore();
       close.mockRestore();

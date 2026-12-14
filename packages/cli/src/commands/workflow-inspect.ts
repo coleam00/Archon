@@ -99,7 +99,7 @@ export async function printStatusRun(
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
-      ? `unreachable — resume: archon workflow resume ${run.id}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
+      ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);

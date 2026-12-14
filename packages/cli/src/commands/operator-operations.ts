@@ -16,6 +16,7 @@ import {
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
@@ -342,7 +343,8 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps> {
 
 /**
  * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
- * the command runs in, the process's own unless `--cwd` names another.
+ * the command runs in, the process's own unless `--cwd` names another; a resumed run continues
+ * in a detached owner process started there.
  */
 export async function operatorOperationCommand(
   host: WorkflowHost,
@@ -361,6 +363,9 @@ export async function operatorOperationCommand(
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    // Loaded only when a resume continues a run, so other operations do not load the launch.
+    continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
+      (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,

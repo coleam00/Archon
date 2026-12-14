@@ -12,7 +12,6 @@ import {
   runWorkflowLanding,
   runWorkflowLink,
   runWorkflowResult,
-  runWorkflowResume,
   runWorkflowRuns,
   runWorkflowWait,
   runUnknownWorkflowSubcommand,
@@ -56,7 +55,6 @@ export const route = {
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
   result: workflowRoute(runWorkflowResult),
-  resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
   // Dispatch selects the answer and withdraw operations from the table before the
   // subcommand runs.

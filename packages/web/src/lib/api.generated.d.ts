@@ -1803,7 +1803,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -3099,6 +3099,109 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/resume': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ResumeRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ResumeRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description The caller may not resume the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -4759,89 +4862,6 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/resume': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Resume a workflow run; answers once the run continues or the resume is refused */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Resumed */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description The run cannot continue as asked, or not on this server */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResumeWorkflowRunError'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed or missing checkout means restart the run from its record, and one still being removed clears only if that removal fails */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResumeWorkflowRunError'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     delete?: never;
     options?: never;
     head?: never;
@@ -10211,6 +10231,388 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    ResumeRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        /** @enum {string} */
+        from: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      }[];
+    };
+    RunResumeRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunResumeRefusal'];
+    };
+    RunResumeRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_resumable';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          restartCommand?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'awaiting_answer';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
+          code: 'live_owner';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_unreachable';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_continuing';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'resource_busy';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_limit_full';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_files_retired';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_released';
+          message: string;
+          final: boolean;
+          gone: boolean;
+          restartCommand: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_missing';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          path: string;
+          restartCommand: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'outcome_unknown';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_continuable_here';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          resumed: {
+            runId: string;
+            workflowName: string;
+            /** @enum {string} */
+            from: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_resumable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  restartCommand?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'awaiting_answer';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'live_owner';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'owner_unreachable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'already_continuing';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'resource_busy';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'item_held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'run_limit_full';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holds: {
+                    id: string;
+                    target:
+                      | {
+                          /** @enum {string} */
+                          scope: 'install';
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'project';
+                          projectKey: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'item';
+                          item: {
+                            id: string;
+                            projectKey: string;
+                            key: string;
+                            title?: string | null;
+                          };
+                        };
+                    setBy: string;
+                    /** Format: date-time */
+                    setAt: string;
+                    reason: string | null;
+                  }[];
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'run_files_retired';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_released';
+                  message: string;
+                  final: boolean;
+                  gone: boolean;
+                  restartCommand: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_missing';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  path: string;
+                  restartCommand: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'outcome_unknown';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_continuable_here';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  reason: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ResumeRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
     SetItemConfigResponse: {
       items: {
         item: {
@@ -13294,57 +13696,6 @@ export interface components {
     WorkflowRunActionResponse: {
       success: boolean;
       message: string;
-    };
-    ResumeWorkflowRunError: {
-      error: string;
-      detail?: string;
-      refusal?: components['schemas']['ResumeRefusal'];
-    };
-    ResumeRefusal: {
-      /** @enum {string} */
-      kind:
-        | 'not_resumable'
-        | 'awaiting_answer'
-        | 'live_owner'
-        | 'owner_unreachable'
-        | 'run_files_retired'
-        | 'outcome_unknown'
-        | 'already_continuing'
-        | 'resource_busy'
-        | 'item_held'
-        | 'checkout_held'
-        | 'run_limit_full'
-        | 'held'
-        | 'checkout_released'
-        | 'checkout_missing';
-      holderRunId?: string;
-      holds?: {
-        id: string;
-        target:
-          | {
-              /** @enum {string} */
-              scope: 'install';
-            }
-          | {
-              /** @enum {string} */
-              scope: 'project';
-              projectKey: string;
-            }
-          | {
-              /** @enum {string} */
-              scope: 'item';
-              item: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-            };
-        setBy: string;
-        /** Format: date-time */
-        setAt: string;
-        reason: string | null;
-      }[];
     };
     ResetWorkflowNodeSessionsResponse: {
       success: boolean;

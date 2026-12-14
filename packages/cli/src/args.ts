@@ -184,6 +184,8 @@ const commandArgOptions = {
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).
   'internal-detached-run-id': { type: 'string' },
+  // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
+  'internal-resume-run': { type: 'string' },
   'internal-detached-worktree-identifier': { type: 'string' },
 } as const satisfies CliArgOptions;
 

@@ -3,6 +3,7 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -26,7 +27,6 @@ import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
-import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 /** A recorded time to the minute, or the stored text when it does not parse. */
 function minute(at: string): string {
@@ -87,7 +87,7 @@ function heldBehindLines(verb: string, held: ItemHeldBehind): string[] {
   ];
   if (held.owner === 'unreachable')
     lines.push(
-      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with archon workflow resume ${held.runId}, or end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', held.runId)}.`
+      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', held.runId)}, or end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', held.runId)}.`
     );
   return lines;
 }

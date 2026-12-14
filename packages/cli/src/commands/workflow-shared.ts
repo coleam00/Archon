@@ -9,7 +9,6 @@ import type { Conversation } from '@archon/core/schemas/conversation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  resumeRefusalOf,
   workflowOperationErrorMessage,
   type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
@@ -44,7 +43,7 @@ export function getLog(): ReturnType<typeof createLogger> {
  *
  * Mutually exclusive: --branch + --no-worktree, --base + --no-worktree.
  *
- * `resume` with `continuationRun` is internal: `resume <id>` and a continuation host's wake
+ * `resume` with `continuationRun` is internal: `resume --run <id>` and a continuation host's wake
  * continue the run they name through this command; no flag sets it.
  */
 export interface WorkflowRunOptions {
@@ -328,26 +327,9 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
   return writeJsonLine(jsonWriteError(runId, action, error));
 }
 
-/**
- * The `{ ok: false }` value a write command reports for a run it could not act on. A resume
- * refusal that names a restart command carries it as `restartCommand`, so an agent need
- * not read it out of the error text.
- */
+/** The `{ ok: false }` value a write command reports for a run it could not act on. */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
-  const refusal = resumeRefusalOf(error);
-  const restartCommand =
-    refusal?.kind === 'not_resumable' ||
-    refusal?.kind === 'checkout_released' ||
-    refusal?.kind === 'checkout_missing'
-      ? refusal.restartCommand
-      : undefined;
-  return {
-    ok: false,
-    runId,
-    action,
-    error: workflowOperationErrorMessage(error),
-    ...(restartCommand ? { restartCommand } : {}),
-  } as const;
+  return { ok: false, runId, action, error: workflowOperationErrorMessage(error) } as const;
 }
 
 export async function inheritedWorkflowCodebase(host: WorkflowHost, all?: boolean) {

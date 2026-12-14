@@ -64,7 +64,7 @@ describe('CommandHandler', () => {
         { command: '/workflow status', cli: 'archon workflow status' },
         { command: '/workflow get abc', cli: 'archon workflow get <run-id>' },
         { command: '/workflow cancel abc', cli: 'archon workflow cancel --run <run-id>' },
-        { command: '/workflow resume abc', cli: 'archon workflow resume <run-id>' },
+        { command: '/workflow resume abc', cli: 'archon workflow resume --run <run-id>' },
         { command: '/workflow abandon --run abc', cli: 'archon workflow abandon --run <run-id>' },
         { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
         { command: '/workflow reject abc no', cli: 'archon workflow answer --ref <ref>' },
@@ -136,7 +136,7 @@ describe('CommandHandler', () => {
           slack
         );
         expect(result.message).toContain('Unknown command: /archon-workflow resume');
-        expect(result.message).toContain('archon workflow resume <run-id>');
+        expect(result.message).toContain('archon workflow resume --run <run-id>');
       });
 
       test('/status names the CLI command that cancels the active run', async () => {

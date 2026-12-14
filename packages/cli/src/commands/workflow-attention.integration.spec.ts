@@ -1333,7 +1333,8 @@ test('runs paused on one provider limit list as one entry until they resume, bes
   expect(text).toContain('claude usage or rate limit, holding 2 runs');
   expect(text).toContain(`implement: tries again by itself at ${firstAt}`);
   expect(text).toContain(`review: tries again by itself at ${secondAt}`);
-  for (const id of [first, second, other]) expect(text).toContain(`archon workflow resume ${id}`);
+  for (const id of [first, second, other])
+    expect(text).toContain(`archon workflow resume --run ${id}`);
   expect(text).toContain('codex usage or rate limit, holding 1 run');
 
   const stalled = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });

@@ -269,7 +269,7 @@ export function attentionConformance(host: ConformanceHost): void {
           item: expect.objectContaining({ ref, kind: 'attention' }),
           runId,
           continues: false,
-          resumeCommand: `archon workflow resume ${runId}`,
+          resumeCommand: `archon workflow resume --run ${runId}`,
         },
       });
       // The wait records the answer in its form, for the next node to read.

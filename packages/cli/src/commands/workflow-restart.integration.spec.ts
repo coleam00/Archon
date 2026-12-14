@@ -25,7 +25,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import * as commands from './workflow';
 import { captureWorkflowCommand } from '../test-support/command';
 import { runWorkflowRun } from '../routes/workflow-run';
-import { runWorkflowResume, type WorkflowRoute } from '../routes/workflow';
+import type { WorkflowRoute } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { projectAddCommand } from './project';
 
@@ -84,7 +84,11 @@ function initRepo(repo: string): void {
   git(repo, 'commit', '-qm', 'init');
 }
 
-/** One `archon workflow <run|resume|abandon>` invocation, routed in this process. */
+/**
+ * One `archon workflow <run|resume|abandon>` invocation, routed in this process. `resume <id>`
+ * is the operator table's `workflow resume --run <id>`; every case here expects its refusal,
+ * which comes before it would start a detached owner.
+ */
 async function archon(
   archonHome: string,
   cwd: string,
@@ -110,7 +114,15 @@ async function archon(
       };
       const routes = {
         run: runWorkflowRun,
-        resume: runWorkflowResume,
+        resume: () =>
+          commands.operatorOperationCommand(
+            host,
+            'run_resume',
+            { run: positionals[1] },
+            undefined,
+            process.env,
+            cwd
+          ),
         abandon: (abandon: WorkflowRoute) =>
           runOperation(abandon, operatorCliOperations, 'run_abandon'),
       };

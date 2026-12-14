@@ -75,7 +75,7 @@ function pausedCheckoutState(
   if (pause !== null) {
     // An operator pause asks nothing; a wait left on the row is history.
     stateLine = `${describeOperatorPause(pause)} (run \`${shortId}\`)`;
-    actionLines = `• Resume it: \`${formatRunCommand(platform, 'resume', shortId)}\`\n`;
+    actionLines = `• Resume it: \`${spellRunCommand(platform, 'resume', activeWorkflow.id)}\`\n`;
   } else if (attention?.kind === 'attention') {
     stateLine = `paused, needs attention (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Answer it: ${attention.message}\n${bullets(pauseAnswerLines(platform, attention))}`;

@@ -25,7 +25,7 @@ import { spawnAdmitted } from '../spawn-admitted';
  * - `nested`: start a process, as a node would, that launches a real CLI workflow with
  *   `--detach` through the job broker. Its run id is saved in `<dir>/child-run-id`.
  * - `nested-answer`: pause that run at an approval, answer it by its ref, then continue it
- *   with `resume --detach`.
+ *   with `resume --run`, which hands it to a detached owner of its own.
  */
 
 const [runId, dir, mode] = process.argv.slice(2);
@@ -79,7 +79,12 @@ async function runCli(args: string[], detach = true): Promise<string> {
   const stdout = await new Response(child.stdout).text();
   const code = await child.exited;
   if (code !== 0) throw new Error(`Nested CLI launch failed (${String(code)}): ${stdout}`);
-  const ack: unknown = JSON.parse(stdout);
+  const parsed: unknown = JSON.parse(stdout);
+  // A resume names the runs it continues (`{ ok, runs: [{ runId }] }`); the others name one.
+  const ack =
+    typeof parsed === 'object' && parsed !== null && 'runs' in parsed && Array.isArray(parsed.runs)
+      ? (parsed.runs[0] as unknown)
+      : parsed;
   if (
     typeof ack !== 'object' ||
     ack === null ||
@@ -109,7 +114,7 @@ if (mode === 'relay' || mode === 'relay-answer') {
       false
     );
     if (answeredRunId !== childRunId) throw new Error('The answer named a different run');
-    const continuedRunId = await runCli(['resume', childRunId]);
+    const continuedRunId = await runCli(['resume', '--run', childRunId], false);
     if (continuedRunId !== childRunId) throw new Error('The resume continued a different run');
   }
   writeFileSync(join(dir, 'child-run-id'), childRunId);

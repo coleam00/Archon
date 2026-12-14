@@ -432,6 +432,9 @@ function requiresGitRepo(
   if (subcommand === 'cleanup' && (values.retention === true || values.orphans === true))
     return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
+  // A resume's detached owner (`cliContinueRun`) continues the run its id names, from the
+  // run's own record; the operation it serves needs no working project either.
+  if (subcommand === 'run' && values['internal-resume-run'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
 }
 
@@ -562,8 +565,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowWait(route);
         case 'runs':
           return await workflowRoutes.runWorkflowRuns(route);
-        case 'resume':
-          return await workflowRoutes.runWorkflowResume(route);
         case 'end-turn':
           return await workflowRoutes.runWorkflowEndTurn(route);
         case 'attention':

@@ -65,7 +65,7 @@ export function unverifiableSourceGuidance(
   runId: string,
   error: runSource.WorkflowSourceIntegrityError
 ): string {
-  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with archon workflow resume ${runId}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
+  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
 }
 /**
  * A continuation's admission: accepted, refused with the run unchanged, or unavailable on
@@ -148,7 +148,7 @@ export async function resumeRunContinuation(
   if (run.codebase_id && !resolveProject) {
     return {
       kind: 'unavailable',
-      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve; resume it there with archon workflow resume ${run.id}`,
+      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve; resume it there with archon workflow resume --run ${run.id}`,
     };
   }
   const context = await resolveContext(run);

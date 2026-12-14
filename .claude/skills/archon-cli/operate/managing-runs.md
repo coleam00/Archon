@@ -72,19 +72,20 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
-| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` |
+| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
-| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume <run-id>` |
+| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
 | Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
 
-`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel` and `abandon`,
-refuse when several runs match; `--all` (cancel, abandon) acts on all of them. A cancel or
-abandon refusal exits 2 with `{ ok: false, refusal: { code, message } }`; branch on
-`code`. The CLI reference
+`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`
+and `resume`, refuse when several runs match; `--all` acts on all of them. These four take
+`--run` with the run's full id, from any directory; a short id from `workflow runs` is
+refused, so read the id from `workflow runs --json`. Their refusals exit 2 with
+`{ ok: false, refusal: { code, message } }`; branch on `code`. The CLI reference
 (https://archon.diy/reference/cli/) has every flag.
 
 ## Answering a decision well
@@ -120,7 +121,7 @@ shell. The answered pause is a due continuation: a running `archon serve`, or
 `archon workflow wake [--watch]`, continues it without anyone resuming by hand. The
 result says so with `continues: true`. When no host continues it, as for a container
 run (including a container write-back), it carries `resumeCommand`: run that
-`archon workflow resume <run-id>` yourself, as a background task, or with `--detach`.
+`archon workflow resume --run <run-id>` yourself.
 
 
 
@@ -205,11 +206,23 @@ handled, or on the cursor before an event you handled only partly, and accept
 duplicate lines on replay. Exit `4` means the `--after` cursor is not one this install
 can read: start the watch again without `--after`.
 
-`resume --detach` lets the continuation own a background process. The parent validates
-the run and returns an ack with `continues: true`. Detached `resume` acknowledges after
-engine acceptance clears the old pause, so immediately follow it with `workflow wait`.
-A new pause is still reported. If acceptance is unconfirmed after 60 seconds, inspect
-the run before retrying; the child may still continue.
+`resume` always hands the run to a background process and returns once that process
+has claimed it, after engine acceptance clears the old pause; it never runs the
+workflow in your shell. `--json` prints `{ ok: true, runs: [{ runId, workflowName,
+from }] }`. Follow the run with `workflow wait <run-id>` or `workflow logs <run-id>
+--follow`; a new pause is still reported. If the claim is unconfirmed after 60 seconds,
+inspect the run before retrying; the background process may still continue.
+
+A refused resume exits `2` and leaves the run unchanged. Under `--json` it prints
+`{ ok: false, refusal: { code, message, final, ... } }`; branch on `code`, never on the
+message. `final: true` means resuming again cannot work until something else changes
+the run: answer it (`awaiting_answer`), restart it from its record with the
+`restartCommand` it carries (`not_resumable`, `checkout_missing`, a gone
+`checkout_released`), abandon it, or resume it on the host the message names
+(`not_continuable_here`). `final: false` means retry once the work in the way ends:
+a live owner (`live_owner`), an owner that cannot be asked (`owner_unreachable`), a
+claim another process won (`already_continuing`), a busy resource, held item or
+checkout (`holderRunId` names the holder), a full run limit, or a hold (`held`).
 
 ## A run an older version paused at a removed pause
 
@@ -338,7 +351,7 @@ When the user asks about one run's discoveries before a drain has run:
 
 - Paused unexpectedly → `get --verbose`; look at the failing node's error and the
   run's `attention` (an `unreadable` one names its `reason`).
-- Failed mid-flight → fix the cause if you can name it, then `resume <run-id>`
+- Failed mid-flight → fix the cause if you can name it, then `resume --run <run-id>`
   (background task). Resume skips completed nodes.
 - A "running" row with nothing alive → `workflow status --lost` lists runs whose
   recorded owner on this host does not answer, and attention shows them as

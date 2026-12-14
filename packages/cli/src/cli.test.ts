@@ -519,21 +519,21 @@ describe('workflow model arguments', () => {
 
   it('rejects run-only flags on every continuation', () => {
     // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    expect(isContinueSubcommand('resume')).toBe(true);
+    expect(isContinueSubcommand('signal')).toBe(true);
     for (const [values, flag] of [
       [{ model: 'large=opus' }, '--model'],
       [{ input: ['ticket=1'] }, '--input'],
       [{ 'input-file': ['ticket=ticket.md'] }, '--input-file'],
       [{ base: 'main' }, '--base'],
     ] as const) {
-      expect(rejectRunFlagsOnContinue('resume', values)).toContain(
+      expect(rejectRunFlagsOnContinue('signal', values)).toContain(
         `${flag} cannot be used when continuing an existing workflow run`
       );
     }
   });
 
-  it('does not classify fresh runs or queries as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', 'answer', undefined]) {
+  it('does not classify fresh runs, queries or a detached resume as continuations', () => {
+    for (const subcommand of ['run', 'list', 'attention', 'answer', 'resume', undefined]) {
       expect(isContinueSubcommand(subcommand)).toBe(false);
       expect(
         rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
@@ -928,8 +928,14 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it('gives a continuation the run flag refusal that says what the run keeps', () => {
-    expect(rejectFlags(['workflow', 'resume', 'r'], { model: ['large=x'] })).toContain(
+    expect(rejectFlags(['workflow', 'signal'], { model: ['large=x'] })).toContain(
       'The run keeps the model bindings it started with.'
+    );
+  });
+
+  it('refuses a run flag on resume with its usage: the run keeps what it started with', () => {
+    expect(rejectFlags(['workflow', 'resume'], { run: 'r', model: ['large=x'] })).toStartWith(
+      '--model does not apply to this command.\nUsage: archon workflow resume --run'
     );
   });
 

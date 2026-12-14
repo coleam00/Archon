@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import type { ChildIsolationResolver } from './child-isolation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import { spellWorkflowCommand } from './deps';
+import { spellRunCommand } from './deps';
 import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import { safeSendMessage } from './platform-messages';
@@ -77,7 +77,7 @@ export async function maybeResumeParentRun(
       conversationId,
       `⚠️ Sub-run \`${childRun.id.slice(0, 8)}\` finished, but its parent run ` +
         `\`${parentRunId.slice(0, 8)}\` couldn't auto-resume (${reason}). ` +
-        `Resume it manually: \`${spellWorkflowCommand(platform, `resume ${parentRunId}`)}\``
+        `Resume it manually: \`${spellRunCommand(platform, 'resume', parentRunId)}\``
     );
   };
 

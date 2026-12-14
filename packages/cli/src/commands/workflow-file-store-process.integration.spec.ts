@@ -513,20 +513,43 @@ nodes:
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
-test('a refused detached JSON resume prints its refusal and exits 1', async () => {
+test('a refused JSON resume prints its refusal and exits 2', async () => {
   const f = fixture();
   // A folder run registers the project the resume resolves in.
   const started = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const id = randomUUID();
-  const result = await cli(f, ['workflow', 'resume', id, '--detach', '--json']);
-  expect(result.code, result.error).toBe(1);
-  expect(JSON.parse(result.output)).toEqual({
+  const result = await cli(f, ['workflow', 'resume', '--run', id, '--json']);
+  expect(result.code, result.error).toBe(2);
+  expect(JSON.parse(result.output)).toMatchObject({
     ok: false,
-    runId: id,
-    action: 'resume',
-    error: `Workflow run not found: ${id}`,
+    refusal: { code: 'unknown_run' },
   });
+}, 30000);
+test('a resume from a directory outside every project continues the run', async () => {
+  const f = fixture();
+  writeFileSync(
+    join(f.project, '.archon/workflows/flaky.yaml'),
+    `name: flaky
+description: fails once, then passes
+worktree:
+  enabled: false
+nodes:
+  - id: once
+    bash: test -f failed-once || { touch failed-once; exit 1; }
+`
+  );
+  const failed = await cli(f, ['workflow', 'run', 'flaky', '--folder', '--no-worktree']);
+  expect(failed.code, failed.output + failed.error).toBe(1);
+  const [run] = await listRuns(f, true);
+  expect(run?.status).toBe('failed');
+  // The fixture root is neither a git repository nor a registered project. The resume names
+  // its run, and its detached owner reads everything from the run's record.
+  const resumed = await cli(f, ['workflow', 'resume', '--run', run?.id ?? ''], f.env, '', f.root);
+  expect(resumed, resumed.output + resumed.error).toMatchObject({ code: 0 });
+  await until(async () =>
+    (await listRuns(f, false)).some(r => r.id === run?.id && r.status === 'completed')
+  );
 }, 30000);
 test('state put --raw reads stdin as text and state get --raw prints the value alone', async () => {
   const f = fixture();

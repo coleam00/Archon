@@ -1075,7 +1075,7 @@ Suspension and failure have different recovery rules:
 - **Same-iteration sessions after a nested pause**: a nested group's pause between a
   same-body source and its consumer resumes within the paused iteration, which re-runs
   the source. The consumer forks the re-run, matching the `$source.output` it reads.
-- **Failure resume** (`archon workflow resume <id>` after a crash/failure): the group
+- **Failure resume** (`archon workflow resume --run <id>` after a crash/failure): the group
   resumes in the iteration it stopped in, read from the run's body-node history. An
   iteration whose body did not finish re-runs in full. One whose body finished re-runs
   only its completion check, then the group goes on to the next iteration. Earlier

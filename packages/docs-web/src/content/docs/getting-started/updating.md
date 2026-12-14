@@ -125,12 +125,12 @@ steps by hand:
 
 10. Resume what stopped. Paused runs continue when they are answered or when
     their wait ends, as usual. A run that failed because it lost access needs
-    `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
+    `archon workflow resume --run <run-id>`. Lift the hold first: under the hold, a
     failed run's resume is refused (`held`).
 
     ```bash
     archon workflow runs --all --status failed
-    archon workflow resume <run-id>
+    archon workflow resume --run <run-id>
     ```
 
 See [`hold`](/reference/cli/#hold) for what the hold keeps and what it lets

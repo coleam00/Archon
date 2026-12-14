@@ -187,6 +187,12 @@ function buildRunOptions(
 export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json } = route;
   const workflowName = positionals[2];
+  const resumeRunId = values['internal-resume-run'] as string | undefined;
+  if (resumeRunId !== undefined) {
+    // A resume's detached owner (`cliContinueRun`): the run's record names what it continues.
+    await route.commands.continueResumedRun(route.host, resumeRunId);
+    return 0;
+  }
   if (!workflowName) {
     if (values.supersedes !== undefined) return await runRestart(route);
     return await fail(

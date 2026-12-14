@@ -145,7 +145,7 @@ async function suspendOnHeldChildren(
     (unspawnedItems > 0 ? `; ${String(unspawnedItems)} item(s) not started yet` : '') +
     `. Each that needs someone is its own attention item, which \`${spellWorkflowCommand(ctx.platform, 'attention <sub-run-id>')}\` reads. ` +
     // A held sub-run may still be marked running; it is never ended on a guess.
-    `One still running whose process stopped continues with \`${spellWorkflowCommand(ctx.platform, 'resume <sub-run-id>')}\`. ` +
+    `One still running whose process stopped continues with \`${spellRunCommand(ctx.platform, 'resume', '<sub-run-id>')}\`. ` +
     'This run continues by itself when they finish.';
   const suspended = finishNodeExecution(
     execution,

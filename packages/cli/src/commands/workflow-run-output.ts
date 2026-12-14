@@ -16,7 +16,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
@@ -206,7 +206,7 @@ export async function presentRunResult(
     // A paused run has no outcome: it is written only when the run completes.
     if (result.byOperator)
       console.log(
-        `\nWorkflow paused by an operator. Resume: archon workflow resume ${result.workflowRunId}`
+        `\nWorkflow paused by an operator. Resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.workflowRunId)}`
       );
     else printPausedRun(run, result.workflowRunId);
   } else if ('cancelledByNode' in result) {

@@ -1,9 +1,8 @@
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
-  spellWorkflowChatCommand,
-  spellWorkflowCommand,
-  type WorkflowCommandSurface,
   spellRunCommand,
+  spellWorkflowChatCommand,
+  type WorkflowCommandSurface,
 } from '@archon/workflows/deps';
 
 const FAILED_RUN_PROMPT_PREVIEW_MAX = 160;
@@ -56,7 +55,7 @@ export function buildFailedRunResumePrompt(
     '',
     '**1. Resume that run** (re-runs the prompt shown above, not your current message):',
     '```',
-    spellWorkflowCommand(surface, `resume ${resumableRun.id}`),
+    spellRunCommand(surface, 'resume', resumableRun.id),
     '```',
     '',
     `**2. Discard the ${stateLabel} run, then start fresh with your current message:**`,
@@ -87,7 +86,7 @@ export function buildAmbiguousContinuationPrompt(
     `**Run \`${run.id}\`** (${formatResumableRunState(run.status)}, started ${run.started_at.toISOString()})`,
     `> ${formatPriorRunPromptPreview(run.user_message)}`,
     '```',
-    spellWorkflowCommand(surface, `resume ${run.id}`),
+    spellRunCommand(surface, 'resume', run.id),
     '```',
   ]);
   return [

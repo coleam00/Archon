@@ -52,7 +52,7 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       'Paused by an operator (cli) at 2026-12-01T10:01:00.000Z',
-      'Resume: `archon workflow resume run-1`',
+      'Resume: `archon workflow resume --run run-1`',
     ]);
   });
 
@@ -84,7 +84,7 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
-      'Retry sooner: `archon workflow resume run-1`',
+      'Retry sooner: `archon workflow resume --run run-1`',
       'Stop it: `archon workflow abandon --run run-1`',
     ]);
   });

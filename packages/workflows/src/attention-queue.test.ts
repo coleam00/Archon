@@ -401,7 +401,9 @@ describe('a continuation a host gave up on', () => {
       paused({ wait, continuation_given_up: givenUp(wait.resumeAt) })
     );
     expect(item).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
-    expect(item && 'detail' in item ? item.detail : '').toContain('archon workflow resume parked');
+    expect(item && 'detail' in item ? item.detail : '').toContain(
+      'archon workflow resume --run parked'
+    );
   });
 
   test('is inert once the run waits at another continuation', async () => {

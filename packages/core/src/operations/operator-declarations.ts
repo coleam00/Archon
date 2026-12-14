@@ -519,6 +519,45 @@ export const operatorDeclarations = {
       failure: 'Failed to pause the run',
     },
   },
+  run_resume: {
+    name: 'run_resume',
+    cli: {
+      command: ['workflow', 'resume'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The run to resume, by its full id: a failed or paused one, or a running one whose owner is gone',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose failed or paused run to resume',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: resume each failed or paused run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow resume --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/resume',
+      summary:
+        'Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues',
+      names: { input: 'ResumeRunBody', result: 'ResumeRunResponse' },
+      failure: 'Failed to resume the run',
+    },
+  },
   itemConfigSet: {
     name: 'itemConfigSet',
     cli: {

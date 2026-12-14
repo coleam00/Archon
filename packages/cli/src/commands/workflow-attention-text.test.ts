@@ -108,7 +108,7 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   expect(claude).toContain('claude usage or rate limit, holding 2 runs');
   for (const id of ['a', 'c']) {
     expect(claude).toContain(`node-${id}: tries again by itself at 2026-11-27T10:00:00.000Z`);
-    expect(claude).toContain(`archon workflow resume ${id}`);
+    expect(claude).toContain(`archon workflow resume --run ${id}`);
   }
   expect(claude).not.toContain('node-b');
   expect(codex).toContain('codex usage or rate limit, holding 1 run');
@@ -117,7 +117,7 @@ test('the list shows one entry per provider limit, naming each run it holds and 
     [alsoUnrecorded, 'e'],
   ] as const) {
     expect(block).toContain('usage or rate limit (provider not recorded), holding 1 run');
-    expect(block).toContain(`archon workflow resume ${id}`);
+    expect(block).toContain(`archon workflow resume --run ${id}`);
   }
   // The single read names the provider too.
   expect(attentionItemLines(limited('a', 'claude'), 'full').join('\n')).toContain(
@@ -129,7 +129,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   const more = 'archon workflow get run-1';
   const unreadable = (reason: 'malformed_gate' | 'removed_approval_gate') =>
     opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
-  expect(unreadable('malformed_gate')).toContain('archon workflow resume run-1');
+  expect(unreadable('malformed_gate')).toContain('archon workflow resume --run run-1');
   expect(unreadable('malformed_gate')).toContain('archon workflow abandon --run run-1');
   // A run an older version paused at a removed pause is offered only abandon.
   expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon --run run-1');
@@ -158,7 +158,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   const lost = text({ type: 'owner_lost', ...run, observedStatus: 'running', item: 'issue-7' });
   expect(lost).toContain(more);
   expect(lost).toContain('item issue-7');
-  expect(lost).toContain('archon workflow resume run-1');
+  expect(lost).toContain('archon workflow resume --run run-1');
   expect(lost).toContain('archon workflow abandon --run run-1');
   // The list's item for the same holder names its item and both actions too.
   const listed = opened({
@@ -170,7 +170,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
     observedStatus: 'paused',
   });
   expect(listed).toContain('item issue-7');
-  expect(listed).toContain('archon workflow resume run-1');
+  expect(listed).toContain('archon workflow resume --run run-1');
   expect(listed).toContain('archon workflow abandon --run run-1');
   // A pending start no process runs is started by its request, not resumed.
   const unstarted = opened({
@@ -452,7 +452,7 @@ test('a failed observing run names its reason and each way to clear it', () => {
   expect(block).toContain('run-failed:run-9  run failed');
   expect(block).toContain('item pr-7');
   expect(block).toContain('inspect failed: the provider refused the request');
-  for (const clears of ['run --supersedes run-9', 'resume run-9', 'abandon --run run-9'])
+  for (const clears of ['run --supersedes run-9', 'resume --run run-9', 'abandon --run run-9'])
     expect(block).toContain(`archon workflow ${clears}`);
 });
 
@@ -496,7 +496,7 @@ test('a failed run on no item says so and names no item to read', () => {
   expect(block).toContain('nightly failed: exit 1');
   expect(block).toContain('it ran on no item');
   expect(block).not.toContain('--item-of');
-  expect(block).toContain('archon workflow resume run-10');
+  expect(block).toContain('archon workflow resume --run run-10');
 });
 
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {
@@ -570,7 +570,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(unknown).toContain('fan__b__write');
-  expect(unknown).toContain('archon workflow resume run-9');
+  expect(unknown).toContain('archon workflow resume --run run-9');
   expect(unknown).toContain('archon workflow abandon --run run-9');
   expect(unknown).not.toContain('--supersedes');
   expect(unknown).not.toContain('--item-of');

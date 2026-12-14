@@ -174,7 +174,7 @@ export function operatorPauseHint(run: Run): string | null {
   const who = typeof name === 'string' ? `${name} via ${via}` : via;
   if (pause.state === 'requested')
     return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes finish.`;
-  return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume ${run.id}`;
+  return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 
 /**

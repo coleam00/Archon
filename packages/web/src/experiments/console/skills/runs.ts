@@ -118,12 +118,10 @@ export async function answerAttentionItem(
   await requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
 }
 
-/** Asks the server to resume a run; resolves to the server's account of what it started. */
+/** Asks the server to resume a run; resolves once it continues, to what the console tells the operator. */
 export async function resumeRun(id: string): Promise<string> {
-  const res = await requestJson('/api/workflows/runs/{runId}/resume', 'post', {
-    params: { runId: id },
-  });
-  return res.message;
+  const res = await requestJson('/api/workflows/runs/resume', 'post', { body: { run: id } });
+  return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
 }
 
 export async function abandonRun(id: string): Promise<void> {

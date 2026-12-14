@@ -582,7 +582,7 @@ describe('workflowStatusCommand', () => {
     });
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
-    expect(printed).toContain('resume: archon workflow resume run-orphan');
+    expect(printed).toContain('resume: archon workflow resume --run run-orphan');
     expect(printed).toContain('abandon: archon workflow abandon --run run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.

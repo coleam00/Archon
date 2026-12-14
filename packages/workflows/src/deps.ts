@@ -105,7 +105,7 @@ export interface IWorkflowPlatform {
   getStreamingMode(): 'stream' | 'batch';
   getPlatformType(): string;
   /**
-   * Optional: how an operator types a run operation (`resume <id>`, `abandon --run <id>`) on
+   * Optional: how an operator types a run operation (`resume --run <id>`, `abandon --run <id>`) on
    * this surface. Absent means the CLI's `archon workflow <command>`: chat has no
    * commands that operate runs, so a chat surface names the CLI.
    */
@@ -127,7 +127,7 @@ export type WorkflowCommandSurface = Pick<
 >;
 
 /**
- * Spell a run operation (`resume <id>`, `abandon --run <id>`) the way the surface rendering the
+ * Spell a run operation (`resume --run <id>`, `abandon --run <id>`) the way the surface rendering the
  * message accepts it. A surface without its own spelling gets the CLI's
  * `archon workflow <command>`; this is the one place that fallback lives.
  */
@@ -142,7 +142,7 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  */
 export function spellRunCommand(
   surface: WorkflowCommandSurface,
-  verb: 'cancel' | 'abandon',
+  verb: 'cancel' | 'abandon' | 'resume',
   runId: string
 ): string {
   return spellWorkflowCommand(surface, `${verb} --run ${runId}`);
@@ -185,7 +185,7 @@ export function sourceReleaseNotice(
         ? 'A container run is not continued automatically; resume it by hand.'
         : 'A host that can read it continues the run on its next continuation scan.'
     }\n` +
-    `Resume: \`${spellWorkflowCommand(surface, `resume ${runId}`)}\` | ` +
+    `Resume: \`${spellRunCommand(surface, 'resume', runId)}\` | ` +
     `Abandon: \`${spellRunCommand(surface, 'abandon', runId)}\``
   );
 }

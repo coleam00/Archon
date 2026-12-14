@@ -161,10 +161,10 @@ export async function operatorOperationCommand(
 ): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
   return (await import('./operator-operations')).operatorOperationCommand(...args);
 }
-export async function workflowResumeCommand(
-  ...args: Parameters<ControlModule['workflowResumeCommand']>
-): ReturnType<ControlModule['workflowResumeCommand']> {
-  return (await import('./workflow-control')).workflowResumeCommand(...args);
+export async function continueResumedRun(
+  ...args: Parameters<ControlModule['continueResumedRun']>
+): ReturnType<ControlModule['continueResumedRun']> {
+  return (await import('./workflow-control')).continueResumedRun(...args);
 }
 
 /**

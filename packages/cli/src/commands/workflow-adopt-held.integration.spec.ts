@@ -35,7 +35,12 @@ async function heldWorktree(first: string) {
 
 test('a failed run whose worktree another run holds is refused on resume and stays failed', async () => {
   const { fixture, ended, holder } = await heldWorktree('fails');
-  const resumed = await fixture.cli(route.resume, ['workflow', 'resume', ended.id]);
+  const resumed = await fixture.cli(route.run, [
+    'workflow',
+    'run',
+    '--internal-resume-run',
+    ended.id,
+  ]);
   expect(resumed.exitCode).not.toBe(0);
   expect(resumed.stderr + resumed.stdout).toContain(holder.id);
   expect(runs(fixture).map(run => run.status)).toEqual(['failed', 'paused']);

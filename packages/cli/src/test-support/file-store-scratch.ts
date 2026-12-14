@@ -23,7 +23,6 @@ import * as workflowCommands from '../commands/workflow';
 import {
   runWorkflowCleanup,
   runWorkflowGet,
-  runWorkflowResume,
   runWorkflowRuns,
   type WorkflowRoute,
 } from '../routes/workflow';
@@ -157,7 +156,6 @@ export const routes = {
   run: runWorkflowRun,
   runs: runWorkflowRuns,
   get: runWorkflowGet,
-  resume: runWorkflowResume,
   abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'run_abandon'),
   cleanup: runWorkflowCleanup,
   // `workflow answer` is the operator operation's, by ref.

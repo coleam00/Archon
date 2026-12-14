@@ -1,7 +1,7 @@
 /**
- * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`) read as CLI
- * text: each run they acted on, and a refusal that lists the runs to choose from. The command
- * itself is the operator table's (`./operator-operations`).
+ * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
+ * `workflow resume`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
   RunAbandoned,
@@ -10,6 +10,8 @@ import type {
   RunCancelRefusal,
   RunPauseRefusal,
   RunPauseRequested,
+  RunResumed,
+  RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
 import type { TargetRun } from '@archon/core/operations/run-target';
@@ -18,6 +20,7 @@ import {
   describeReleasedWorktrees,
 } from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { OperationText } from './operator-operations';
 
 /** One line per run a refusal lists, for the operator to choose from. */
@@ -39,7 +42,7 @@ function runTreeCancellationWarnings(
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
-          `  Resume it so it reads this sub-run's outcome (archon workflow resume ${blockedParentRunId}) or abandon it too.`,
+          `  Resume it so it reads this sub-run's outcome (${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', blockedParentRunId)}) or abandon it too.`,
         ]
       : []),
   ];
@@ -94,7 +97,7 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
       : `Pause requested for run ${run.runId} (${run.workflowName}).`,
     'It pauses before its next node starts, once the nodes running now finish; ' +
       'if no node is left, it completes instead. A paused run keeps its checkout, results, resource slot and item.',
-    `Once \`archon workflow status\` shows it paused, resume it: archon workflow resume ${run.runId}`,
+    `Once \`archon workflow status\` shows it paused, resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.runId)}`,
   ];
 }
 
@@ -103,7 +106,7 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
  * lines of each run it did act on.
  */
 function refusalText(
-  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal,
+  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal | RunResumeRefusal,
   acted: string[][]
 ): string {
   const lines = [`Error: ${refusal.message}`];
@@ -111,6 +114,15 @@ function refusalText(
     lines.push(...refusal.runs.map(itemRunLine));
   for (const run of acted) lines.push('', ...run);
   return lines.join('\n');
+}
+
+/** A resumed run continues in a detached owner; it says how to follow it. */
+function resumedLines(run: RunResumed): string[] {
+  return [
+    `Resuming workflow run: ${run.runId} (was ${run.from})`,
+    `Workflow: ${run.workflowName}`,
+    `Follow it: archon workflow logs ${run.runId} --follow`,
+  ];
 }
 
 type RunEntries = typeof runOperationEntries;
@@ -141,6 +153,14 @@ export const RUN_OPERATION_TEXT: {
       refusalText(
         refusal,
         refusal.code === 'some_refused' ? refusal.requested.map(pauseRequestedLines) : []
+      ),
+  },
+  run_resume: {
+    text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.resumed.map(resumedLines) : []
       ),
   },
 };

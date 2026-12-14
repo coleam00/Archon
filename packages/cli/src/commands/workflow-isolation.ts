@@ -1,4 +1,4 @@
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { ProjectRegistrationError, rejectExistingChoice } from '@archon/core/handlers/clone';
@@ -694,7 +694,7 @@ export function warnPreservedContainer(envId: string, runId: string | undefined)
   console.error(
     '\nWARNING: the write-back did not complete — the container + overlay volume are ' +
       'PRESERVED so your changes are not lost. ' +
-      `\`${CLI_WORKFLOW_SURFACE.formatWorkflowCommand(`resume ${runId ?? '<run-id>'}`)}\` retries the apply unless an ` +
+      `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId ?? '<run-id>')}\` retries the apply unless an ` +
       "earlier apply's outcome was never recorded; then resume refuses and the run failure " +
       'explains how to reconcile. Reclaim manually via ' +
       '`docker ps -a --filter label=diy.archon.managed=true`.'

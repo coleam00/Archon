@@ -35,6 +35,7 @@ import {
 import { projectConformance } from './project-operations.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
+import { runResumeConformance } from './run-resume.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -88,6 +89,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   projectConformance,
   triggerConformance,
   runOperationsConformance,
+  runResumeConformance,
   capacityConformance,
   isolationConformance,
   itemConfigConformance,
@@ -213,6 +215,13 @@ export function runOperatorConformance(
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        // The store's real claim of the run, so a lost claim is a real conflict; nothing
+        // executes the run afterwards. A running run resumes only under a live-owner lease,
+        // which nothing here opens, so the fixtures resume failed and paused runs.
+        continueRun: async run => {
+          await store.resumeWorkflowRun(run.id);
+          return { ok: true };
+        },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

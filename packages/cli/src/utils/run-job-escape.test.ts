@@ -90,8 +90,11 @@ describe('run job escape', () => {
     }
   });
 
-  for (const action of ['run', 'resume']) {
-    it(`relays detached workflow ${action} through the broker`, async () => {
+  for (const launch of [
+    ['run', 'build', '--detach'],
+    ['resume', '--run', 'run-id'],
+  ]) {
+    it(`relays detached workflow ${launch[0]} through the broker`, async () => {
       const pipe = brokerPipe();
       const program = stubProgram();
       const server = await serveRunJobEscape(pipe, program);
@@ -100,7 +103,7 @@ describe('run job escape', () => {
           await relayOutsideRunJob(
             pipe,
             {
-              argv: [...program, 'workflow', action, 'run-id', '--detach'],
+              argv: [...program, 'workflow', ...launch],
               cwd: process.cwd(),
               env: {},
             },
@@ -539,11 +542,9 @@ nodes:
   });
 
   it('relays only detached launches', () => {
-    for (const action of ['run', 'resume']) {
-      expect(isDetachedLaunch(['workflow', action, 'run-id', '--detach'])).toBe(true);
-      expect(isDetachedLaunch(['workflow', action, 'run-id'])).toBe(false);
-      expect(isDetachedLaunch(['workflow', action, 'run-id', '--', '--detach'])).toBe(false);
-    }
+    // A resume always continues its run in a detached owner.
+    expect(isDetachedLaunch(['workflow', 'resume', '--run', 'run-id'])).toBe(true);
+    expect(isDetachedLaunch(['workflow', 'run', 'build'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'answer', '--ref', 'r:p', '--detach'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'run', 'build', '--detach', '--json'])).toBe(true);
     expect(isDetachedLaunch(['workflow', 'run', 'build', 'ship --detach later'])).toBe(false);

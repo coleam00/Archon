@@ -16,7 +16,7 @@ import {
 } from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
 import type { WorkflowCommandSurface } from '../../../deps';
-import { spellWorkflowCommand } from '../../../deps';
+import { spellRunCommand, spellWorkflowCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import type {
   WorkflowChildrenWaitContext,
@@ -204,7 +204,7 @@ export async function executeWorkflowNode(
     const childNextStep = (surface: WorkflowCommandSurface): string =>
       childStatus === 'paused'
         ? `${blocked}See how to answer it: \`${spellWorkflowCommand(surface, `attention ${childRunId}`)}\``
-        : `${blocked}If its process stopped, resume it by run id: \`${spellWorkflowCommand(surface, `resume ${childRunId}`)}\``;
+        : `${blocked}If its process stopped, resume it by run id: \`${spellRunCommand(surface, 'resume', childRunId)}\``;
     const suspended = finishNodeExecution(
       execution,
       { status: 'suspended', point: 'child_workflow' },

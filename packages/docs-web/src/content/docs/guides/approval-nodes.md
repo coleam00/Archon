@@ -62,8 +62,8 @@ owner of a run on a chat platform is then notified by push instead, once per pau
 
 `reject` is an answer like any other and never cancels the run by itself. The
 `stop` node is what ends it; leave it out when a rejection should continue
-somewhere else. A run ended by its `stop` node is not a failure. When
-`archon workflow resume` continues the run to it, it prints
+somewhere else. A run ended by its `stop` node is not a failure. When a
+foreground `archon workflow run` reaches it, it prints
 `Ended by the workflow at node 'stop': The plan was rejected.` and exits 0; the
 Web UI labels the run `Ended by the workflow`.
 
@@ -122,7 +122,7 @@ surface and the run stays paused.
 
 The ref names the pause it was handed out for, so an answer to an earlier pause
 of the same run is refused. An answer only records the decision: `archon serve`
-or `archon workflow wake` continues the run, or `archon workflow resume <run-id>`
+or `archon workflow wake` continues the run, or `archon workflow resume --run <run-id>`
 continues it by hand. Attention waits are not supported in container-isolated workflows.
 
 Continuing after an answer picks the run up where it paused. Nodes that completed

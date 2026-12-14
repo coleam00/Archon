@@ -15,7 +15,7 @@ import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
-import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
+import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
 import type { ResolvedWorkflow, WorkflowRun, WorkflowRunNodeSession } from './schemas';
@@ -388,7 +388,7 @@ export async function executeDagWorkflow(
     await safeSendMessage(
       platform,
       conversationId,
-      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellWorkflowCommand(platform, `resume ${workflowRun.id}`)}\``,
+      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
       { workflowId: workflowRun.id }
     );
   };

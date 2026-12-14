@@ -14,7 +14,7 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   attentionLabelKeySchema,
@@ -414,10 +414,7 @@ async function answerOutcome(
           ...(result.continues
             ? {}
             : {
-                resumeCommand: spellWorkflowCommand(
-                  CLI_WORKFLOW_SURFACE,
-                  `resume ${result.item.run.id}`
-                ),
+                resumeCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.item.run.id),
               }),
         },
       };

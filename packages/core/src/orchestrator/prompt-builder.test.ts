@@ -515,7 +515,7 @@ describe('formatPausedGateSection', () => {
     const section = formatPausedGateSection(pausedRun({}));
 
     expect(section).toContain('Needs a look');
-    expect(section).toContain('archon workflow resume run-abc');
+    expect(section).toContain('archon workflow resume --run run-abc');
     expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('--choose');
   });

@@ -258,20 +258,6 @@ export async function runWorkflowRuns(route: WorkflowRoute): Promise<number> {
   });
 }
 
-export async function runWorkflowResume(route: WorkflowRoute): Promise<number> {
-  const resumeRunId = route.positionals[2];
-  if (!resumeRunId) {
-    return await fail(route.json, 'Usage: archon workflow resume <run-id>');
-  }
-  return await route.commands.workflowResumeCommand(
-    route.host,
-    resumeRunId,
-    route.json,
-    route.effectiveCwd,
-    route.values.detach as boolean | undefined
-  );
-}
-
 export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> {
   const endTurnRunId = route.positionals[2];
   if (!endTurnRunId) {

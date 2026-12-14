@@ -25,7 +25,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause), whose scope is their input',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -210,12 +210,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--detach',
-    description:
-      "Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)",
-    owners: [
-      { command: 'workflow', subcommand: 'run' },
-      { command: 'workflow', subcommand: 'resume' },
-    ],
+    description: "Run 'workflow run' in a detached background child",
+    owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
     spec: '--no-wait',

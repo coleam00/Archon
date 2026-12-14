@@ -15,7 +15,7 @@ sidebar:
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).
 
-The `workflow` subcommands, except `attention`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` forms of `runs`, `link`, `merged`, `landing` and `title`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
+The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` forms of `runs`, `link`, `merged`, `landing` and `title`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
 
 ## Setup and maintenance
 
@@ -809,7 +809,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--item <key>` | Name the [item](#items) this fresh run belongs to. Without it, a run started with `--adopt` or `--supersedes` belongs to the item of the run it continues. A resumed run keeps its own. |
 | `--quiet`, `-q` | Suppress the progress lines on stderr |
 | `--verbose`, `-v` | Also print tool calls (name and duration) in the progress lines, and debug logs |
-| `--detach` | Run in a detached background child and return before completion. Human output names the transcript and the child's log file; the `--json` acknowledgement carries `runId`, `transcriptPath` (the run's JSONL transcript) and `logPath` (the child process's stdout and stderr). Follow execution with [`workflow logs <run-id> --follow`](#workflow-logs) and wait for the next terminal or gate transition with [`workflow wait <run-id>`](#workflow-wait). A refusal the launch can decide from current state is the command's result, before the acknowledgement: a registered `--branch` worktree on another branch or without `--from` in its history, a broken run-ended binding for an `--item` run, a workflow that declares `returns.asks`, or one with a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result) that neither `--input` nor its pack's settings supply, started without `--item`, or a pack setting the project must set and does not. The launch reads the pack settings from its own checkout's `.archon/packs/` file; an isolated child reads them again from its worktree. A failure the child meets later, such as creating the worktree or waiting for a resource, is recorded on the run; read it with `workflow get <run-id>`. [`workflow resume`](#workflow-resume) accepts it too. |
+| `--detach` | Run in a detached background child and return before completion. Human output names the transcript and the child's log file; the `--json` acknowledgement carries `runId`, `transcriptPath` (the run's JSONL transcript) and `logPath` (the child process's stdout and stderr). Follow execution with [`workflow logs <run-id> --follow`](#workflow-logs) and wait for the next terminal or gate transition with [`workflow wait <run-id>`](#workflow-wait). A refusal the launch can decide from current state is the command's result, before the acknowledgement: a registered `--branch` worktree on another branch or without `--from` in its history, a broken run-ended binding for an `--item` run, a workflow that declares `returns.asks`, or one with a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result) that neither `--input` nor its pack's settings supply, started without `--item`, or a pack setting the project must set and does not. The launch reads the pack settings from its own checkout's `.archon/packs/` file; an isolated child reads them again from its worktree. A failure the child meets later, such as creating the worktree or waiting for a resource, is recorded on the run; read it with `workflow get <run-id>`. |
 | `--no-wait` | Refuse to start, naming the holding run, when another run holds the checkout the run would work in, or when another run of the workflow on the same `--item` is not terminal ([one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item)); naming the resource when the workflow declares a `resource:` that is full. Also refuses, naming each hold and who set it when, while a [hold](#hold) keeps the start, and while the install's [run limit](/reference/configuration/#run-limit) is full. Without it the run waits as `pending` and starts when the hold clears: it prints `Waiting for resource '<name>'` until a slot frees, `Waiting for this checkout, held by run <id>` or `Waiting for item '<key>'` until the holding run ends, `Waiting for the hold on ...` until no hold keeps it, or `Waiting for the run limit` until a run ends. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource) for where the capacity comes from. |
 | `--conversation-id <id>` | Correlation id for the run's messages. It creates no conversation and no `persist_session` scope. |
 | `--dry-run` | Simulate deterministic DAG control flow in memory. Creates no run, worktree, session, event or provider request; opt-in code execution can create disposable observations and perform authored side effects. |
@@ -880,7 +880,7 @@ Every run freezes its workflow source when it starts, whether or not you pass th
 
 - **The target stays clean.** Nothing from the source checkout is written into it, so its `git status` and its validators only ever see its own files.
 - **A run does not change shape while it is running.** Edit, move, or delete the source checkout after a run starts and a resume still executes what the run began with. Start a new run to pick up the edits.
-- **Resume needs no source path.** Every continuation (`archon workflow resume <run-id>`, or a continuation host continuing an answered pause) loads the run's own captured source.
+- **Resume needs no source path.** Every continuation (`archon workflow resume --run <run-id>`, or a continuation host continuing an answered pause) loads the run's own captured source.
 
 #### A pack folder as the source
 
@@ -1122,7 +1122,7 @@ Each `running` run also carries what this process observes about its owner, by t
 `workflow wait` and `workflow resume` use: an `Owner:` line in text and `owner` in JSON,
 `reachable`, `unreachable` or `unknown`. An owner on another host or user is `unknown`, never
 `unreachable`; a run that needs no owner carries null. For an `unreachable` run the text names
-the two commands that move it, `archon workflow resume <id>` and `archon workflow abandon --run <id>`.
+the two commands that move it, `archon workflow resume --run <id>` and `archon workflow abandon --run <id>`.
 Reading changes nothing. `--lost` keeps only the `unreachable` runs in the selected scope, like
 the rest of `status`; `archon workflow status --all --lost` is the install-wide recovery read
 after a crash or a kill, since it checks every active run rather than the bounded listing. A run
@@ -1226,7 +1226,7 @@ Without `--throughput`, the node events for every listed run are read in one que
 With `--throughput`, events are read in batches of 20 runs as described above, and the
 same reads supply the verbose node summaries.
 
-The listing shows short 8-character run ids. `workflow run --adopt` and `--supersedes` also resolve unique prefixes within the launch project and reject ambiguous prefixes. Full IDs select the exact run; adoption still requires the same project, and `--chat-project-id` restricts both flags to the selected project. Every `<run-id>` command below (`get`, `artifacts`, `logs`, `wait`, `resume`, `abandon`) accepts these short ids when run from the project directory: a unique prefix resolves to the full id, an ambiguous prefix errors naming up to five matching ids, and full ids keep working from any git repository or registered project folder. `get`, `artifacts`, `logs` and `wait` also take a full id from any directory, and a short id from any directory when `--chat-project-id` selects the run's project. From a directory in no registered project, a plain directory or an unregistered checkout, these four refuse a short id with a request for the full id. Short ids from `--all` rows belonging to *other* projects cannot be resolved; use the full id from `--json` for those.
+The listing shows short 8-character run ids. `workflow run --adopt` and `--supersedes` also resolve unique prefixes within the launch project and reject ambiguous prefixes. Full IDs select the exact run; adoption still requires the same project, and `--chat-project-id` restricts both flags to the selected project. Every `<run-id>` command below (`get`, `artifacts`, `logs`, `wait`) accepts these short ids when run from the project directory: a unique prefix resolves to the full id, an ambiguous prefix errors naming up to five matching ids, and full ids keep working from any git repository or registered project folder. `get`, `artifacts`, `logs` and `wait` also take a full id from any directory, and a short id from any directory when `--chat-project-id` selects the run's project. From a directory in no registered project, a plain directory or an unregistered checkout, these four refuse a short id with a request for the full id. Short ids from `--all` rows belonging to *other* projects cannot be resolved; use the full id from `--json` for those. The operator operations [`cancel`](#workflow-cancel), [`abandon`](#workflow-abandon), [`pause`](#workflow-pause) and [`resume`](#workflow-resume) take no short id: `--run` takes the run's full id, from any directory, and a prefix names no run. `archon workflow runs --json` lists each run with its full id.
 
 ### `workflow get`
 
@@ -1359,7 +1359,7 @@ started. Node execution records carry the same observation as `invocation.checko
 
 Pressing Ctrl-C on a foreground run stops it without losing it. The process that owns the
 run records why it stopped, and the run stays `failed`, which is the resumable status: it is
-accepted by `workflow resume <run-id>`.
+accepted by `workflow resume --run <run-id>`.
 For a `failed` run, human output adds a `Stopped:` line naming the interrupt and the
 signal, above the usual `Error:` line. JSON carries the same fact as `metadata.stop_reason`, an object with the
 categorical `reason` and the `signal` that arrived. Resuming the run clears it, so a run
@@ -1368,7 +1368,7 @@ before this field existed carry no `stop_reason`.
 
 After recording why the run stopped, the owner ends the process tree of every `bash:` or
 `script:` node still running, including an `until_bash` check, so a resume does not overlap the
-interrupted attempt, apart from the escapes below. This applies to foreground `workflow run`, `workflow resume` and
+interrupted attempt, apart from the escapes below. This applies to foreground `workflow run` and
 `trigger execute`. A node counts as running until its output closes, so a background job that
 still writes to the node's output ends with it. On macOS and Linux those subprocesses run in
 their own session during a foreground run, so they have no controlling terminal, and a small
@@ -2436,10 +2436,10 @@ depend on it.
 
 The command records the answer and does not continue the run itself. An answered pause is a
 due continuation: a running `archon serve` (unless started with `--no-wake`) or
-[`workflow wake`](#workflow-wake) continues it, and `workflow resume <run-id>` continues it by
+[`workflow wake`](#workflow-wake) continues it, and `workflow resume --run <run-id>` continues it by
 hand. A container run is only continued by hand; the result names the `resume` command for it.
 
-**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
+**Sub-runs:** when a `workflow:` sub-run pauses, its parent pauses on a `children` wait (`.metadata.wait.childRunIds` in `archon workflow get <parentRunId> --json`). The parent has no decision of its own: each sub-run is its own [attention](#workflow-attention) item, answered by its own ref. `archon workflow attention <child-run-id>` prints that ref with the choices the sub-run's pause accepts, and `workflow wait` on the parent wakes with the first sub-run, in item order, that needs someone. A sub-run still running needs nothing; if its process stopped, its attention item says so and names `workflow resume --run <child-run-id>`. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way, and the parent waits on every unfinished child.  A parent an older version paused on its `child_workflow` or `fan_out` gate is not continued: attention lists it as `unreadable` and names `workflow abandon`.
 
 
 #### Answering by ref
@@ -2507,7 +2507,7 @@ stands, and `archon trigger inspect <receipt>` shows it. For the pause a run hol
 `answered: "run"` with `{ ref, action: "answer", item, runId, continues, resumeCommand? }`:
 `continues` when a continuation host
 continues the run by itself, and `resumeCommand` when neither holds: the command that
-continues the run (`archon workflow resume <run-id>`, from the CLI in the run's project), as
+continues the run (`archon workflow resume --run <run-id>`, from the CLI in the run's project), as
 for a container run. The text names, for each start
 waiting on a host, whether a trigger file on this install names that host, and for each one not
 started, how to start the stage by hand.
@@ -2658,50 +2658,97 @@ A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
-Resume a run by id: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+Resume a run: a failed or paused run, or a run its killed process left `running`. Nodes that completed in the earlier attempt are skipped. A failed run, or one its killed process left `running`, in which no node completed runs again from its first node, under the same run id, in the same checkout and with the inputs, source and configuration it started with. A run [paused by an operator](#workflow-pause) continues at the next node, as if it had not stopped. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 
 ```bash
-archon workflow resume <run-id>
-archon workflow resume <run-id> --detach   # continue in a background child
-archon workflow resume <run-id> --json     # validate and acknowledge only
+archon workflow resume --run <run-id> [--json]
+archon workflow resume --project <project> --item <key> [--all] [--json]
+archon workflow resume --data-file <path|-> [--json]
 ```
 
-A run that failed before its checkout was prepared, such as a trigger start whose worktree could not be created, has nothing to resume, and resume refuses it. The refusal prints the command that starts it again: `archon workflow run --supersedes <run-id>`. With no workflow name, [`--supersedes`](#workflow-run-name-message) takes the workflow, message, inputs, definitions source, item and checkout hand-off from the run's record, so the line holds nothing a shell would need quoted. Append `--detach` to start it in the background.
+`workflow resume` is an operator operation: the CLI and
+[`POST /api/workflows/runs/resume`](/reference/api/) reach the same `run_resume` entry, take
+the same input and give the same result and refusals. It takes no positional and no
+`--chat-project-id`. `--run` takes the run's full id; a prefix names no run. `--data-file`
+takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`. The input names
+the run, so resume works from any directory, inside a project or not.
 
-A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. With `--json`, either refusal's `{ "ok": false }` line carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead. A run started on a pull request's head (`checkout: pr-head`) gets none either: `--supersedes` refuses it, since a restart cannot read the head again, and only a new event its binding matches starts it again.
+With `--project <project> --item <key>`, resume acts on the [item's](#items) run that is
+`failed` or `paused`, through the same path as `--run`. `--project` is a codebase id, a
+codebase name, or a project key. A `running` run whose owner is gone is resumed by `--run`
+only: on an item, a running run is most often one a live owner executes. Archon never
+chooses between runs: when several runs on the item are failed or paused, resume refuses
+and lists them; name one with `--run`, or pass `--all` to resume each in start order. With
+`--all`, one run's refusal does not stop the rest; every run is attempted, and when any is
+refused the command refuses as `some_refused`, naming the runs it resumed and why each other
+was refused.
 
-A run whose worktree directory is gone is refused before anything is admitted, and keeps its status: resume reports that the run's working path no longer exists. The server and chat refuse it the same way. The continuation host leaves such a run as it is and tries again on a later pass: no record says which host's disk holds a checkout, so the directory may exist on the host that owns the run. A failed run whose worktree records were removed, or are being removed (for example by worktree cleanup) when the resume is admitted, is refused too and stays failed. Both refusals name the same `--supersedes` command, and with `--json` carry it as `restartCommand`. For a `workflow:` sub-run they name its parent's commands instead: abandon the parent, then `archon workflow run --supersedes <parent-run-id>` (with the top run if the parent is a sub-run too), since resuming the parent does not continue the sub-run; `restartCommand` is then the parent's. While a removal still holds the checkout, the refusal also says a retry can work if the removal fails and leaves the checkout in place.
+Resume always hands the run to a background process and returns once that process has
+claimed the run; it does not run the workflow in your shell. The background process runs in
+its own process group on POSIX or Job Object on Windows; when launched inside a Windows run,
+it escapes the launching run's job, so cancelling the launcher leaves it running. The command
+returns after the engine accepts the resume and clears the old pause, not when the workflow
+completes, so an immediate `workflow wait` can report a new pause, even repeated attention at
+the same node, but never the cleared one. Confirmation is bounded to 60 seconds; if the claim
+is not confirmed, the command reports an error with the log path. The background process may
+still continue, so inspect the run before retrying. Follow the run with
+`archon workflow logs <run-id> --follow` or [`archon workflow wait <run-id>`](#workflow-wait),
+and read its state with `archon workflow get <run-id>`.
 
-A failed run whose checkout another run has taken since, and still holds, is refused and stays failed. The refusal names that run; resume again once it ends. While a [hold](#hold) keeps it, a failed top-level run is refused the same way, naming who set the hold; resume it after `archon hold lift`.
+Under `--json` a resume prints `{ "ok": true, "runs": [...] }`, one entry per run it resumed,
+in start order: `{ "runId", "workflowName", "from" }`, where `from` is the status the run
+had (`failed`, `paused` or `running`).
 
-With `--json` the command validates that the run is resumable, including that its checkout is still in place, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
+A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", "final"?, ... } }`; branch on `code`, never on
+the message. A refusal about the run's state carries `final`: `true` means resuming again
+cannot work until something else changes the run (answer it, restart it from its record,
+abandon it, or resume it on another host); `false` means it may clear on a retry, once the
+work in the way ends.
 
-`--detach` hands the resume to a background child that runs it without `--json`, so the run does continue, outside your shell. The parent first validates the run **read-only** with the preconditions resume itself enforces, so a wrong-status or no-working-path run is refused synchronously and nothing is spawned. The child owns all state mutation in its own process group on POSIX or Job Object on Windows; when launched inside a Windows run, it escapes the launching run's job, so cancelling the launcher leaves it running. The acknowledgement is sent only after the engine accepts the resume and clears the old pause, not when the workflow completes. An immediate `workflow wait` can therefore report a new pause, even repeated attention at the same node, but never the cleared one. Confirmation is bounded to 60 seconds; if acceptance is not confirmed, the command reports an error with the log path. The child may still continue, so inspect the run before retrying.
+| `code` | `final` | Meaning |
+| --- | --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | | Nothing has the run, project or item named. |
+| `project_ambiguous` | | Several codebases share the name; `candidates` holds their ids. |
+| `item_unreadable` | | A run of the item does not read; `runIds` names it. Resume each run by `--run`. |
+| `no_run`, `several_runs` | | The item has no failed or paused run, or several without `--all`; `runs` lists them. |
+| `not_permitted` | | Only the user who started the run, or an admin, may resume it. |
+| `not_resumable` | `true` | The run's status or record cannot continue. `restartCommand`, when present, starts it again from its record. |
+| `awaiting_answer` | `true` | The run is paused at an attention wait that needs an answer; [answer it](#workflow-answer). |
+| `live_owner` | `false` | The process that executes the run still answers on this host. |
+| `owner_unreachable` | `false` | The recorded owner is on another host or user, or did not answer in time. |
+| `already_continuing` | `false` | Another process claimed the run first and is executing it. |
+| `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. |
+| `item_held` | `false` | Another run of the same workflow holds the run's item; `holderRunId` names it. |
+| `checkout_held` | `false` | Another run took the failed run's checkout; `holderRunId` names it. |
+| `run_limit_full` | `false` | The install's run limit is full. |
+| `held` | `false` | A [hold](#hold) keeps the failed run from starting its work again; `holds` lists each. |
+| `run_files_retired` | `true` | Retention retired the run's source snapshot, artifacts and log. |
+| `checkout_released` | `gone` | The run's worktree was removed (`gone: true`) or is being removed. `restartCommand` starts the run, or its parent, again. |
+| `checkout_missing` | `true` | The run's working path (`path`) does not exist on this host. `restartCommand` starts it again. |
+| `outcome_unknown` | `false` | An automatic continuation met a node whose outcome is unknown; check what it did, then resume it by hand. |
+| `not_continuable_here` | `true` | The surface cannot continue the run (`reason`), such as the server for a container run; the message names where it can be resumed. |
+| `some_refused` | | With `--all`: `resumed` lists the runs resumed, `refused` each other with its refusal. |
+| `input_invalid` | | The input names neither one run nor one item. |
 
-`--detach --json` deliberately differs from bare `--json`: bare `--json` only validates, while `--detach --json` drives the run onward outside your shell. The ack carries `continues: true` to say so:
+A usage error, such as no input at all, exits `1`.
 
-```json
-{
-  "ok": true,
-  "runId": "…",
-  "action": "resume",
-  "detached": true,
-  "continues": true,
-  "workflowName": "my-workflow",
-  "logPath": "~/.archon/logs/detached-run-<id>.log"
-}
-```
+A run that failed before its checkout was prepared, such as a trigger start whose worktree could not be created, has nothing to resume, and resume refuses it as `not_resumable`. The refusal prints the command that starts it again: `archon workflow run --supersedes <run-id>`. With no workflow name, [`--supersedes`](#workflow-run-name-message) takes the workflow, message, inputs, definitions source, item and checkout hand-off from the run's record, so the line holds nothing a shell would need quoted. Append `--detach` to start it in the background.
 
-`logPath` is `null` when the log file could not be opened; the child still runs but its output is discarded. The ack has no `transcriptPath`; use its `runId` with `workflow logs <run-id>` or `workflow get <run-id>`. A precheck failure prints `{ ok: false }` under `--json` and an error otherwise.
+A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. Either refusal carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead. A run started on a pull request's head (`checkout: pr-head`) gets none either: `--supersedes` refuses it, since a restart cannot read the head again, and only a new event its binding matches starts it again.
+
+A run whose worktree directory is gone is refused as `checkout_missing` before anything is admitted, and keeps its status: resume reports that the run's working path no longer exists. The server and chat refuse it the same way. The continuation host leaves such a run as it is and tries again on a later pass: no record says which host's disk holds a checkout, so the directory may exist on the host that owns the run. A failed run whose worktree records were removed, or are being removed (for example by worktree cleanup) when the resume is admitted, is refused as `checkout_released` and stays failed. Both refusals name the same `--supersedes` command and carry it as `restartCommand`. For a `workflow:` sub-run they name its parent's commands instead: abandon the parent, then `archon workflow run --supersedes <parent-run-id>` (with the top run if the parent is a sub-run too), since resuming the parent does not continue the sub-run; `restartCommand` is then the parent's. While a removal still holds the checkout, the refusal has `final: false`, and its message says a retry can work if the removal fails and leaves the checkout in place.
+
+A failed run whose checkout another run has taken since, and still holds, is refused as `checkout_held` and stays failed. The refusal names that run; resume again once it ends. While a [hold](#hold) keeps it, a failed top-level run is refused as `held`, naming who set the hold; resume it after `archon hold lift`.
 
 **A run still marked `running`.** A process that is killed (a closed terminal, a `kill`, a crashed server) leaves its run `running`. Resume asks whether the process that executes it still answers, and acts on the answer rather than on how old the run's activity is:
 
 - **Nothing listens for it on this host**: the run resumes from its completed nodes. A run admitted through a resource keeps the slot it already holds.
-- **An owner answers** (the process may have been started on another run of the same tree): resume refuses, names the owner's host and pid, and leaves the run unchanged. To resume it, wait for that process to exit or stop that process yourself, then run resume again. [`workflow cancel`](#workflow-cancel) is not that step: it ends the run as `cancelled`, and resume refuses a cancelled run.
-- **The owner cannot be reached, but may still be running**: it does not answer in time, or refuses the connection while the process that opened the run's endpoint exists, as a hung process does. Resume refuses and leaves the run unchanged. Try again. If that does not help, check whether the pid it names is an Archon process that was already running when the run last made progress, because the system may have reused the pid. If it is, stop it and resume. If it is not, then on macOS and Linux remove the socket file the message names and resume.
-- **The recorded owner ran on another host or as another user**: this host cannot ask it, so resume refuses and leaves the run unchanged. Resume it from that host and user, or [`workflow abandon`](#workflow-abandon) it if its process is gone.
+- **An owner answers** (the process may have been started on another run of the same tree): resume refuses as `live_owner`, names the owner's host and pid, and leaves the run unchanged. To resume it, wait for that process to exit or stop that process yourself, then run resume again. [`workflow cancel`](#workflow-cancel) is not that step: it ends the run as `cancelled`, and resume refuses a cancelled run.
+- **The owner cannot be reached, but may still be running**: it does not answer in time, or refuses the connection while the process that opened the run's endpoint exists, as a hung process does. Resume refuses as `owner_unreachable` and leaves the run unchanged. Try again. If that does not help, check whether the pid it names is an Archon process that was already running when the run last made progress, because the system may have reused the pid. If it is, stop it and resume. If it is not, then on macOS and Linux remove the socket file the message names and resume.
+- **The recorded owner ran on another host or as another user**: this host cannot ask it, so resume refuses as `owner_unreachable` and leaves the run unchanged. Resume it from that host and user, or [`workflow abandon`](#workflow-abandon) it if its process is gone.
 
-Two resumes of the same run cannot both start it. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a second resume is refused whether it read the run before that update or after, on this host or another.
+Two resumes of the same run cannot both start it. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a second resume is refused as `already_continuing` whether it read the run before that update or after, on this host or another.
 
 ### `workflow cancel`
 
@@ -2812,9 +2859,6 @@ item: when the cancelled run is a top-level step and still the item's last, noth
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
 `cancelled: true` until a new step starts on it or it is [ended](#workflow-end).
 
-When `workflow resume` refuses, it exits nonzero. Under `--json` it also
-prints `{ "ok": false, "error": ... }`, so a script or bash node can gate on the exit status.
-
 Refusing a running run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
 work stopped. After verifying that the owner process is gone, use
@@ -2844,7 +2888,7 @@ started by an Archon version without this reports no job, and its
 tree cannot be confirmed, so cancel and abandon refuse it while it runs: stop the owner
 process and its descendants yourself, then use `workflow abandon`.
 
-A detached run that a node launches with `workflow run` or `resume` and `--detach` starts outside the launching run's job and owns its own. So
+A run that a node launches with `workflow run --detach`, or resumes with `workflow resume`, starts outside the launching run's job and owns its own. So
 does a run started through a trigger, whether a node fires it or the launching run's end
 starts it as a follow-up. Cancelling or ending the launching run leaves it running; stop
 it with its own `cancel`.
@@ -3060,7 +3104,7 @@ A pass scans up to 25 due continuations across the configured install database, 
 
 Once it has tried to admit its due continuations, so a due paused run takes a freed slot before a queued new start, and without waiting for them to finish, each pass also drains every trigger host this install serves, as a CLI run end does ([`trigger`](#trigger)): the hosts its trigger files in `ARCHON_HOME/triggers` name. `ARCHON_TRIGGER_HOST` does not add a host. A start whose admitting process died, after a run end or an answer, is admitted at the next pass. Each admitted start runs in its own detached `trigger execute` process. A drain that fails, or a trigger file that does not read, makes the pass fail: its one result has `ok: false` and lists each failure, redacted, under `drainErrors` (printed to stderr without `--json`); the other hosts still drain.
 
-In a long-lived `workflow wake --watch` or server process, if a run's frozen source is missing, unreadable, or fails verification (invalid manifest or source record, digest or resolution settings mismatch, or missing captured workflow), automatic continuation stops attempting that occurrence on this host after three failures and logs one warning per run per process naming the run, the path when available, and the operator actions. Resume it on the owning host with `archon workflow resume <run-id>`, or abandon it with `archon workflow abandon --run <run-id>`. The run's status stays unchanged, and another host can still resume it. The bound lives in process memory and resets on restart. Temporary I/O failures, such as exhausted file descriptors, and other retryable admission failures keep the 60-second retry. A successful manual resume can reach a new wait, gate, or quota occurrence; that occurrence can wake in the same process. One-shot `workflow wake` invocations start a fresh process each time and cannot accumulate this bound. Installed wake schedules run `workflow wake --watch` so repeated passes share the bound.
+In a long-lived `workflow wake --watch` or server process, if a run's frozen source is missing, unreadable, or fails verification (invalid manifest or source record, digest or resolution settings mismatch, or missing captured workflow), automatic continuation stops attempting that occurrence on this host after three failures and logs one warning per run per process naming the run, the path when available, and the operator actions. Resume it on the owning host with `archon workflow resume --run <run-id>`, or abandon it with `archon workflow abandon --run <run-id>`. The run's status stays unchanged, and another host can still resume it. The bound lives in process memory and resets on restart. Temporary I/O failures, such as exhausted file descriptors, and other retryable admission failures keep the 60-second retry. A successful manual resume can reach a new wait, gate, or quota occurrence; that occurrence can wake in the same process. One-shot `workflow wake` invocations start a fresh process each time and cannot accumulate this bound. Installed wake schedules run `workflow wake --watch` so repeated passes share the bound.
 
 A due run whose worktree is being removed is reported `failed` and retried after the 60-second deferral, since the removal can fail and leave the checkout in place. Once no record of its worktree is active, the pass reports it `failed` once and records the give-up on the run (`continuation_given_up` with `reason: "checkout_gone"` in its metadata). No pass on any host takes it again. A failed run drops its scheduled quota resume in the same write, so [`workflow attention`](#workflow-attention) lists its item as `stopped` with the `--supersedes` restart; a paused run is listed as `unreadable` with reason `continuation_given_up` and the abandon-then-restart commands, or, for a `workflow:` sub-run, the same commands for its parent. A waker from an earlier Archon version does not read the record and keeps retrying such a paused run, so the skip holds once every waker on the install is upgraded. A resume clears the record; abandoning the paused run, or a new step on the failed run's item, closes the item.
 
@@ -3068,7 +3112,7 @@ When `ARCHON_WEBHOOK_SOURCES` names a source with `observe`, `wake` also observe
 
 `--watch` repeats serial passes, sleeping five seconds between completed passes. Its JSON output is JSONL: one document per pass with `ok`, `action`, `accepted`, and per-run `outcomes`. Outcomes distinguish admission from settlement (`completed`, `paused`, `handed_off`, `failed`, or `cancelled_by_node` for a run ended by its own `cancel:` node, whose `cancelledByNode` is `{ nodeId, reason }`). Without `--json`, the command prints a summary and run-specific outcomes.
 
-A watch keeps running the Archon it loaded at start, so every run it resumes, including the run's hand-off at its end, would run that code until the process restarts. It therefore records the installed engine when it starts: the checkout's commit for a source install, or the executable file for a compiled binary. Before each pass it reads it again. When it differs, the watch writes `{"ok":true,"action":"wake","restart":"engine changed","loaded":…,"current":…}` (one line without `--json`), runs no further pass, continuation or observation, and exits with status 75, so its supervisor starts it again on the updated code. So no pass starts on code older than the install. A run the watch is already executing when Archon updates finishes on the code it loaded; if its hand-off then refuses a trigger file that only the updated install understands, the run fails naming the file, and `archon workflow resume <run-id>` hands it off on current code. A compiled binary reached through a symlink to a versioned file, as Homebrew installs it, is read as that versioned file. `brew upgrade` removes the old version, so the watch sees the upgrade; with `HOMEBREW_NO_INSTALL_CLEANUP` set the old version stays, the watch does not see it, and you restart it after upgrading. When the engine cannot be read at start, the watch writes `{"ok":true,"action":"wake","engine":"unknown"}` and must be restarted by hand after an update. `archon serve` resumes continuations in its own process and has no such check; restart it after updating Archon, or runs it resumes keep its old code.
+A watch keeps running the Archon it loaded at start, so every run it resumes, including the run's hand-off at its end, would run that code until the process restarts. It therefore records the installed engine when it starts: the checkout's commit for a source install, or the executable file for a compiled binary. Before each pass it reads it again. When it differs, the watch writes `{"ok":true,"action":"wake","restart":"engine changed","loaded":…,"current":…}` (one line without `--json`), runs no further pass, continuation or observation, and exits with status 75, so its supervisor starts it again on the updated code. So no pass starts on code older than the install. A run the watch is already executing when Archon updates finishes on the code it loaded; if its hand-off then refuses a trigger file that only the updated install understands, the run fails naming the file, and `archon workflow resume --run <run-id>` hands it off on current code. A compiled binary reached through a symlink to a versioned file, as Homebrew installs it, is read as that versioned file. `brew upgrade` removes the old version, so the watch sees the upgrade; with `HOMEBREW_NO_INSTALL_CLEANUP` set the old version stays, the watch does not see it, and you restart it after upgrading. When the engine cannot be read at start, the watch writes `{"ok":true,"action":"wake","engine":"unknown"}` and must be restarted by hand after an update. `archon serve` resumes continuations in its own process and has no such check; restart it after updating Archon, or runs it resumes keep its old code.
 
 Exit status is 0 for an empty batch, a concurrent claim loser, a completed segment, a run ended by its own `cancel:` node, a legitimate pause, or a run whose resource is full, reported with the run or request that holds it. A paused run stays paused and keeps its place (`waiting_for_capacity`); a later pass continues it once capacity frees. A failed run with a scheduled quota resume stays failed and keeps no place (`resource_busy`, `refusal: "failed"`): it is retried after the 60-second deferral and admitted only after waiting runs and queued requests. A run refused because the install's [run limit](/reference/configuration/#run-limit) is full (`run_limit_full`) keeps its state, also exits 0, and is retried after the deferral. Other refusals, execution failures, and deferral failures return 1. Watch continues after failures and returns 1 on shutdown if any pass failed, or 75 when Archon was updated under it. Retryable prerequisite failures defer the exact occurrence for 60 seconds.
 

@@ -78,7 +78,7 @@ Route by intent:
    evidence it links. Answer it by its ref, with a reason:
    `archon workflow answer --ref <ref> --choose <decision> --text "<reason>" --json`.
    The answer is recorded; a running `archon serve` or `archon workflow wake`
-   continues the run, or the result names the `resume` command to run detached.
+   continues the run, or the result names the `resume` command to run.
    Add `--as <name>` on an attention wait so the record says which agent answered.
    `operate/managing-runs.md` covers every form.
 6. **Read the result.** A completed run is not a verdict. `archon workflow get
@@ -89,10 +89,12 @@ Route by intent:
 
 - **Never launch on a thin brief.** A weak input does not produce a weak result. It
   produces a confident, well-formed answer to the wrong question, at full price.
-- **Launch and resume with `--detach`.** A detached run starts its own session and
-  survives your shell. A foreground `run` or `resume` continues the run inside your
-  shell, and closing the shell stops it.
-- **Never put a shell `timeout` on a run.** A full pipeline outlasts any wrapper you would pick, and the wrapper kills it mid-node. The task's exit status is then the wrapper's, not the run's, so a killed run can read as success. Launch with `--detach` or as a background task with no timeout, and read `archon workflow get <run-id>` for the real status. A `failed` or `paused` run is resumable: `archon workflow resume <run-id> --detach` skips completed nodes, so resume it instead of relaunching. A killed run can still show `running`; `archon workflow resume <run-id>` continues it too. Resume checks for a live owner first: if one still answers it refuses and names its host and pid, and if the recorded owner is on another host or user it refuses because it cannot ask. To keep a run with a live owner resumable, wait for that process to exit or stop that process yourself, then resume. Do not `archon workflow cancel` it first: cancel ends the run as `cancelled`, and resume refuses a cancelled run. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
+- **Launch with `--detach`.** A detached run starts its own session and survives
+  your shell. A foreground `run` continues the run inside your shell, and closing the
+  shell stops it. `resume` always hands the run to a background process and returns
+  once that process has claimed it; follow it with `archon workflow logs <run-id>
+  --follow` or `archon workflow wait <run-id>`.
+- **Never put a shell `timeout` on a run.** A full pipeline outlasts any wrapper you would pick, and the wrapper kills it mid-node. The task's exit status is then the wrapper's, not the run's, so a killed run can read as success. Launch with `--detach` or as a background task with no timeout, and read `archon workflow get <run-id>` for the real status. A `failed` or `paused` run is resumable: `archon workflow resume --run <run-id>` skips completed nodes, so resume it instead of relaunching. A killed run can still show `running`; `archon workflow resume --run <run-id>` continues it too. Resume checks for a live owner first: if one still answers it refuses as `live_owner` and names its host and pid, and if the recorded owner is on another host or user it refuses as `owner_unreachable` because it cannot ask. A refusal exits `2`; under `--json` its `refusal.final` says whether resuming again can work without something else changing the run first. To keep a run with a live owner resumable, wait for that process to exit or stop that process yourself, then resume. Do not `archon workflow cancel` it first: cancel ends the run as `cancelled`, and resume refuses a cancelled run. Resume never picks between runs for you: give the full id with `--run` (find it with `archon workflow runs --json`), or `--project <project> --item <key>` for an item's one failed or paused run.
 - **One watcher, not one per run.** One `workflow attention --watch` stream covers
   every run in scope, including runs that triggers or other sessions start. A
   `workflow wait <run-id>` per run is fine for one or two runs; with dozens it
