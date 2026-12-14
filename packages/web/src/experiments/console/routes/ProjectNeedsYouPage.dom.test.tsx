@@ -8,7 +8,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk, RunFailedEntry, StoppedEntry } from '../primitives/run';
+import type {
+  AttentionEntry,
+  ItemAsk,
+  RefusedStartEntry,
+  RunFailedEntry,
+  StoppedEntry,
+} from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -690,6 +696,45 @@ test("a refused restart shows the server's reason on the Stopped card", async ()
     expect(root.querySelector(`[data-attention-entry="${failed.ref}"]`)?.textContent).toContain(
       message
     );
+  } finally {
+    server.restore();
+  }
+});
+
+test("a refused restart's card offers that restart again, and another refused start's does not", async () => {
+  const refusedStart = (receipt: string, restartOf: RefusedStartEntry['restartOf']) => ({
+    ref: `refused:${receipt}:b-1`,
+    kind: 'refused_start' as const,
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: { id: 'id-issue-303', projectKey: 'acme/web', key: 'issue-303' },
+    pausedAt: null,
+    lines: ['the start was refused'],
+    restartOf,
+  });
+  const restart = refusedStart('receipt-8', { runId: 'run-8', workflow: 'stage-build' });
+  const fired = refusedStart('receipt-9', undefined);
+  const server = serveRestart(
+    Response.json({
+      runs: [
+        {
+          runId: 'run-8',
+          workflowName: 'stage-build',
+          receiptId: 'receipt-10',
+          newRunId: 'run-new-8',
+          start: { receiptId: 'receipt-10', outcome: 'matched', bindings: [] },
+        },
+      ],
+    })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [restart, fired]);
+    const buttons = (ref: string) => [
+      ...root.querySelectorAll(`[data-attention-entry="${ref}"] button`),
+    ];
+    expect(buttons(fired.ref)).toEqual([]);
+    await press(buttons(restart.ref).find(button => button.textContent === 'Restart'));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-8' }]);
   } finally {
     server.restore();
   }

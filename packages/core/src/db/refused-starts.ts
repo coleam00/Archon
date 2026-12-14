@@ -9,7 +9,9 @@
  * of the same end that did start, it is listed here naming that run; once the run is deleted
  * the stop has nowhere to show, so it is listed here with no cause. A refusal of a binding
  * that cannot start (`binding` on its refusal) is always listed, naming its causing run, so
- * its kind never depends on whether a sibling started.
+ * its kind never depends on whether a sibling started. A run restarted and refused several
+ * times is listed once, as its newest refusal: restarting it again is the one action, and the
+ * newest refusal holds the current cause.
  */
 import {
   storedBindingRefusalSchema,
@@ -52,7 +54,9 @@ export interface StoredRefusedStart {
  * the binding clears nothing. A rejection with no item key (the source could not map one)
  * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
  * `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
- * Oldest refusal first, as `listStoredRefusedStarts` reads it.
+ * Oldest refusal first, as `listStoredRefusedStarts` reads it, so a later row of the same
+ * restart replaces an earlier one; SQLite records seconds, so of two refusals in one second
+ * either may be the one listed.
  */
 export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
             b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
@@ -130,7 +134,11 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       retryable: refusedStartRetryable(row.intent, refusal.data),
     });
   }
-  return starts;
+  // A restarted run lists only its newest refusal, the last of its rows that is still listed.
+  const newestOf = new Map(starts.map((start, index) => [start.restartOf, index]));
+  return starts.filter(
+    (start, index) => start.restartOf === null || newestOf.get(start.restartOf) === index
+  );
 }
 
 /**

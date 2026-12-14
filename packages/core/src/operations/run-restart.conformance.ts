@@ -126,6 +126,13 @@ export function runRestartConformance(host: ConformanceHost): void {
       refusal: { code, message: expect.any(String), ...fields } as RunRestartRefusal,
     });
 
+    /** The `refused` refusal `outcome` holds, or a failure. */
+    const refusedRestart = (outcome: SurfaceOutcome) => {
+      const refusal = outcome.ok ? undefined : (outcome.refusal as RunRestartRefusal);
+      if (refusal?.code !== 'refused') throw new Error('The restart was not refused refused.');
+      return refusal;
+    };
+
     const restarted = (runId: string, workflowName: string): SurfaceOutcome => ({
       ok: true,
       result: {
@@ -207,8 +214,10 @@ export function runRestartConformance(host: ConformanceHost): void {
       const first = await call('runRestart', { project: 'restart-conformance', item });
       expect(first).toEqual(restarted(failed.runId, failed.workflow));
       // The new run replaces it, so the item has no stopped run left.
-      expect(await call('runRestart', { project: 'restart-conformance', item })).toEqual(
-        refused('no_run', { runs: expect.any(Array) })
+      const none = await call('runRestart', { project: 'restart-conformance', item });
+      expect(none).toEqual(refused('no_run', { runs: expect.any(Array) }));
+      expect(none.ok ? '' : none.refusal.message).toStartWith(
+        `No run on item '${item}' is listed in attention as stopped, so there is nothing on it to act on.`
       );
       await admitted(first);
     });
@@ -222,7 +231,9 @@ export function runRestartConformance(host: ConformanceHost): void {
       const outcome = await call('runRestart', { project: 'restart-conformance', item });
       expect(outcome).toEqual(refused('several_runs', { runs: expect.any(Array) }));
       // Restart takes no `all`, so its refusal does not offer it.
-      expect(outcome.ok ? '' : outcome.refusal.message).not.toContain('all of them');
+      expect(outcome.ok ? '' : outcome.refusal.message).toBe(
+        `2 runs on item '${item}' are listed in attention as stopped; name one by run id.`
+      );
     });
 
     test("a later step on the item closes a failed step's stop, so restart by item finds none", async () => {
@@ -326,12 +337,27 @@ export function runRestartConformance(host: ConformanceHost): void {
           refusal: { reason: 'launch_preparation_failed', problem: missing },
         })
       );
-      expect(outcome.ok ? '' : outcome.refusal.message).toEqual(missing);
+      const first = refusedRestart(outcome);
+      // The cause ends the message, so nothing appended can double its punctuation, and a
+      // restart's cause names no binding: it has none.
+      expect(first.message.endsWith(`The cause: ${first.reason}`)).toBe(true);
+      expect(first.refusal?.problem).not.toContain('binding');
       // Attention lists it as the restart of the run, read from its receipt's start cause.
       expect(await host.store.listRefusedStarts()).toContainEqual(
         expect.objectContaining({ itemKey: item, restartOf: failed.runId })
       );
       expect(await statusOf(failed.runId)).toBe('failed');
+
+      // Refused again: attention lists the run's restart once, not once per attempt.
+      const again = refusedRestart(await call('runRestart', { run: failed.runId }));
+      const receipts = [first.receiptId, again.receiptId];
+      expect(new Set(receipts).size).toBe(2);
+      const listed = (await host.store.listRefusedStarts()).filter(
+        start => start.restartOf === failed.runId
+      );
+      expect(listed).toHaveLength(1);
+      // The newer one; SQLite records seconds, so in one second either may be listed.
+      expect(receipts).toContain(listed[0]?.receiptId);
     });
 
     test('a caller the run refuses is refused not_permitted', async () => {

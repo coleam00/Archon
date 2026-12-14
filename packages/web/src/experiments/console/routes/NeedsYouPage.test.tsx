@@ -94,7 +94,7 @@ const web: RunsAttention = {
     },
   ],
   asks: [ask('ask:a1', 'web')],
-  entries: [entry('preparation_lost', 'issue-7'), entry('refused_start', 'issue-8')],
+  entries: [entry('preparation_lost', 'issue-7'), entry('overdue_wait', 'issue-8')],
   answerRefusals: {},
   itemIds: new Set<string>(),
   refs: new Set<string>(),
@@ -152,7 +152,7 @@ test("a project's tab shows every kind the install's page shows, with the same a
   expect(project.cards).toEqual(install.cards.map(card => card.replace('· web', '')));
   expect(project.cards.map(card => card.split(' | ')[0])).toEqual([
     'preparation_lost:issue-7',
-    'refused_start:issue-8',
+    'overdue_wait:issue-8',
     'lost',
     'question',
     'approval',

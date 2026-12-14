@@ -5,7 +5,8 @@
  * action on them. Every other card prints the lines `archon workflow attention` prints for it,
  * next step included, as the server sent them, its commands selectable text to copy. A stopped
  * item's and a failed run's card also link the run and offer the steps their text names as
- * buttons: a stopped item's restart, and a failed run's resume, restart and abandon.
+ * buttons: a stopped item's restart, and a failed run's resume, restart and abandon. A refused
+ * restart's card offers that restart again as a button.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -18,6 +19,7 @@ import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
   type AttentionEntry,
+  type RefusedStartEntry,
   type RunFailedEntry,
   type StalledEntry,
   type StoppedEntry,
@@ -115,6 +117,36 @@ function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
   );
 }
 
+/** A refused start's text, then, for a refused restart, that restart again. */
+function RefusedStartBody({ entry }: { entry: RefusedStartEntry }): ReactElement {
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      {entry.restartOf === undefined ? null : (
+        <div className="mt-2">
+          <StoppedRunActions run={entry.restartOf} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What a card draws under its header, by its kind. */
+function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
+  switch (entry.kind) {
+    case 'stalled':
+      return <StallBody stall={entry.stall} />;
+    case 'run_failed':
+      return <RunFailedBody entry={entry} />;
+    case 'stopped':
+      return <StoppedBody entry={entry} />;
+    case 'refused_start':
+      return <RefusedStartBody entry={entry} />;
+    default:
+      return <TextLines lines={entry.lines} />;
+  }
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
@@ -181,15 +213,7 @@ function EntryCard({
             </span>
           )}
         </div>
-        {entry.kind === 'stalled' ? (
-          <StallBody stall={entry.stall} />
-        ) : entry.kind === 'run_failed' ? (
-          <RunFailedBody entry={entry} />
-        ) : entry.kind === 'stopped' ? (
-          <StoppedBody entry={entry} />
-        ) : (
-          <TextLines lines={entry.lines} />
-        )}
+        <EntryBody entry={entry} />
       </div>
     </article>
   );

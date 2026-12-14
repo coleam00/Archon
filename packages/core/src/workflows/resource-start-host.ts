@@ -97,7 +97,11 @@ import {
   executionLaneOptions,
   handoffIsolation,
 } from './resource-start-lanes';
-import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
+import {
+  BindingStartsNothingError,
+  resolveBindingInputs,
+  selectStartedWorkflow,
+} from './binding-workflow';
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
@@ -141,18 +145,6 @@ function selectBindingWorkflow(
   const started = selectStartedWorkflow(launch, discovered);
   if ('workflow' in started) return started.workflow;
   throw new BindingStartsNothingError(started.refused);
-}
-
-/**
- * The binding names a workflow it cannot start, such as one its project no longer has. When
- * the file that made the start is known (`FollowedStart.source`), the refusal names it, this
- * reason and its fix; the text holds only names and paths, as `trigger check` prints.
- */
-class BindingStartsNothingError extends Error {
-  constructor(readonly problem: string) {
-    super(`The binding starts nothing: ${problem}.`);
-    this.name = 'BindingStartsNothingError';
-  }
 }
 
 async function assertBindingRequirements(

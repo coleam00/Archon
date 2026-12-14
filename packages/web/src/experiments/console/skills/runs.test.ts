@@ -251,6 +251,8 @@ describe('an entry no run holds that is not an ask', () => {
         item: undefined,
         pausedAt: null,
         lines: refusedLines,
+        // A start no restart made offers no restart.
+        restartOf: undefined,
       },
     ]);
   });
