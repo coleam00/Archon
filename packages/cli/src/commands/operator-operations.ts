@@ -5,6 +5,7 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
+import { createLogger } from '@archon/paths';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
@@ -27,12 +28,16 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
+import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
+import { drainFailureReasons } from '../utils/install-hosts';
+import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { getArchonVersion } from './version';
@@ -66,6 +71,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
 };
@@ -234,6 +240,18 @@ export async function operatorOperationCommand(
     },
     ...(await cliInstallDeps()),
     store: host.deps.store,
+    // A retry's start is prepared here, before the operation reads it back, as a settlement's
+    // starts are after the close. Its receipt is durable either way: a preparation that
+    // refused or failed is recorded on its binding, which the operation reports, so the
+    // failure is logged with the receipt rather than thrown over that report.
+    ...refusedStartDeps(host, async written => {
+      const failures = await startWrittenStarts(host, [written]);
+      if (failures.length > 0)
+        createLogger('cli.trigger-retry').warn(
+          { receiptId: written.receipt.id, reasons: drainFailureReasons(failures) },
+          'trigger_retry.start_failed'
+        );
+    }),
   };
   return runOperationCommand(
     operatorOperations,

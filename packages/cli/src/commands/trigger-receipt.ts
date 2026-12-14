@@ -1,12 +1,14 @@
 /**
- * What `trigger fire` and `trigger retry` share once a receipt is accepted: draining the hosts
- * its bindings name, waiting on another process's preparation, and printing the receipt.
+ * What `trigger fire` does once its receipt is accepted: draining the hosts its bindings name,
+ * waiting on another process's preparation, and printing the receipt.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { ResourceStartDrainError } from '@archon/core/workflows/resource-start-host';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { HeldStart, StartBindingInspection } from '@archon/workflows/resource-start-store';
+import { retryLine } from '@archon/workflows/attention-text';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -79,9 +81,24 @@ export async function awaitOthersPreparation(
   }
 }
 
-/** The fired receipt, with the holds that keep its starts. */
+/** The retry offer of each binding of the receipt refused with its start recorded. */
+function retryOffers(receiptId: string, bindings: readonly StartBindingInspection[]): string[] {
+  return bindings
+    .filter(
+      binding =>
+        binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal)
+    )
+    .map(
+      binding =>
+        `Binding ${binding.bindingId} was refused: ${retryLine(receiptId, binding.bindingId)}.`
+    );
+}
+
+/** The fired receipt, with the holds that keep its starts and how to retry a refused one. */
 export async function writeFiredReceipt(host: WorkflowHost, receiptId: string): Promise<void> {
   const retained = await host.deps.store.getStartReceipt(receiptId);
+  for (const offer of retryOffers(receiptId, retained?.bindings ?? []))
+    process.stderr.write(`${offer}\n`);
   // A replayed delivery admitted before a hold has nothing held.
   const holds = receiptHolds(
     await host.deps.store.listHeldStarts(),
@@ -140,11 +157,16 @@ export async function drainReceipt(
     // failures are this command's failure.
     const others = error.failures.filter(failure => failure.receiptId !== receiptId);
     const own = error.failures.filter(failure => !others.includes(failure));
-    if (own.length > 0)
+    if (own.length > 0) {
+      const offers = retryOffers(
+        receiptId,
+        (await host.deps.store.getStartReceipt(receiptId))?.bindings ?? []
+      );
       throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons(own.map(failure => failure.error))}. Inspect that receipt before recovery.`,
+        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons(own.map(failure => failure.error))}. Inspect that receipt before recovery.${offers.map(offer => ` ${offer}`).join('')}`,
         { cause: error }
       );
+    }
     process.stderr.write(
       `Warning: ${String(others.length)} other or unattributed start operation(s) on this host failed while draining receipt ${receiptId}: ${drainFailureReasons(others.map(failure => failure.error))}\n`
     );

@@ -162,7 +162,12 @@ test('a start refused in preparation names its reason and detail until the bindi
   });
   expect(await refused()).toEqual([
     expect.objectContaining({
-      start: expect.objectContaining({ reason: 'file_setting_missing', fileSetting }),
+      // A fire records the start it would have made, so a retry can start it again.
+      start: expect.objectContaining({
+        reason: 'file_setting_missing',
+        fileSetting,
+        retryable: true,
+      }),
     }),
   ]);
   expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
@@ -421,6 +426,8 @@ test('a source rejection that names its item is listed on it, with no project to
         itemKey: 'issue-8',
         workflow: null,
         reason: 'rejected_by_source',
+        // Refused while mapping: no start was recorded for a retry to start again.
+        retryable: false,
       }),
     }),
   ]);
