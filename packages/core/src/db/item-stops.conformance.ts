@@ -11,6 +11,7 @@ import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { listAttentionQueue, readAttentionQueueItemByRef } from '@archon/workflows/attention-queue';
 import { itemStoppedMetadata, readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import type { HandOffCompleted } from '@archon/workflows/resource-start-store';
 import {
   RUN_ENDED_SOURCE_ACTOR,
   sourceReceiptAcceptanceSchema,
@@ -674,68 +675,75 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('two retries of one incomplete hand-off race: one writes its start, the other replays it', async () => {
+  test('a repeated retry of one incomplete hand-off replays the first and writes nothing', async () => {
     const harness = await makeHarness();
     try {
-      const file = '/triggers/build.json';
-      const runId = await createOnItem(harness, 'plan');
-      await harness.store.claimPendingWorkflowRun(runId);
-      await harness.store.completeWorkflowRun(
-        runId,
-        { duration_ms: 1 },
-        itemStoppedMetadata('Planned.', {
-          handOffIncomplete: [{ file, reason: 'is not readable JSON', fix: 'fix it' }],
-        }),
-        { outcome: { kind: 'enum', value: 'planned' } }
-      );
-      // What the hand-off writes for the file: a receipt keyed by the binding and the run.
-      const handOn = {
-        runId,
-        files: [
-          {
-            file,
-            receipts: [
-              sourceReceiptAcceptanceSchema.parse({
-                receipt: {
-                  id: crypto.randomUUID(),
-                  sourceInstanceId: 'build',
-                  deliveryId: runId,
-                  contentDigest: 'digest',
-                  receivedAt: new Date().toISOString(),
-                  occurredAt: null,
-                  sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId, display: 'planned' },
-                  itemKey: 'pr-7',
-                },
-                outcome: 'unmatched',
-                reason: 'nothing to start',
-                bindings: [],
-              }),
-            ],
-            linked: [],
-          },
-        ],
-      };
-      const raced = await Promise.all([
-        harness.store.completeHandOff(handOn),
-        harness.store.completeHandOff(handOn),
-      ]);
-      // The one that took the file wrote its receipt; the other found it gone and replays.
-      expect(raced.map(({ handedOn }) => handedOn.map(entry => entry.file)).sort()).toEqual([
-        [],
-        [file],
-      ]);
-      expect(raced.flatMap(({ replayed }) => replayed)).toEqual([file]);
-      expect(
-        raced.flatMap(({ handedOn }) => handedOn.flatMap(entry => entry.written))
-      ).toHaveLength(1);
-      expect((await harness.store.listStartReceipts()).map(found => found.deliveryId)).toEqual([
-        runId,
-      ]);
-      // The stop no longer owes the file a hand-off, and keeps everything else.
-      const run = await harness.store.getWorkflowRun(runId);
-      expect(readItemStopped(run?.metadata ?? {})).toEqual({ summary: 'Planned.' });
+      const { runId, file, handOn } = await incompleteHandOff(harness);
+      const retried = [
+        await harness.store.completeHandOff(handOn),
+        await harness.store.completeHandOff(handOn),
+      ];
+      await expectHandedOnOnce(harness, retried, runId, file);
     } finally {
       await harness.close();
     }
   });
+}
+
+/**
+ * A completed run on an item whose stop lists one trigger file that did not read, and what a
+ * retry hands on to it once it reads: a receipt keyed by the binding and the run.
+ */
+export async function incompleteHandOff(harness: Harness) {
+  const file = '/triggers/build.json';
+  const runId = await createOnItem(harness, 'plan');
+  await harness.store.claimPendingWorkflowRun(runId);
+  await harness.store.completeWorkflowRun(
+    runId,
+    { duration_ms: 1 },
+    itemStoppedMetadata('Planned.', {
+      handOffIncomplete: [{ file, reason: 'is not readable JSON', fix: 'fix it' }],
+    }),
+    { outcome: { kind: 'enum', value: 'planned' } }
+  );
+  const receipt = sourceReceiptAcceptanceSchema.parse({
+    receipt: {
+      id: crypto.randomUUID(),
+      sourceInstanceId: 'build',
+      deliveryId: runId,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: runId, display: 'planned' },
+      itemKey: 'pr-7',
+    },
+    outcome: 'unmatched',
+    reason: 'nothing to start',
+    bindings: [],
+  });
+  return { runId, file, handOn: { runId, files: [{ file, receipts: [receipt], linked: [] }] } };
+}
+
+/**
+ * Two retries of one file's hand-off: the one that took the file wrote its receipt, the other
+ * found it gone and replays. One receipt exists, and the stop no longer owes the file a
+ * hand-off and keeps everything else.
+ */
+export async function expectHandedOnOnce(
+  harness: Harness,
+  retried: readonly HandOffCompleted[],
+  runId: string,
+  file: string
+): Promise<void> {
+  expect(retried.map(({ handedOn }) => handedOn.map(entry => entry.file)).sort()).toEqual([
+    [],
+    [file],
+  ]);
+  expect(retried.flatMap(({ replayed }) => replayed)).toEqual([file]);
+  expect(retried.flatMap(({ handedOn }) => handedOn.flatMap(entry => entry.written))).toHaveLength(
+    1
+  );
+  expect((await harness.store.listStartReceipts()).map(found => found.deliveryId)).toEqual([runId]);
+  const run = await harness.store.getWorkflowRun(runId);
+  expect(readItemStopped(run?.metadata ?? {})).toEqual({ summary: 'Planned.' });
 }
