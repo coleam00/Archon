@@ -4,9 +4,10 @@
  * the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeServerRecord, writeServerRecord } from '@archon/paths/server-discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { BackupHomeResult, ListBackupsResult } from './home-backup';
 import type { ConformanceHost } from './operation.conformance';
@@ -59,6 +60,84 @@ export function homeBackupConformance(host: ConformanceHost): void {
       expect(
         await call('listBackups', { from: join(await destination(), 'missing') })
       ).toMatchObject({ ok: false, refusal: { code: 'destination_missing' } });
+    });
+  });
+
+  // Refusals only: a restore that runs swaps the store this suite's connection holds.
+  describe('restore refusals', () => {
+    const { call } = host;
+    const track = trackTempRoots();
+    const refusal = async (backup: string) => {
+      const outcome = await call('restore', { backup });
+      return outcome.ok ? undefined : outcome.refusal.code;
+    };
+
+    test('refuses a relative backup path', async () => {
+      expect(await refusal('archon-backup-x')).toBe('input_invalid');
+    });
+
+    test('refuses a backup that is not there, does not read, or is missing a file', async () => {
+      const from = track(await mkdtemp(join(tmpdir(), 'archon-restore-conformance-')));
+      expect(await refusal(join(from, 'archon-backup-missing'))).toBe('backup_missing');
+      const unreadable = join(from, 'archon-backup-unreadable');
+      await mkdir(unreadable);
+      await writeFile(join(unreadable, 'manifest.json'), '{ not json');
+      expect(await refusal(unreadable)).toBe('backup_unreadable');
+
+      const backedUp = await call('backup', { to: from });
+      if (!backedUp.ok) throw new Error(backedUp.refusal.message);
+      const { path } = backedUp.result as BackupHomeResult;
+      await rm(join(path, 'archon.db'));
+      expect(await call('restore', { backup: path })).toMatchObject({
+        ok: false,
+        refusal: { code: 'backup_incomplete', missing: ['archon.db'] },
+      });
+    });
+
+    test('refuses while a server holds the store, naming the server, then the runs its store records', async () => {
+      const backedUp = await call('backup', {
+        to: track(await mkdtemp(join(tmpdir(), 'archon-restore-conformance-'))),
+      });
+      if (!backedUp.ok) throw new Error(backedUp.refusal.message);
+      const { path } = backedUp.result as BackupHomeResult;
+      // This process stands for the server: over HTTP it is the one serving the call.
+      writeServerRecord(
+        {
+          pid: process.pid,
+          port: 3090,
+          host: '127.0.0.1',
+          version: 'conformance',
+          startedAt: new Date().toISOString(),
+          storeId: 'conformance',
+        },
+        host.home
+      );
+      try {
+        expect(await call('restore', { backup: path })).toMatchObject({
+          ok: false,
+          refusal: { code: 'server_running', pid: process.pid, port: 3090 },
+        });
+      } finally {
+        removeServerRecord(process.pid, host.home);
+      }
+      // With no record, restore reads the runs through the connection the surface holds open,
+      // names the live one, and leaves that connection open.
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'restore-conformance',
+        user_message: '',
+      });
+      try {
+        const outcome = await call('restore', { backup: path });
+        expect(outcome.ok).toBe(false);
+        expect(!outcome.ok && outcome.refusal).toMatchObject({
+          code: 'runs_live',
+          runs: expect.arrayContaining([{ runId: run.id, state: 'live' }]),
+        });
+        expect((await host.store.getWorkflowRun(run.id))?.status).toBe('pending');
+      } finally {
+        await host.store.claimPendingWorkflowRun(run.id);
+        await host.store.completeWorkflowRun(run.id, { duration_ms: 1 });
+      }
     });
   });
 }

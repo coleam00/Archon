@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
+import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
@@ -61,6 +62,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  triggerConformance,
   runOperationsConformance,
   capacityConformance,
   isolationConformance,
@@ -154,7 +156,10 @@ export function runOperatorConformance(
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
         '../workflows/sql-host'
       );
-      const { createWorkflowStore } = await import('../workflows/store-adapter');
+      const { createWorkflowDeps, createWorkflowStore } = await import(
+        '../workflows/store-adapter'
+      );
+      const { triggerRetryDeps } = await import('./trigger-operations');
       const { createCodebase } = await import('../db/codebases');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost } = await import('../workflows/resource-start-host');
@@ -167,6 +172,8 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        // No surface starts what a retry writes here; its host's drain would.
+        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {

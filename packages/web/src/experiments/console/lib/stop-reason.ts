@@ -50,10 +50,16 @@ export interface StopStep {
 
 /**
  * The commands that move a stopped item on. None for a failed run whose outcome is unknown: only
- * a resume or an abandon closes that, and its page has both.
+ * a resume or an abandon closes that, and its page has both. A stop whose hand-off is incomplete
+ * is moved on by the retry attention names on its `ref`, which hands the run's end on to the
+ * fixed files, not by a stage started by hand.
  */
-export function stopSteps({ stop, item }: Pick<StoppedEntry, 'stop' | 'item'>): StopStep[] {
-  const { stoppedIn, checkout, limit, refused = [], failed } = stop;
+export function stopSteps({
+  ref,
+  stop,
+  item,
+}: Pick<StoppedEntry, 'ref' | 'stop' | 'item'>): StopStep[] {
+  const { stoppedIn, checkout, limit, refused = [], handOffIncomplete = [], failed } = stop;
   if (failed !== undefined) {
     return failed.outcomeUnknown === undefined
       ? [
@@ -75,19 +81,25 @@ export function stopSteps({ stop, item }: Pick<StoppedEntry, 'stop' | 'item'>): 
   // A broken trigger file's own fix, for a binding that cannot start or a file that does not read.
   const fixes = [
     ...refused.flatMap(({ binding }) => (binding === undefined ? [] : [binding])),
-    ...(stop.handOffIncomplete ?? []),
+    ...handOffIncomplete,
   ].map(({ file, fix }) => ({ does: `Fix ${file}`, command: fix }));
   steps.push(...fixes);
+  if (handOffIncomplete.length > 0)
+    steps.push({
+      does: "Then hand the run's end on to them, once",
+      command: `archon trigger retry --ref ${ref}`,
+    });
   if (item === undefined) return steps;
   // Not a refused start's workflow: run by hand, it lacks the inputs its binding would pass.
   const workflow = limit === undefined ? '<workflow>' : shellWord(limit.workflow);
   const cwd = checkout === null ? '' : ` --cwd ${shellWord(checkout)}`;
+  const nextStep = {
+    does: `Run the next step on it${checkout === null ? ", from the item's project" : ''}`,
+    command: `archon workflow run ${workflow} --item ${shellWord(item.key)}${cwd}`,
+  };
   return [
     ...steps,
-    {
-      does: `Run the next step on it${checkout === null ? ", from the item's project" : ''}`,
-      command: `archon workflow run ${workflow} --item ${shellWord(item.key)}${cwd}`,
-    },
+    ...(handOffIncomplete.length > 0 ? [] : [nextStep]),
     {
       does: `Or end the item, when nothing more will happen on it${checkout === null ? ", from the item's project" : ''}`,
       command: `archon workflow end --item ${shellWord(item.key)}${cwd} -- <reason>`,

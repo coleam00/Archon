@@ -7,6 +7,18 @@ export class DatabaseAbsentError extends Error {
 }
 
 /**
+ * A read-only open in a process that already has the database open. A caller that only reads,
+ * and must not disturb whoever opened it (a server serving the call), reads through the open
+ * connection instead and leaves it open.
+ */
+export class DatabaseAlreadyOpenError extends Error {
+  constructor() {
+    super('The database is already open, so it cannot be opened read-only');
+    this.name = 'DatabaseAlreadyOpenError';
+  }
+}
+
+/**
  * A database opened read-only is not at this build's schema. A normal open converges it;
  * a read-only open cannot, so it refuses rather than read tables that may have changed.
  */

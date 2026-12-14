@@ -37,7 +37,7 @@ import {
   makePausedRun,
   makeRunWithScratch,
   createWorkflowOperations,
-  AbandonOwnerNotStoppedError,
+  AbandonRefusedError,
   isRunOwnedByThisProcess,
   probeRunOwner,
   abandonWorkflow,
@@ -608,7 +608,8 @@ describe('abandonWorkflow', () => {
       (rejection: unknown) => rejection
     );
 
-    expect(error).toBeInstanceOf(AbandonOwnerNotStoppedError);
+    expect(error).toBeInstanceOf(AbandonRefusedError);
+    expect((error as InstanceType<typeof AbandonRefusedError>).reason).toBe('not_stopped');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 

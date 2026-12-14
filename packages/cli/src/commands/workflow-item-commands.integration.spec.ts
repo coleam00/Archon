@@ -840,26 +840,23 @@ test.serial(
     const cancelled = await pending('item-cancel');
     const abandoned = await pending('item-abandon');
     expect(await stops()).toEqual([]);
-    succeeded(
-      await invoke(async host => {
-        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The seed run did not register the project');
-        return operatorOperationCommand(
-          host,
-          'run_cancel',
-          { project: codebase.id, item: 'item-cancel' },
-          true,
-          process.env
-        );
-      })
-    );
-    succeeded(
-      await invoke(host =>
-        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
-          json: true,
+    for (const [name, item] of [
+      ['run_cancel', 'item-cancel'],
+      ['run_abandon', 'item-abandon'],
+    ] as const)
+      succeeded(
+        await invoke(async host => {
+          const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+          if (!codebase) throw new Error('The seed run did not register the project');
+          return operatorOperationCommand(
+            host,
+            name,
+            { project: codebase.id, item },
+            true,
+            process.env
+          );
         })
-      )
-    );
+      );
     const listed = await stops();
     expect(listed).toHaveLength(2);
     for (const runId of [cancelled, abandoned])

@@ -33,7 +33,11 @@ import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
 } from './run-event-retention.conformance';
-import { describeSqlItemStopConformance } from './item-stops.conformance';
+import {
+  describeSqlItemStopConformance,
+  expectHandedOnOnce,
+  incompleteHandOff,
+} from './item-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -493,6 +497,42 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
       await endPgPool(other);
+      await harness.close();
+    }
+  });
+  // Each retry locks the run row before it reads the stop, so two that overlap serialize there:
+  // the second reads the stop the first left and replays it. A gate holds the row until both
+  // wait on it, so they really overlap.
+  test('two retries of one incomplete hand-off that overlap: one writes its start, the other replays it', async () => {
+    const harness = await makeHarness();
+    const gate = new Pool({ connectionString: harness.url, max: 1 });
+    let gateOpen = false;
+    try {
+      const { runId, file, handOn } = await incompleteHandOff(harness);
+      await gate.query('BEGIN');
+      gateOpen = true;
+      await gate.query('SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 FOR UPDATE', [
+        runId,
+      ]);
+      const raced = Promise.all([
+        harness.store.completeHandOff(handOn),
+        harness.store.completeHandOff(handOn),
+      ]);
+      for (let tries = 0; ; tries++) {
+        const waiting = await harness.db.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        );
+        if ((waiting.rows[0]?.n ?? 0) >= 2) break;
+        if (tries > 200) throw new Error('Expected both retries to wait on the run row');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await gate.query('COMMIT');
+      gateOpen = false;
+      await expectHandedOnOnce(harness, await raced, runId, file);
+    } finally {
+      if (gateOpen) await gate.query('ROLLBACK');
+      await endPgPool(gate);
       await harness.close();
     }
   });

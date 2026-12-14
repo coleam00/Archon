@@ -99,54 +99,6 @@ command changes no data. It also writes nothing of the CLI's own: unlike other c
 [usage telemetry](/reference/configuration/#telemetry), so it writes no telemetry marker,
 and a compiled binary does not refresh its install manifest.
 
-### `home backup`
-
-Back up the install into a new directory under `--to`, while it runs: a consistent copy of
-the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
-and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
-what a backup holds and leaves out.
-
-```bash
-archon home backup --to ~/archon-backups
-archon home backup --to ~/.archon/backups --inside-home
-echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
-```
-
-`--to` takes an absolute directory, created when missing. The backup goes into
-`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
-once the database copy checked and every file was written. `--json` prints
-`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
-`unclassified` names the entries of the home the backup does not know and did not copy, and
-`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
-with the reason.
-
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
-
-| Code | When |
-|---|---|
-| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
-| `store_absent` | The SQLite database does not exist yet |
-| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
-| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
-| `input_invalid` | `--to` is missing, empty or relative |
-
-### `home backups`
-
-List the backups in a directory, read from their manifests.
-
-```bash
-archon home backups --from ~/archon-backups
-archon home backups --from ~/archon-backups --json
-```
-
-`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
-`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
-oldest first, as its manifest records them; no file contents. The database and each file carry
-`present`: whether every item the manifest lists for it is in the backup. `unreadable` names each
-directory that looks like a backup but whose manifest does not read, with the reason, such as an
-unfinished `.partial` directory. Other directories are ignored. A
-directory that does not exist is refused as `destination_missing`.
-
 ```text
 Archon home /home/me/.archon: 18.0 GB; retention frees the files of runs that ended more than 14 days ago.
 SQLite database: 4.4 GB shared by every project, 1,204,331 event rows. The next pass removes 912,440 of them (streamed provider text and heartbeats of runs past the window); every run's row stays.
@@ -242,6 +194,188 @@ A path it cannot read, check or remove is printed with the error to stderr, the 
 belongs to are marked incomplete (`complete: false` in `--json`), and the command exits 1;
 the rest of the report stands. The report walks every file in the home, so a home with
 large worktrees takes a few seconds.
+
+### `home backup`
+
+Back up the install into a new directory under `--to`, while it runs: a consistent copy of
+the SQLite database, checked with `PRAGMA quick_check`, the operator-owned files of the home,
+and a manifest. [Back up the install](/getting-started/updating/#back-up-the-install) says
+what a backup holds and leaves out.
+
+```bash
+archon home backup --to ~/archon-backups
+archon home backup --to ~/.archon/backups --inside-home
+echo '{"to":"/srv/archon-backups"}' | archon home backup --data-file - --json
+```
+
+`--to` takes an absolute directory, created when missing. The backup goes into
+`<to>/archon-backup-<time>/`, built under a `.partial` name and renamed into place only
+once the database copy checked and every file was written. `--json` prints
+`{ ok: true, path, takenAt, database: { quickCheck, bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`;
+`unclassified` names the entries of the home the backup does not know and did not copy, and
+`notHeld` names by path a file the install's wake watcher loads that the backup could not copy,
+with the reason.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (take a dump with `pg_dump` or your provider) or the file store; `store` says which. Nothing is written |
+| `store_absent` | The SQLite database does not exist yet |
+| `destination_inside_home` | `--to` is inside the home, through a link too, and `--inside-home` was not passed; or it is inside an entry the backup copies, such as `bindings/`, with or without `--inside-home` |
+| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found); nothing is kept |
+| `input_invalid` | `--to` is missing, empty or relative |
+
+### `home backups`
+
+List the backups in a directory, read from their manifests.
+
+```bash
+archon home backups --from ~/archon-backups
+archon home backups --from ~/archon-backups --json
+```
+
+`--json` prints `{ ok: true, backups, unreadable }`. Each backup has its `name`, `path`,
+`takenAt`, `install.home`, `engineVersion`, `database`, `files`, `unclassified` and `notHeld`,
+oldest first, as its manifest records them; no file contents. A backup a
+[backup schedule](#home-backup-schedule) took also has `schedule`, the schedule's id, and
+`install.storeId`, the home's store id when it had one. The database and each file carry
+`present`: whether every item the manifest lists for it is in the backup, of the type and (for a
+file) the size the manifest records. `unreadable` names each
+directory that looks like a backup but whose manifest does not read, with the reason, such as an
+unfinished `.partial` directory. Other directories are ignored. A
+directory that does not exist is refused as `destination_missing`.
+
+### `home restore`
+
+Put a backup back: the database and the operator-owned files of the home, each with the mode it
+had in the home and secret files owner-only. Stop `archon serve` and remove the wake job first;
+[Restore the install](/getting-started/updating/#restore-the-install) says what comes back and
+how the rest is rebuilt.
+
+```bash
+archon home restore --backup ~/archon-backups/archon-backup-2026-12-11T07-00-00-000Z
+echo '{"backup":"/srv/archon-backups/archon-backup-2026-12-11T07-00-00-000Z"}' | archon home restore --data-file - --json
+```
+
+`--backup` takes the absolute path of a backup `archon home backups` lists. Restore copies the
+backup's database, checks the copy with `PRAGMA quick_check`, and stages it and the files inside
+the home. With a store in the home, it then sets the install hold and checks again that nothing
+uses the store, and, with its own connection closed, that no process has the store open. It moves the home's database and every operator-owned entry into
+`restores/<time>/replaced/`, moves the staged copies into place, and opens the restored store,
+which brings it to this version's schema. A file the backup holds from outside the home goes back
+to its original path only when nothing is there. `--json` prints
+`{ ok: true, backup, takenAt, fromHome, database, files, external, replaced, restoredStore }`:
+`replaced` is the directory that holds what was replaced, or null when nothing was, and
+`restoredStore` names the install hold and the live runs the restored store records, which
+restore reports and never changes.
+
+Over HTTP (`POST /api/home/restore`) restore runs inside the server, which holds the store open, so
+it always refuses there: `server_running` or, when the server's record is missing, what the store
+records (`install_held`, `runs_live`) or else `store_in_use`. It reads the store through the
+server's own connection and leaves it open.
+
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
+Every refusal but `copy_failed` is decided before anything in the home is written, and
+`copy_failed` removes what it staged. The refusals that name something come first: a run the store
+records as live is named even while its process has the store open. The check that no process has
+the store open comes last, and it changes neither `archon.db` nor its write-ahead log:
+
+| Code | When |
+|---|---|
+| `store_not_copyable` | The install uses PostgreSQL (restore with `pg_restore` or your provider) or the file store; `store` says which |
+| `backup_missing` | There is no directory at `--backup` |
+| `backup_unreadable` | The directory is not named `archon-backup-*`, or its manifest does not read; `reason` says which |
+| `backup_incomplete` | The database or a file the manifest lists is not in the backup, or is not the type or size the manifest records; `missing` names them |
+| `copy_failed` | The backup's database does not copy, or its copy's `quick_check` did not print `ok` (`verdict` holds what it found): pick another backup |
+| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it, wait 10 seconds for its waker to count as gone, then run restore again |
+| `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
+| `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold lift` |
+| `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
+| `store_in_use` | A process has the store open that no server, waker or run record names, such as a server whose record did not write or a command still running: stop it |
+| `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
+| `input_invalid` | `--backup` is missing, empty or relative |
+
+### `home backup-schedule`
+
+Install, inspect and remove the OS timer that backs up the install on an interval and keeps
+only its newest backups.
+
+```bash
+archon home backup-schedule install --to ~/archon-backups --keep 7
+archon home backup-schedule install --to /srv/archon-backups --keep 30 --interval 3600
+archon home backup-schedule status [--json]
+archon home backup-schedule remove
+```
+
+`install` takes `--to`, an absolute directory, and `--keep`, how many of its own backups the
+schedule keeps there (a whole number, at least 1). `--interval` is a positive integer in
+seconds, defaulting to 86400 (one day); `--inside-home` allows a `--to` inside the home, as
+for [`home backup`](#home-backup). Before it installs anything, `install` refuses what every
+run would be refused: a PostgreSQL or file-store install (`store_not_copyable`) and a `--to`
+inside the home (`destination_inside_home`), with the backup's own message, exit 2 and,
+with `--json`, `{ ok: false, action, refusal }`. A SQLite database that does not exist yet
+is not refused: the job reports `store_absent` as its result until it does.
+
+The timer starts the job with only `ARCHON_HOME`, `PATH` and its launch key in its
+environment, so the job sees the settings in `ARCHON_HOME/.env` and nothing from your shell
+or a service's environment. `install` therefore also refuses (`setting_outside_home_env`) when
+the GitHub App private key (`GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`) or
+`ARCHON_WEBHOOK_SOURCES` is set in its own environment differently from `ARCHON_HOME/.env`:
+`home backup` from that shell would hold the file, and the scheduled job would not. The
+refusal names the settings, never their values; set them in `ARCHON_HOME/.env` and install
+again. A setting made only in another process's environment, such as the server's service
+definition, is not visible to `install`, and the scheduled backups do not hold it.
+
+The job runs `archon home backup-schedule run --to <dir> --keep <n> --schedule-id <id>` (with
+`--inside-home` when it was installed so), at load (so `install` takes a first backup at once)
+and then every interval, from the Archon home. Its command line holds every setting `install`
+gave it, and the job reads nothing else, so it runs the same whatever user home the scheduler
+starts it with. Started by hand, `run` does what its flags say: it marks its backup with
+`--schedule-id` and prunes that schedule's backups of this home at `--to` down to `--keep`,
+after the new backup checked. `--schedule-id` takes letters, digits, dots, underscores and
+hyphens, starting and ending with a letter or digit; anything else is refused before any work.
+Each run:
+
+1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
+   are exactly those of `home backup`, and records the schedule's id and the home's store id
+   in its manifest. Only the job can record a schedule's id: `home backup` and
+   `POST /api/home/backups` refuse a `schedule` key. A home with no `store-id` gets one
+   first;
+2. only when that backup checked, removes the oldest backups this schedule took of this home
+   beyond `--keep`, counting the new one among those kept, so the new backup is never
+   removed;
+3. prints its result as one JSON line (to the job's log, for the timer's run) and, when the
+   timer started it, records it in `ARCHON_HOME/schedules/<schedule id>.last-result.json` with
+   the timer's launch key (`ARCHON_SCHEDULE_KEY`). A run by hand records nothing, so it never
+   replaces the timer's result that `status` shows.
+
+Retention removes only a backup whose manifest names this schedule's id and this home's
+store id. It never removes a backup taken by hand or by `archon update`, one another schedule
+or another home took, one whose manifest does not read, an unfinished `.partial` directory or
+a link. A home recreated empty at the same path keeps the schedule's id, because the job's
+definition lives outside the home, but gets a new store id, so the schedule does not remove
+the backups of the home it replaced. A failed backup removes nothing.
+
+`status` prints the interval, the destination and the count, read from the installed timer's
+command line, and the job's last result, only from a record whose key is the installed
+timer's (a record an earlier definition wrote reads as not run yet): when it ran, and either the backup it wrote and the
+backups it removed, or why it failed (the refusal's code and message, or the error).
+`status --json` prints `installed` and, for an installed job, the fields
+[`isolation cleanup schedule status`](#isolation-cleanup-schedule) prints,
+`settings: { to, keep, insideHome, scheduleId }` from that command line, `lastResult`
+(`key`, `at`, `ok`, `to`, `keep`, `backup: { path, takenAt }`, `refusal: { code, message }`,
+`error`, `retention: { removed, failed }`), or `lastResultUnreadable` with the reason when
+the record does not read. `ok` is true only when the backup checked and every backup
+retention meant to remove was removed; a run that is not ok exits 1. The record and the log
+hold paths, backup names, codes, messages and the launch key, never a file's contents or an
+environment value. `remove` removes the job and its record, and keeps the backups and the log.
+
+There is one backup schedule per install, keyed on the real path of `ARCHON_HOME`. Its
+settings are in the installed timer's command line, so to change the destination, the count or the
+interval, remove it and install again; installing different settings over an installed job
+is refused with those commands. The timer is the one [`trigger schedule`](#trigger-schedules)
+installs, on the same platforms and with the same files and log.
 
 ### `provider add`
 
@@ -631,7 +765,7 @@ Each metric is `complete`, `partial`, `unknown` or `not_applicable`. `complete` 
 
 These are stored figures, not an estimate or a certified bill, and they are never repaired: a readable node measurement does not replace a total the run did not record. Provider usage metadata is optional: a missing or malformed value prints `unknown`, and a recorded zero prints `0` (or `$0`). An unknown or malformed token-uncertainty marker makes both token counts unknown. If the persisted run cannot be read, the output shows `Usage: unavailable (persisted run unavailable)` and the execution result is unchanged. [`workflow get`](#workflow-get) prints the same line for any run, and its `--json` has each gap with its reason.
 
-When the completed run's end caused a start that was refused before launch, the completion output also prints that refusal, under `Next stage not started:`, naming the refused workflow, its binding, the reason, [`archon trigger retry <receipt-id>`](#trigger) to start it again once that is fixed, and `archon trigger inspect <receipt-id>`; the item is then [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run). The exit status stays `0`: the run itself completed. A start that a later drain by another process refuses is recorded on the run too; [`workflow get <run-id>`](#workflow-get) and the item show it.
+When the completed run's end caused a start that was refused before launch, the completion output also prints that refusal, under `Next stage not started:`, naming the refused workflow, its binding, the reason, [`archon trigger retry --receipt <receipt-id>`](#trigger) to start it again once that is fixed, and `archon trigger inspect <receipt-id>`; the item is then [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run). The exit status stays `0`: the run itself completed. A start that a later drain by another process refuses is recorded on the run too; [`workflow get <run-id>`](#workflow-get) and the item show it.
 
 If another execution takes ownership before the foreground command returns, it prints:
 
@@ -989,7 +1123,7 @@ Each `running` run also carries what this process observes about its owner, by t
 `workflow wait` and `workflow resume` use: an `Owner:` line in text and `owner` in JSON,
 `reachable`, `unreachable` or `unknown`. An owner on another host or user is `unknown`, never
 `unreachable`; a run that needs no owner carries null. For an `unreachable` run the text names
-the two commands that move it, `archon workflow resume <id>` and `archon workflow abandon <id>`.
+the two commands that move it, `archon workflow resume <id>` and `archon workflow abandon --run <id>`.
 Reading changes nothing. `--lost` keeps only the `unreachable` runs in the selected scope, like
 the rest of `status`; `archon workflow status --all --lost` is the install-wide recovery read
 after a crash or a kill, since it checks every active run rather than the bounded listing. A run
@@ -1093,7 +1227,7 @@ Without `--throughput`, the node events for every listed run are read in one que
 With `--throughput`, events are read in batches of 20 runs as described above, and the
 same reads supply the verbose node summaries.
 
-The listing shows short 8-character run ids. `workflow run --adopt` and `--supersedes` also resolve unique prefixes within the launch project and reject ambiguous prefixes. Full IDs select the exact run; adoption still requires the same project, and `--chat-project-id` restricts both flags to the selected project. Every `<run-id>` command below (`get`, `artifacts`, `logs`, `wait`, `pause`, `resume`, `cancel`, `abandon`, `approve`, `reject`) accepts these short ids when run from the project directory: a unique prefix resolves to the full id, an ambiguous prefix errors naming up to five matching ids, and full ids keep working from any git repository or registered project folder. `get`, `artifacts`, `logs` and `wait` also take a full id from any directory, and a short id from any directory when `--chat-project-id` selects the run's project. From a directory in no registered project, a plain directory or an unregistered checkout, these four refuse a short id with a request for the full id. Short ids from `--all` rows belonging to *other* projects cannot be resolved; use the full id from `--json` for those.
+The listing shows short 8-character run ids. `workflow run --adopt` and `--supersedes` also resolve unique prefixes within the launch project and reject ambiguous prefixes. Full IDs select the exact run; adoption still requires the same project, and `--chat-project-id` restricts both flags to the selected project. Every `<run-id>` command below (`get`, `artifacts`, `logs`, `wait`, `resume`, `abandon`) accepts these short ids when run from the project directory: a unique prefix resolves to the full id, an ambiguous prefix errors naming up to five matching ids, and full ids keep working from any git repository or registered project folder. `get`, `artifacts`, `logs` and `wait` also take a full id from any directory, and a short id from any directory when `--chat-project-id` selects the run's project. From a directory in no registered project, a plain directory or an unregistered checkout, these four refuse a short id with a request for the full id. Short ids from `--all` rows belonging to *other* projects cannot be resolved; use the full id from `--json` for those.
 
 ### `workflow get`
 
@@ -1528,7 +1662,7 @@ persisted non-terminal `observedStatus` and no `attention` or terminal `status` 
 A slow or incomplete owner handshake is not evidence of loss; the wait retries until
 it can attach, observe attention, or reach an explicit timeout.
 After verifying that the run's work has stopped, release its persisted state with
-`archon workflow abandon <run-id>`.
+`archon workflow abandon --run <run-id>`.
 
 The owner endpoint is local to one host and, on POSIX, one user. `owner_lost` is
 reported only when the run's recorded execution owner is on this host and user and its
@@ -1626,7 +1760,8 @@ that pass settles and the live waker records again.
 `unread_trigger_files` is one item for the whole install, in every scope: each trigger file
 with `on` that does not read, as `files: [{ file, reason, fix }]`, or the triggers directory
 itself when it cannot be listed. Each file starts nothing and fails no run; a run whose end it
-may bind records it on its stop as `handOffIncomplete`. It takes no answer and closes once each
+may bind, at its completion or when its asks settle, records it on its stop as `handOffIncomplete`, which [`trigger retry --ref`](#trigger) hands
+on once the file reads. It takes no answer and closes once each
 file is fixed or removed ([`trigger check`](#trigger-check) reports the same files).
 Read-only.
 
@@ -2308,9 +2443,11 @@ write settled the set, and `nothingStarted: true` when it settled the set and no
 matched, so nothing was started (the text says so too). `starts` lists each start the
 settlement wrote, as `{ receiptId, outcome, reason?, bindings, unread? }`: `outcome` is
 `matched` when a binding matched, and otherwise `reason` says why not; each binding is
-`{ bindingId, hostId, workflow, status, error }`, with `status` where its preparation stood when
-the answer returned: `complete` (prepared), `pending` or `preparing` (waiting for its host's next
-drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why). The CLI prepares
+`{ bindingId, hostId, workflow, status, error, retryable }`, with `status` where its preparation
+stood when the answer returned: `complete` (prepared), `pending` or `preparing` (waiting for its
+host's next drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why), and
+`retryable` true for a `rejected` binding that recorded its start, which
+[`trigger retry`](#trigger) can start again. The CLI prepares
 the starts on its own install's hosts before it returns; a server prepares only those on its
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
@@ -2377,10 +2514,20 @@ equivalent is `POST /api/attention/withdraw`.
 Request a pause of a running run before its next node. The nodes running now finish and the run starts no node after them: it waits paused until you resume it, or completes when no node is left to start.
 
 ```bash
-archon workflow pause <run-id>
-archon workflow pause <run-id> --as ops   # record who asked
-archon workflow pause <run-id> --json
+archon workflow pause --run <run-id> [--json]
+archon workflow pause --project <project> --item <key> [--all] [--json]
+archon workflow pause --data-file <path|-> [--json]
+archon workflow pause --run <run-id> --as ops   # record who asked
 ```
+
+`workflow pause` is an operator operation: the CLI, the HTTP API
+([`POST /api/workflows/runs/pause`](/reference/api/)) and the Web console's Pause action reach
+the same `run_pause` entry, take the same input and give the same result and refusals. It
+takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
+names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
+`{ "project", "item", "all"? }`. With `--project <project> --item <key>`, pause acts on the
+[item's](#items) running run, chosen as [`workflow cancel`](#workflow-cancel) chooses: when
+several are running it refuses and lists them, and `--all` pauses each in start order.
 
 The command records the request and returns at once. The process that executes the run honours it: before the next layer of the graph starts, or before the next node of a layer it runs one node at a time, it moves the run to `paused`. Until then the run reads `pause requested` in `workflow status`, `workflow get` and `workflow runs`. A pause never interrupts an agent mid-turn or a command mid-execution. A `loop`, `loop_group` or `workflow:` node counts as one node: the pause waits for the whole node to end. A request that arrives when no node is left to start lets the run complete.
 
@@ -2388,16 +2535,33 @@ A paused run keeps its checkout and worktree, the results of the nodes it finish
 
 End the pause with [`workflow resume`](#workflow-resume), which starts the next node with the earlier nodes' output, or with [`workflow abandon`](#workflow-abandon). `workflow cancel` refuses a paused run.
 
-Pause refuses, and leaves the run unchanged, when:
-
-- the run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which;
-- the run is a sub-run: it runs inside a node of its root run, so pause the root, which pauses when that node ends;
-- no live owner answers for the run on this host: nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it;
-- the recorded owner runs on another host or as another user: pause it from there.
-
 A second pause of a run that already has one pending changes nothing and reports the first request, provided its owner still answers; otherwise it is refused like the first. A request that a gate or wait overtakes ends when that pause is resumed; pause the run again if you still want it paused.
 
-`--json` prints `{ "ok": true, "runId", "action": "pause", "state": "requested", "alreadyRequested", "requestedAt" }`, or `{ "ok": false, "runId", "action": "pause", "error" }` with exit code 1. `--as <name>` records the name you declare as who asked; it is a claim, never checked.
+Under `--json` a pause prints `{ "ok": true, "runs": [...] }`, one entry per run, in start
+order: `{ "runId", "workflowName", "requestedAt", "alreadyRequested" }`. `alreadyRequested` is
+true when an earlier request was still pending; nothing was written, and `requestedAt` is that
+request's. `--as <name>` records the name you declare as who asked; it is a claim, never
+checked.
+
+A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Pause each run by `--run`. |
+| `no_run`, `several_runs` | The item has no running run, or several without `--all`; `runs` lists them. |
+| `not_permitted` | Only the user who started the run, or an admin, may pause it. |
+| `not_running` | The run is not running: paused at a gate or a wait, already paused by an operator, pending, completed, failed or cancelled. The message says which. |
+| `sub_run` | The run runs inside a node of its root run; pause the root, which pauses when that node ends. The message names the root. |
+| `no_owner_answered` | No live owner answers for the run on this host, so nothing would reach a node boundary. If its process is gone, `workflow resume` or `workflow abandon` it. |
+| `owner_unreachable` | The recorded owner runs on another host or as another user; pause it from there. |
+| `some_refused` | With `--all`: `requested` lists the runs whose pause was requested, `refused` each other with its refusal. |
+| `input_invalid` | The input names neither one run nor one item. |
+
+A usage error, such as no input at all, exits `1`.
 
 ### `workflow resume`
 
@@ -2555,13 +2719,13 @@ item: when the cancelled run is a top-level step and still the item's last, noth
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
 `cancelled: true` until a new step starts on it or it is [ended](#workflow-end).
 
-When `workflow resume` or `workflow abandon` refuses, it exits nonzero. Under `--json` it also
+When `workflow resume` refuses, it exits nonzero. Under `--json` it also
 prints `{ "ok": false, "error": ... }`, so a script or bash node can gate on the exit status.
 
 Refusing a running run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
 work stopped. After verifying that the owner process is gone, use
-`workflow abandon <run-id>`. A pending run with no owner needs no abandon; cancel ends it
+`workflow abandon --run <run-id>`. A pending run with no owner needs no abandon; cancel ends it
 as described above.
 
 A running `workflow:` sub-run normally executes inside its root run's process, and the
@@ -2644,24 +2808,29 @@ this host:
   a live Archon server. Cancel a server-executed run from that server.
 
 ```bash
-archon workflow abandon <run-id>
-archon workflow abandon <run-id> --json
-archon workflow abandon --item <key> [--all-runs]
+archon workflow abandon --run <run-id> [--json]
+archon workflow abandon --project <project> --item <key> [--all] [--json]
+archon workflow abandon --data-file <path|-> [--json]
 ```
 
-With `--item <key>`, abandon acts on the [item's](#items) run that is `pending`, `running`
-or `paused`, in the project of the working directory, through the same path as the run-id
-form, so a live owner is handled the same way. Archon never chooses between runs: when
-several runs on the item are live, abandon refuses and lists them; name one by id, or pass
-`--all-runs` to abandon each in start order. With `--all-runs`, one run's failure does not
-stop the rest, every run is reported, and the command exits `1` if any failed. Abandon also
-refuses an item with no live run, and an item one of whose runs cannot be read. Under
-`--json` the command prints one `{ "ok", "action": "abandon", "item", "results": [...] }`
-document whose `results` hold exactly what the run-id form prints for each run. A refusal
-prints `{ "ok": false, "action", "item", "reason", "error", "runs"? }`, where `reason` is
-`no_project`, `not_found`, `unreadable`, `no_run` or `several_runs`, and `runs` lists the
-runs to choose from. A failed run, or a cancelled run whose worktree removal you are
-retrying, is abandoned by id.
+`workflow abandon` is an operator operation: the CLI, the HTTP API
+([`POST /api/workflows/runs/abandon`](/reference/api/)) and the Web console reach the same
+`run_abandon` entry, take the same input and give the same result and refusals as each
+other. It takes the same input as [`workflow cancel`](#workflow-cancel): no positional and no
+`--chat-project-id`; `--run` takes the run's full id, and a prefix names no run.
+`--data-file` takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`.
+
+By `--run`, abandon takes a `pending`, `running`, `paused` or `failed` run, or a
+`cancelled` run whose worktree removal you are retrying. With `--project <project> --item
+<key>`, it acts on the [item's](#items) run that is `pending`, `running` or `paused`,
+through the same path as `--run`, so a live owner is handled the same way. `--project` is a
+codebase id, a codebase name, or a project key. Archon never chooses between runs: when
+several runs on the item are live, abandon refuses and lists them; name one with `--run`, or
+pass `--all` to abandon each in start order. With `--all`, every run is attempted, and when
+any is refused the command refuses as `some_refused`, naming the runs it abandoned and why
+each other was refused. Abandon also refuses an item with no live run, and an item one of
+whose runs cannot be read. A failed run, or a cancelled run whose worktree removal you are
+retrying, is abandoned by `--run`.
 
 Abandon prints the command that starts the run again from its record, without its
 completed nodes: `archon workflow run --supersedes <run-id>` (see
@@ -2669,10 +2838,34 @@ completed nodes: `archon workflow run --supersedes <run-id>` (see
 sub-run gets none; its parent is the run to resume or abandon. A run started on a pull
 request's head gets none either; only a new event its binding matches starts it again.
 
-`--json` adds an `owner` object: `{ "outcome": "stopped", "pid": … }`, or
-`{ "outcome": "no_owner_answered", "thisHost", "recordedHost", "recordedPid",
-"recordedUid", "lastActivityAt" }`, and `restartCommand`, the command above, except for
-a sub-run or a run on a pull request's head.
+Under `--json` an abandon prints `{ "ok": true, "runs": [...] }`, one entry per run it
+abandoned, in start order: `{ "runId", "workflowName", "cancelled", "owner",
+"releasedWorktrees", "cleanupWarnings", "cascadeFailures"?, "blockedParentRunId"?,
+"restartCommand"? }`. The arrays are always present, empty when there is nothing to report.
+`cancelled` is `false` only for the cleanup retry of a run that was already cancelled.
+`owner` is `{ "outcome": "stopped", "pid" }`, or `{ "outcome": "no_owner_answered",
+"detail", "thisHost", "thisUid", "recordedOwner": { "host", "pid", "uid"? } | null,
+"lastActivityAt" }`, where `thisUid`, `recordedOwner` and `lastActivityAt` are `null` when
+nothing is known. `restartCommand` is the command above, absent for a sub-run or a run on a
+pull request's head.
+
+A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message. The codes are cancel's for the same states:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Abandon each run by `--run`. |
+| `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
+| `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
+| `not_running` | The run is completed, or cancelled with no worktree left to release, or it changed while abandon recorded it. |
+| `not_stopped` | A live owner answered but could not be stopped. |
+| `some_refused` | With `--all`: `abandoned` lists the runs abandoned, `refused` each other with its refusal. |
+| `input_invalid` | The input names neither one run nor one item. |
+
+A usage error, such as no input at all, exits `1`.
 
 Abandon also attempts to remove the worktree Archon created for this run, and for each
 cancelled `workflow:` sub-run. Owner warnings retain affected checkouts for inspection;
@@ -2706,11 +2899,11 @@ another host or as another user, or one under a descendant that could not be acc
 for is also kept.
 
 The run is cancelled even when removal fails; the failure is reported as a cleanup
-warning. Retry `workflow abandon <run-id>` on that cancelled run to retry removal
+warning. Retry `workflow abandon --run <run-id>` on that cancelled run to retry removal
 without repeating cancellation; unresolved sub-run ownership still retains the checkout.
 
 Managed container reclamation behaves as it does for [`workflow cancel`](#workflow-cancel). Its
-warnings are in a `cleanupWarnings` array that `--json` omits when there are none.
+warnings are in the run's `cleanupWarnings` array.
 
 **Sub-run trees:** abandoning a parent that spawned `workflow:` sub-runs attempts to cancel discovered descendants except completed and cancelled runs, within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. These are database transitions, not process termination; an in-flight host command can continue until it returns. The command reports cascade failures for failed child cancellations, failed lookups, or unresolved subtrees beyond the bound, so you know descendants may still be alive. Conversely, abandoning a **child** that its parent is paused-and-blocked on strands that parent (nothing re-fires the auto-resume hook); the command surfaces the blocked parent's run id so you can `resume` it (which fails the sub-run node cleanly) or abandon it too.
 
@@ -2775,7 +2968,7 @@ A pass scans up to 25 due continuations across the configured install database, 
 
 Once it has tried to admit its due continuations, so a due paused run takes a freed slot before a queued new start, and without waiting for them to finish, each pass also drains every trigger host this install serves, as a CLI run end does ([`trigger`](#trigger)): the hosts its trigger files in `ARCHON_HOME/triggers` name. `ARCHON_TRIGGER_HOST` does not add a host. A start whose admitting process died, after a run end or an answer, is admitted at the next pass. Each admitted start runs in its own detached `trigger execute` process. A drain that fails, or a trigger file that does not read, makes the pass fail: its one result has `ok: false` and lists each failure, redacted, under `drainErrors` (printed to stderr without `--json`); the other hosts still drain.
 
-In a long-lived `workflow wake --watch` or server process, if a run's frozen source is missing, unreadable, or fails verification (invalid manifest or source record, digest or resolution settings mismatch, or missing captured workflow), automatic continuation stops attempting that occurrence on this host after three failures and logs one warning per run per process naming the run, the path when available, and the operator actions. Resume it on the owning host with `archon workflow resume <run-id>`, or abandon it with `archon workflow abandon <run-id>`. The run's status stays unchanged, and another host can still resume it. The bound lives in process memory and resets on restart. Temporary I/O failures, such as exhausted file descriptors, and other retryable admission failures keep the 60-second retry. A successful manual resume can reach a new wait, gate, or quota occurrence; that occurrence can wake in the same process. One-shot `workflow wake` invocations start a fresh process each time and cannot accumulate this bound. Installed wake schedules run `workflow wake --watch` so repeated passes share the bound.
+In a long-lived `workflow wake --watch` or server process, if a run's frozen source is missing, unreadable, or fails verification (invalid manifest or source record, digest or resolution settings mismatch, or missing captured workflow), automatic continuation stops attempting that occurrence on this host after three failures and logs one warning per run per process naming the run, the path when available, and the operator actions. Resume it on the owning host with `archon workflow resume <run-id>`, or abandon it with `archon workflow abandon --run <run-id>`. The run's status stays unchanged, and another host can still resume it. The bound lives in process memory and resets on restart. Temporary I/O failures, such as exhausted file descriptors, and other retryable admission failures keep the 60-second retry. A successful manual resume can reach a new wait, gate, or quota occurrence; that occurrence can wake in the same process. One-shot `workflow wake` invocations start a fresh process each time and cannot accumulate this bound. Installed wake schedules run `workflow wake --watch` so repeated passes share the bound.
 
 A due run whose worktree is being removed is reported `failed` and retried after the 60-second deferral, since the removal can fail and leave the checkout in place. Once no record of its worktree is active, the pass reports it `failed` once and records the give-up on the run (`continuation_given_up` with `reason: "checkout_gone"` in its metadata). No pass on any host takes it again. A failed run drops its scheduled quota resume in the same write, so [`workflow attention`](#workflow-attention) lists its item as `stopped` with the `--supersedes` restart; a paused run is listed as `unreadable` with reason `continuation_given_up` and the abandon-then-restart commands, or, for a `workflow:` sub-run, the same commands for its parent. A waker from an earlier Archon version does not read the record and keeps retrying such a paused run, so the skip holds once every waker on the install is upgraded. A resume clears the record; abandoning the paused run, or a new step on the failed run's item, closes the item.
 
@@ -3096,7 +3289,7 @@ These ownership checks also apply to `archon complete`;
 `--force` never bypasses them.
 
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
-`archon workflow abandon <run-id>`. Ordinary cleanup follows the run-lock rule at the end
+`archon workflow abandon --run <run-id>`. Ordinary cleanup follows the run-lock rule at the end
 of this section. Abandon removes a checkout only when the run holds its matching creation
 proof, even if the checkout has since been adopted. Owner warnings retain the checkout:
 inspect it (`lsof` when output is still held), resolve the warning, then retry abandonment.
@@ -3846,9 +4039,15 @@ Start workflows from deployment bindings and inspect durable resource admission;
 
 `trigger fire` refuses a file with `on.runEnded.checkout` or `on.asksSettled.checkout`: a fire has no ended or asking run to take the checkout from, and the stage must never start on the base branch. The message names `workflow run --adopt`, which starts the stage on a run's checkout by hand; for an asks-settled file it names the run to adopt as the one that holds the checkout, `metadata.asks_checkout.handoff.runId` of the asking run (after a read-only asking stage, the run it was given), and lists the inputs the file maps, which adoption does not carry and must be passed with `--input`. When an answer settles a set and a bound stage does not start, `workflow answer` prints the `--adopt` command with that run filled in, or says to run the asking workflow again when no checkout is left.
 
-When a binding fails launch preparation, `trigger fire` exits nonzero and prints the refusal (with `--json`, in `error`). The stored receipt keeps only the failed stage, for example `launch_preparation_failed`. When a run's end or its settled asks caused the refused start, the item is also listed as [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run) on that run, with the refusal. When another process is already preparing the fired binding, `trigger fire` waits for it and reports that preparation's outcome with the same exit code; the refusal itself is printed by that process. If the binding is still preparing after a minute, `trigger fire` exits 0 and prints it with `"status": "preparing"` and that process's `ownerId`, and stderr names `trigger recover-preparation` for when that process has stopped. A binding refused for its [pack's forge needs](/reference/workflow-language/#pack-forge-needs) also stores `forgeRefusal`: `{ pack, failures }`, each failure `{ remote, reason, message, unsupported, remedy }`, with the remote named, never its URL; it is null for every other failure. A worktree start without a named `branch` that is already known to fail is refused here too, before it takes a slot: a project with several remotes and no `origin` or `worktree.remote`, or a project with no remote whose base branch is missing or has no commit. With a remote, the base is fetched when the run starts, and the item's landing branch can replace it then, so a base the remote lacks is admitted and fails on its run. For each admitted or queued start, `trigger fire` prints a note on stderr naming the run or request to watch and saying its checkout is still to be prepared. `trigger whoami` prints the Archon user ID of your CLI identity, for a binding's `runAsUserId`.
+When a binding fails launch preparation, `trigger fire` exits nonzero and prints the refusal (with `--json`, in `error`), with the [`trigger retry`](#trigger) command that starts it again once the cause is fixed; a start refused at admission, such as at its start limit, prints that command on stderr beside the receipt. The stored receipt keeps only the failed stage, for example `launch_preparation_failed`. When a run's end or its settled asks caused the refused start, the item is also listed as [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run) on that run, with the refusal. When another process is already preparing the fired binding, `trigger fire` waits for it and reports that preparation's outcome with the same exit code; the refusal itself is printed by that process. If the binding is still preparing after a minute, `trigger fire` exits 0 and prints it with `"status": "preparing"` and that process's `ownerId`, and stderr names `trigger recover-preparation` for when that process has stopped. A binding refused for its [pack's forge needs](/reference/workflow-language/#pack-forge-needs) also stores `forgeRefusal`: `{ pack, failures }`, each failure `{ remote, reason, message, unsupported, remedy }`, with the remote named, never its URL; it is null for every other failure. A worktree start without a named `branch` that is already known to fail is refused here too, before it takes a slot: a project with several remotes and no `origin` or `worktree.remote`, or a project with no remote whose base branch is missing or has no commit. With a remote, the base is fetched when the run starts, and the item's landing branch can replace it then, so a base the remote lacks is admitted and fails on its run. For each admitted or queued start, `trigger fire` prints a note on stderr naming the run or request to watch and saying its checkout is still to be prepared. `trigger whoami` prints the Archon user ID of your CLI identity, for a binding's `runAsUserId`.
 
-`trigger retry <receipt-id> [<binding-id>]` starts a refused start again once its cause is fixed, as its binding would have started it. It retries the receipt's one refused binding, or the one `<binding-id>` names; a receipt that refused several needs the name, and one that refused none is refused. It rebuilds a start a run's end, a run's failure or settled asks caused, refused before launch: at the hand-off (a checkout that could not be handed on, an input that did not map, a linked item that held no link) or in preparation. A start anything else caused, a fire, a schedule, a webhook, a label or a wake, has no recorded run to rebuild it from: the retry refuses it, naming the binding and its own route (fire the binding again, or let the source deliver the event again). It reads the trigger file that registers the start and refuses, writing nothing, when the file was removed or changed since the refusal (its revision differs from the one the refusal recorded). Otherwise it starts it on the item it was for (for a linked start, the linked item) with the inputs the binding mapped, never re-typed. A start refused after its inputs mapped (a checkout that could not be handed on, or a refusal in preparation) keeps the inputs it mapped then, so an answer given on the item since is no part of it. A start refused while its inputs were being mapped (`inputs_unmapped`, `link_refused`), or one an Archon before this release refused at the hand-off, which recorded no inputs, is mapped again from the recorded cause through the binding's own mapping. A start that recorded no checkout hand-off reads the source run's checkout again; for settled asks, a hand-off it now finds is recorded on the asking run's `asks_checkout`, where execution checks it. The retry is a new receipt whose `retries` names the refused one, which keeps its refusal; the retried refusal leaves the causing run's [stop](/guides/workflow-triggers/#when-nothing-follows-a-run). Each refused binding is retried once: retrying it again prints `Receipt <id> was already retried as <id>` and prepares nothing. It prepares only the retry's own start, not other work on its host, and prints the receipt; a start it queues is admitted by the host's next drain. When the cause remains, the retry is refused again with the current reason and exits nonzero naming it; a refusal at the hand-off also names `archon trigger retry <new-receipt-id>`, and the stop names it either way. `workflow attention` names the command on each start a run caused that was refused, and says why it does not apply to one no run caused.
+`trigger retry --receipt <receipt-id> [--binding <binding-id>]` starts a refused start again once its cause is fixed, from the start the refusal recorded; `--data-file <path|->` takes `{ "receipt": "<id>", "binding": "<id>" }` instead. `POST /api/triggers/retry` is the same operation over HTTP. It retries the receipt's one refused binding, or the one `--binding` names; a receipt that refused several is refused as `binding_required`, listing them, and one that refused none, or a binding that was not refused, as `not_refused`. Any refused start that recorded its start can be retried, whatever its source: a fire, a schedule, a webhook, a label, a run's end or failure, or settled asks, refused at the hand-off, in preparation or at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item). A start refused while its inputs were being mapped records none, so it is refused as `not_retryable`: a source's refusal while mapping its event (`rejected_by_source`), and a run's end, failure or settled asks whose binding maps an input that names nothing (`inputs_unmapped`), since mapping the same recorded facts again refuses again. Fix what the refusal names, then start the stage by hand, or let its cause happen again: fire the binding, let its source deliver the event, or run the causing workflow again. Its inputs always come from the recorded start and the binding's mapping, never from the command line.
+
+A start no run caused (a fire, a schedule, a webhook or a label) is accepted again exactly as it was recorded: the same binding revision, run-as user, resource, limit and inputs, judged again by admission and preparation. It reads no trigger file, so a fix to the binding since the refusal is not in it: the result says so with `snapshot: true` and the `bindingRevision` it ran, and to run the binding's current definition, fire the binding again. A start a run's end, failure or settled asks caused is rebuilt from the trigger file that registers it, which must be unchanged since the refusal (its revision is the one the refusal recorded); a removed or changed file is refused as `not_retryable`. It starts on the item it was for (for a linked start, the linked item). Such a start refused after its inputs mapped (a checkout that could not be handed on, or a refusal in preparation) keeps the inputs it mapped then, so an answer given on the item since is no part of it. One refused because its linked item held no such link yet (`link_refused`), or by an Archon before this release that recorded no inputs, is mapped again from the recorded cause through the binding's own mapping. One that recorded no checkout hand-off reads the source run's checkout again; for settled asks, a hand-off it now finds is recorded on the asking run's `asks_checkout`, where execution checks it.
+
+The retry is a new receipt whose `retries` names the refused one, which keeps its refusal; the retried refusal leaves the causing run's [stop](/guides/workflow-triggers/#when-nothing-follows-a-run) and attention. Each refused binding is retried once: a second or concurrent retry is a replay, `replay: true`, and starts nothing again. The CLI prepares only the retry's own start, not other work on its host, then reports where it stands: `{ receiptId, retries, bindingId, replay, bindingRevision, snapshot, start }`, with `start` as an answer's `starts` entry; a start it queues is admitted by the host's next drain, and over HTTP the server's trigger host prepares it on its next drain. When the cause remains, the retry is refused again with the current reason, `refused_again`, naming the retry's own receipt, and exits `2`; its `reason` says the recorded refusal and its fix in words, and `refusal` carries it as the binding recorded it (`reason`, with `fileSetting`, `limit`, `checkoutHeld` or `binding` where they apply). Retry that receipt once the cause is fixed. A retry of a start a run caused that waits, pending or queued, while its trigger file changes or is removed is refused when it is prepared, rather than rebuilt from the changed file or run without one as an ordinary waiting start is. Every refusal exits `2` as `{ ok: false, refusal: { code, message, ... } }`; only the operator side or an admin may retry (`not_permitted`). `workflow attention` offers the command on each refused start that recorded its start (`retryable`), and says why it does not apply to one refused while mapping.
+
+`trigger retry --ref stopped:<run-id>` finishes a hand-off that trigger files that did not read left incomplete: the files a completed run's [stop](/guides/workflow-triggers/#when-nothing-follows-a-run) lists in `handOffIncomplete` because they did not read when it completed or when its asks settled, by the ref attention lists the stop under; `--data-file` takes `{ "ref": "<ref>" }`. Once a listed file reads, it evaluates the run's end, or for an asks-settled file the asks the run left once they settled, against that file as it reads now, exactly as the hand-off would have, writes the receipts the hand-off would have written, keyed by the run, and starts what they bind through the same preparation and admission. Only the listed files are read. A binding added to a listed file since the run ended starts too. The result is `{ ref, runId, files }`: each listed file with its `status`, `handed_on` with the `starts` it made (each binding's status, and the reason of one it refused, which is then an ordinary refused start that `--receipt` retries), `replay` when it was already handed on, by a concurrent retry or the settlement of the run's asks, `still_unread` with its current `reason` and `fix`, or `waits_for_asks` while the asks it binds are open (their settlement hands the set on to it and takes it off the stop). Each file it hands on leaves `handOffIncomplete`, so it runs once per run and file. It is refused as `not_handed_on`, listing the files, when none could be handed on, and nothing starts; as `not_incomplete` when the stop lists no file; as `unknown_ref` for a ref that names no stopped run; and as `end_unreadable` when the run's recorded workflow, which the run's end is read through, can no longer be read.
 
 `trigger add <file>` places one trigger file in `ARCHON_HOME/triggers/` under its own name, replacing a file of that name, and prints `{"added": <path>}`. It copies the file under a `.tmp` name, which the engine does not read, and renames it into place, so a run that completes meanwhile never reads part of it. It refuses a name that does not end in `.json`, because the engine would never read it, and does not check the file's contents; run `trigger check` after it.
 
@@ -3860,7 +4059,7 @@ A trigger file may carry top-level keys this binary does not read, such as one a
 
 A CLI process that ends a run starts the starts its own completion wrote, each on the host its binding names, so a hand `workflow run` needs no trigger host for the next stage to start. Then it drains every host this install serves: the hosts its trigger files in `ARCHON_HOME/triggers` name. A `trigger execute --host <hostId>` process also drains `<hostId>`, since a drain of that host handed it its run; `ARCHON_TRIGGER_HOST` adds no host to a CLI process. So a start queued behind any run that ends on this install, hand-started or not, is admitted when it ends. A host named only by work in the database is another machine's and is left to its own drain. Each [`workflow wake`](#workflow-wake) pass drains the same hosts.
 
-`trigger list` prints each receipt with `itemKey`, the item the start named or null, and `awaitingExecution`: its starts that are admitted but whose run no executor has claimed, as `{requestId, hostId, state, executor}`, read as on [`workflow runs --item`](#workflow-runs). A start reads `unowned` only when nothing can be running it: its hand-off recorded that it started nothing, or the process it was handed to is gone from this host; run it once with `trigger execute <requestId> --host <hostId>`. A start whose admitting process died before recording its hand-off reads `unknown`, as does one whose executor is still booting; check it with `trigger inspect <requestId>` before running it. Each receipt also carries `holds`: the [holds](#hold) that keep its waiting starts (a binding not yet prepared, or a queued request), each once, empty when none does. `trigger fire` adds the same `holds` to the receipt it prints, and says on stderr that the start waits until no hold keeps it. Each receipt also carries `runLimit`: the [run limit](/reference/configuration/#run-limit) (`{ limit, live }`) while one of the receipt's queued requests waits only for it (the next drain of its host would admit it on its resource), else null. `refusedBindings` lists each binding whose preparation was refused or failed, as `{bindingId, status, error, forgeRefusal, refusal}`, where `refusal` is the typed refusal its row recorded (`reason`, with `limit` or `fileSetting` where they apply), or null when none reads; a start refused at its binding's [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) is `rejected` with an `error` naming the limit, the item and the starts used.
+`trigger list` prints each receipt with `itemKey`, the item the start named or null, and `awaitingExecution`: its starts that are admitted but whose run no executor has claimed, as `{requestId, hostId, state, executor}`, read as on [`workflow runs --item`](#workflow-runs). A start reads `unowned` only when nothing can be running it: its hand-off recorded that it started nothing, or the process it was handed to is gone from this host; run it once with `trigger execute <requestId> --host <hostId>`. A start whose admitting process died before recording its hand-off reads `unknown`, as does one whose executor is still booting; check it with `trigger inspect <requestId>` before running it. Each receipt also carries `holds`: the [holds](#hold) that keep its waiting starts (a binding not yet prepared, or a queued request), each once, empty when none does. `trigger fire` adds the same `holds` to the receipt it prints, and says on stderr that the start waits until no hold keeps it. Each receipt also carries `runLimit`: the [run limit](/reference/configuration/#run-limit) (`{ limit, live }`) while one of the receipt's queued requests waits only for it (the next drain of its host would admit it on its resource), else null. `refusedBindings` lists each binding whose preparation was refused or failed, as `{bindingId, status, error, forgeRefusal, refusal, retry}`, where `refusal` is the typed refusal its row recorded (`reason`, with `limit` or `fileSetting` where they apply), or null when none reads, and `retry` is the [`trigger retry`](#trigger) command that starts a `rejected` one again when it recorded its start, or null; a start refused at its binding's [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) is `rejected` with an `error` naming the limit, the item and the starts used.
 
 `trigger inspect <request-id>` carries `usageLimit` for a queued request: the provider [usage limit](/reference/configuration/#workflow-attention-and-continuation-settings) that holds the start now, as `{provider, resetAt, runId}`, where `runId` is the paused run that waits for it. It is read from the decision the next drain of the request's host makes, so it is null when something else holds the start first, such as a full resource or the [install hold](#hold), and null once `resetAt` has passed; the next drain then decides the start again in its queue order, and it stays queued if something else holds it. `blocker` is what admission recorded when the request was queued.
 
@@ -3878,7 +4077,7 @@ archon trigger schedule remove --config <timer-binding.json>
 
 `--config` names the binding file here, as it always has: an installed job is written with that spelling, and a reinstall compares the job definition before replacing one. `--binding` names the same file. On `trigger fire` alone, `--config` is a run config layer instead, and `--binding` is the binding file.
 
-The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job runs `archon` by the link that outlives an upgrade, when there is one: of the directories above the binary, the outermost whose `bin/archon` resolves to the running binary itself. On Homebrew that is `<prefix>/bin/archon`, which `brew upgrade` repoints, not the versioned file the upgrade deletes. The choice does not depend on how `archon` was started, its `PATH`, or the directory it ran in. Without such a link, as for the quick installer, the job records the binary's resolved path. A source install records `bun` the same way. A job an earlier version installed names the versioned file; `status` reports it once an upgrade deletes that file, and the `remove` and `install` commands replace it, once. The job's name is `com.archon.trigger.<id>`, where the id is derived from the real path of `ARCHON_HOME`, the source instance and the binding. So `install`, `status` and `remove` under any spelling of the same home (a trailing slash, a symlink) name the same job; a home that does not exist yet is named by the real path of its nearest existing parent, so the id does not change when `install` creates it. The job records `ARCHON_HOME` as spelled at install. The [wake job](#wake-timers) and the [merged cleanup job](#isolation-cleanup-schedule) are named the same way.
+The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job runs `archon` by the link that outlives an upgrade, when there is one: of the directories above the binary, the outermost whose `bin/archon` resolves to the running binary itself. On Homebrew that is `<prefix>/bin/archon`, which `brew upgrade` repoints, not the versioned file the upgrade deletes. The choice does not depend on how `archon` was started, its `PATH`, or the directory it ran in. Without such a link, as for the quick installer, the job records the binary's resolved path. A source install records `bun` the same way. A job an earlier version installed names the versioned file; `status` reports it once an upgrade deletes that file, and the `remove` and `install` commands replace it, once. The job's name is `com.archon.trigger.<id>`, where the id is derived from the real path of `ARCHON_HOME`, the source instance and the binding. So `install`, `status` and `remove` under any spelling of the same home (a trailing slash, a symlink) name the same job; a home that does not exist yet is named by the real path of its nearest existing parent, so the id does not change when `install` creates it. The job records `ARCHON_HOME` as spelled at install. The [wake job](#wake-timers), the [merged cleanup job](#isolation-cleanup-schedule) and the [backup schedule](#home-backup-schedule) are named the same way.
 
 A version before this one keyed the id on `ARCHON_HOME` as written, so a job it installed under a spelling that is not the home's real path has an id this version never computes, under any spelling. Remove such a job with the earlier version, under the spelling it was installed with, before upgrading. After upgrading, remove it through the scheduler and install it again: on macOS `launchctl bootout gui/$(id -u)/<label>`, then delete its plist; on Linux `systemctl --user disable --now <label>.timer`, then delete its `.timer` and `.service` and run `systemctl --user daemon-reload`; on Windows `schtasks.exe /Delete /TN \Archon\<label> /F`, then delete its `.xml` and `.cmd`. The labels start with `com.archon.trigger.`, followed by `workflow-wake-` for the wake job and `isolation-cleanup-` for the cleanup job, and `trigger check` lists such a trigger timer with its file under `timer`.
 
@@ -3918,7 +4117,7 @@ A continuation started with `--adopt <run-id>` or `--supersedes <run-id>` and no
 
 A fresh start on an item runs on the [run config](#per-run-config-files) the item's most recent run was started with, so a later round keeps the config the item was started on. This holds for a binding start (`trigger fire`, a run-ended or an asks-settled binding) and for `workflow run` on an item, by `--item` or inherited through `--supersedes`, that passes neither `--config` nor `--config-from-run`, except a restart (`workflow run --supersedes <run-id>` with no workflow name), which runs on the config of the run it restarts. That item is the one in the project the run starts in, so `workflow run --project <name> --item <key>` reads the item in the selected project, the one the run is written onto. An `--adopt` start inherits the adopted run's AI configuration instead. The new run records where that config came from: its `metadata.run_config.source.label` reads `run <id> (<label>)`, naming the run it was carried from, one level more for each run it is carried through. A binding start on an item applies the binding's own `launch.configSource` only while the item's most recent run recorded no config, or the item has no run yet; with neither, it runs on the install's config, as before. A binding start on no item applies `launch.configSource` as before. To change an item's config, start a run on it with `workflow run --item <key> --config <file>`; later starts carry that one. A `--config` file with no keys returns the item to the install's config. When the item's most recent run cannot be read, the start is refused: a binding start is rejected as `run_configuration_failed`, and `workflow run` exits with an error naming the run. It never falls back to an older run or to the install's config. A start on no item reads no earlier run.
 
-A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change's own diff from `base` to `commit`, the clean commit a completed or failed run ended on, with renames detected. `base` is the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), read at its remote-tracking ref when the project has a remote and at the local branch otherwise, as a worktree is cut from it. The size is what a pull request to that branch shows: a merge of the landing branch into the change adds nothing, a branch merged into the change counts as part of it, and a run cut with `--from` counts everything the change carries over the landing branch. The ref is read as last fetched, and the measure fetches nothing: every fetch Archon makes updates it, as does `git fetch <remote> <branch>` in a clone that fetches that branch, but landing commits merged from a fetch that left it behind (a fetch by URL) count as the change's own. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row; sizes recorded by older Archon versions measured from the commit the work was cut from and stay as recorded. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when the run resolved no landing branch, when several remotes and no `worktree.remote` leave the remote ambiguous, when the landing branch's ref is missing, when it shares no commit with the change, and on runs that ended before sizes were recorded. The run logs the reason as `workflow.change_size_unavailable`. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. A run whose end a trigger file that did not read may have bound carries `handOffIncomplete`: each such file with its `file`, `reason` and `fix`, kept on the run after a later step moves the item on; the text prints it under the run. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait` and `abandon` also accept `--item <key>`, and `cancel` accepts `--project <project> --item <key>`; none of them chooses between an item's runs: `wait` reports every run that settled, `abandon` refuses when more than one run applies unless `--all-runs` is passed, and `cancel` unless `--all` is.
+A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change's own diff from `base` to `commit`, the clean commit a completed or failed run ended on, with renames detected. `base` is the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), read at its remote-tracking ref when the project has a remote and at the local branch otherwise, as a worktree is cut from it. The size is what a pull request to that branch shows: a merge of the landing branch into the change adds nothing, a branch merged into the change counts as part of it, and a run cut with `--from` counts everything the change carries over the landing branch. The ref is read as last fetched, and the measure fetches nothing: every fetch Archon makes updates it, as does `git fetch <remote> <branch>` in a clone that fetches that branch, but landing commits merged from a fetch that left it behind (a fetch by URL) count as the change's own. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row; sizes recorded by older Archon versions measured from the commit the work was cut from and stay as recorded. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when the run resolved no landing branch, when several remotes and no `worktree.remote` leave the remote ambiguous, when the landing branch's ref is missing, when it shares no commit with the change, and on runs that ended before sizes were recorded. The run logs the reason as `workflow.change_size_unavailable`. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. A run whose end a trigger file that did not read may have bound carries `handOffIncomplete`: each such file with its `file`, `reason` and `fix`, kept on the run after a later step moves the item on; the text prints it under the run. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait` also accepts `--item <key>`, and `cancel` and `abandon` accept `--project <project> --item <key>`; none of them chooses between an item's runs: `wait` reports every run that settled, and `cancel` and `abandon` refuse when more than one run applies unless `--all` is passed.
 
 `archon workflow items` reads every item of the project that had a run in a window, a page at a time ([`workflow items`](#workflow-items)).
 

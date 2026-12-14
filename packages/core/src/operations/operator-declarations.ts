@@ -17,6 +17,9 @@ const REF_SCOPE =
 
 /** Why `--chat-project-id` does not apply to an operation over every project. */
 const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';
+/** Why `--chat-project-id` does not apply to an operation on a run target. */
+const RUN_TARGET_SCOPE =
+  'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
 
 export const operatorDeclarations = {
   get: {
@@ -184,6 +187,41 @@ export const operatorDeclarations = {
       failure: 'Failed to clean up merged worktrees',
     },
   },
+  triggerRetry: {
+    name: 'triggerRetry',
+    cli: {
+      command: ['trigger', 'retry'],
+      input: {
+        receipt: {
+          kind: 'string',
+          value: '<receipt-id>',
+          description: 'The refused receipt, as attention or `trigger list` names it',
+        },
+        binding: {
+          kind: 'string',
+          value: '<binding-id>',
+          description: 'The refused binding to start again; required when several were refused',
+        },
+        ref: {
+          kind: 'string',
+          value: '<stopped-ref>',
+          description:
+            'In place of --receipt: the stopped item whose hand-off is incomplete, as attention names it',
+        },
+      },
+      usage:
+        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] | --ref <stopped-ref> [--json]\n' +
+        '       archon trigger retry --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/triggers/retry',
+      summary:
+        "Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed",
+      names: { input: 'TriggerRetryBody', result: 'TriggerRetryResponse' },
+      failure: 'Failed to retry',
+    },
+  },
   run_cancel: {
     name: 'run_cancel',
     cli: {
@@ -211,8 +249,7 @@ export const operatorDeclarations = {
       },
       usage:
         'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
-      noProjectScope:
-        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+      noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
       method: 'post',
@@ -220,6 +257,83 @@ export const operatorDeclarations = {
       summary: 'Cancel a pending or running run, by run id or by item',
       names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
       failure: 'Failed to cancel the run',
+    },
+  },
+  run_abandon: {
+    name: 'run_abandon',
+    cli: {
+      command: ['workflow', 'abandon'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The run to abandon, by its full id: a pending, running, paused or failed run, or a\ncancelled run whose worktree release is retried',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description:
+            'In place of --run: the item whose pending, running or paused run to abandon',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: abandon each pending, running or paused run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow abandon --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/abandon',
+      summary:
+        'Abandon a run: stop a live owner, record it cancelled, and release its worktrees, by run id or by item',
+      names: { input: 'AbandonRunBody', result: 'AbandonRunResponse' },
+      failure: 'Failed to abandon the run',
+    },
+  },
+  run_pause: {
+    name: 'run_pause',
+    cli: {
+      command: ['workflow', 'pause'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The run to pause, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose running run to pause',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: pause each running run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow pause --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/pause',
+      summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
+      names: { input: 'PauseRunBody', result: 'PauseRunResponse' },
+      failure: 'Failed to pause the run',
     },
   },
   capacityList: {
@@ -314,6 +428,31 @@ export const operatorDeclarations = {
       summary: 'List the backups of the install in a directory',
       names: { input: 'ListBackupsQuery', result: 'ListBackupsResponse' },
       failure: 'Failed to list the backups',
+    },
+  },
+  restore: {
+    name: 'restore',
+    cli: {
+      command: ['home', 'restore'],
+      input: {
+        backup: {
+          kind: 'string',
+          value: '<path>',
+          description: 'The absolute path of a backup `archon home backups` lists',
+        },
+      },
+      usage:
+        'Usage: archon home restore --backup <absolute path> [--json]\n' +
+        '       archon home restore --data-file <path|-> [--json]',
+    },
+    // A server holds the store open, so over HTTP restore always refuses and names the server.
+    // The route exists so an HTTP caller gets that typed refusal, not a missing route.
+    http: {
+      method: 'post',
+      path: '/api/home/restore',
+      summary: 'Restore the install from a backup (refused while a server holds the store)',
+      names: { input: 'RestoreHomeBody', result: 'RestoreHomeResponse' },
+      failure: 'Failed to restore the install',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
