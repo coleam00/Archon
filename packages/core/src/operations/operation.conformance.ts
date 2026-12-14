@@ -9,7 +9,7 @@
  * `// @archon-test-isolated`, so the process has no other database open.
  */
 import { afterAll, beforeAll, describe } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -23,6 +23,7 @@ import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
+import { holdConformance } from './hold-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -91,6 +92,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   isolationConformance,
   itemConfigConformance,
   homeBackupConformance,
+  holdConformance,
 ];
 
 /** The operations of `table` called directly: the surface every other one translates. */
@@ -155,7 +157,8 @@ export function runOperatorConformance(
     };
 
     beforeAll(async () => {
-      const home = await mkdtemp(join(tmpdir(), 'archon-operator-conformance-'));
+      // Resolved, as a start resolves its checkout, so a start in it is in the conformance project.
+      const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-operator-conformance-')));
       process.env.ARCHON_HOME = home;
       process.env.DATABASE_URL = '';
       // A trigger file naming the conformance host, so a surface that drains the hosts its
@@ -232,6 +235,11 @@ export function runOperatorConformance(
         },
         itemConfig: {
           store,
+          roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
+        holds: {
+          store,
+          codebases: records.codebases,
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
         },
         install: {

@@ -195,6 +195,11 @@ export function registerApiRoutes(
       store: workflowStore,
       roleOf: async (userId: string) => (await getUserById(userId))?.role,
     },
+    holds: {
+      store: workflowStore,
+      codebases: hostStore.codebases,
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
     install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);

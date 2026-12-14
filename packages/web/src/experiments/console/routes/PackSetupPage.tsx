@@ -235,11 +235,14 @@ export function capacitySetLines(result: SetCapacityResponse): string[] {
         ? `A trigger file did not read, so its host was not drained: ${failure.error}`
         : `Draining host ${failure.hostId} failed: ${failure.error}. Its next pass tries again; archon trigger drain --host ${failure.hostId} retries now.`
     );
+  // A failed host is not in `drainedHosts`; its retry line above covers its queued starts.
+  const covered = new Set([
+    ...result.drainedHosts,
+    ...result.failures.flatMap(failure => (failure.hostId === undefined ? [] : [failure.hostId])),
+  ]);
   const elsewhere = [
     ...new Set(
-      (result.slot?.queued ?? [])
-        .map(start => start.hostId)
-        .filter(host => !result.drainedHosts.includes(host))
+      (result.slot?.queued ?? []).map(start => start.hostId).filter(host => !covered.has(host))
     ),
   ];
   if (elsewhere.length > 0)

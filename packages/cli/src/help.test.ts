@@ -670,8 +670,12 @@ Commands:
   project remove --project <id|name> Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
-                             hold, or lift either and start what it kept; running runs continue
+  hold set                   Hold new runs on the install, a --project or an --item in it; running runs continue
+  hold allow                 Allow a project, or an --item in it, through every broader hold that keeps it,
+                             then drain, so what that opens starts
+  hold lift                  Lift the hold, or the allows, on the install, a --project or an --item in it,
+                             then drain, so what it kept starts
+  hold list                  List every hold and every allow through one
   capacity list              Show each resource's limit and its source, holders and queue (--resource <name> for one)
   capacity set --resource <name> --limit <n>
                              Set how many runs a resource admits at once in the install config, then drain, so queued

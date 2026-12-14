@@ -119,9 +119,9 @@ export const setCapacityInputSchema = z.strictObject({
 /**
  * A set's result: the number now in the install config and the one it replaced (null when
  * none was set), the hosts the set drained and the drains that failed, and the slot read
- * after the drain. A start still in `slot.queued` waits for room, or for its host's own drain
- * when its `hostId` is not among `drainedHosts`. `slot` is null for a resource no start has
- * used yet.
+ * after the drain. A failed host is in `failures`, never in `drainedHosts`. A start still in
+ * `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
+ * neither list, for that host's own drain. `slot` is null for a resource no start has used yet.
  */
 export const setCapacityResultSchema = z.object({
   resource: z.string(),

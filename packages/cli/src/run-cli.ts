@@ -26,6 +26,7 @@ import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
   operationOf,
+  operationSubcommands,
   operatorCliOperations,
   runOperation,
   type CliOperations,
@@ -535,8 +536,6 @@ async function dispatchGatedCommand(
       return await routes.runTracker(ctx);
     case 'trigger':
       return await routes.runTrigger(ctx);
-    case 'hold':
-      return await routes.runHold(ctx);
     case 'update':
       return await routes.runUpdate(ctx);
     case 'version':
@@ -624,7 +623,12 @@ async function dispatchGatedCommand(
       return await routes.runTelemetry(ctx);
     case 'skill':
       return await routes.runSkill(ctx);
-    default:
+    default: {
+      // A command word only operations serve, with no subcommand or one none of them serves.
+      const subcommands = operationSubcommands(operations.declarations, command);
+      if (subcommands.length > 0)
+        return await fail(ctx.json, `Usage: archon ${command ?? ''} <${subcommands.join('|')}>`);
       return await routes.runUnknownCommand(ctx);
+    }
   }
 }

@@ -554,7 +554,10 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`, as for an answer; a refusal otherwise, as below |
 | POST | `/api/attention/label` | Set or remove labels on the attention wait a queue `ref` names, from `{ ref, set?, unset? }`, without answering it. 200 with `{ ref, action: "label", runId, revision, labels }`, the labels after the write; a refusal otherwise, as below |
 | POST | `/api/triggers/retry` | Start a refused start again from the start it recorded, from `{ receipt, binding? }`, as [`archon trigger retry`](/reference/cli/#trigger) does: a `refused_start` item, or a refusal on a run's stop, whose `retryable` is true. 200 with `{ receiptId, retries, bindingId, replay, bindingRevision, snapshot, start }`. Or, from `{ ref }`, a `stopped:<run-id>` ref whose stop lists `handOffIncomplete`: hand the run's end on to those files as they read now, once per run and file; 200 with `{ ref, runId, files }`, each file with its `status` and, when `handed_on`, the `starts` it made. The server prepares a start on its trigger host's next drain, so a start is often still `pending`. A refusal otherwise, as below |
-| GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`. Read-only; set and lift holds with `archon hold` |
+| GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`, for any caller |
+| POST | `/api/holds/set` | Hold new runs on the install, a project or an item, from `{ project?, item?, reason? }`: no `project` is the install; `item` needs `project`. 200 with `{ hold, alreadySet }`; a hold already set is kept as it was. A refusal otherwise, as below |
+| POST | `/api/holds/allow` | Allow a project, or an item in it, through every broader hold that keeps it, from `{ project, item?, reason? }`, then drains this server's resource-start host, so a start the allow opens starts at once. 200 with `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures }`; a refusal otherwise, as below |
+| POST | `/api/holds/lift` | Lift the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item? }`, then drains this server's resource-start host, so a start the lift opens starts at once. 200 with `{ lifted: "hold", hold, allows, ... }` or `{ lifted: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts` and `failures`; a refusal otherwise, as below |
 | GET | `/api/capacity` | How many runs each resource admits at once, as `archon capacity list --json` prints it ([capacity](/reference/cli/#capacity)): `{ resources }`, each with its `limit`, the `source` of that limit (`install_config` or `start`), its live `holders` and the `queued` starts a drain considers, in drain order (a start a hold keeps is left out). `resource` reads one. Anyone may read it |
 | POST | `/api/capacity/set` | Set how many runs a resource admits at once, from `{ resource, limit }`: writes `concurrency.resources.<resource>` in the install config, then drains this server's resource-start host, so a queued start that now fits starts at once. Lowering it ends no run. 200 with `{ resource, limit, previous, drainedHosts, failures, slot }`, as `archon capacity set --json` prints it; a refusal otherwise, as below |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
@@ -589,6 +592,26 @@ way: 404 for `unknown_project` and `unknown_item` (a key that names no item is n
 400 for `project_ambiguous`, `config_invalid` (the file does not read or is not a run config;
 nothing was written) and `input_invalid` (a `config` that is not an absolute path included);
 403 for `not_permitted` (a signed-in user who is not an admin).
+
+The `/api/holds` routes are the hold operations `archon hold list`, `hold set`, `hold allow` and
+`hold lift` call, with the same results ([fields](/reference/cli/#hold)). `project` takes a codebase
+id, a codebase name or a project key. Only the operator or an admin may set, allow or lift; anyone
+may list. A hold is recorded as set by the caller's user id, or for the operator by `"api"`. A lift
+or an allow then drains the server's own trigger host, as `POST /api/capacity/set` does, so a
+start it opened there starts at once: `stillHeld` is each waiting start it took a hold from that
+another hold still keeps, `waitingHosts` each host with a start no hold keeps, `drainedHosts` the
+host whose drain ran, and `failures` a drain that failed, which leaves the write standing. Another
+host's start waits for that host's drain. A refusal answers `{ error, refusal: { code, message } }`: 404 for
+`unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
+broader hold: lift the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
+on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambiguous` (a name two
+projects share) and `input_invalid` (an item key over 200 characters included). A caller whose
+user record cannot be looked up gets 503.
+
+Every POST route of these operator operations, the attention ones included, reads its body as a
+JSON document, whatever the `content-type` header says, and answers 415 when it is not one, before
+the operation runs. An absent body is no input, refused as `input_invalid`: an install-wide hold
+write sends `{}`.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:

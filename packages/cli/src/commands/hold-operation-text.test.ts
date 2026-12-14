@@ -1,0 +1,33 @@
+import { expect, test } from 'bun:test';
+import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+
+const store = { getWorkflowRun: async () => null };
+const hold = {
+  id: 'install',
+  target: { scope: 'install' as const },
+  setBy: 'operator',
+  setAt: '2026-12-14T00:00:00.000Z',
+  reason: null,
+};
+
+test('a lift says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
+  const text = await HOLD_OPERATION_TEXT['hold-lift'].text(
+    {
+      lifted: 'hold',
+      hold,
+      allows: [],
+      stillHeld: [],
+      waitingHosts: ['ran', 'failed', 'other'],
+      drainedHosts: ['ran'],
+      failures: [{ hostId: 'failed', error: 'the executor did not start' }],
+    },
+    store
+  );
+  const lines = text.split('\n');
+  expect(lines).toContain('Drained host(s) ran.');
+  expect(lines.filter(line => line.includes('Drained'))).toHaveLength(1);
+  expect(text).toContain('archon trigger drain --host failed');
+  expect(text).toContain('the executor did not start');
+  // A waiting host neither drained nor failed is another machine's.
+  expect(lines.find(line => line.includes('other'))).toContain('no trigger file here names');
+});

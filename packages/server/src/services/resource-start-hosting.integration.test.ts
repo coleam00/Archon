@@ -302,7 +302,7 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
-  test('a drain a capacity change waits on names this host, and reports its failure instead of swallowing it', async () => {
+  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
     const sqlHost = createSqlWorkflowHost();
     expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
       hostIds: [HOST_ID],
@@ -321,7 +321,7 @@ describe('server resource-start host', () => {
       },
     });
     expect(await broken.drain()).toEqual({
-      hostIds: [HOST_ID],
+      hostIds: [],
       failures: [{ hostId: HOST_ID, error: 'the queue did not read' }],
     });
   });
