@@ -17,6 +17,7 @@ import { chatPluginDescriptorSchema } from '@archon/chat-contract/descriptor';
 import { releaseAsset } from '@archon/paths/release-asset';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
 import { isRecord } from '@archon/paths/record';
+import { PLUGIN_NAME_PATTERN, pluginNameSchema } from '@archon/paths/plugin-command';
 
 export function maintainedProviderPluginId(id: (typeof MAINTAINED_PROVIDER_IDS)[number]): string {
   return `${FIRST_PARTY_PLUGIN_REPO}/plugins/provider-${id}`;
@@ -45,12 +46,12 @@ export function isPluginId(id: string): boolean {
   return pluginOwner.safeParse(owner).success && [repo, ...path].every(isPluginPathSegment);
 }
 
-const pluginName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'lowercase words joined by "-"');
-
-/** The file name forge discovery scans for, without the Windows `.exe` suffix. */
-const forgeExecutable = z
-  .string()
-  .regex(/^archon-forge-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-forge-<name>');
+/** A plugin's executable file name, without the Windows `.exe` suffix forge discovery also accepts. */
+function executableSchema(kind: 'forge' | 'provider' | 'chat') {
+  return z
+    .string()
+    .regex(new RegExp(`^archon-${kind}-${PLUGIN_NAME_PATTERN}$`), `must be archon-${kind}-<name>`);
+}
 
 // `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full
 // versions only. Bun.semver.satisfies treats an unparseable range as matching
@@ -73,7 +74,7 @@ const versionRange = z
 // `schemaVersion`, which stays a literal.
 const manifestBase = {
   schemaVersion: z.literal(1),
-  name: pluginName,
+  name: pluginNameSchema,
   description: z.string().min(1),
   // A semver range checked against the running Archon at install time.
   compatibility: z.object({ archon: versionRange }).optional(),
@@ -104,23 +105,19 @@ export const providerManifestSchema = z.object({
     .array(companionFile)
     .refine(files => new Set(files).size === files.length, 'must not repeat a file')
     .optional(),
-  executable: z
-    .string()
-    .regex(/^archon-provider-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-provider-<name>'),
+  executable: executableSchema('provider'),
 });
 
 export const chatManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('chat'),
-  executable: z
-    .string()
-    .regex(/^archon-chat-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-chat-<name>'),
+  executable: executableSchema('chat'),
 });
 
 export const forgeManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('forge'),
-  executable: forgeExecutable,
+  executable: executableSchema('forge'),
 });
 
 /**
@@ -168,7 +165,7 @@ export const workflowPackManifestSchema = z.object({
    * composable from inside the pack, never dispatchable.
    */
   entrypoints: z
-    .record(pluginName, entrypointPath)
+    .record(pluginNameSchema, entrypointPath)
     .refine(entries => Object.keys(entries).length > 0, 'must declare at least one entrypoint')
     // One workflow has one public name; two names for one file would leave one of
     // them unresolvable.
@@ -193,7 +190,7 @@ export const workflowPackManifestSchema = z.object({
    */
   skill: z
     .object({
-      name: pluginName.refine(name => !reservedSkillNames.includes(name), {
+      name: pluginNameSchema.refine(name => !reservedSkillNames.includes(name), {
         error: issue =>
           `"${String(issue.input)}" is ${issue.input === ARCHON_SKILL_NAME ? 'the name of the Archon skill' : 'a retired Archon skill folder that archon skill add deletes'}; choose another skill name`,
       }),
