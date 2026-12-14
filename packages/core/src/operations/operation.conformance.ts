@@ -27,6 +27,7 @@ import {
 } from './operation';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
+import { runResumeConformance } from './run-resume.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -63,6 +64,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   triggerConformance,
   runOperationsConformance,
+  runResumeConformance,
   capacityConformance,
   homeBackupConformance,
 ];
