@@ -195,7 +195,7 @@ test.each([
       click?.();
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(requests).toEqual(
-        confirmed ? [{ path: '/api/workflows/runs/abandon-run/abandon', method: 'POST' }] : []
+        confirmed ? [{ path: '/api/workflows/runs/abandon', method: 'POST' }] : []
       );
     } finally {
       globalThis.fetch = originalFetch;

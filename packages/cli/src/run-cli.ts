@@ -567,8 +567,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowResume(route);
         case 'pause':
           return await workflowRoutes.runWorkflowPause(route);
-        case 'abandon':
-          return await workflowRoutes.runWorkflowAbandon(route);
         case 'end-turn':
           return await workflowRoutes.runWorkflowEndTurn(route);
         case 'attention':

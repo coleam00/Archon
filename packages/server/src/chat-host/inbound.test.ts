@@ -567,7 +567,7 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
     await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
   ).toMatchObject({
     status: 'refused',
-    abandonHint: expect.stringContaining(`archon workflow abandon ${started.id}`),
+    abandonHint: expect.stringContaining(`archon workflow abandon --run ${started.id}`),
   });
   expect((await getWorkflowRun(started.id))?.status).toBe('running');
 });

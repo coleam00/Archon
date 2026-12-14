@@ -134,3 +134,28 @@ test('a cancel refused because the run already finished shows the reason and off
   expect(container.textContent).toContain(message);
   expect(hasAbandon(container)).toBe(false);
 });
+
+test('a refused abandon shows the refusal where it was clicked', async () => {
+  const message = "Cannot abandon run with status 'completed'.";
+  answer = () =>
+    Response.json({ error: message, refusal: { code: 'not_running', message } }, { status: 409 });
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const abandon = [...mounted.container.querySelectorAll('button')].find(
+    b => b.textContent === 'Abandon'
+  );
+  if (!abandon) throw new Error('no Abandon button');
+  try {
+    await act(async () => abandon.click());
+    await settle();
+  } finally {
+    globalThis.confirm = confirm;
+  }
+  expect(mounted.container.textContent).toContain(message);
+});

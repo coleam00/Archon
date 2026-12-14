@@ -3,6 +3,7 @@ import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { existsSync, statSync } from 'node:fs';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /** Only a zero-row pause CAS produces this error; storage failures must propagate. */
 export class WorkflowRunPauseConflictError extends Error {
@@ -211,11 +212,11 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', parentRunId)}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
   const restart = supersedesCommand(runId);
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`
-    : `If the checkout is gone, end it with archon workflow abandon ${runId}, then start it again from its record with: ${restart}`;
+    : `If the checkout is gone, end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}, then start it again from its record with: ${restart}`;
 }
 
 /**
@@ -307,7 +308,7 @@ export class ResumeOutcomeUnknownError extends Error {
     super(
       `Run ${runId} is not continued by itself: ${cause}. It stays ${status}.${rerun} ` +
         `Check what ${them} did, then resume it by hand with ` +
-        `archon workflow resume ${runId}, or abandon it with archon workflow abandon ${runId}.`
+        `archon workflow resume ${runId}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`
     );
     this.name = 'ResumeOutcomeUnknownError';
   }
