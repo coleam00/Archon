@@ -185,10 +185,12 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
  * `listHeldItemStarts` matches them. The one reader of an item's starts for the end rule,
  * `workflow end` and the stop rule.
  *
- * Unprepared bindings are read before queued requests: a start moves from unprepared to
- * queued to run, each move in one transaction, so a start that moves between the two reads
- * is still seen in its later state. Read the other way, a binding queued between them is in
- * neither.
+ * Unprepared bindings are read before queued requests: a start moves forward from
+ * unprepared to queued to run, each move in one transaction, so a start that moves forward
+ * between the two reads is still seen in its later state. Read the other way, a binding
+ * queued between them is in neither. One move goes back: a queued start whose trigger file
+ * changed returns to pending (`returnQueuedStartToPreparation`). Landing between the two
+ * reads, it is in neither for that read, and seen as unprepared on the next.
  */
 async function listItemStarts(itemId: string): Promise<ItemStart[]> {
   const item = await itemsDb.getItem(itemId);
@@ -215,8 +217,10 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  *
  * The reads follow the way a start moves: the candidates, then each item's starts
  * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
- * A start that exists at the first read is then seen in whatever state it has reached, so a
- * hand-off from one stage to the next never shows as a stop; the read again only drops runs.
+ * A start that exists at the first read and only moves forward is then seen in whatever
+ * state it has reached, so a hand-off from one stage to the next does not show as a stop.
+ * A queued start sent back to preparation between the starts reads can show the stop for
+ * one read (`listItemStarts`). The read again only drops runs.
  */
 async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
