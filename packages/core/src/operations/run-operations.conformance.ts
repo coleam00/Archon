@@ -113,11 +113,11 @@ export function runOperationsConformance(host: ConformanceHost): void {
       );
     });
 
-    test('a running run no owner answers for is refused, and the refusal names abandon', async () => {
+    test('a running run no owner answers for is refused, with abandon as its next step', async () => {
       const runId = await ownerlessRun('build');
-      const outcome = await call('run_cancel', { run: runId });
-      expect(outcome).toEqual(refused('no_owner_answered'));
-      expect(!outcome.ok && outcome.refusal.message).toContain(`abandon --run ${runId}`);
+      expect(await call('run_cancel', { run: runId })).toEqual(
+        refused('no_owner_answered', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -126,7 +126,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
       await host.store.updateWorkflowRun(runId, {
         metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
       });
-      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_stopped'));
+      expect(await call('run_cancel', { run: runId })).toEqual(
+        refused('not_stopped', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -168,7 +170,12 @@ export function runOperationsConformance(host: ConformanceHost): void {
           refused: [
             {
               runId: running,
-              refusal: { code: 'no_owner_answered', message: expect.any(String) },
+              refusal: {
+                code: 'no_owner_answered',
+                message: expect.any(String),
+                runId: running,
+                next: 'abandon',
+              },
             },
           ],
         })

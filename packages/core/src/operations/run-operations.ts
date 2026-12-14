@@ -6,7 +6,6 @@
  * the surface's `continueRun`. The operator table (`./operator-operations`) holds them, and
  * every surface reaches them through it.
  */
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   isResumableRunStatus,
@@ -46,6 +45,11 @@ import {
   type CancelWorkflowResult,
   type WorkflowOperations,
 } from './workflow-operations';
+
+/** What `run_cancel` reads: the target, and the one engine operation that cancels. */
+export type RunCancelDeps = RunTargetDeps & {
+  operations: Pick<WorkflowOperations, 'cancelWorkflow'>;
+};
 
 export type RunOperationDeps = RunTargetDeps & {
   operations: Pick<
@@ -105,15 +109,33 @@ function someRefusedMessage(
 }
 
 /**
+ * The engine's statement that abandon is the operator's next step, once the run's process is
+ * confirmed gone. Each surface offers abandon exactly when it is set, spelled its own way.
+ */
+const abandonNextSchema = z.literal('abandon').optional();
+
+/**
  * Why one run was not cancelled. `not_running`, `starting`, `no_owner_answered` and
- * `not_stopped` are `cancelWorkflow`'s own reasons (`CancelRefusal`), with its message.
+ * `not_stopped` are `cancelWorkflow`'s own reasons (`CancelRefusal`), with its message. The
+ * two a live owner decides name the run, which a surface needs to spell abandon when `next`
+ * says so.
  */
 const runCancelRunRefusalSchema = z.discriminatedUnion('code', [
   notPermittedRefusalSchema,
   z.object({ code: z.literal('not_running'), message: z.string() }),
   z.object({ code: z.literal('starting'), message: z.string() }),
-  z.object({ code: z.literal('no_owner_answered'), message: z.string() }),
-  z.object({ code: z.literal('not_stopped'), message: z.string() }),
+  z.object({
+    code: z.literal('no_owner_answered'),
+    message: z.string(),
+    runId: z.string(),
+    next: abandonNextSchema,
+  }),
+  z.object({
+    code: z.literal('not_stopped'),
+    message: z.string(),
+    runId: z.string(),
+    next: abandonNextSchema,
+  }),
 ]);
 type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
 
@@ -123,17 +145,24 @@ type RunCancelRunRefusal = z.infer<typeof runCancelRunRefusalSchema>;
  * check; `stopped`, its live owner process `pid` was stopped before the run was recorded
  * `cancelled`.
  */
-export const runCancelledSchema = z.object({
+const runCancelledFields = {
   runId: z.string(),
   workflowName: z.string(),
-  stop: z.enum(['pending', 'cooperative', 'stopped']),
-  pid: z.number().optional(),
   cleanupWarnings: z.array(z.string()),
-  /** Sub-runs the stop could not cancel; they may still be running. */
-  cascadeFailures: z.number().optional(),
-  /** The paused parent run that was blocked on this sub-run; it stays paused. */
-  blockedParentRunId: z.string().optional(),
-});
+};
+export const runCancelledSchema = z.discriminatedUnion('stop', [
+  z.object({ ...runCancelledFields, stop: z.literal('pending') }),
+  z.object({ ...runCancelledFields, stop: z.literal('cooperative') }),
+  z.object({
+    ...runCancelledFields,
+    stop: z.literal('stopped'),
+    pid: z.number(),
+    /** Sub-runs the stop could not cancel; they may still be running. */
+    cascadeFailures: z.number().optional(),
+    /** The paused parent run that was blocked on this sub-run; it stays paused. */
+    blockedParentRunId: z.string().optional(),
+  }),
+]);
 export type RunCancelled = z.infer<typeof runCancelledSchema>;
 
 export const runCancelRefusalSchema = z.discriminatedUnion('code', [
@@ -193,7 +222,7 @@ function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled
 
 /** Cancel one run through `cancelWorkflow`, which owns every lifecycle and permission rule. */
 async function cancelOne(
-  deps: RunOperationDeps,
+  deps: RunCancelDeps,
   run: WorkflowRun,
   actor: RunActor
 ): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
@@ -212,13 +241,10 @@ async function cancelOne(
     if (error instanceof RunActionForbiddenError)
       return { ok: false, refusal: notPermittedRefusal(error) };
     if (!(error instanceof CancelRefusedError)) throw error;
-    // Cancel never records `cancelled` for a run it cannot prove stopped; abandon is the
-    // operator's explicit call that its process is gone.
-    const next =
-      error.reason === 'no_owner_answered'
-        ? `\nOnly once you have confirmed its process is gone, abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
-        : '';
-    return { ok: false, refusal: { code: error.reason, message: `${error.message}${next}` } };
+    const { reason: code, message, next } = error;
+    if (code === 'not_running' || code === 'starting')
+      return { ok: false, refusal: { code, message } };
+    return { ok: false, refusal: { code, message, runId: run.id, ...(next ? { next } : {}) } };
   }
 }
 
@@ -232,7 +258,7 @@ export const runCancelResultSchema = z.object({
  * `all` each of them, in start order. With `all`, every run is attempted, and any refusal
  * refuses the operation as `some_refused`, so a result always means everything asked was done.
  */
-const run_cancel = operation(operatorDeclarations.run_cancel, {
+const run_cancel = operationOver<RunCancelDeps>()(operatorDeclarations.run_cancel, {
   input: runTargetSchema,
   result: runCancelResultSchema,
   refusals: {

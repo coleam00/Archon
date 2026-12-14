@@ -512,7 +512,7 @@ test('a failed resume reports the recorded answer as not resumed, not refused', 
   });
 });
 
-test('cancel without a live owner carries an explicit abandon hint', async () => {
+test('a refused cancel carries an abandon hint exactly when the engine names abandon next', async () => {
   const started = await run();
   expect(
     await action({ runId: started.id, action: 'cancel', sender: { platformUserId: 'starter' } })
@@ -521,6 +521,15 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
     abandonHint: expect.stringContaining(`archon workflow abandon --run ${started.id}`),
   });
   expect((await getWorkflowRun(started.id))?.status).toBe('running');
+
+  const paused = await run(true);
+  const refused = await action({
+    runId: paused.id,
+    action: 'cancel',
+    sender: { platformUserId: 'starter' },
+  });
+  expect(refused).toMatchObject({ status: 'refused' });
+  expect(refused).not.toHaveProperty('abandonHint');
 });
 
 test('message failures send an error reply despite the lock swallowing handler failures', async () => {
