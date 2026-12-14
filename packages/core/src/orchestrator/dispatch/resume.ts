@@ -7,7 +7,7 @@ import {
   leasedResumeCursor,
   type RunOwnerLease,
 } from '@archon/workflows/store';
-import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { spellRunCommand } from '@archon/workflows/deps';
 import { resumeRefusalOf, type ResumeRefusal } from '../../operations/workflow/resume-refusal';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
@@ -145,7 +145,7 @@ async function noticeIgnoredOverrides(
   resumableRun: WorkflowRun
 ): Promise<void> {
   const resumeStateLabel = formatResumableRunState(resumableRun.status);
-  const abandon = spellWorkflowCommand(platform, `abandon ${resumableRun.id}`);
+  const abandon = spellRunCommand(platform, 'abandon', resumableRun.id);
   const suppliedModelBindingNames = [
     ...Object.keys(options?.modelOverrides?.tiers ?? {}),
     ...Object.keys(options?.modelOverrides?.aliases ?? {}),
@@ -225,16 +225,16 @@ async function reportRefusedResume(
 
 /**
  * A resume refusal as chat shows it: an hourglass when the run resumes once other work ends,
- * a warning otherwise. `workflowName` names the run once its record was read.
+ * a warning otherwise.
  */
-export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: string): string {
+function chatResumeRefusalText(refusal: ResumeRefusal, workflowName: string): string {
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
     case 'held':
-      return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
+      return `⏳ **${workflowName}** cannot resume yet. ${refusal.message}`;
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

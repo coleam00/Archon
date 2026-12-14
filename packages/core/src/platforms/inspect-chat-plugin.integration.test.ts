@@ -95,11 +95,13 @@ input.on('close', () => process.exit(0));
     const executable = loadable({ after: 'process.exit(0);' });
     const spawns = recordSpawns();
     const realStop = pluginProcess.stopOwnedGroup;
-    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async child => {
-      const [plugin] = spawns.children;
-      if (plugin.exitCode === null && plugin.signalCode === null) await once(plugin, 'exit');
-      await realStop(child);
-    });
+    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(
+      async (child, spawnedAt) => {
+        const [plugin] = spawns.children;
+        if (plugin.exitCode === null && plugin.signalCode === null) await once(plugin, 'exit');
+        await realStop(child, spawnedAt);
+      }
+    );
     const kill = spyOn(process, 'kill');
     try {
       expect((await inspectChatPlugin(executable)).id).toBe('fixture');

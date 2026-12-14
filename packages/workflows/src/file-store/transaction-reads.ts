@@ -2,6 +2,7 @@ import {
   answeredPauseContinuation,
   isAttentionQueueRow,
   isContainerRun,
+  isResumableRunStatus,
   isScheduledWorkflowResume,
   LIVE_WORKFLOW_STATUSES,
   pendingScheduledResume,
@@ -30,6 +31,7 @@ type TransactionReads = Pick<
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'listMetricRecords'
   | 'listAttentionWaitStarts'
   | 'listWorkflowNoticeRows'
@@ -64,16 +66,12 @@ export const listRunEvents = (
 export const newestFirst = (rows: WorkflowRun[]): WorkflowRun[] =>
   rows.sort((a, b) => b.started_at.getTime() - a.started_at.getTime());
 
-/** Resumable without a cursor; a `running` run needs a matching `ownerless` cursor too. */
-export const isResumable = (run: WorkflowRun): boolean =>
-  run.status === 'paused' || run.status === 'failed';
-
 /** A run `cancelResumableRunsForConversation(conversationId)` cancels. */
 export const isConversationResetTarget = (run: WorkflowRun, conversationId: string): boolean =>
   (run.conversation_id === conversationId || run.parent_conversation_id === conversationId) &&
-  (run.status === 'paused' || run.status === 'failed');
+  isResumableRunStatus(run.status);
 
-// An answered gate has no time of its own; it sorts after every timed continuation.
+// An answered attention wait has no time of its own; it sorts after every timed continuation.
 function continuationTime(run: WorkflowRun): number {
   const retry = run.metadata.continuation_retry_at;
   const wait = pendingWorkflowWaitDeadline(run);
@@ -147,6 +145,8 @@ export function createTransactionReads(
     listWorkflowEvents: async (id, options) =>
       listEvents(id).filter(event => !options?.excludeEventTypes?.includes(event.event_type)),
     listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
+    // File-store event data is always a parsed object, so the general read returns it as stored.
+    listUsageHistories: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     listAttentionWaitStarts: async () =>
       events
         .filter(

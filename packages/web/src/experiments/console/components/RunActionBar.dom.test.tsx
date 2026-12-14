@@ -79,3 +79,177 @@ test('an accepted resume shows what the server started', async () => {
   );
   expect(container.querySelector('.text-error')).toBeNull();
 });
+
+const runningRun = toRun({
+  id: 'running-run',
+  workflow_name: 'deliver',
+  codebase_id: null,
+  status: 'running',
+  started_at: '2026-12-07T10:00:00.000Z',
+});
+
+/** Click Cancel on a running run, confirming it, and return what the bar then shows. */
+async function clickCancel(): Promise<HTMLElement> {
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={runningRun} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const cancel = [...mounted.container.querySelectorAll('button')].find(
+    b => b.textContent === 'Cancel'
+  );
+  if (!cancel) throw new Error('no Cancel button');
+  try {
+    await act(async () => cancel.click());
+    await settle();
+  } finally {
+    globalThis.confirm = confirm;
+  }
+  return mounted.container;
+}
+
+const hasAbandon = (container: HTMLElement): boolean =>
+  [...container.querySelectorAll('button')].some(b => b.textContent === 'Abandon');
+
+test('a cancel refused because no owner answered shows the reason and offers Abandon', async () => {
+  const message = 'No live owner answered for run running-run.';
+  answer = () =>
+    Response.json(
+      { error: message, refusal: { code: 'no_owner_answered', message } },
+      { status: 409 }
+    );
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(true);
+});
+
+test('a cancel refused because the run already finished shows the reason and offers no Abandon', async () => {
+  const message = 'Run running-run finished before cancel; nothing to cancel.';
+  answer = () =>
+    Response.json({ error: message, refusal: { code: 'not_running', message } }, { status: 409 });
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(false);
+});
+
+test('a refused abandon shows the refusal where it was clicked', async () => {
+  const message = "Cannot abandon run with status 'completed'.";
+  answer = () =>
+    Response.json({ error: message, refusal: { code: 'not_running', message } }, { status: 409 });
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const abandon = [...mounted.container.querySelectorAll('button')].find(
+    b => b.textContent === 'Abandon'
+  );
+  if (!abandon) throw new Error('no Abandon button');
+  try {
+    await act(async () => abandon.click());
+    await settle();
+  } finally {
+    globalThis.confirm = confirm;
+  }
+  expect(mounted.container.textContent).toContain(message);
+});
+
+const buttonsOf = (container: HTMLElement): string[] =>
+  [...container.querySelectorAll('button')].map(b => b.textContent ?? '');
+
+/** Click Pause on a running run, recording each request the bar sends, and return what it shows. */
+interface Sent {
+  url: string;
+  init: RequestInit | undefined;
+}
+
+async function clickPause(): Promise<{ container: HTMLElement; requests: Sent[] }> {
+  const requests: Sent[] = [];
+  const send = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requests.push({ url: String(input), init });
+      return answer();
+    },
+    { preconnect: send.preconnect }
+  );
+  try {
+    const mounted = await mount(
+      <MemoryRouter>
+        <RunActionBar run={runningRun} />
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const pause = [...mounted.container.querySelectorAll('button')].find(
+      b => b.textContent === 'Pause'
+    );
+    if (!pause) throw new Error('no Pause button');
+    await act(async () => pause.click());
+    await settle();
+    return { container: mounted.container, requests };
+  } finally {
+    globalThis.fetch = send;
+  }
+}
+
+test('a running run offers Pause, which asks for the pause of that run and says it was requested', async () => {
+  answer = () =>
+    Response.json({
+      runs: [
+        {
+          runId: 'running-run',
+          workflowName: 'deliver',
+          requestedAt: '2026-12-07T10:05:00.000Z',
+          alreadyRequested: false,
+        },
+      ],
+    });
+  const { container, requests } = await clickPause();
+  const posted = requests.find(r => r.url.endsWith('/api/workflows/runs/pause'));
+  expect(posted?.init?.method?.toUpperCase()).toBe('POST');
+  expect(JSON.parse(String(posted?.init?.body))).toEqual({ run: 'running-run' });
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    'Pause requested; the run pauses when its running nodes finish.'
+  );
+});
+
+test('a pause refused because no owner answered shows the reason', async () => {
+  const message = 'No live owner answered for run running-run on this host.';
+  answer = () =>
+    Response.json(
+      { error: message, refusal: { code: 'no_owner_answered', message } },
+      { status: 409 }
+    );
+  const { container } = await clickPause();
+  expect(container.textContent).toContain(message);
+  expect(container.querySelector('[role="status"]')).toBeNull();
+});
+
+test('a running run whose pause is already requested offers no Pause', async () => {
+  const requested = toRun({
+    id: 'running-run',
+    workflow_name: 'deliver',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-07T10:00:00.000Z',
+    operator_pause: {
+      state: 'requested',
+      requested: { at: '2026-12-07T10:05:00.000Z', by: null, via: 'web', fromRun: null },
+      pausedAt: null,
+    },
+  });
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={requested} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(buttonsOf(mounted.container)).toContain('Cancel');
+  expect(buttonsOf(mounted.container)).not.toContain('Pause');
+});

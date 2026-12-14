@@ -1,11 +1,10 @@
 import {
   RESUMABLE_WORKFLOW_STATUSES,
-  TERMINAL_WORKFLOW_STATUSES,
   attentionForm,
-  readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
+  removedPauseRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -14,63 +13,14 @@ import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-ru
 import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
-import {
-  signalWorkflowWaitRequestSchema,
-  type SignalWorkflowWaitRequest,
-} from '../../schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { isSubrun } from './teardown';
-import { removeRunFiles, type RunFilesReport } from '../../services/cleanup/run-files';
 import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-export async function signalWorkflowWait(
-  ctx: OperationContext,
-  runId: string,
-  request: SignalWorkflowWaitRequest,
-  actor: RunActor
-): Promise<{ signaled: boolean }> {
-  const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
-  await ctx.assertMayAct(run, actor, 'signal');
-  const wait = readWorkflowWaitContext(run.metadata?.wait);
-  const { event, occurrence, resumeAt, payload } = signalWorkflowWaitRequestSchema.parse(request);
-  if (
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
-  )
-    return { signaled: false };
-  return ctx.store.signalWorkflowWait(runId, wait, payload);
-}
-
-/**
- * Delete a terminal run's row, then its files. A file that cannot be removed is logged with
- * its path and returned in the report; the row stays deleted, and
- * `archon workflow cleanup --orphans` removes the file later.
- */
-export async function deleteWorkflowRun(
-  ctx: OperationContext,
-  runId: string,
-  actor: RunActor
-): Promise<RunFilesReport> {
-  const run = await ctx.getRunOrThrow(runId, 'operations.workflow_delete_lookup_failed');
-  await ctx.assertMayAct(run, actor, 'delete');
-  if (!TERMINAL_WORKFLOW_STATUSES.includes(run.status))
-    throw new Error(`Cannot delete workflow in '${run.status}' status — cancel it first`);
-  await ctx.store.deleteWorkflowRun(runId);
-  const report = await removeRunFiles([run], ctx.store);
-  if (report.failed.length > 0 || report.unlocated.length > 0)
-    getLog().warn(
-      { runId, failed: report.failed, unlocated: report.unlocated },
-      'operations.workflow_run_files_remove_failed'
-    );
-  return report;
 }
 
 /** How many active runs one listing page holds; the dashboard shows one page. */
@@ -156,8 +106,12 @@ export async function resumeWorkflow(
         'whose owner is gone can be resumed.'
     );
   }
-  // A bare resume continues a message-form wait with empty text, which keeps waits from
-  // before answers continuable. Any other form has no answer to continue with.
+  // A pause an older version recorded in a shape this build removed takes only abandon, as
+  // attention says; the engine's claim refuses it too, by the same rule.
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) throw notResumableError(removed);
+  // A bare resume continues a message-form wait with empty text. Any other form has no
+  // answer to continue with.
   const wait = pausedAttentionWait(run);
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
     throw new ResumeRefusedError({

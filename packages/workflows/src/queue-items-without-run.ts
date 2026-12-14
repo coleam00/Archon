@@ -23,6 +23,7 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
   refusedStartRef,
@@ -31,7 +32,7 @@ import {
   usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
-import { refusalText } from './attention-text';
+import { refusalReasonText, stopCause } from './attention-text';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   queueItemOf,
@@ -53,7 +54,7 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
-import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
+import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
 import { recordedResumeRefusal } from './schemas/workflow-run';
@@ -72,7 +73,8 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import type { IWorkflowStore, WorkflowStoreKind } from './store';
+import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
+import type { DagUsageEventRow, IWorkflowStore, WorkflowStoreKind } from './store';
 import type { PreparingStart } from './resource-start-store';
 
 /** The store reads an ask's queue item needs. */
@@ -252,6 +254,7 @@ export type StoppedItemStore = Pick<
   IWorkflowStore,
   | 'listStoppedItemRuns'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'getItem'
   | 'getItemPriority'
   | 'getCodebase'
@@ -278,8 +281,8 @@ export async function stoppedQueueItem(
   codebases: CodebaseCache = new Map(),
   /** A failed run's `workflow_failed` events, which carry what failed first. */
   failedEvents: readonly WorkflowEventRow[] = [],
-  /** For a run that failed with an unknown outcome, its live ones (`liveUnknownOutcomes`). */
-  unknownNodes: readonly string[] = []
+  /** For a failed run, its live unknown outcomes (`liveUnknownOutcomes`). */
+  unknownOutcomes: readonly LiveUnknownOutcome[] = []
 ): Promise<StoppedQueueItem | null> {
   if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
@@ -288,6 +291,7 @@ export async function stoppedQueueItem(
   };
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
+  const cause = stopCause(stopped);
   return {
     kind: 'stopped',
     ref: stoppedItemRef(run.id),
@@ -298,10 +302,10 @@ export async function stoppedQueueItem(
     labels: {},
     pausedAt: stopped.refused?.at(-1)?.refusedAt ?? run.completed_at?.toISOString() ?? null,
     stoppedIn: { runId: run.id, workflow: run.workflow_name, outcome: run.completed_outcome },
-    summary: stopped.summary,
-    ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
-    ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
-    ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
+    // Its summary, and the limit, refused starts and unread files it recorded, when set.
+    ...stopped,
+    ...(cause === undefined ? {} : { cause }),
+    ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     checkout: codebase?.default_cwd ?? null,
   };
@@ -323,15 +327,17 @@ async function runCodebase(
  * Why a failed run failed, as `workflow get` says it: the first failed node's error from the
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
- * A run that failed with stop reason `outcome_unknown` also names its live unknown outcomes
- * (`liveUnknownOutcomes`): an instance's or loop body's own step path. A launch failure's error
- * can carry setup output and local paths, and attention reaches watchers, so it reads only as
- * its fixed reason; `workflow get` keeps the full error.
+ * A launch failure's error can carry setup output and local paths, and attention reaches
+ * watchers, so it reads only as its fixed reason; `workflow get` keeps the full error. A run
+ * that failed with stop reason `outcome_unknown` also names its live unknown outcomes
+ * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
+ * record cannot be read, that is the error, whatever failed first: the terminal record may
+ * predate the row becoming unreadable, and only this says that a resume runs the node again.
  */
 function failedStop(
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
-  unknownNodes: readonly string[]
+  unknownOutcomes: readonly LiveUnknownOutcome[]
 ): NonNullable<StoppedQueueItem['failed']> {
   if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
   let record: TerminalRecord | null = null;
@@ -345,13 +351,17 @@ function failedStop(
   }
   const reason = terminalReason(record)[0];
   const recorded = run.metadata.error;
-  const error =
-    reason !== undefined && reason.trim() !== ''
+  const { cause, rerun } = describeUnknownOutcomes(unknownOutcomes);
+  const error = unknownOutcomes.some(outcome => outcome.recordUnreadable)
+    ? `${cause}.${rerun}`
+    : reason !== undefined && reason.trim() !== ''
       ? reason
       : typeof recorded === 'string' && recorded.trim() !== ''
         ? recorded
         : null;
-  return isOutcomeUnknownRun(run) ? { error, outcomeUnknown: [...unknownNodes] } : { error };
+  return isOutcomeUnknownRun(run)
+    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) }
+    : { error };
 }
 
 /**
@@ -378,10 +388,11 @@ export async function stoppedItems(
   const unknownRuns = runs.filter(
     (run): run is WorkflowRun => !isAttentionDegraded(run) && isOutcomeUnknownRun(run)
   );
+  // Rows as stored, so the rule reads each one itself (`readNodeRow`).
   const unknownEvents =
     unknownRuns.length === 0
-      ? new Map<string, WorkflowEventRow[]>()
-      : await store.listEventsForRuns(
+      ? new Map<string, DagUsageEventRow[]>()
+      : await store.listUsageHistories(
           unknownRuns.map(run => run.id),
           UNKNOWN_OUTCOME_EVENT_TYPES
         );
@@ -392,15 +403,12 @@ export async function stoppedItems(
     }
     if (await isStopHidden(store, run)) continue;
     if (await goesOnElsewhere(store, run)) continue;
-    const unknownNodes = isOutcomeUnknownRun(run)
-      ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
-      : [];
     const item = await stoppedQueueItem(
       store,
       run,
       codebases,
       failedEvents.get(run.id),
-      unknownNodes
+      isOutcomeUnknownRun(run) ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? []) : []
     );
     if (item !== null) items.push(item);
   }
@@ -410,12 +418,13 @@ export async function stoppedItems(
 /**
  * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
  * or abandoned, even past an item end. A step's launch failure is the run-failure list's
- * (`runFailureListed`), listed there by its own closing rule and not again as a stop. Any other
- * is hidden once its item needs nothing more.
+ * while it is failed (`runFailureListed`), listed there by its own closing rule and not again as
+ * a stop; once abandoned it is listed as the cancelled stop it is. Any other is hidden once its
+ * item needs nothing more.
  */
 async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (isOutcomeUnknownRun(run)) return false;
-  return runFailureListed(run.metadata) || isItemDone(store, run.item_id);
+  return runFailureListed(run) || isItemDone(store, run.item_id);
 }
 
 /** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
@@ -435,8 +444,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
  * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start or
- * limit); one that names a refusal or a limit is still listed there.
+ * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
+ * or incomplete hand-off); one that names one is still listed there.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
@@ -447,6 +456,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
+    stopped?.handOffIncomplete === undefined &&
     links.some(link => isPartLink(link, itemId))
   );
 }
@@ -489,7 +499,8 @@ export async function runFailedItems(
       continue;
     }
     // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
-    // nothing else watches, so the item's state must not hide it; its abandon dismisses it.
+    // nothing else watches, so the item's state must not hide it; its abandon takes it off
+    // this list, and a step's is then its item's cancelled stop like any other abandoned step.
     if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);
@@ -646,9 +657,9 @@ export async function usageLimitedStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
- * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
- * here changes them.
+ * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
+ * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
+ * those are; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
@@ -674,12 +685,11 @@ export async function refusedStartItems(
         hostId,
         workflow,
         itemKey,
-        reason: refusal.reason,
-        reasonText: refusalText(refusal.reason),
-        ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
-        ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
-        ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
+        // The refusal as its row records it: its reason and the detail that goes with it.
+        ...refusal,
+        reasonText: refusalReasonText(refusal),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
+        retryable: start.retryable,
       },
     });
   }
@@ -706,6 +716,30 @@ function wakerCommands(kind: WorkflowStoreKind): string[] {
  */
 export interface WakerAbsence {
   lastPass: string | null;
+}
+
+/**
+ * The install's trigger files with `on` that do not read, as its one queue item, for
+ * `AttentionQueueSource.itemsWithoutRun`; none when every file reads. The host reads the
+ * files: the workflow package knows no trigger directory. The item records no time, since
+ * nothing records when a file stopped reading; it closes once every file is fixed or removed.
+ */
+export function unreadTriggerFilesItems(
+  files: readonly TriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'unread_trigger_files',
+      ref: UNREAD_TRIGGER_FILES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
 }
 
 /** What a host supplies for the `no_waker` item. */

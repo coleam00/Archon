@@ -11,6 +11,7 @@ import {
 export async function inspectProviderPlugin(executable: string): Promise<ProviderPluginDescriptor> {
   const invalid = validateCommand(executable);
   if (invalid) throw new Error(invalid);
+  const spawnedAt = Date.now();
   const child = spawn(executable, [], {
     detached: process.platform !== 'win32',
     windowsHide: true,
@@ -44,7 +45,7 @@ export async function inspectProviderPlugin(executable: string): Promise<Provide
   } finally {
     clearTimeout(timer);
     try {
-      await stopOwnedGroup(child);
+      await stopOwnedGroup(child, spawnedAt);
     } finally {
       child.stdin.destroy();
       child.stdout.destroy();

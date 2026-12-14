@@ -4,7 +4,6 @@ import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
   DEFAULT_TOOL_CALL_ATTENTION_MS,
-  liveWorkflowPolicy,
 } from '@archon/workflows/schemas/run-config';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
@@ -263,7 +262,7 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
   }
 
   if (global.workflows) {
-    result.workflows = { ...result.workflows, ...liveWorkflowPolicy(global.workflows) };
+    result.workflows = { ...result.workflows, ...global.workflows };
   }
 
   // Container backend defaults (folder projects)
@@ -302,7 +301,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
   result.tiers = mergeTiers(result.tiers, repo.tiers);
 
   if (repo.workflows) {
-    result.workflows = { ...result.workflows, ...liveWorkflowPolicy(repo.workflows) };
+    result.workflows = { ...result.workflows, ...repo.workflows };
   }
 
   mergeRepoProjectSettings(result, repo);

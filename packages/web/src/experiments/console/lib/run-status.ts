@@ -14,7 +14,7 @@ export type RunStatus = Exclude<components['schemas']['WorkflowRun']['status'], 
 
 export const statusLabel: Record<RunStatus, string> = {
   running: 'Running',
-  paused: 'Waiting for approval',
+  paused: 'Paused',
   failed: 'Failed',
   completed: 'Completed',
   cancelled: 'Cancelled',
@@ -75,6 +75,7 @@ function pausedStatusLabel(run: Run): string {
   if (run.wait.kind === 'attention')
     return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
+  if (run.wait.kind === 'children') return 'Waiting on sub-runs';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 

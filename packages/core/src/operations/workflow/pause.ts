@@ -7,6 +7,7 @@ import type { RunActor } from '../run-authorization';
 import type { OperationContext } from './context';
 import { unreachableOwner } from './run-actions';
 import { rootRunIdOf } from './teardown';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 /**
  * Why pause left a run unchanged.
@@ -77,7 +78,7 @@ function assertPausable(run: WorkflowRun): void {
       ? `it is already paused by an operator since ${paused.pausedAt ?? paused.requested.at}. ` +
         `Resume it with 'archon workflow resume ${run.id}'.`
       : run.status === 'paused'
-        ? 'it is paused at a gate, a wait or a sub-run, not running. Answer it or let it continue first.'
+        ? 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
         : run.status === 'pending'
           ? 'it has not started.'
           : `it is ${run.status}. Only a running run can be paused.`;
@@ -109,6 +110,6 @@ async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Prom
     `No live owner answered for run ${run.id} on this host (recorded owner: ${ownerName}). ` +
       `No executor would reach a node boundary, so run ${run.id} was not changed. ` +
       `If its process is gone, resume it with 'archon workflow resume ${run.id}' ` +
-      `or abandon it with 'archon workflow abandon ${run.id}'.`
+      `or abandon it with '${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}'.`
   );
 }

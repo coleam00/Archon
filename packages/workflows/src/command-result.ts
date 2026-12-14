@@ -1,7 +1,7 @@
 /**
  * What a `command:` name resolves to under a workflow source. `path` of a found or empty
  * command is the file as an author knows it (`plan.md`, `triage/plan.md`,
- * `<pack>/<workflow>/commands/plan.md`), the same whether the roots are a live checkout or
+ * `<pack>/[<group>/]<workflow>/commands/plan.md`), the same whether the roots are a live checkout or
  * a run's frozen capture. Kept free of dependencies so the flat and packaged readers can
  * both return it.
  */

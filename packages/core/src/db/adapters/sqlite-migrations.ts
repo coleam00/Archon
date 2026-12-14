@@ -199,6 +199,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_about_kind_column_failed',
+    apply: addItemWaitAboutKindColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -207,6 +213,24 @@ const sqliteMigrations: readonly Migration[] = [
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
     apply: addInstallHoldReasonColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_retries_receipt_column_failed',
+    apply: addRetriesReceiptColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_set_id_columns_failed',
+    apply: addInstallHoldSetIdColumns,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_run_configs_failed',
+    apply: addItemRunConfigs,
   },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
@@ -662,6 +686,39 @@ function addItemColumns(db: Database): void {
   );
 }
 
+// The run config an item carries; see migrations/000_combined.sql. Created here and not in
+// createSchema(), so this step knows the table is new and copies each item's config from its
+// latest run once, as the Postgres schema does. A later open finds the table and copies
+// nothing, so nothing changes an item's config by itself.
+function addItemRunConfigs(db: Database): void {
+  if (
+    prepareGet(
+      db,
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'remote_agent_item_run_configs'"
+    )
+  )
+    return;
+  db.run(`CREATE TABLE remote_agent_item_run_configs (
+    item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
+    run_config TEXT NOT NULL,
+    by_declared TEXT,
+    by_user_id TEXT,
+    via TEXT NOT NULL,
+    from_run_id TEXT,
+    from_node_path TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  // The latest run in the item's run order (start, then rowid), and only when its metadata
+  // reads and names a run config.
+  db.run(`INSERT INTO remote_agent_item_run_configs (item_id, run_config, via, created_at)
+    SELECT item_id, metadata -> '$.run_config', 'upgrade', started_at
+      FROM (SELECT r.item_id, r.metadata, r.started_at,
+                   ROW_NUMBER() OVER (PARTITION BY r.item_id ORDER BY r.started_at DESC, r.rowid DESC) AS n
+              FROM remote_agent_workflow_runs r WHERE r.item_id IS NOT NULL)
+     WHERE n = 1
+       AND CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.run_config') END IS NOT NULL`);
+}
+
 // The outcome a run completed with (#5660); see migrations/000_combined.sql.
 function addCompletedOutcomeColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('completed_outcome')) {
@@ -681,6 +738,21 @@ function addInstallHoldReasonColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_install_hold').has('reason')) {
     db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN reason TEXT');
   }
+}
+
+// The refused receipt a retry receipt retries; see migrations/000_combined.sql.
+function addRetriesReceiptColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
+    db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
+  }
+}
+
+// Which set of the install hold a row or an allow means; see migrations/000_combined.sql.
+function addInstallHoldSetIdColumns(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('set_id'))
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN set_id TEXT');
+  if (!columnNames(db, 'remote_agent_hold_allows').has('excepts_install_set_id'))
+    db.run('ALTER TABLE remote_agent_hold_allows ADD COLUMN excepts_install_set_id TEXT');
 }
 
 // writer_via: the surface a state write outside a run came through; older rows came
@@ -707,6 +779,15 @@ function addItemWaitSubjectColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_kind TEXT');
   if (!columns.has('subject_number'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_number INTEGER');
+}
+
+// The form of a wait's `about` (a commit or a branch), and why an older binary never meets
+// a branch wait; see migrations/000_combined.sql.
+function addItemWaitAboutKindColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('about_kind'))
+    db.run(
+      "ALTER TABLE remote_agent_item_waits ADD COLUMN about_kind TEXT NOT NULL DEFAULT 'commit'"
+    );
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

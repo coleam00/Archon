@@ -426,7 +426,7 @@ describe('CodexProvider', () => {
         const original = tool(async () => 'unused');
         const first = resultOf(await run(provider, { nativeTools: [original] }));
         const changed = { ...original };
-        if (change === 'name') changed.name = 'manage_run';
+        if (change === 'name') changed.name = 'sample_tool';
         if (change === 'description') changed.description = 'Changed meaning';
         if (change === 'schema')
           changed.inputSchema = { properties: { confirm: { kind: 'boolean' } }, required: [] };
@@ -438,7 +438,7 @@ describe('CodexProvider', () => {
                 change === 'removed'
                   ? []
                   : change === 'added'
-                    ? [original, { ...original, name: 'manage_run' }]
+                    ? [original, { ...original, name: 'sample_tool' }]
                     : [changed],
             },
             first.sessionId
@@ -1464,6 +1464,14 @@ describe('CodexProvider', () => {
       );
       expect(env.HOME).toBe(process.env.HOME as string);
       expect(env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
+    });
+
+    // An AI node withholds the install's home from its agent by blanking it in request env.
+    test("the agent gets the request's blank ARCHON_HOME over the host's", async () => {
+      expect(process.env.ARCHON_HOME).toBeTruthy();
+      const { provider, server } = providerWith();
+      await run(provider, { env: { ARCHON_HOME: '' } });
+      expect(server.processes[0].env.ARCHON_HOME).toBe('');
     });
 
     // #3562 renamed Archon's setup variables instead of stripping Codex's own names

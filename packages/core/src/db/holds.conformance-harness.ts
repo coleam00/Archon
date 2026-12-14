@@ -4,6 +4,7 @@
  * start's claim and slot, and the resume of a failed run. Called from each backend's
  * conformance test with its harness factory.
  */
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
@@ -209,12 +210,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
         codebase_id: held.id,
       });
       await store.claimPendingWorkflowRun(paused.id);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const { hold } = await holdOn(store, scope);
 
       const handId = crypto.randomUUID();
@@ -299,6 +295,81 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       // Lifting the allow holds the item again; lifting the hold would have ended the allow.
       expect(await store.liftHold(allowed)).toMatchObject({ lifted: 'allow' });
       expect(await start(store, site, 'hotfix', 'd')).toEqual({ status: 'held', holds: [hold] });
+    });
+  });
+
+  test('a set id names one set of a hold, also when a hold set again has the same time', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'sets');
+      const allowSite = { scope: 'project', projectKey: site.key } as const;
+      // One whole second, so both stores keep it exactly: the time cannot tell the sets apart.
+      const tick = '2026-01-01 00:00:00';
+      const atTick = () => db.query('UPDATE remote_agent_install_hold SET set_at = $1', [tick]);
+      const mine = await holdOn(store, INSTALL, 'updater');
+      await atTick();
+      await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
+      expect((await store.listHolds()).allows).toMatchObject([{ target: allowSite }]);
+      // Lifted as an older binary lifts it: the row goes, the allow stays behind.
+      await db.query("DELETE FROM remote_agent_install_hold WHERE id = 'install'");
+      const theirs = await holdOn(store, INSTALL, 'owner');
+      await atTick();
+      if (!mine.setId || !theirs.setId) throw new Error('an install hold was set without a set id');
+      expect(theirs.setId).not.toBe(mine.setId);
+
+      // The allow excepted the earlier set, so it does not open the one set again.
+      expect((await store.listHolds()).allows).toEqual([]);
+      const [held] = (await store.listHolds()).holds;
+      expect(await store.liftHold(INSTALL, { setId: mine.setId })).toEqual({ lifted: null });
+      expect((await store.listHolds()).holds).toEqual([held]);
+      expect(await store.liftHold(INSTALL, { setId: theirs.setId })).toMatchObject({
+        lifted: 'hold',
+        hold: { setBy: 'owner' },
+      });
+
+      // A scoped hold's set id is its own id, new on each set.
+      const scoped = await holdOn(store, allowSite);
+      expect(scoped.setId).toBe(scoped.hold.id);
+      await store.liftHold(allowSite);
+      const again = await holdOn(store, allowSite);
+      expect(await store.liftHold(allowSite, { setId: scoped.hold.id })).toEqual({ lifted: null });
+      expect(await store.liftHold(allowSite, { setId: again.hold.id })).toMatchObject({
+        lifted: 'hold',
+      });
+    });
+  });
+
+  test('an allow an older binary wrote, with no set id, does not open an install hold this binary set', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'legacy-allow');
+      const tick = '2026-01-01 00:00:00';
+      // Left behind by an older binary's lift of an install hold set at `tick`.
+      await db.query(
+        `INSERT INTO remote_agent_hold_allows (id, scope, project_key, set_by, excepts_install_at)
+           VALUES ($1, 'project', $2, 'lead', $3)`,
+        [crypto.randomUUID(), site.key, tick]
+      );
+      await holdOn(store, INSTALL, 'owner');
+      await db.query('UPDATE remote_agent_install_hold SET set_at = $1', [tick]);
+      expect((await store.listHolds()).allows).toEqual([]);
+      const [hold] = (await store.listHolds()).holds;
+      expect(await start(store, site, 'issue-1', 'a')).toEqual({ status: 'held', holds: [hold] });
+    });
+  });
+
+  test('an install hold an older binary set has no set id: a named lift keeps it, an allow still counts', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'older');
+      const allowSite = { scope: 'project', projectKey: site.key } as const;
+      await db.query(
+        "INSERT INTO remote_agent_install_hold (id, set_by, reason) VALUES ('install', 'older', NULL)"
+      );
+      const { hold, alreadySet, setId } = await holdOn(store, INSTALL);
+      expect({ alreadySet, setId }).toEqual({ alreadySet: true, setId: null });
+      const { allows } = await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
+      expect(allows).toMatchObject([{ excepts: hold }]);
+      expect((await store.listHolds()).allows).toHaveLength(1);
+      expect(await store.liftHold(INSTALL, { setId: 'any' })).toEqual({ lifted: null });
+      expect(await store.liftHold(INSTALL)).toMatchObject({ lifted: 'hold', hold });
     });
   });
 

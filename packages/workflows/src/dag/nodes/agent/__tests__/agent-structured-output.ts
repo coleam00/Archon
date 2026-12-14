@@ -21,7 +21,7 @@ import {
   runUsageWrites,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
-import type { DagNode, WorkflowDefinition } from '../../../../schemas';
+import type { DagNode } from '../../../../schemas';
 
 export function registerStructuredOutputTests() {
   describe('executeDagWorkflow -- output_format structured output', () => {
@@ -44,6 +44,7 @@ export function registerStructuredOutputTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -68,7 +69,7 @@ export function registerStructuredOutputTests() {
                 sessionId: 's',
                 tokens: usage,
                 cost: 0.1,
-                text: '<promise>COMPLETE</promise>',
+                text: 'Done.',
               };
             } else {
               yield {
@@ -78,7 +79,7 @@ export function registerStructuredOutputTests() {
                 ...(unknown ? { tokensUnknown: true } : { tokens: usage }),
                 ...(reask
                   ? { structuredOutput: calls === 1 ? {} : { done: true } }
-                  : { text: calls === 3 ? '<promise>COMPLETE</promise>' : 'Keep working.' }),
+                  : { text: calls === 3 ? 'Done.' : 'Keep working.' }),
               };
             }
           });
@@ -104,7 +105,13 @@ export function registerStructuredOutputTests() {
                     prompt: 'Work.',
                     fresh_context: false,
                     max_iterations: 3,
-                    ...(reask ? { until_field: 'done' } : { until: 'COMPLETE' }),
+                    ...(reask
+                      ? { until_field: 'done' }
+                      : {
+                          // The cwd counts iterations; the stream run completes on the
+                          // first, the iterations run on the third.
+                          until_bash: `echo >> iterations; test $(wc -l < iterations) -ge ${mode === 'stream' ? 1 : 3}`,
+                        }),
                   },
                 };
           }
@@ -281,85 +288,6 @@ export function registerStructuredOutputTests() {
       }
     }
 
-    for (const feedback of [true, false]) {
-      it(`keeps tokens unknown across interactive loop resume (feedback: ${feedback})`, async () => {
-        const workflow: WorkflowDefinition = {
-          name: 'unknown-gated',
-          description: 'Unknown token resume',
-          nodes: [
-            {
-              id: 'work',
-              kind: 'loop',
-              loop: {
-                prompt: 'Work.',
-                until: 'COMPLETE',
-                fresh_context: false,
-                max_iterations: 3,
-                interactive: true,
-                gate_message: 'Review.',
-              },
-            },
-          ],
-        };
-        mockSendQueryDag.mockImplementation(async function* () {
-          yield {
-            type: 'result',
-            sessionId: 's',
-            cost: 0.1,
-            tokensUnknown: true,
-            text: '<promise>COMPLETE</promise>',
-          };
-        });
-        const store = createMockStore();
-        const run = makeWorkflowRun('unknown-gated-run');
-        await executeDagWorkflow(
-          dagOptions({ deps: createMockDeps(store), cwd: testDir, workflow, workflowRun: run })
-        );
-        const approval = store.pauseWorkflowRun.mock.calls[0]?.[1];
-        expect(approval?.execution?.spend.tokens).toEqual({
-          source: 'unavailable',
-          reason: 'incomplete',
-        });
-        mockSendQueryDag.mockClear();
-        mockSendQueryDag.mockImplementation(async function* () {
-          yield {
-            type: 'result',
-            sessionId: 's',
-            cost: 0.2,
-            tokens: { input: 170, output: 20, cacheRead: 30, cacheWrite: 40 },
-            text: '<promise>COMPLETE</promise>',
-          };
-        });
-        const resumedStore = createMockStore();
-        await executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(resumedStore),
-            cwd: testDir,
-            workflow,
-            workflowRun: makeWorkflowRun(run.id, {
-              metadata: {
-                approval,
-                loop_feedback_given: feedback,
-                loop_user_input: feedback ? 'Continue.' : '',
-              },
-            }),
-          })
-        );
-        expect(mockSendQueryDag.mock.calls).toHaveLength(feedback ? 1 : 0);
-        const completed = persistedEvents(resumedStore).find(
-          event => event.event_type === 'node_completed' && event.step_name === 'work'
-        );
-        expect(completed?.data?.tokens).toBeUndefined();
-        const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
-        expect(record?.metadata?.spend.tokens).toEqual({
-          source: 'unavailable',
-          reason: 'incomplete',
-        });
-        expect(completed?.data?.cost_usd).toBeCloseTo(feedback ? 0.3 : 0.1);
-        expect(runUsageWrites(resumedStore).at(-1)?.total_tokens_unknown).toBe(true);
-      });
-    }
-
     it('uses structuredOutput from result when output_format is set', async () => {
       const structuredJson = { run_code_review: 'true', run_tests: 'false' };
 
@@ -470,6 +398,7 @@ export function registerStructuredOutputTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'codex',
         getCapabilities: mockCodexCapabilities,
       }));
@@ -557,6 +486,7 @@ export function registerStreamingTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));

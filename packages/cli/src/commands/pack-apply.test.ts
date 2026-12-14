@@ -64,4 +64,57 @@ describe('planApply', () => {
       expect.stringContaining("belongs to pack 'other' for git.example.com/acme/widgets"),
     ]);
   });
+
+  describe('an event file in the format before pack', () => {
+    const binding = {
+      bindingId: 'opened',
+      match: { kind: 'issue.lifecycle', actions: ['opened'] },
+      launch: { workflow: 'w', inputs: { stage: 'plan' } },
+    };
+    const envelope = { version: 1, pack: own('opened'), binding };
+    // The same name on both sides: only the content decides.
+    const run = (value: unknown, force: boolean) =>
+      planApply([desired('e.json', envelope)], [registered('e.json', value)], scope, force);
+
+    it("is rewritten without --force when its binding equals the pack's, whatever the key order", () => {
+      const reordered = {
+        launch: { inputs: { stage: 'plan' }, workflow: 'w' },
+        match: { actions: ['opened'], kind: 'issue.lifecycle' },
+        bindingId: 'opened',
+      };
+      for (const force of [false, true]) {
+        const plan = run(reordered, force);
+        expect(plan.rewrite.map(item => item.name)).toEqual(['e.json']);
+        expect(plan.takeOver).toEqual([]);
+        expect(plan.refused).toEqual([]);
+      }
+    });
+
+    it('is refused when a field differs, naming the field, and taken over only with --force', () => {
+      const edited = { ...binding, launch: { ...binding.launch, inputs: { stage: 'build' } } };
+      const refused = run(edited, false);
+      expect(refused.rewrite).toEqual([]);
+      expect(refused.refused).toEqual([
+        expect.stringContaining(
+          'differs from the binding the pack writes there in launch.inputs.stage.'
+        ),
+      ]);
+      const forced = run(edited, true);
+      expect(forced.takeOver.map(item => item.name)).toEqual(['e.json']);
+      expect(forced.refused).toEqual([]);
+    });
+
+    it("counts a hand-written file at a trigger config's path as written by hand", () => {
+      const config = { sourceInstanceId: 'archon', binding, pack: own('opened') };
+      const { pack: _, ...hand } = config;
+      const plan = planApply(
+        [desired('t.json', config)],
+        [registered('t.json', hand)],
+        scope,
+        false
+      );
+      expect(plan.rewrite).toEqual([]);
+      expect(plan.refused).toEqual([expect.stringContaining('counts as written by hand')]);
+    });
+  });
 });

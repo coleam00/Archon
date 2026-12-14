@@ -29,7 +29,6 @@ import type * as Providers from '@archon/providers';
 import type * as CodebaseDb from '../db/codebases';
 import type * as ConversationDb from '../db/conversations';
 import type * as SessionDb from '../db/sessions';
-import type * as CommandHandler from '../handlers/command-handler';
 import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
@@ -64,7 +63,6 @@ mock.module('@archon/paths/canonical-path', () => ({
 mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   ensureArchonWorkspacesPath: mock(() => Promise.resolve('/home/test/.archon/workspaces')),
@@ -104,11 +102,13 @@ const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =
 );
 
 mock.module('../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // A thread start reads its conversation again when it resolves the run's checkout.
-  getConversationById: () => mockGetOrCreateConversation('', ''),
+  // A thread start reads its binding again when it resolves the run's checkout.
+  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
+  selectConversationProject: mock(() => Promise.resolve()),
   touchConversation: mockTouchConversation,
 }));
 
@@ -246,19 +246,14 @@ mock.module('../db/env-vars', () => ({
 }));
 
 // Routing reads the real chat command table, and the real handler runs unless a
-// test stubs a reply; only parsing is replaced.
+// test stubs a reply.
 const realCommandHandler = await import('../handlers/command-handler');
 const realHandleCommand = realCommandHandler.handleCommand;
 const mockHandleCommand = mock(realHandleCommand);
-const mockParseCommand = mock<typeof CommandHandler.parseCommand>((message: string) => {
-  const parts = message.split(/\s+/);
-  return { command: parts[0].substring(1), args: parts.slice(1) };
-});
 
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
   handleCommand: mockHandleCommand,
-  parseCommand: mockParseCommand,
 }));
 
 // AI provider mock
@@ -344,6 +339,7 @@ const mockResolveWorkflowName = mock<typeof WorkflowRouter.resolveWorkflowName>(
 );
 
 mock.module('../workflows/store-adapter', () => ({
+  registeredGitHubAppAuth: () => null,
   createWorkflowDeps: mock(() => ({
     providers: providerRegistry,
     store: {
@@ -387,6 +383,7 @@ mock.module('../workflows/store-adapter', () => ({
     }),
     getAgentProvider: () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
     }),
     loadConfig: async () => ({ assistant: 'claude', assistants: { claude: {} }, commands: {} }),
   })),
@@ -674,6 +671,7 @@ const mockClientSendQuery = mock<IAgentProvider['sendQuery']>(async function* ()
 const mockClient = {
   sendQuery: mockClientSendQuery,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: mock(() => 'claude'),
   getCapabilities: mock(() => providerCapabilities),
 } satisfies IAgentProvider;
@@ -704,7 +702,6 @@ function clearAllMocks(): void {
   mockTransitionSession.mockClear();
   mockHandleCommand.mockReset();
   mockHandleCommand.mockImplementation(realHandleCommand);
-  mockParseCommand.mockClear();
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
   mockDiscoverWorkflows.mockClear();
@@ -748,10 +745,6 @@ describe('orchestrator-agent handleMessage', () => {
     mockGetAgentProvider.mockReturnValue(mockClient);
     mockGetProviderCapabilities.mockReturnValue(providerCapabilities);
     mockDiscoverWorkflows.mockResolvedValue({ workflows: [], errors: [] });
-    mockParseCommand.mockImplementation((message: string) => {
-      const parts = message.split(/\s+/);
-      return { command: parts[0].substring(1), args: parts.slice(1) };
-    });
   });
 
   // ─── Slash Commands ─────────────────────────────────────────────────────
@@ -946,6 +939,7 @@ describe('orchestrator-agent handleMessage', () => {
       const codexClient = {
         sendQuery: codexSendQuery,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'codex',
         getCapabilities: () => providerCapabilities,
       } satisfies IAgentProvider;
@@ -994,7 +988,6 @@ describe('orchestrator-agent handleMessage', () => {
         'claude',
         expect.any(String),
         undefined,
-        expect.any(Object),
         expect.objectContaining({ model: 'haiku' })
       );
     });
@@ -1618,7 +1611,6 @@ describe('orchestrator-agent handleMessage', () => {
         'claude',
         '/home/test/.archon/workspaces',
         undefined,
-        {},
         expect.objectContaining({
           model: 'haiku',
           assistantConfig: {},

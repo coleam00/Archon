@@ -8,7 +8,11 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
-import { getWorkflowRun, pauseWorkflowRun, resumeWorkflowRun } from '@archon/core/db/workflows';
+import {
+  getWorkflowRun,
+  pauseWorkflowRunForWait,
+  resumeWorkflowRun,
+} from '@archon/core/db/workflows';
 import * as git from '@archon/git';
 import { execFileAsync } from '@archon/git';
 /**
@@ -298,6 +302,29 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
+  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+    const sqlHost = createSqlWorkflowHost();
+    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+      hostIds: [HOST_ID],
+      failures: [],
+    });
+    const broken = createServerResourceStartHost(HOST_ID, {
+      ...sqlHost,
+      deps: {
+        ...sqlHost.deps,
+        store: {
+          ...sqlHost.deps.store,
+          listQueuedResourceStartsForHost: async () => {
+            throw new Error('the queue did not read');
+          },
+        },
+      },
+    });
+    expect(await broken.drain()).toEqual({
+      hostIds: [],
+      failures: [{ hostId: HOST_ID, error: 'the queue did not read' }],
+    });
+  });
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -584,7 +611,10 @@ describe('server resource-start host', () => {
       return nativeSetInterval(callback, 60_000);
     });
     try {
-      startWorkflowContinuationScheduler(workflowHost, undefined, () => void host.requestDrain());
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void host.requestDrain(),
+      });
       await host.requestDrain();
       expect(engine.submitted).toHaveLength(0);
       expect(await workflowHost.deps.store.getResourceStartRequest(manual.id)).toBeNull();
@@ -665,11 +695,10 @@ describe('server resource-start host', () => {
       [firstRun]
     );
     // The scheduler's first tick runs immediately; no receipt or CLI drain happens here.
-    startWorkflowContinuationScheduler(
-      createSqlWorkflowHost(),
-      undefined,
-      () => void host.requestDrain()
-    );
+    startWorkflowContinuationScheduler({
+      wake: { host: createSqlWorkflowHost() },
+      onTick: () => void host.requestDrain(),
+    });
     const second = await until(() => engine.submitted[1]);
     expect(second.options?.preCreatedRun?.id).toBe(queued.disposition?.requestId);
     expect(second.options?.preparedAiConfiguration?.config.assistant).toBe('codex');
@@ -819,7 +848,18 @@ describe('server resource-start host', () => {
       input.options?.onExecutionClaimed?.('original-claim');
       expect(getExecutionClaim()).toBe('original-claim');
       const result = await submit(input);
-      await pauseWorkflowRun(requestId, { nodeId: 'review', type: 'approval', message: '' });
+      await pauseWorkflowRunForWait(
+        requestId,
+        {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          pauseId: 'review-1',
+          waitingSince: new Date().toISOString(),
+          message: 'Review?',
+        },
+        { kind: 'started', stepName: 'review' }
+      );
       await resumeWorkflowRun(requestId);
       expect(getExecutionClaim()).toBe('original-claim');
       return result;

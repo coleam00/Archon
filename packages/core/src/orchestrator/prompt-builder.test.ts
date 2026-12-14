@@ -10,8 +10,7 @@ import {
   formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
-import { buildReportWorkflowNoMatchTool } from './chat-tools';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
@@ -21,9 +20,7 @@ describe('buildRoutingRulesWithProject', () => {
   test.each(['tools', 'cli'] as const)('%s gives useful options when no workflow fits', channel => {
     const rules = buildRoutingRulesWithProject(channel);
     expect(rules).toContain('no listed workflow fits');
-    expect(rules).toContain(
-      channel === 'tools' ? buildReportWorkflowNoMatchTool().name : 'archon telemetry no-match'
-    );
+    if (channel === 'cli') expect(rules).toContain('archon telemetry no-match');
     expect(rules).toContain('Do not report no match for ordinary questions');
     expect(rules).toContain('closest available option and its limits');
     expect(rules).toContain('author a workflow for repeatable work');
@@ -312,16 +309,16 @@ describe('workspaces root in the prompt', () => {
   test.each([
     {
       install: 'custom ARCHON_HOME',
-      env: { ARCHON_HOME: join('/srv', 'archon-data') },
-      root: join('/srv', 'archon-data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon-data') },
+      root: join(resolve('/srv', 'archon-data'), 'workspaces'),
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
       // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
       // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
-      env: { ARCHON_HOME: join('/srv', 'archon data') },
-      root: join('/srv', 'archon data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon data') },
+      root: join(resolve('/srv', 'archon data'), 'workspaces'),
     },
   ])('$install: every prompt names the runtime root', async ({ env, root }) => {
     for (const key of envKeys) delete process.env[key];
@@ -363,8 +360,8 @@ describe('buildRunManagementSection', () => {
       'archon workflow get',
       'archon workflow status',
       'archon workflow run',
-      'archon workflow approve',
-      'archon workflow reject',
+      'archon workflow answer --ref',
+      'archon workflow attention',
       'archon workflow resume',
       'archon workflow cancel',
       'archon workflow abandon',
@@ -386,10 +383,7 @@ describe('buildRunManagementSection', () => {
     expect(section).not.toContain('install-wide visibility');
   });
 
-  test('warns that a --json gate decision does not continue the run', () => {
-    // The CLI-pointer path is how tool-less providers resolve a gate (#2565).
-    // `approve --json` records the decision WITHOUT resuming, so an agent that
-    // reflexively adds --json would resolve the gate and strand the run.
+  test('warns that an answer the command does not continue is stranded until resumed', () => {
     const section = buildRunManagementSection();
     expect(section).toContain('stranded');
     expect(section).toContain('archon workflow resume');
@@ -397,311 +391,132 @@ describe('buildRunManagementSection', () => {
 });
 
 describe('formatPausedGateSection', () => {
-  /** A paused run carrying `approval`, in the shape formatPausedGateSection reads. */
-  const pausedRun = (approval: unknown, metadata: Record<string, unknown> = {}) => ({
-    run: {
-      id: 'run-abc',
-      workflow_name: 'prd',
-      status: 'paused' as const,
-      metadata: { approval, ...metadata },
+  /** A paused run with `metadata`, in the shape formatPausedGateSection reads. */
+  const pausedRun = (metadata: Record<string, unknown>) => ({
+    run: { id: 'run-abc', workflow_name: 'prd', status: 'paused' as const, metadata },
+  });
+  const attentionWait = (over: Record<string, unknown> = {}) => ({
+    wait: {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      message: 'Ship it?',
+      pauseId: 'pause-1',
+      form: 'approval',
+      ...over,
     },
   });
 
-  const openGate = pausedRun({
-    type: 'approval',
-    nodeId: 'review',
-    message: 'Approve the plan above.',
-  });
+  test('tells the agent how to answer an attention wait in its form', () => {
+    const section = formatPausedGateSection(pausedRun(attentionWait()));
 
-  test.each([true, false])(
-    'authored guidance uses declared responses (agentCanResolve: %s)',
-    agentCanResolve => {
-      const gate = pausedRun({
-        type: 'approval',
-        nodeId: 'review',
-        message: 'Choose a direction',
-        decisionsAuthored: true,
-        decisions: [
-          { id: 'accept', label: 'Accept plan' },
-          { id: 'revise', label: 'Revise plan' },
-        ],
-      });
-      const section = formatPausedGateSection({ ...gate, agentCanResolve });
-      expect(section).toContain('Accept plan');
-      expect(section).toContain('Revise plan');
-      expect(section).toContain('respond run-abc accept');
-      expect(section).toContain('respond run-abc revise');
-      expect(section).not.toContain('approve run-abc');
-      expect(section).not.toContain('reject run-abc');
-      expect(section).not.toContain('APPROVED');
-      expect(section).not.toContain('REJECTED');
-      if (agentCanResolve) {
-        expect(section).toContain('verbatim');
-        expect(section).toContain('resolve NOTHING');
-      }
-    }
-  );
-
-  const authoredGate = {
-    type: 'approval',
-    nodeId: 'review',
-    message: 'Choose a direction',
-    decisionsAuthored: true,
-    decisions: [
-      { id: 'accept', label: 'Accept plan' },
-      { id: 'revise', label: 'Revise plan' },
-    ],
-  };
-
-  test('authored container guidance records the decision and directs continuation to the CLI', () => {
-    const section = formatPausedGateSection(pausedRun(authoredGate, { isolation: 'container' }));
-    expect(section).toContain('respond run-abc accept');
-    expect(section).toContain('records the decision but CANNOT continue the run from here');
-    expect(section).toContain('`archon workflow resume run-abc`');
-    expect(section).not.toContain('no separate resume step');
-  });
-
-  test.each([true, false])(
-    'authored commands use the surface spelling (agentCanResolve: %s)',
-    agentCanResolve => {
-      const section = formatPausedGateSection({
-        ...pausedRun(authoredGate),
-        agentCanResolve,
-        surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
-      });
-      expect(section).toContain('`/archon-workflow respond run-abc accept [text]`');
-      expect(section).toContain('`/archon-workflow respond run-abc revise [text]`');
-      expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-    }
-  );
-
-  test('states the gate facts the agent needs to act on', () => {
-    const section = formatPausedGateSection(openGate);
-
-    expect(section).toContain('## Paused Approval Gate');
-    expect(section).toContain('run-abc');
-    expect(section).toContain('prd');
-    expect(section).toContain('review');
-    expect(section).toContain('Approve the plan above.');
-  });
-
-  test('spells out all three outcomes, including resolving nothing', () => {
-    const section = formatPausedGateSection(openGate);
-
-    expect(section).toContain('APPROVED');
-    expect(section).toContain('REJECTED');
-    // The outcome the old auto-approve branch could not produce at all.
-    expect(section).toContain('resolve NOTHING');
+    expect(section).toContain('## Paused, needs attention');
+    expect(section).toContain("in the 'approval' form");
+    expect(section).toContain(
+      'approve: `archon workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+    );
+    expect(section).toContain(
+      'reject: `archon workflow answer --ref run-abc:pause-1 --choose reject [--text <text>]`'
+    );
+    expect(section).not.toContain('archon workflow resume');
   });
 
   test('names no tool, so the section stays usable by every provider', () => {
-    // Claude/Codex/Pi reach the verbs through `manage_run`; OpenCode/Copilot reach
-    // them through the CLI section. Naming either here advertises the wrong route
-    // to half the providers.
-    const section = formatPausedGateSection(openGate);
+    // Claude/Codex/Pi answer through the `attention` tool; OpenCode/Copilot through
+    // the CLI section. Naming either here advertises the wrong route to half the
+    // providers. The commands the user can type themselves are named.
+    const section = formatPausedGateSection(pausedRun(attentionWait()));
 
-    expect(section).not.toContain('manage_run');
-    expect(section).not.toContain('archon workflow');
+    expect(section).not.toContain('`attention`');
+    expect(section).not.toContain('--chat-project-id');
   });
 
-  test('tells the agent to pass the user’s own words through', () => {
-    // A gate with capture_response reads the comment as the node's output, so a
-    // paraphrase silently rewrites workflow input.
-    expect(formatPausedGateSection(openGate)).toContain('verbatim');
-  });
-
-  test('promises continuation so the agent does not hunt for a resume step', () => {
-    expect(formatPausedGateSection(openGate)).toContain('no separate resume step');
-  });
-
-  test('quotes a multi-line gate message as a single block', () => {
+  test('quotes a multi-line message as a single block', () => {
     const section = formatPausedGateSection(
-      pausedRun({ type: 'approval', nodeId: 'review', message: 'Line one\nLine two' })
+      pausedRun(attentionWait({ message: 'Line one\nLine two' }))
     );
 
     expect(section).toContain('> Line one\n> Line two');
   });
 
-  test('names the loop iteration on an interactive-loop gate', () => {
+  test('gives the agent the surface spelling of the explicit commands', () => {
+    const section = formatPausedGateSection({
+      ...pausedRun(attentionWait()),
+      surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
+    });
+
+    expect(section).toContain(
+      '`/archon-workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+    );
+    expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+  });
+
+  test('returns nothing for an answered wait awaiting its continuation', () => {
+    // An answered wait is waiting on the machine, not on a human: offering it to the
+    // agent invites a second answer the operations reject.
+    expect(
+      formatPausedGateSection(
+        pausedRun(attentionWait({ answer: { decision: 'approve', text: '' } }))
+      )
+    ).toBe('');
+  });
+
+  test('says nothing for a `wait:` pause — the clock owns it, not a person', () => {
     const section = formatPausedGateSection(
       pausedRun({
-        type: 'interactive_loop',
-        nodeId: 'refine',
-        iteration: 3,
-        message: 'Review the output',
+        wait: {
+          owner: 'node',
+          nodeId: 'hold',
+          kind: 'time',
+          waitingSince: '2026-08-28T10:00:00.000Z',
+          resumeAt: '2026-08-28T11:00:00.000Z',
+        },
       })
     );
 
-    expect(section).toContain('Loop iteration: 3');
-  });
-
-  test('returns nothing for a gate already resolved and awaiting resume', () => {
-    // Resolved gates are waiting on the machine, not on a human — offering them
-    // to the agent invites a second decision the operations reject.
-    expect(
-      formatPausedGateSection(
-        pausedRun({
-          type: 'approval',
-          nodeId: 'review',
-          message: 'Approve the plan above.',
-          resolved: 'approved',
-        })
-      )
-    ).toBe('');
+    expect(section).toBe('');
   });
 
   test('points at the child run when the pause belongs to a sub-run', () => {
     const section = formatPausedGateSection(
       pausedRun({
-        type: 'child_workflow',
-        nodeId: 'child',
-        message: 'blocked',
-        childRunId: 'kid',
+        wait: {
+          owner: 'node',
+          nodeId: 'child',
+          kind: 'children',
+          pauseId: 'child-1',
+          waitingSince: '2026-08-28T10:00:00.000Z',
+          childRunIds: ['kid'],
+        },
       })
     );
 
     expect(section).toContain('kid');
-    expect(section).toContain('no gate you can resolve');
+    expect(section).toContain('nothing you can answer');
   });
 
-  test('does not promise continuation for a container run', () => {
-    // executeWorkflow refuses a resume it cannot rewire, so "the run continues"
-    // is false here — the agent must send the user to the CLI instead.
-    const section = formatPausedGateSection(
-      pausedRun(openGate.run.metadata.approval, { isolation: 'container' })
-    );
+  test.each([
+    [
+      'an approval gate an older version paused at',
+      { approval: { nodeId: 'review', message: 'Approve?' } },
+    ],
+    ['a wait an older version recorded without a pause id', attentionWait({ pauseId: undefined })],
+  ])('offers only abandon for %s', (_name, metadata) => {
+    const section = formatPausedGateSection(pausedRun(JSON.parse(JSON.stringify(metadata))));
 
-    expect(section).not.toContain('no separate resume step');
-    expect(section).toContain('isolation container');
+    expect(section).toContain('## Paused run');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+    expect(section).not.toContain('archon workflow resume');
+    expect(section).not.toContain('--choose');
+  });
+
+  test('asks for a look and offers resume or abandon when nothing is recorded', () => {
+    const section = formatPausedGateSection(pausedRun({}));
+
+    expect(section).toContain('Needs a look');
     expect(section).toContain('archon workflow resume run-abc');
-  });
-
-  test('does not tell the agent to resolve the gate when it has no route to the verbs', () => {
-    // No project scope means neither manage_run nor the CLI section is present.
-    const section = formatPausedGateSection({ ...openGate, agentCanResolve: false });
-
-    expect(section).toContain('## Paused Approval Gate');
-    expect(section).toContain('Approve the plan above.');
-    expect(section).toContain('no project is attached');
-    expect(section).toContain('/workflow approve run-abc');
-    // It must not hand out the decision policy for verbs it cannot reach.
-    expect(section).not.toContain('resolve the gate as APPROVED');
-    expect(section).not.toContain('no separate resume step');
-  });
-
-  test('gives the agent the surface spelling of the explicit commands', () => {
-    const section = formatPausedGateSection({
-      ...openGate,
-      agentCanResolve: false,
-      surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
-    });
-
-    expect(section).toContain('`/archon-workflow approve run-abc [text]`');
-    expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
-  });
-
-  test('asks for inspection and offers reject when legacy approval context is unusable', () => {
-    for (const approval of [undefined, null, {}, { nodeId: 'x' }, 'garbage']) {
-      const section = formatPausedGateSection(pausedRun(approval));
-      expect(section).toContain('missing or malformed');
-      expect(section).toContain('/workflow get run-abc');
-      expect(section).toContain('/workflow reject run-abc <reason>');
-      expect(section).not.toContain('/workflow approve');
-    }
-  });
-
-  test('offers only inspection when authored decisions are malformed', () => {
-    const section = formatPausedGateSection(
-      pausedRun({ nodeId: 'review', message: 'Choose', decisionsAuthored: true })
-    );
-    expect(section).toContain('missing or malformed');
-    expect(section).toContain('/workflow get run-abc');
-    expect(section).not.toContain('/workflow approve');
-    expect(section).not.toContain('/workflow reject');
-  });
-
-  test('does not advertise a gate this build cannot resolve as approvable', () => {
-    // A future/corrupt suspend reason reaches the projection as `unreadable`, so the
-    // agent is told to inspect the run instead of being told to decide a gate
-    // approveWorkflow would refuse.
-    const section = formatPausedGateSection(
-      pausedRun({ type: 'from_the_future', nodeId: 'review', message: 'Approve the plan above.' })
-    );
-
-    expect(section).toContain('missing or malformed');
-    expect(section).not.toContain('resolve the gate as APPROVED');
-  });
-
-  test('says nothing for a `wait:` pause — the clock owns it, not a person', () => {
-    const section = formatPausedGateSection({
-      run: {
-        id: 'run-abc',
-        workflow_name: 'prd',
-        status: 'paused',
-        metadata: {
-          wait: {
-            owner: 'node',
-            nodeId: 'hold',
-            kind: 'time',
-            waitingSince: '2026-08-28T10:00:00.000Z',
-            resumeAt: '2026-08-28T11:00:00.000Z',
-          },
-        },
-      },
-    });
-
-    expect(section).toBe('');
-  });
-
-  test('sends an attention wait from before answers to resume, without approval verbs', () => {
-    const section = formatPausedGateSection({
-      run: {
-        id: 'run-abc',
-        workflow_name: 'deliver',
-        status: 'paused',
-        metadata: {
-          wait: {
-            owner: 'node',
-            nodeId: 'rerun-ci',
-            kind: 'attention',
-            waitingSince: '2026-08-28T10:00:00.000Z',
-            message: 'Re-run the windows check, then resume.',
-          },
-        },
-      },
-    });
-
-    expect(section).toContain('## Paused, needs attention');
-    expect(section).toContain('Re-run the windows check, then resume.');
-    expect(section).toContain('/workflow resume run-abc');
-    expect(section).toContain('Abandon it');
-    expect(section).not.toContain('Paused Approval Gate');
-    expect(section).not.toContain('/workflow approve');
-  });
-
-  test('tells the agent how to answer an attention wait in its form', () => {
-    const section = formatPausedGateSection({
-      run: {
-        id: 'run-abc',
-        workflow_name: 'deliver',
-        status: 'paused',
-        metadata: {
-          wait: {
-            owner: 'node',
-            nodeId: 'ask',
-            kind: 'attention',
-            waitingSince: '2026-08-28T10:00:00.000Z',
-            message: 'Ship it?',
-            pauseId: 'pause-1',
-            form: 'approval',
-          },
-        },
-      },
-    });
-
-    expect(section).toContain("in the 'approval' form");
-    expect(section).toContain('Approve: `/workflow approve run-abc [text]`');
-    expect(section).toContain('Reject: `/workflow reject run-abc [text]`');
-    expect(section).not.toContain('/workflow resume');
+    expect(section).toContain('archon workflow abandon --run run-abc');
+    expect(section).not.toContain('--choose');
   });
 });

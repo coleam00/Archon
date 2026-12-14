@@ -8,7 +8,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
-import { createFileWorkflowStore } from '@archon/workflows/file-store';
+import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
@@ -37,7 +37,7 @@ import {
   makePausedRun,
   makeRunWithScratch,
   createWorkflowOperations,
-  AbandonOwnerNotStoppedError,
+  AbandonRefusedError,
   isRunOwnedByThisProcess,
   probeRunOwner,
   abandonWorkflow,
@@ -375,11 +375,13 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'sub',
-          message: 'Blocked on sub-run',
-          type: 'child_workflow',
-          childRunId: 'child-1',
+          kind: 'children',
+          pauseId: 'pause-sub',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          childRunIds: ['child-1'],
         },
       },
     });
@@ -391,7 +393,7 @@ describe('abandonWorkflow', () => {
     expect(blockedParentRunId).toBe('parent-1');
 
     // Parent paused on a DIFFERENT child → not blocked on us → null.
-    (parent.metadata as { approval: { childRunId: string } }).approval.childRunId = 'other-child';
+    (parent.metadata as { wait: { childRunIds: string[] } }).wait.childRunIds = ['other-child'];
     const second = await abandonWorkflow('child-1', operator);
     expect(second.blockedParentRunId).toBeNull();
     mockGetWorkflowRun.mockReset();
@@ -404,10 +406,12 @@ describe('abandonWorkflow', () => {
       id: 'parent-1',
       status: 'paused',
       metadata: {
-        approval: {
+        wait: {
+          owner: 'node',
           nodeId: 'work',
-          message: 'Waiting on sub-runs',
-          type: 'fan_out',
+          kind: 'children',
+          pauseId: 'pause-work',
+          waitingSince: '2026-01-01T00:00:00.000Z',
           childRunIds: ['child-1', 'child-2'],
           unspawnedItems: 0,
         },
@@ -424,7 +428,7 @@ describe('abandonWorkflow', () => {
   });
 
   // M2 — abandoning a CONTAINER run reclaims its container + volume in the SHARED op
-  // (so web/chat/manage_run/Slack, not just the CLI, free the resources immediately).
+  // (so web and Slack, not just the CLI, free the resources immediately).
   test('reclaims a container run’s env on abandon', async () => {
     mockGetWorkflowRun.mockResolvedValueOnce(
       makePausedRun({
@@ -608,7 +612,8 @@ describe('abandonWorkflow', () => {
       (rejection: unknown) => rejection
     );
 
-    expect(error).toBeInstanceOf(AbandonOwnerNotStoppedError);
+    expect(error).toBeInstanceOf(AbandonRefusedError);
+    expect((error as InstanceType<typeof AbandonRefusedError>).reason).toBe('not_stopped');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -769,18 +774,19 @@ describe('abandonResumableRunsForConversation', () => {
     ]);
     mockGetWorkflowRun.mockImplementation((id: unknown) => {
       if (id === 'parent-paused') {
-        // The parent is paused blocked-on-child: a child_workflow approval
-        // pointing at the child run. isRunBlockedOnChild is the shared predicate
-        // findParentBlockedOn uses.
+        // The parent is paused blocked on the child: a children wait naming it.
+        // isRunBlockedOnChild is the shared predicate findParentBlockedOn uses.
         return Promise.resolve(
           makePausedRun({
             id: 'parent-paused',
             metadata: {
-              approval: {
+              wait: {
+                owner: 'node',
                 nodeId: 'workflow',
-                message: 'waiting on sub-run',
-                type: 'child_workflow',
-                childRunId: 'child',
+                kind: 'children',
+                pauseId: 'pause-workflow',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                childRunIds: ['child'],
               },
             },
           })
@@ -1282,9 +1288,10 @@ describe('abandon owned worktrees', () => {
       )
     )
   )(
-    '%s retains a file-store child checkout after parent deletion with metadata mutation: %s',
+    '%s retains a file-store child checkout after parent cleanup with metadata mutation: %s',
     async (operation, mutation) => {
-      const fileStore = await createFileWorkflowStore({ root: scratchRoot() });
+      const root = scratchRoot();
+      const fileStore = await createFileWorkflowStore({ root });
       const parent = await fileStore.createWorkflowRun({
         workflow_name: 'parent',
         user_message: '',
@@ -1311,11 +1318,19 @@ describe('abandon owned worktrees', () => {
           await fileStore.updateWorkflowRunMetadataIfRunning(child.id, { parent_node_id: null })
         ).toBe(true);
       }
-      // A parent is deleted only once its sub-runs have ended, so the child that abandon and
-      // reset meet after the deletion is one that failed.
+      // Cleanup deletes a parent only once its sub-runs have ended, so the child that abandon
+      // and reset meet after the deletion is one that failed. Only the parent is old.
       await fileStore.failWorkflowRun(child.id, 'interrupted');
       await fileStore.cancelWorkflowRun(parent.id);
-      await fileStore.deleteWorkflowRun(parent.id);
+      await commit(root, [parent.id], async runs => {
+        const run = runs.get(parent.id);
+        if (!run) throw new Error('Missing run');
+        run.started_at = new Date(Date.now() - 10 * 86_400_000);
+        return { result: undefined, changes: { runs: [{ run }] } };
+      });
+      expect((await fileStore.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
+        parent.id,
+      ]);
       expect((await fileStore.getWorkflowRun(child.id))?.parent_run_id).toBeNull();
       const fileOperations = createWorkflowOperations({
         getUserRole: async () => undefined,

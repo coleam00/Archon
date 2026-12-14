@@ -12,7 +12,6 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockParseCommand,
   mockPrepareWorkflowSource,
   mockStartWorkflow,
   mockValidateAndResolveIsolation,
@@ -61,7 +60,6 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       workflowInputs: { diff: 'D1' },
     });
 
-    expect(mockParseCommand).not.toHaveBeenCalled();
     expect(mockHandleCommand).not.toHaveBeenCalled();
     expect(mockStartWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ id: makeDispatchConversation().id }),

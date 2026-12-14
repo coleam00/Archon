@@ -92,7 +92,6 @@ export {
 } from './dag-node';
 export { execNodeSchema } from './exec-node';
 export { loopNodeSchema } from './loop-node';
-export { approvalOnRejectSchema } from './gate-node';
 export { waitConfigSchema, waitUntilTimestampSchema, waitCondition } from './wait-node';
 export { composeFanOutNodeSchema } from './include-node';
 export { workflowNodeSchema } from './workflow-node';
@@ -107,7 +106,6 @@ export {
 export {
   isAgentNode,
   isExecNode,
-  isGateNode,
   isHaltNode,
   isWaitNode,
   isLoopNode,
@@ -132,7 +130,7 @@ export {
   INCLUDE_NODE_IGNORED_FIELDS,
   WAIT_NODE_IGNORED_FIELDS,
   WORKFLOW_NODE_IGNORED_FIELDS,
-  GATE_AND_HALT_IGNORED_FIELDS,
+  HALT_IGNORED_FIELDS,
 } from './node-ignored-fields';
 export {
   isPersistableNode,
@@ -162,7 +160,6 @@ export type {
 export type { AgentNode } from './agent-node';
 export type { ExecNode } from './exec-node';
 export type { LoopNode } from './loop-node';
-export type { GateNode, ApprovalOnReject } from './gate-node';
 export type { HaltNode } from './halt-node';
 export type { WaitConfig, WaitNode, WaitCondition, WorkflowWaitResult } from './wait-node';
 export type { IncludeDirective, ComposeFanOutNode } from './include-node';
@@ -170,7 +167,6 @@ export type { WorkflowNode, FanOutConfig } from './workflow-node';
 
 // Workflow definition
 export {
-  modelReasoningEffortSchema,
   webSearchModeSchema,
   workflowRequirementSchema,
   workflowRunBudgetSchema,
@@ -182,7 +178,6 @@ export {
   WORKFLOW_ONLY_KEYS,
 } from './workflow';
 export type {
-  ModelReasoningEffort,
   WebSearchMode,
   WorkflowRequirement,
   WorkflowRunBudget,
@@ -209,8 +204,6 @@ export {
   TERMINAL_WORKFLOW_STATUSES,
   RESUMABLE_WORKFLOW_STATUSES,
   isResumableRunStatus,
-  isApprovalContext,
-  isGateResolved,
   isTerminalRunStatus,
   isLiveRunStatus,
   runAttention,
@@ -222,9 +215,9 @@ export {
   isScheduledWorkflowResume,
   readSourceRelease,
   isRunBlockedOnChild,
-  isFanOutBlockReleased,
+  readChildBlock,
+  isChildBlockReleased,
   suspendReasonSchema,
-  isRecognizedSuspendReason,
   SUBRUN_METADATA_KEYS,
   readSubrunMetadata,
   runInputsMetadata,
@@ -256,10 +249,12 @@ export type {
   NodeOutput,
   WorkflowRun,
   ArtifactType,
-  ApprovalContext,
   WorkflowAttentionWaitContext,
   WorkflowUsageLimitWaitContext,
+  WorkflowChildrenWaitContext,
+  WorkflowNodeWaitContext,
   WorkflowWaitContext,
+  ChildBlock,
   ScheduledWorkflowResume,
   SuspendReason,
   RunTerminalStatus,
@@ -268,8 +263,6 @@ export type {
   RunAttention,
   RunAttentionInput,
   RunAttentionUnreadableReason,
-  GateAddress,
-  LoopGateRunMetadata,
   WorkflowSourceMetadata,
   RunDefinitions,
   BaseRunDefinitions,
@@ -312,7 +305,6 @@ export * from './workflow-run-listing';
 export { workflowRunOriginSchema } from './workflow-run';
 export {
   PAUSE_CAUSE_METADATA_KEY,
-  pauseCauseOfApproval,
   pauseCauseOfWait,
   readPauseCause,
   isOperatorPaused,
@@ -340,7 +332,7 @@ export {
 
 export type { SessionCursor } from './workflow-run';
 
-export { canSuspend, isInteractiveSink } from './node-suspension';
+export { canSuspend } from './node-suspension';
 
 export {
   packSettingSpecSchema,

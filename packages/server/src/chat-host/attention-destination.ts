@@ -3,16 +3,16 @@ import { getDatabase } from '@archon/core/db/connection';
 import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeRouteId, type AttentionNoticeRoute } from '@archon/core/config';
-import { getApprovalDecisions, OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
+import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
 import {
-  isApprovalContext,
   isTerminalRunStatus,
-  pausedAttentionWait,
   runAttention,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -22,46 +22,24 @@ import {
 import type { ChatPluginState, ChatSupervisor } from './supervisor';
 import { chatRunOutcome, runTotalCostUsd } from './run-events';
 
-function gateNotice(run: WorkflowRun): ChatAttentionNotice {
-  const attention = runAttention(run);
-  const approval = run.metadata.approval;
-  if (attention?.kind !== 'awaiting_response' || !isApprovalContext(approval))
-    throw new Error(`Run ${run.id} is no longer paused at a gate`);
-  const gateType = approval.type ?? 'approval';
-  if (gateType === 'child_workflow' || gateType === 'fan_out')
-    throw new Error(`Run ${run.id} is blocked on sub-runs, not a gate`);
-  return {
-    type: 'gate',
-    runId: run.id,
-    workflowName: run.workflow_name,
-    nodeId: approval.nodeId,
-    ...(approval.pauseId ? { pauseId: approval.pauseId } : {}),
-    gateType,
-    message: approval.message,
-    decisions: getApprovalDecisions(approval),
-  };
-}
-
 /**
  * A chat control sends an option with no text, and the reserved `other` option of a wait
  * declared with `other: true` is refused without text. So it is never offered as a
- * control: the message says how to answer in words, and the plugin gets the rest.
+ * control: `answerLines` says how to answer it in words.
  */
-function waitNotice(run: WorkflowRun, commandPrefix: string): ChatAttentionNotice {
+function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
   if (attention?.kind !== 'attention')
     throw new Error(`Run ${run.id} is no longer paused at an attention wait`);
-  const pauseId = pausedAttentionWait(run)?.pauseId;
   return {
     type: 'attention',
     runId: run.id,
     workflowName: run.workflow_name,
     nodeId: attention.nodeId,
-    ...(pauseId ? { pauseId } : {}),
-    message:
-      attention.other === true
-        ? `${attention.message}\n\nNone of these? Answer in your own words: \`${commandPrefix}respond ${run.id} ${OTHER_ATTENTION_OPTION.id} <your answer>\``
-        : attention.message,
+    pauseId: attention.occurrence,
+    ref: attention.ref,
+    message: attention.message,
+    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
     options: (attention.other === true
@@ -93,16 +71,10 @@ function terminalNotice(run: WorkflowRun): ChatAttentionNotice {
  * The chat projection of a selected notice. Selection already read `runAttention`; a run
  * that moved since then throws, so the router logs the failure and selects again next scan.
  */
-export function chatAttentionNotice(
-  notice: AttentionNotice,
-  /** How the plugin's platform spells a workflow command; the core chat grammar otherwise. */
-  commandPrefix = '/workflow '
-): ChatAttentionNotice {
+export function chatAttentionNotice(notice: AttentionNotice): ChatAttentionNotice {
   switch (notice.kind) {
-    case 'gate':
-      return gateNotice(notice.run);
     case 'attention':
-      return waitNotice(notice.run, commandPrefix);
+      return waitNotice(notice.run);
     case 'terminal':
       return terminalNotice(notice.run);
     case 'stalled': {
@@ -172,7 +144,7 @@ export class ChatAttentionDestination implements PushDestination {
     const params = {
       destination: this.route.destination,
       ...(previous?.conversationId ? { conversationId: previous.conversationId } : {}),
-      notice: chatAttentionNotice(notice, supervisor.plugin.descriptor.workflowCommand?.prefix),
+      notice: chatAttentionNotice(notice),
     };
     return supervisor.request(chat => chat.attentionNotice(params));
   }

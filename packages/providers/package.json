@@ -1,6 +1,6 @@
 {
   "name": "@archon/providers",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -16,6 +16,7 @@
     "./codex/config": "./src/codex/config.ts",
     "./codex/binary-resolver": "./src/codex/binary-resolver.ts",
     "./codex/setup-env": "./src/codex/setup-env.ts",
+    "./codex/credential-env": "./src/codex/credential-env.ts",
     "./mcp/config": "./src/mcp/config.ts",
     "./community/pi": "./src/community/pi/index.ts",
     "./errors": "./src/errors.ts",
@@ -31,7 +32,6 @@
     "./pi/model-ref": "./src/community/pi/model-ref.ts",
     "./pi/config": "./src/community/pi/config.ts",
     "./pi/descriptor": "./src/community/pi/descriptor.ts",
-    "./pi/auth-path-env": "./src/community/pi/auth-path-env.ts",
     "./in-process": "./src/in-process.ts",
     "./descriptor-registration": "./src/descriptor-registration.ts"
   },
@@ -39,12 +39,12 @@
     "test": "bun run ../../scripts/package-tests.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.327",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "@archon/paths": "workspace:*",
     "@archon/provider-contract": "workspace:*",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@openai/codex": "0.171.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@openai/codex": "0.175.0",
     "@sinclair/typebox": "^0.34.41",
     "jsonrepair": "^3.14.0",
     "typebox": "1.3.27",
@@ -76,7 +76,8 @@
       "src/codex/app-server.test.ts"
     ],
     [
-      "src/codex/credential-recheck.test.ts"
+      "src/codex/credential-recheck.test.ts",
+      "src/codex/model-list.test.ts"
     ],
     [
       "src/codex/scope.test.ts",

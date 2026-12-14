@@ -59,7 +59,6 @@ describe('workflowRunCommand — dry-run', () => {
       stubsPath: 'fixtures.yaml',
       defaultStubs: true,
       execCode: true,
-      pauseAtGates: true,
       json: true,
     });
 
@@ -71,7 +70,6 @@ describe('workflowRunCommand — dry-run', () => {
         stubs,
         defaultStubs: true,
         execCode: true,
-        pauseAtGates: true,
       })
     );
     expect(executeWorkflow).not.toHaveBeenCalled();

@@ -595,8 +595,8 @@ class Archon < Formula
 
       Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.
 
-      After `brew upgrade archon`, run `archon provider add` again for each
-      provider you use; installed providers must match the CLI version.
+      Update with `archon update`: it upgrades archon through brew and brings
+      the providers you added to the new version.
     EOS
   end
 

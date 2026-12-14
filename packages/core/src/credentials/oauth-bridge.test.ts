@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { spyOn, mock, describe, test, expect, beforeEach } from 'bun:test';
+import { spyOn, mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import { testTimeout } from '@archon/paths/test-utils';
 import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
@@ -18,51 +18,29 @@ mock.module('../db/connection', () => ({
 }));
 
 import type { OAuthLoginCallbacks as Callbacks } from './subscription-oauth';
+import { decryptToken, getEncryptionKey } from '../utils/token-crypto';
 let loginImpl: (cb: Callbacks) => Promise<Record<string, unknown>>;
 const anthropic = {
   usesCallbackServer: true,
   login: (cb: Callbacks) => loginImpl(cb),
 };
 const copilot = { login: (cb: Callbacks) => loginImpl(cb) };
-mock.module('./oauth-providers', () => ({
-  subscriptionOAuthProviderFor: (id: string) => ({ anthropic, 'github-copilot': copilot })[id],
-  SUBSCRIPTION_PROVIDERS: new Set(['anthropic', 'openai', 'github-copilot']),
-  OPENAI_SUBSCRIPTION_VENDOR: 'openai',
-}));
-
-// The openai (ChatGPT/Codex) flow is Archon-owned (#1924) — drive its exchange
-// and paste parsing via controllable impls; the authorize flow is stubbed thin.
-let exchangeImpl: (code: string, verifier: string) => Promise<Record<string, unknown>>;
-const defaultParseImpl = (input: string): { code?: string; state?: string } => {
-  const v = input.trim();
-  if (v.includes('#')) {
-    const [code, state] = v.split('#', 2);
-    return { code, state };
-  }
-  return { code: v };
+// The openai (ChatGPT/Codex) provider is manual-paste only: it shows its
+// authorize URL, waits for the pasted input and exchanges it.
+let exchangeImpl: (pasted: string) => Promise<Record<string, unknown>>;
+const openai = {
+  login: async (cb: Callbacks) => {
+    cb.onAuth({ url: 'https://auth.openai.com/oauth/authorize?mock=1' });
+    return exchangeImpl(await cb.onManualCodeInput());
+  },
 };
-let parseImpl = defaultParseImpl;
-mock.module('./openai-oauth', () => ({
-  createOpenAiAuthorizeFlow: () => ({
-    url: 'https://auth.openai.com/oauth/authorize?mock=1',
-    verifier: 'pkce-verifier-1',
-    state: 'state-1',
-  }),
-  parseOpenAiAuthorizationInput: (input: string) => parseImpl(input),
-  exchangeOpenAiAuthorizationCode: (code: string, verifier: string) => exchangeImpl(code, verifier),
-  // Imported by user-provider-key-store (loaded transitively via connect-service);
-  // unused by the bridge itself.
-  OpenAiTokenError: class OpenAiTokenError extends Error {},
-  mintOpenAiOAuthApiKey: async (creds: Record<string, unknown>) => ({
-    newCredentials: creds,
-    apiKey: 'k',
-  }),
-  refreshOpenAiOAuthCredentials: async (creds: Record<string, unknown>) => creds,
+mock.module('./oauth-providers', () => ({
+  subscriptionOAuthProviderFor: (id: string) =>
+    ({ anthropic, 'github-copilot': copilot, openai })[id],
+  SUBSCRIPTION_PROVIDERS: new Set(['anthropic', 'openai', 'github-copilot']),
 }));
 
-const { startOAuth, pollOAuth, cancelOAuth, resetOAuthSessionsForTest } = await import(
-  './oauth-bridge'
-);
+const { startOAuth, pollOAuth, resetOAuthSessionsForTest } = await import('./oauth-bridge');
 
 function tick(ms = 15): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
@@ -74,11 +52,13 @@ describe('oauth-bridge', () => {
     mockQuery.mockClear();
     mockLogger.info.mockClear();
     mockLogger.warn.mockClear();
-    parseImpl = defaultParseImpl;
   });
 
-  test('unknown / non-subscription provider → throws', async () => {
+  test("unknown / non-subscription provider → throws before touching the user's session", async () => {
+    exchangeImpl = async () => ({ access: 'a', refresh: 'r', expires: 1, id_token: 'idt' });
+    const active = await startOAuth('u1', 'openai');
     await expect(startOAuth('u1', 'openrouter')).rejects.toThrow(/does not support subscription/);
+    expect(pollOAuth(active.sessionId, 'u1').status).toBe('pending');
   });
 
   test('manual flow: start returns url, poll(code) unblocks login → connected', async () => {
@@ -158,6 +138,61 @@ describe('oauth-bridge', () => {
     expect(res.detail).toContain('user denied');
   });
 
+  describe('a failure carrying credentials', () => {
+    const original = process.env.GH_ENTERPRISE_TOKEN;
+    afterEach(() => {
+      if (original === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+      else process.env.GH_ENTERPRISE_TOKEN = original;
+    });
+
+    test('poll surfaces the error with env secrets and URL userinfo redacted', async () => {
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      loginImpl = async cb => {
+        cb.onAuth({ url: 'https://auth.example/login' });
+        await cb.onManualCodeInput!();
+        throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
+      };
+      const start = await startOAuth('u1', 'claude');
+      pollOAuth(start.sessionId, 'u1', 'CODE');
+      await tick();
+      const res = pollOAuth(start.sessionId, 'u1');
+      expect(res.status).toBe('error');
+      expect(res.detail).toBe(
+        'failed with [REDACTED] and [REDACTED] https://***@github.com/o/r.git'
+      );
+    });
+
+    test('the login_failed warning is written without the secrets in its message or stack', async () => {
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      loginImpl = async cb => {
+        cb.onAuth({ url: 'https://auth.example/login' });
+        await cb.onManualCodeInput!();
+        throw new Error('failed with entsecret123 and ghs_ABCDEF');
+      };
+      const start = await startOAuth('u1', 'claude');
+      pollOAuth(start.sessionId, 'u1', 'CODE');
+      await tick();
+      const warning = mockLogger.warn.mock.calls.find(
+        call => call[1] === 'oauth_bridge.login_failed'
+      );
+      expect(warning).toBeDefined();
+      // The bridge hands the error to the logger, which owns redaction: replay the exact
+      // warning through the real logger and read the line it writes. It is replayed at `fatal`
+      // so the test's log level cannot hide it; redaction does not depend on the level.
+      const lines: string[] = [];
+      const previous = paths.setLogSink(line => lines.push(line));
+      try {
+        paths.rootLogger.child({ module: 'oauth-bridge' }).fatal(...(warning as [object, string]));
+      } finally {
+        paths.setLogSink(previous);
+      }
+      const { err } = JSON.parse(lines[0]) as { err: { message: string; stack: string } };
+      expect(err.message).toBe('failed with [REDACTED] and [REDACTED]');
+      expect(err.stack).toContain('failed with [REDACTED] and [REDACTED]');
+      for (const secret of ['entsecret123', 'ghs_ABCDEF']) expect(lines[0]).not.toContain(secret);
+    });
+  });
+
   test("a different user's poll cannot resolve someone else's session", async () => {
     loginImpl = async cb => {
       cb.onAuth({ url: 'https://x' });
@@ -173,21 +208,6 @@ describe('oauth-bridge', () => {
       throw new Error('boom early');
     };
     await expect(startOAuth('u1', 'claude')).rejects.toThrow(/boom early/);
-  });
-
-  test('cancelOAuth drops the session', async () => {
-    loginImpl = async cb => {
-      cb.onAuth({ url: 'https://x' });
-      await cb.onManualCodeInput!();
-      return { access: 'a' };
-    };
-    const start = await startOAuth('u1', 'claude');
-    cancelOAuth(start.sessionId, 'u1');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { userId: 'u1', provider: 'anthropic', sessionId: start.sessionId, reason: 'cancelled' },
-      'oauth_bridge.login_aborted'
-    );
-    expect(pollOAuth(start.sessionId, 'u1').status).toBe('error');
   });
 
   test('a new login for the same user aborts the prior session (I3)', async () => {
@@ -290,8 +310,8 @@ describe('oauth-bridge', () => {
       return { access: 'SECRET-ACCESS', refresh: 'SECRET-REFRESH', id_token: 'SECRET-ID-TOKEN' };
     };
     const start = await startOAuth('alice', 'copilot');
-    cancelOAuth(start.sessionId, 'alice');
-    expect(mockLogger.info.mock.calls).toEqual([
+    const next = startOAuth('alice', 'copilot');
+    expect(mockLogger.info.mock.calls.slice(0, 2)).toEqual([
       [
         { userId: 'alice', provider: 'github-copilot', sessionId: start.sessionId, mode: 'device' },
         'oauth_bridge.login_started',
@@ -301,36 +321,19 @@ describe('oauth-bridge', () => {
           userId: 'alice',
           provider: 'github-copilot',
           sessionId: start.sessionId,
-          reason: 'cancelled',
+          reason: 'superseded-same-user',
         },
         'oauth_bridge.login_aborted',
       ],
     ]);
     finish();
+    await next;
     await tick();
     expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('SECRET');
     expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('https://');
   });
 
   // ---- #1963: abandoned logins must not wedge the fixed callback port ----
-
-  test('aborting a session rejects the manual-code deferred so a manual login releases its callback server (#1963)', async () => {
-    let serverClosed = false;
-    loginImpl = async cb => {
-      cb.onAuth({ url: 'https://x' });
-      try {
-        await cb.onManualCodeInput!();
-      } finally {
-        serverClosed = true;
-      }
-      return { access: 'a' };
-    };
-    const start = await startOAuth('u1', 'claude');
-    expect(serverClosed).toBe(false);
-    cancelOAuth(start.sessionId, 'u1');
-    await tick();
-    expect(serverClosed).toBe(true);
-  });
 
   test("a callback-server vendor start supersedes another user's abandoned session (#1963)", async () => {
     let serversClosed = 0;
@@ -370,9 +373,9 @@ describe('oauth-bridge', () => {
     expect(pollOAuth(b.sessionId, 'bob').status).toBe('connected');
   });
 
-  test('cancel AFTER the code was submitted → the credential persists exactly once (S1)', async () => {
+  test('an abort AFTER the code was submitted → the credential persists exactly once (S1)', async () => {
     // abortSession claims rejecting an already-resolved deferred is a no-op;
-    // pin that a post-submit cancel can neither lose nor double-persist.
+    // pin that a post-submit supersede can neither lose nor double-persist.
     loginImpl = async cb => {
       cb.onAuth({ url: 'https://x' });
       const code = await cb.onManualCodeInput!();
@@ -381,8 +384,9 @@ describe('oauth-bridge', () => {
     const start = await startOAuth('u1', 'claude');
     mockQuery.mockClear();
     pollOAuth(start.sessionId, 'u1', 'CODE'); // resolves the deferred
-    cancelOAuth(start.sessionId, 'u1'); // cancel races the in-flight login
+    const next = startOAuth('u1', 'claude'); // the supersede races the in-flight login
     await tick();
+    await next;
     // persistProviderOAuth → saveUserProviderKey → exactly one INSERT.
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const sql = mockQuery.mock.calls[0]?.[0] as string;
@@ -472,12 +476,12 @@ describe('oauth-bridge', () => {
     testTimeout(10000)
   );
 
-  // ---- #1924: openai (ChatGPT/Codex) runs the Archon-owned PKCE flow ----
+  // ---- #1924: openai (ChatGPT/Codex) logs in by manual paste ----
 
   test('openai manual flow: start returns the authorize URL, poll(code) exchanges → connected', async () => {
-    let exchanged: { code: string; verifier: string } | undefined;
-    exchangeImpl = async (code, verifier) => {
-      exchanged = { code, verifier };
+    let pasted: string | undefined;
+    exchangeImpl = async input => {
+      pasted = input;
       return { access: 'at', refresh: 'rt', expires: 9, accountId: 'acct-1', id_token: 'idt' };
     };
     const start = await startOAuth('u1', 'openai');
@@ -486,9 +490,19 @@ describe('oauth-bridge', () => {
 
     expect(pollOAuth(start.sessionId, 'u1', 'AUTHCODE').status).toBe('pending');
     await tick();
-    // The pasted code is exchanged with the per-attempt PKCE verifier.
-    expect(exchanged).toEqual({ code: 'AUTHCODE', verifier: 'pkce-verifier-1' });
+    expect(pasted).toBe('AUTHCODE');
     expect(pollOAuth(start.sessionId, 'u1').status).toBe('connected');
+    // The stored blob is the provider's credential, field for field: Codex
+    // delivery and an older binary's refresh need id_token and accountId.
+    const insert = mockQuery.mock.calls.find(call => String(call[0]).includes('INSERT'));
+    const params = insert?.[1] as unknown[] | undefined;
+    expect(JSON.parse(decryptToken(String(params?.[4]), getEncryptionKey()))).toEqual({
+      access: 'at',
+      refresh: 'rt',
+      expires: 9,
+      accountId: 'acct-1',
+      id_token: 'idt',
+    });
   });
 
   test("legacy 'codex' id runs the openai flow (gate lifted, #1924)", async () => {
@@ -498,55 +512,16 @@ describe('oauth-bridge', () => {
     expect(start.url).toContain('auth.openai.com');
   });
 
-  test('openai flow: pasted state mismatch → error, no exchange', async () => {
-    let exchangeCalls = 0;
-    exchangeImpl = async () => {
-      exchangeCalls++;
-      return {};
-    };
-    const start = await startOAuth('u1', 'openai');
-    pollOAuth(start.sessionId, 'u1', 'CODE#wrong-state');
-    await tick();
-    const res = pollOAuth(start.sessionId, 'u1');
-    expect(res.status).toBe('error');
-    expect(res.detail).toMatch(/state mismatch/i);
-    expect(exchangeCalls).toBe(0);
-  });
-
   test('openai flow: exchange failure surfaces via poll', async () => {
     exchangeImpl = async () => {
-      throw new Error('OpenAI token exchange failed (400): invalid_grant');
+      throw new Error('OpenAI token failed (HTTP 400).');
     };
     const start = await startOAuth('u1', 'openai');
     pollOAuth(start.sessionId, 'u1', 'BADCODE');
     await tick();
     const res = pollOAuth(start.sessionId, 'u1');
     expect(res.status).toBe('error');
-    expect(res.detail).toContain('invalid_grant');
-  });
-
-  test('openai flow: abort cancels cleanly (no callback server involved)', async () => {
-    exchangeImpl = async () => ({ access: 'a' });
-    const start = await startOAuth('u1', 'openai');
-    cancelOAuth(start.sessionId, 'u1');
-    await tick();
-    expect(pollOAuth(start.sessionId, 'u1').status).toBe('error'); // session dropped
-  });
-
-  test('openai flow: state-only paste (no code) → Missing authorization code, no exchange (S1)', async () => {
-    parseImpl = () => ({ state: 'state-1' }); // e.g. a redirect URL the user copied before authorizing
-    let exchangeCalls = 0;
-    exchangeImpl = async () => {
-      exchangeCalls++;
-      return {};
-    };
-    const start = await startOAuth('u1', 'openai');
-    pollOAuth(start.sessionId, 'u1', 'http://localhost:1455/auth/callback?state=state-1');
-    await tick();
-    const res = pollOAuth(start.sessionId, 'u1');
-    expect(res.status).toBe('error');
-    expect(res.detail).toMatch(/missing authorization code/i);
-    expect(exchangeCalls).toBe(0);
+    expect(res.detail).toContain('HTTP 400');
   });
 
   test('a second openai login for the same user supersedes the first (S1)', async () => {

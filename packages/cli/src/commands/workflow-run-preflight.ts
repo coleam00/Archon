@@ -343,7 +343,6 @@ export function assertInvocationFlags(options: WorkflowRunOptions): void {
     ['--stubs-init', options.stubsInitPath !== undefined],
     ['--default-stubs', options.defaultStubs === true],
     ['--exec-code', options.execCode === true],
-    ['--pause-at-gates', options.pauseAtGates === true],
   ] as const;
   const optionWithoutDryRun = dryRunOnlyOptions.find(([, present]) => present)?.[0];
   if (!options.dryRun && optionWithoutDryRun) {

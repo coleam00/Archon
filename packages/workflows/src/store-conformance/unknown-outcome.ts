@@ -11,7 +11,15 @@ import {
   type ResumeClaimCursor,
 } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { approval, failWithSchedule, rejection, running, schedule, wait } from './fixtures';
+import {
+  attentionAnswer,
+  failWithSchedule,
+  pauseAtAttention,
+  rejection,
+  running,
+  schedule,
+  wait,
+} from './fixtures';
 
 /** The execution claim the run's row carries now. */
 async function claimOf(store: IWorkflowStore, id: string): Promise<string | null> {
@@ -20,34 +28,31 @@ async function claimOf(store: IWorkflowStore, id: string): Promise<string | null
   return executionClaim(run.metadata);
 }
 
-/** A run the automatic claim of `kind` could take, holding the failure `kind` of `write`. */
+/**
+ * A run the automatic claim of `kind` could take, whose node `write` failed with `failure`: a
+ * failure kind, or record data that fails its record check.
+ */
 async function heldFor(
   store: IWorkflowStore,
   kind: 'wait' | 'answered' | 'source' | 'child' | 'redrive' | 'quota',
-  failureKind: string
+  failure: string | { data: Record<string, unknown> }
 ): Promise<{ id: string; cursor: ResumeClaimCursor }> {
   const run = await running(store);
   await store.persistWorkflowEvent({
     workflow_run_id: run.id,
     event_type: 'node_failed',
     step_name: 'write',
-    data: { error: 'timed out', failure_kind: failureKind },
+    data:
+      typeof failure === 'string' ? { error: 'timed out', failure_kind: failure } : failure.data,
   });
   if (kind === 'wait') {
     await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
     return { id: run.id, cursor: deadlineWaitCursor(wait) };
   }
   if (kind === 'answered') {
-    await store.pauseWorkflowRun(run.id, approval);
-    await store.resolveApprovalGate(
-      run.id,
-      { approval: { ...approval, resolved: 'approved' } },
-      []
-    );
-    return {
-      id: run.id,
-      cursor: { kind: 'answered', nodeId: approval.nodeId, pauseId: 'first' },
-    };
+    await pauseAtAttention(store, run.id);
+    await store.answerAttentionWait(run.id, attentionAnswer('use-main'));
+    return { id: run.id, cursor: { kind: 'answered', nodeId: 'ask', pauseId: 'ask-1' } };
   }
   if (kind === 'source') {
     await store.releaseRunForUnreadableSource(run.id, {
@@ -62,12 +67,18 @@ async function heldFor(
     return { id: run.id, cursor: { kind: 'source', ...rest } };
   }
   if (kind === 'child') {
-    await store.pauseWorkflowRun(run.id, {
-      nodeId: 'sub',
-      message: 'child paused',
-      type: 'child_workflow',
-      childRunId: 'child-1',
-    });
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'sub',
+        kind: 'children',
+        pauseId: 'sub-1',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        childRunIds: ['child-1'],
+      },
+      { kind: 'started', stepName: 'sub' }
+    );
     return { id: run.id, cursor: { kind: 'child', childRunId: 'child-1' } };
   }
   if (kind === 'redrive') {
@@ -96,7 +107,9 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
         // Typed, so a waker can end the wait instead of deferring it forever.
         const refused = await rejection(store.resumeWorkflowRun(held.id, held.cursor));
         expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
-        expect((refused as ResumeOutcomeUnknownError).nodes.length).toBeGreaterThan(0);
+        expect((refused as ResumeOutcomeUnknownError).outcomes).toEqual([
+          { path: 'write', recordUnreadable: false },
+        ]);
         expect(await store.getWorkflowRun(held.id)).toEqual(before);
         expect((await store.resumeWorkflowRun(held.id)).status).toBe('running');
 
@@ -107,6 +120,24 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
         );
       });
     }
+
+    test('refuses the automatic claim of a run whose node record cannot be read', async () => {
+      // Node metadata without its required fields: the record fails its check, so the row says
+      // only that the node failed, not whether its side effect happened. (A row that is not JSON
+      // at all reads the same way; this suite's stores take only decoded data.)
+      const held = await heldFor(store, 'wait', { data: { node: { id: 'write' } } });
+      const refused = await rejection(store.resumeWorkflowRun(held.id, held.cursor));
+      expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
+      expect((refused as ResumeOutcomeUnknownError).outcomes).toEqual([
+        { path: 'write', recordUnreadable: true },
+      ]);
+      expect((refused as Error).message).toContain(
+        "the outcome of node 'write' is unknown because its stored record could not be read"
+      );
+      expect((refused as Error).message).toContain("Resuming runs node 'write' again.");
+      // A resume by hand runs it again.
+      expect((await store.resumeWorkflowRun(held.id)).status).toBe('running');
+    });
 
     test('admits the automatic claim once a later record of the node completed', async () => {
       const held = await heldFor(store, 'wait', 'outcome_unknown');
@@ -203,7 +234,7 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
       const old = await claimOf(store, taken.id);
       await store.pauseWorkflowRunForWait(taken.id, wait, { kind: 'started', stepName: 'wait' });
       await store.resumeWorkflowRun(taken.id, deadlineWaitCursor(wait));
-      await store.pauseWorkflowRun(taken.id, approval);
+      await pauseAtAttention(store, taken.id);
       const before = await store.getWorkflowRun(taken.id);
       expect(
         await store.failWorkflowRun(taken.id, 'unknown', {

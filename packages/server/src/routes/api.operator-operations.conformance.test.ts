@@ -1,0 +1,303 @@
+// @archon-test-isolated
+/** The operator operations over HTTP, read back from the status and body as a client would. */
+import { describe, expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { toBranchName } from '@archon/git';
+import {
+  runOperatorConformance,
+  type ConformanceHost,
+  type OperationSurface,
+} from '@archon/core/operations/operation.conformance';
+import {
+  operatorOperations,
+  type OperatorDeps,
+  type OperatorOperationName,
+} from '@archon/core/operations/operator-operations';
+import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
+import { httpSurface, operatorApp } from '../test-support/operation-surface';
+
+/** The status of each refusal, as the API reference publishes it. */
+const REFUSAL_STATUS = {
+  unknown_ref: 404,
+  not_permitted: 403,
+  run_deleted: 409,
+  item_closed: 409,
+  item_moved: 409,
+  takes_no_answer: 409,
+  not_withdrawable: 409,
+  not_event_wait: 400,
+  not_labelable: 409,
+  already_answered: 409,
+  answer_invalid: 400,
+  input_invalid: 400,
+  unknown_receipt: 404,
+  not_refused: 409,
+  binding_required: 400,
+  not_retryable: 409,
+  refused_again: 409,
+  unknown_run: 404,
+  unknown_project: 404,
+  unknown_item: 404,
+  project_ambiguous: 400,
+  item_unreadable: 409,
+  no_run: 409,
+  several_runs: 409,
+  not_running: 409,
+  starting: 409,
+  no_owner_answered: 409,
+  sub_run: 409,
+  owner_unreachable: 409,
+  not_stopped: 409,
+  some_refused: 409,
+  ambiguous_project: 400,
+  base_branch_invalid: 400,
+  base_branch_not_found: 400,
+  checkouts_held: 409,
+  clone_holds_other_checkouts: 409,
+  clone_path_unreadable: 409,
+  active_containers: 409,
+  active_worktrees: 409,
+  registration_changed: 409,
+  worktree_cleanup_failed: 500,
+  workspace_retained: 500,
+  store_not_copyable: 409,
+  store_absent: 409,
+  copy_failed: 409,
+  destination_inside_home: 400,
+  destination_missing: 404,
+  config_refused: 409,
+  config_invalid: 400,
+  backup_missing: 404,
+  backup_unreadable: 400,
+  backup_incomplete: 409,
+  server_running: 409,
+  waker_may_run: 409,
+  install_held: 409,
+  runs_live: 409,
+  store_in_use: 409,
+  allowed: 409,
+  held: 409,
+  not_held: 409,
+  nothing_to_lift: 409,
+  store_unreadable: 409,
+};
+
+let operatorDeps: OperatorDeps | undefined;
+
+/**
+ * The operations as the web user `name`, identified by the trusted-proxy header, with the
+ * role `role` on their user record: the caller the CLI can never be.
+ */
+async function asUser(
+  name: string,
+  role: 'member' | 'admin'
+): Promise<OperationSurface<OperatorOperationName>> {
+  const { findOrCreateUserByPlatformIdentity, setUserRole } = await import('@archon/core/db/users');
+  const user = await findOrCreateUserByPlatformIdentity('web', name, name);
+  await setUserRole(user.id, role);
+  if (operatorDeps === undefined) throw new Error('The conformance install is not open yet.');
+  return httpSurface(operatorOperations, operatorApp(operatorDeps), REFUSAL_STATUS, {
+    [webAuthHeaderName()]: name,
+  });
+}
+
+/**
+ * Who may list and clean up worktrees, over HTTP. Each case owns its project and a worktree
+ * record whose directory is missing: a sweep that runs retires or releases it, so a record
+ * still active after a refusal shows nothing was removed.
+ */
+function isolationCallers(host: ConformanceHost): void {
+  describe('who may list and clean up worktrees', () => {
+    async function projectWithRecord(name: string, checkout: 'present' | 'gone') {
+      const { createCodebase } = await import('@archon/core/db/codebases');
+      const { create } = await import('@archon/core/db/isolation-environments');
+      const path = join(host.home, 'callers', name);
+      if (checkout === 'present') await mkdir(path, { recursive: true });
+      const codebaseId = (await createCodebase({ name, default_cwd: path })).id;
+      const env = await create({
+        codebase_id: codebaseId,
+        workflow_type: 'task',
+        workflow_id: name,
+        working_path: join(host.home, 'callers-worktrees', name),
+        branch_name: toBranchName(name),
+        created_by_platform: 'cli',
+      });
+      return { codebaseId, envId: env.id };
+    }
+
+    async function statusOf(envId: string) {
+      const { getById } = await import('@archon/core/db/isolation-environments');
+      return (await getById(envId))?.status;
+    }
+
+    test('a member lists worktrees', async () => {
+      const { codebaseId, envId } = await projectWithRecord('callers-listed', 'present');
+      const member = await asUser('member-lists', 'member');
+      const listed = await member.call('environments', {});
+      if (!listed.ok) throw new Error(`refused: ${listed.refusal.code}`);
+      const { projects } = listed.result as {
+        projects: { codebaseId: string; environments: { id: string }[] }[];
+      };
+      expect(projects.find(project => project.codebaseId === codebaseId)?.environments).toEqual([
+        expect.objectContaining({ id: envId }),
+      ]);
+    });
+
+    test('cleanupStale refuses a member and removes nothing; an admin sweeps', async () => {
+      // The checkout is there and the worktree is not: the sweep retires the record.
+      const { envId } = await projectWithRecord('callers-stale', 'present');
+      const member = await asUser('member-stale', 'member');
+      expect(await member.call('cleanupStale', { days: 1000 })).toMatchObject({
+        ok: false,
+        refusal: { code: 'not_permitted' },
+      });
+      expect(await statusOf(envId)).toBe('active');
+
+      const admin = await asUser('admin-stale', 'admin');
+      expect(await admin.call('cleanupStale', { days: 1000 })).toMatchObject({ ok: true });
+      expect(await statusOf(envId)).toBe('destroyed');
+    });
+
+    test('cleanupMerged refuses a member and removes nothing; an admin sweeps', async () => {
+      // The checkout is gone: only a sweep run with releaseGone releases the record.
+      const { envId } = await projectWithRecord('callers-merged', 'gone');
+      const member = await asUser('member-merged', 'member');
+      expect(await member.call('cleanupMerged', { releaseGone: true })).toMatchObject({
+        ok: false,
+        refusal: { code: 'not_permitted' },
+      });
+      expect(await statusOf(envId)).toBe('active');
+
+      const admin = await asUser('admin-merged', 'admin');
+      expect(await admin.call('cleanupMerged', { releaseGone: true })).toMatchObject({
+        ok: true,
+      });
+      expect(await statusOf(envId)).toBe('destroyed');
+    });
+  });
+}
+
+/**
+ * The caller of an HTTP request is who its identity names, resolved by the route, never the
+ * operator: a cancel, abandon or pause by someone who neither started the run nor is an admin
+ * is refused by the engine's own check, and the one who started it may act on it.
+ */
+function callerOnTheRequest(host: ConformanceHost): void {
+  /** A pending run that `owner` started, on `item` when given. */
+  async function runOf(owner: string, item?: string): Promise<string> {
+    const { findOrCreateUserByPlatformIdentity } = await import('@archon/core/db/users');
+    const user = await findOrCreateUserByPlatformIdentity('web', owner, owner);
+    const run = await host.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: host.codebaseId,
+      origin: { userId: user.id },
+      ...(item === undefined ? {} : { item_key: item }),
+    });
+    return run.id;
+  }
+  async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
+    return operatorApp(host.deps).request(`/api/workflows/runs/${verb}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
+      body: JSON.stringify(body),
+    });
+  }
+  const cancelAs = (caller: string, body: object) => postAs('cancel', caller, body);
+  const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;
+
+  test('a cancel names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+
+    const refused = await cancelAs('someone-else', { run: runId });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect(await statusOf(runId)).toBe('pending');
+
+    const cancelled = await cancelAs('starter', { run: runId });
+    expect(cancelled.status).toBe(200);
+    expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  test("a cancel by item acts for the request's caller: a non-owner is refused, the starter is not", async () => {
+    const item = { project: 'conformance', item: 'caller-item' };
+    const runId = await runOf('starter', item.item);
+
+    const refused = await cancelAs('someone-else', item);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect(await statusOf(runId)).toBe('pending');
+
+    const cancelled = await cancelAs('starter', item);
+    expect(cancelled.status).toBe(200);
+    expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  test('an abandon names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+
+    const refused = await postAs('abandon', 'someone-else', { run: runId });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect(await statusOf(runId)).toBe('pending');
+
+    const abandoned = await postAs('abandon', 'starter', { run: runId });
+    expect(abandoned.status).toBe(200);
+    expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  test("a cancel of each of an item's runs cancels the caller's and refuses another user's as not_permitted", async () => {
+    const item = 'caller-shared-item';
+    const theirs = await runOf('another-user', item);
+    const mine = await runOf('starter', item);
+
+    const response = await cancelAs('starter', { project: 'conformance', item, all: true });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      refusal: {
+        code: 'some_refused',
+        cancelled: [{ runId: mine }],
+        refused: [{ runId: theirs, refusal: { code: 'not_permitted' } }],
+      },
+    });
+    expect(await statusOf(mine)).toBe('cancelled');
+    expect(await statusOf(theirs)).toBe('pending');
+  });
+
+  test('a pause names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+    await host.store.claimPendingWorkflowRun(runId);
+    const owner = await startRunLiveOwner(runId);
+    const pauseAs = (caller: string) => postAs('pause', caller, { run: runId });
+    const pauseOf = async () => {
+      const run = await host.store.getWorkflowRun(runId);
+      return run === null ? null : operatorPause(run);
+    };
+    try {
+      const refused = await pauseAs('someone-else');
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(await pauseOf()).toBeNull();
+
+      const requested = await pauseAs('starter');
+      expect(requested.status).toBe(200);
+      expect((await pauseOf())?.state).toBe('requested');
+    } finally {
+      await owner.close();
+    }
+  });
+}
+
+// Through the server's own registrar, so an entry it leaves out fails here.
+runOperatorConformance(
+  'HTTP',
+  ({ deps }) => {
+    operatorDeps = deps;
+    return httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS);
+  },
+  [isolationCallers, callerOnTheRequest],
+  { signsIn: true }
+);

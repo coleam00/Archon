@@ -14,11 +14,13 @@ export function waitForDetachedResumeReceipt(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let received = '';
+    let exit: Error | undefined;
     const cleanup = (): void => {
       clearTimeout(timer);
       child.off('close', onClose);
       pipe.off('data', onData);
       pipe.off('error', onError);
+      pipe.off('close', onPipeClose);
       pipe.destroy();
       child.unref();
     };
@@ -28,7 +30,7 @@ export function waitForDetachedResumeReceipt(
       else resolve();
     };
     const onError = (error: Error): void => {
-      settle(error);
+      settle(exit ?? error);
     };
     const onData = (chunk: Buffer | string): void => {
       received += chunk.toString();
@@ -37,21 +39,27 @@ export function waitForDetachedResumeReceipt(
         settle(new Error('Malformed detached resume acceptance receipt.'));
       }
     };
-    // Child close follows stdio drainage and carries exit details even when pipe EOF
-    // arrives before exit. A receipt already buffered at exit must still win.
+    // Bun emits child close at exit without waiting for an extra stdio pipe, so the
+    // exit error waits for the receipt pipe to close: a receipt sent before exit wins.
+    const onPipeClose = (): void => {
+      if (exit) settle(exit);
+    };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
-      settle(exitError(code, signal));
+      exit = exitError(code, signal);
+      if (pipe.closed) settle(exit);
     };
     const timer = setTimeout(() => {
       settle(
-        new Error(
-          'Detached resume acceptance was not confirmed within 60 seconds. The child may still continue; inspect the run before retrying.'
-        )
+        exit ??
+          new Error(
+            'Detached resume acceptance was not confirmed within 60 seconds. The child may still continue; inspect the run before retrying.'
+          )
       );
     }, DETACHED_RESUME_CONFIRMATION_MS);
     child.once('close', onClose);
     pipe.on('data', onData);
     pipe.once('error', onError);
+    pipe.once('close', onPipeClose);
   });
 }
 

@@ -6,7 +6,6 @@ import { validateStructuredOutput } from '../structured-output';
 import { resolvedBodyNodes } from '../graph-plan';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
-  isGateNode,
   isHaltNode,
   isComposeFanOutNode,
   isLoopGroupNode,
@@ -263,7 +262,7 @@ function placeholderForType(
 
 export function generatedStubFor(node: DagNode): DryRunStubValue {
   if (node.output_format === undefined) {
-    return isLoopNode(node) && node.loop.until !== undefined ? node.loop.until : 'TODO';
+    return 'TODO';
   }
   if (node.output_format.$async === true) {
     throw new Error(
@@ -366,7 +365,6 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
 function collectsStub(node: DagNode): boolean {
   // `include:` is no longer a DagNode member (#2486) — it never reaches this function.
   return !(
-    isGateNode(node) ||
     isWaitNode(node) ||
     isHaltNode(node) ||
     isWorkflowNode(node) ||

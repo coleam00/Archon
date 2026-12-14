@@ -4,8 +4,8 @@ import { expect } from 'bun:test';
 const repo = { host: 'github.com', path: 'archon/test' };
 const ROOT = 'https://api.github.com/repos/archon/test';
 
-export function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status });
+export function json(value: unknown, status = 200, headers?: Record<string, string>): Response {
+  return Response.json(value, { status, headers });
 }
 
 interface PullState {
@@ -52,6 +52,8 @@ export function fakeGitHub(
     pull?: PullState;
     comments?: { id: number; body: string }[];
     lose?: boolean;
+    /** How many pull reads after an acknowledged draft change still show the old draft state. */
+    staleReads?: number;
     /** How the pull request stores a body it is sent; verbatim when absent. */
     store?: (body: string) => string;
     status?: (url: string, method: string) => number | undefined;
@@ -62,6 +64,15 @@ export function fakeGitHub(
   const comments = options.comments ?? [];
   const calls: { url: string; method: string }[] = [];
   let nextId = 900;
+  // The draft state a lagging read has not shown yet, applied once the stale reads are spent.
+  let pendingDraft: { draft: boolean; staleReads: number } | undefined;
+  const readPull = () => {
+    if (pendingDraft && pendingDraft.staleReads-- <= 0) {
+      state.draft = pendingDraft.draft;
+      pendingDraft = undefined;
+    }
+    return json(state);
+  };
   const changeDraft = (init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body)) as {
       query: string;
@@ -71,7 +82,11 @@ export function fakeGitHub(
     const mutation = payload.query.includes('convertPullRequestToDraft')
       ? 'convertPullRequestToDraft'
       : 'markPullRequestReadyForReview';
-    if (!options.lose) state.draft = mutation === 'convertPullRequestToDraft';
+    if (!options.lose)
+      pendingDraft = {
+        draft: mutation === 'convertPullRequestToDraft',
+        staleReads: options.staleReads ?? 0,
+      };
     return json({ data: { [mutation]: { pullRequest: { id: state.node_id } } } });
   };
   const commentById = (url: string, method: string, init?: RequestInit) => {
@@ -159,7 +174,7 @@ export function fakeGitHub(
       });
     }
     if (url.includes('/pulls?')) return json([state]);
-    if (url.includes('/pulls/7')) return method === 'PATCH' ? updatePull(init) : json(state);
+    if (url.includes('/pulls/7')) return method === 'PATCH' ? updatePull(init) : readPull();
     if (url.endsWith('/pulls') && method === 'POST') {
       return createPull(init);
     }
@@ -175,6 +190,8 @@ export function mergeGitHub(
   options: {
     stale?: boolean;
     status?: number;
+    /** Headers on the `status` answer to the merge, such as a rate limit's. */
+    headers?: Record<string, string>;
     lost?: boolean;
     mismatch?: boolean;
     commitMismatch?: boolean;
@@ -193,7 +210,7 @@ export function mergeGitHub(
   const mergePull = (init: RequestInit) => {
     writes.push(JSON.parse(String(init.body)));
     if (options.lost) throw new Error('token must never escape');
-    if (options.status) return json({}, options.status);
+    if (options.status) return json({}, options.status, options.headers);
     wrote = true;
     return json({ merged: !options.mergedFalse, sha: 'landed' });
   };
@@ -292,5 +309,10 @@ export async function run(
   request: ForgeRequest,
   github: ReturnType<typeof fakeGitHub>
 ): Promise<ForgeResponse> {
-  return handleGithubOperation(request, { token: 'token', fetch: github.fetch });
+  return handleGithubOperation(request, {
+    token: 'token',
+    fetch: github.fetch,
+    // Read-backs that wait for GitHub to catch up must not wait in real time.
+    sleep: async () => undefined,
+  });
 }

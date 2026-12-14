@@ -157,6 +157,7 @@ export class ChatSupervisor implements ChatConnection {
     const { descriptor, argv, configSource } = this.plugin;
     let retryable = true;
     let sustained = false;
+    const spawnedAt = Date.now();
     const child = spawn(argv[0], argv.slice(1), {
       detached: process.platform !== 'win32',
       windowsHide: true,
@@ -201,7 +202,7 @@ export class ChatSupervisor implements ChatConnection {
         try {
           // A plugin that exited within the grace period gets no signal: its group id may
           // already be someone else's, so descendants it left behind are not stopped.
-          await stopOwnedGroup(child);
+          await stopOwnedGroup(child, spawnedAt);
         } finally {
           child.stdin.destroy();
           child.stdout.destroy();

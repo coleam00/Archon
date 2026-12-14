@@ -11,7 +11,14 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { PrRef, RepoRef } from '@archon/forge';
-import { GitHubError, githubRequest, location, repositoryPath, type Fetch } from './api';
+import {
+  GitHubError,
+  githubRequest,
+  location,
+  repositoryPath,
+  type Fetch,
+  type Sleep,
+} from './api';
 import { authorField, userSchema } from './actor';
 import {
   applied,
@@ -22,6 +29,7 @@ import {
   unverified,
   type Submit,
 } from './mutation-outcome';
+import { readUntil } from './read-back';
 
 const repoSchema = z.object({ full_name: z.string().min(1) });
 const pullSchema = z.object({
@@ -223,7 +231,8 @@ export async function setDraftState(
   request: Extract<ForgeMutationRequest, { op: 'pr.ready' | 'pr.draft' }>,
   fetchImpl: Fetch,
   token: string,
-  submit: Submit
+  submit: Submit,
+  sleep: Sleep
 ): Promise<ForgeResponse> {
   const draft = request.op === 'pr.draft';
   const transition = draft ? 'converted to draft' : 'marked ready';
@@ -271,9 +280,15 @@ export async function setDraftState(
   }
   submit('acknowledged');
   const leaveBehind = 'the pull request draft state may have changed';
-  let after: Pull;
+  let pr: ForgePrRecord;
   try {
-    after = await readPull(fetchImpl, token, request.ref);
+    // GitHub acknowledges the GraphQL write before its REST read always shows it. A closed or
+    // merged pull request is not lag, so it stops the wait.
+    pr = await readUntil(
+      async () => prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref)),
+      observed => observed.state !== 'open' || observed.is_draft === draft,
+      sleep
+    );
   } catch (cause) {
     return unreadable(
       request,
@@ -282,7 +297,6 @@ export async function setDraftState(
       leaveBehind
     );
   }
-  const pr = prRecord(request.ref.repo, after);
   return pr.state === 'open' && pr.is_draft === draft
     ? applied(request, { changed: true, pr })
     : unverified(request, `${request.op} read-back did not match`, leaveBehind, { pr });

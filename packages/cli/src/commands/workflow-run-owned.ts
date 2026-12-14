@@ -103,6 +103,7 @@ async function runWorkflowWithOwnedSource(
   }
 
   const launch = await prepareForegroundLaunch(request, admission);
+  await admission.recordRunConfig?.();
   const lease = new OwnedRunLease(request.detachedProcessOwner);
   try {
     // A detached launcher's row is pending with no owner until this lease starts. Read it
@@ -144,7 +145,8 @@ async function runWorkflowWithOwnedSource(
  * the same continuation path `archon workflow resume` uses. That is what makes a
  * CLI-only install able to finish a wait without `archon serve`. The pause itself is
  * unchanged — the row stays `paused` and the live owner is released between segments
- * — so another host can still take the run and this loop then stops.
+ * — so another host can still take the run and this loop then stops, whether it notices
+ * the moved row at its poll or when its own claim on the wait loses.
  */
 export async function workflowRunCommand(
   host: WorkflowHost,
@@ -168,6 +170,8 @@ export async function workflowRunCommand(
 
   const processClaim = detachedProcessOwner ? claimDetachedRunProcessOwner() : undefined;
   let attempt: WaitResumeAttempt = { cwd, workflowName, userMessage, options };
+  // The run whose wait this loop is continuing; undefined on the first attempt.
+  let resumingOwnWait: string | undefined;
   for (;;) {
     let pending: PendingWaitContinuation | undefined;
     try {
@@ -192,7 +196,7 @@ export async function workflowRunCommand(
         },
         error as Error
       );
-      const superseded = supersedingRefusal(error);
+      const superseded = supersedingRefusal(error, resumingOwnWait);
       if (superseded) {
         reportSupersededResume(attempt, superseded, options.json);
         return;
@@ -202,6 +206,7 @@ export async function workflowRunCommand(
     if (pending === undefined) return;
     if ((await awaitDurableWaitDeadline(host, pending.run.id, pending.wait)) === 'stop') return;
     attempt = await buildWaitResumeAttempt(host, pending.run, pending.destination, pending.wait);
+    resumingOwnWait = pending.run.id;
   }
 }
 

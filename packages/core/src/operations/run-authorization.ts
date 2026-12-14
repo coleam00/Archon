@@ -3,6 +3,7 @@ import type {
   AttentionAnswerer,
   AttentionAnsweringRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { z } from 'zod';
 import type { UserRole } from '../schemas/user';
 
 /**
@@ -60,17 +61,7 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
   }
 }
 
-export const RUN_ACTIONS = [
-  'approve',
-  'reject',
-  'respond',
-  'cancel',
-  'pause',
-  'abandon',
-  'resume',
-  'signal',
-  'delete',
-] as const;
+export const RUN_ACTIONS = ['respond', 'cancel', 'pause', 'abandon', 'resume', 'signal'] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];
 
@@ -99,4 +90,18 @@ export class RunActionForbiddenError extends Error {
     );
     this.name = 'RunActionForbiddenError';
   }
+}
+
+/**
+ * The table form of {@link RunActionForbiddenError}: a run entry on the operator table returns
+ * it where the engine's own check (`assertMayAct`) refused, and checks nothing a second time.
+ */
+export const notPermittedRefusalSchema = z.object({
+  code: z.literal('not_permitted'),
+  message: z.string(),
+});
+export type NotPermittedRefusal = z.infer<typeof notPermittedRefusalSchema>;
+
+export function notPermittedRefusal(error: RunActionForbiddenError): NotPermittedRefusal {
+  return { code: 'not_permitted', message: error.message };
 }

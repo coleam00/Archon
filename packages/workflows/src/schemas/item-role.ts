@@ -7,6 +7,7 @@
  */
 import type { StartCause } from './resource-start';
 import { readRunStopReason } from './run-metadata';
+import type { WorkflowRunStatus } from './run-status';
 import { z } from 'zod';
 
 /**
@@ -65,17 +66,23 @@ export function runFailedMetadata(run: {
 }
 
 /**
- * Whether a failed top-level run's metadata lists it as a run failure (`listRunFailures`): the
- * key above is `true`, or the run failed at launch (`launch_failed`) and no deleted later run
- * closed it. A launch failure ran no node, so whatever its role on the item no stop shows it,
- * and only its own restart, resume or abandon closes it, not another stage on the item. It is
- * read from its stop reason, so one written before this rule is listed too.
+ * Whether a top-level run is listed as a run failure (`listRunFailures`) rather than as its
+ * item's stop: it is failed, and the key above is `true` or it failed at launch
+ * (`launch_failed`) and no deleted later run closed it. A launch failure ran no node, so whatever
+ * its role on the item no stop shows it while it is failed, and only its own restart, resume or
+ * abandon closes it, not another stage on the item. Once abandoned it is cancelled, no longer a
+ * run failure, and a step's abandoned launch failure is its item's cancelled stop like any other
+ * abandoned step. It is read from its stop reason, so one written before this rule is listed too.
  */
-export function runFailureListed(metadata: Record<string, unknown>): boolean {
-  const recorded = metadata[RUN_FAILED_METADATA_KEY];
+export function runFailureListed(run: {
+  status: WorkflowRunStatus;
+  metadata: Record<string, unknown>;
+}): boolean {
+  if (run.status !== 'failed') return false;
+  const recorded = run.metadata[RUN_FAILED_METADATA_KEY];
   return (
     recorded === true ||
-    (recorded === undefined && readRunStopReason(metadata)?.reason === 'launch_failed')
+    (recorded === undefined && readRunStopReason(run.metadata)?.reason === 'launch_failed')
   );
 }
 
@@ -86,8 +93,9 @@ export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;
 /**
  * Whether a start with no run yet moves its item on: a step, or an unprepared start, whose
  * role is not recorded yet. An observer does not, as a run that observes the item does not.
- * The one reader of that for where an item stands (`itemStanding`) and for whether a start
- * holds back its item's stop (`listStoppedItemRuns` in the store adapter).
+ * The one reader of that for where an item stands (`itemStanding`), for whether a start
+ * holds back its item's stop (`listStoppedItemRuns` in the store adapter), and for the item
+ * read's `movesItem` on each queued start, which clients that cannot import the engine read.
  */
 export function startMovesItem(start: { readonly role: QueuedItemRole | 'unprepared' }): boolean {
   return start.role !== 'observer';

@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { countedUsage, foldDagUsage } from './dag-usage-fold';
+import { countedUsage, foldUsageHistory } from './dag-usage-fold';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { recordNodeState } from './node-event-write';
 import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
@@ -38,7 +38,7 @@ function agent(
 }
 
 function report(events: readonly DagResumeEvent[], metadata?: Record<string, unknown>) {
-  const fold = foldDagUsage(events, 'run');
+  const fold = foldUsageHistory(events, 'run');
   return buildRunUsageReport(
     { id: 'run', metadata: metadata ?? serializeRunUsage(countedUsage(fold)) },
     fold
@@ -410,7 +410,7 @@ describe('recorded usage coverage', () => {
         tokens: measured.tokens,
       },
     };
-    const childFold = foldDagUsage([leaf, wrapper], 'child');
+    const childFold = foldUsageHistory([leaf, wrapper], 'child');
     const child = collectRunUsageEvidence(
       { id: 'child', metadata: serializeRunUsage(countedUsage(childFold)) },
       childFold
@@ -426,8 +426,8 @@ describe('recorded usage coverage', () => {
       },
     };
     const result = buildRunUsageReport(
-      { id: 'run', metadata: serializeRunUsage(countedUsage(foldDagUsage([parent], 'run'))) },
-      foldDagUsage([parent], 'run'),
+      { id: 'run', metadata: serializeRunUsage(countedUsage(foldUsageHistory([parent], 'run'))) },
+      foldUsageHistory([parent], 'run'),
       { children: new Map([['child', { evidence: child }]]) }
     );
     expect(result.coverage.usd).toMatchObject({
@@ -523,7 +523,7 @@ describe('recorded usage coverage', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -557,7 +557,7 @@ describe('recorded usage coverage', () => {
       node: {
         id: 'loop',
         kind: 'loop',
-        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -605,7 +605,7 @@ describe('item usage', () => {
       };
       const badReport = buildRunUsageReport(
         bad,
-        foldDagUsage(
+        foldUsageHistory(
           [
             serializeNodeStateRecord(
               finishNodeExecution(deterministic, { status: 'completed' }, {})

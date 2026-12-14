@@ -1,6 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { redactCredentialText, redactCredentialValues } from '@archon/paths/credential-redaction';
 import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
 export const FORGE_PLUGIN_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -185,10 +184,10 @@ export async function runPluginProcess(
           launched,
           exitCode,
           stdout: redact(Buffer.concat(stdout).toString('utf8')),
-          stderr: maskRemoteCredentialsInText(
-            redact(Buffer.concat(stderr).toString('utf8')),
-            options.remote ? [options.remote] : []
-          ),
+          stderr: redactCredentialText(Buffer.concat(stderr).toString('utf8'), {
+            addresses: options.remote ? [options.remote] : [],
+            values: options.token ? [options.token] : [],
+          }),
           timedOut,
           outputExceeded,
           ...(spawnError ? { spawnError: redact(spawnError) } : {}),

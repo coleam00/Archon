@@ -132,6 +132,78 @@ describe('SqliteAdapter upgrade path', () => {
       await db.close();
     }
   });
+
+  test("an item's config is copied from its latest run once, when the table is created", async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const sealed = (label: string) =>
+      JSON.stringify({ version: 1, ciphertext: 'c', source: { kind: 'cli', label }, keys: [] });
+    const run = (raw: Database, id: string, item: string, at: string, label: string | null) =>
+      raw.run(
+        "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, item_id, started_at, metadata) VALUES (?, 'c', 'w', '', ?, ?, ?)",
+        [
+          id,
+          item,
+          at,
+          JSON.stringify(label === null ? {} : { run_config: JSON.parse(sealed(label)) }),
+        ]
+      );
+    const raw = new Database(path);
+    try {
+      // The database as a binary before the table left it.
+      raw.run('DROP TABLE remote_agent_item_run_configs');
+      raw.run(
+        "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('c', 'test', 'c')"
+      );
+      raw.run(
+        "INSERT INTO remote_agent_items (id, project_key, key) VALUES ('item-a', 'p', 'a'), ('item-b', 'p', 'b')"
+      );
+      run(raw, 'a-1', 'item-a', '2026-12-01 10:00:00', 'old.yaml');
+      run(raw, 'a-2', 'item-a', '2026-12-02 10:00:00', 'new.yaml');
+      // An item whose latest run recorded no config runs on the install's config.
+      run(raw, 'b-1', 'item-b', '2026-12-01 10:00:00', 'old.yaml');
+      run(raw, 'b-2', 'item-b', '2026-12-02 10:00:00', null);
+    } finally {
+      raw.close();
+    }
+    const records = async (db: SqliteAdapter) =>
+      (
+        await db.query<{ item_id: string; run_config: string; via: string; created_at: string }>(
+          'SELECT item_id, run_config, via, created_at FROM remote_agent_item_run_configs'
+        )
+      ).rows;
+    const upgraded = [
+      {
+        item_id: 'item-a',
+        run_config: sealed('new.yaml'),
+        via: 'upgrade',
+        created_at: '2026-12-02 10:00:00',
+      },
+    ];
+    let db = new SqliteAdapter(path);
+    try {
+      expect(await records(db)).toEqual(upgraded);
+      await db.query(
+        "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, item_id, metadata) VALUES ('a-3', 'c', 'w', '', 'item-a', ?)",
+        [JSON.stringify({ run_config: JSON.parse(sealed('later.yaml')) })]
+      );
+    } finally {
+      await db.close();
+    }
+    // A later convergence (the schema cookie moved) finds the table and copies nothing.
+    const again = new Database(path);
+    try {
+      again.run('CREATE TABLE later_schema_change (id TEXT)');
+    } finally {
+      again.close();
+    }
+    db = new SqliteAdapter(path);
+    try {
+      expect(await records(db)).toEqual(upgraded);
+    } finally {
+      await db.close();
+    }
+  });
 });
 
 describe('provider-key vendor-id migration (#1955)', () => {

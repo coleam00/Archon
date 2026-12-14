@@ -17,6 +17,7 @@ import { chatPluginDescriptorSchema } from '@archon/chat-contract/descriptor';
 import { releaseAsset } from '@archon/paths/release-asset';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
 import { isRecord } from '@archon/paths/record';
+import { PLUGIN_NAME_PATTERN, pluginNameSchema } from '@archon/paths/plugin-command';
 
 export function maintainedProviderPluginId(id: (typeof MAINTAINED_PROVIDER_IDS)[number]): string {
   return `${FIRST_PARTY_PLUGIN_REPO}/plugins/provider-${id}`;
@@ -45,12 +46,12 @@ export function isPluginId(id: string): boolean {
   return pluginOwner.safeParse(owner).success && [repo, ...path].every(isPluginPathSegment);
 }
 
-const pluginName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'lowercase words joined by "-"');
-
-/** The file name forge discovery scans for, without the Windows `.exe` suffix. */
-const forgeExecutable = z
-  .string()
-  .regex(/^archon-forge-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-forge-<name>');
+/** A plugin's executable file name, without the Windows `.exe` suffix forge discovery also accepts. */
+function executableSchema(kind: 'forge' | 'provider' | 'chat') {
+  return z
+    .string()
+    .regex(new RegExp(`^archon-${kind}-${PLUGIN_NAME_PATTERN}$`), `must be archon-${kind}-<name>`);
+}
 
 // `>=0.11.0`, `^1.2.0 <2.0.0`, `>=1.0.0 || ^2.0.0`: comparators on full
 // versions only. Bun.semver.satisfies treats an unparseable range as matching
@@ -73,45 +74,64 @@ const versionRange = z
 // `schemaVersion`, which stays a literal.
 const manifestBase = {
   schemaVersion: z.literal(1),
-  name: pluginName,
+  name: pluginNameSchema,
   description: z.string().min(1),
   // A semver range checked against the running Archon at install time.
   compatibility: z.object({ archon: versionRange }).optional(),
 };
 
+/**
+ * A file a provider plugin's executable reads beside itself once installed, such
+ * as a WebAssembly module a dependency loads from its own folder. It is published
+ * as a release asset named by `pluginCompanionAsset` and installed beside the
+ * executable under this name. It is not in place while install initializes the
+ * staged executable, so the executable must not need it to answer `initialize`.
+ * A single path segment with an extension: it cannot leave the plugins directory,
+ * take an executable's `archon-` name, or collide with the `installed` and `packs`
+ * folders or a dot-prefixed staging or lock file.
+ */
+const companionFile = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$/,
+    'must be a file name with an extension, such as photon_rs_bg.wasm'
+  )
+  .refine(file => !file.startsWith('archon-'), 'must not start with archon-');
+
 export const providerManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('provider'),
-  executable: z
-    .string()
-    .regex(/^archon-provider-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-provider-<name>'),
+  companions: z
+    .array(companionFile)
+    .refine(files => new Set(files).size === files.length, 'must not repeat a file')
+    .optional(),
+  executable: executableSchema('provider'),
 });
 
 export const chatManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('chat'),
-  executable: z
-    .string()
-    .regex(/^archon-chat-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-chat-<name>'),
+  executable: executableSchema('chat'),
 });
 
 export const forgeManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('forge'),
-  executable: forgeExecutable,
+  executable: executableSchema('forge'),
 });
 
 /**
- * `<workflow folder>/<file>.yaml`, relative to the plugin root. The plugin root
- * is one workflow pack in the packaged layout (`<workflow>/<one>.yaml` with its
- * own `commands/` and `scripts/`, plus `.shared/`), so an entrypoint names
- * exactly one of its workflow folders.
+ * `[<group>/]<workflow folder>/<file>.yaml`, relative to the plugin root. The plugin
+ * root is one workflow pack in the packaged layout (`<workflow>/<one>.yaml` with its
+ * own `commands/` and `scripts/`, plus `.shared/`, where a workflow folder may sit
+ * one group folder deep), so an entrypoint names exactly one of its workflow folders.
+ * Whether the folder really is one is the pack layout's verdict at install.
  */
 const entrypointPath = z
   .string()
   .regex(
-    /^[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$/,
-    'must be <workflow folder>/<file>.yaml'
+    /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)?[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$/,
+    'must be [<group>/]<workflow folder>/<file>.yaml'
   )
   .refine(path => !path.includes('..'), 'must stay inside its workflow folder');
 
@@ -145,7 +165,7 @@ export const workflowPackManifestSchema = z.object({
    * composable from inside the pack, never dispatchable.
    */
   entrypoints: z
-    .record(pluginName, entrypointPath)
+    .record(pluginNameSchema, entrypointPath)
     .refine(entries => Object.keys(entries).length > 0, 'must declare at least one entrypoint')
     // One workflow has one public name; two names for one file would leave one of
     // them unresolvable.
@@ -170,7 +190,7 @@ export const workflowPackManifestSchema = z.object({
    */
   skill: z
     .object({
-      name: pluginName.refine(name => !reservedSkillNames.includes(name), {
+      name: pluginNameSchema.refine(name => !reservedSkillNames.includes(name), {
         error: issue =>
           `"${String(issue.input)}" is ${issue.input === ARCHON_SKILL_NAME ? 'the name of the Archon skill' : 'a retired Archon skill folder that archon skill add deletes'}; choose another skill name`,
       }),
@@ -334,4 +354,26 @@ export function pluginExecutableFile(
   platform: NodeJS.Platform
 ): string {
   return platform === 'win32' ? `${manifest.executable}.exe` : manifest.executable;
+}
+
+/**
+ * The release asset a companion file is published as, e.g.
+ * `archon-provider-pi-photon_rs_bg.wasm`. A companion is the same file on every
+ * target, so its asset name carries no platform. build-binaries.sh names the
+ * asset with this and the installer requests it, like `pluginReleaseAsset`.
+ */
+export function pluginCompanionAsset(executable: string, file: string): string {
+  return `${executable}-${file}`;
+}
+
+/**
+ * Every file a binary plugin install owns in the plugins directory on
+ * `platform`, executable first, then a provider's companion files. The installer
+ * writes and records exactly these.
+ */
+export function pluginInstalledFiles(
+  manifest: { executable: string; companions?: readonly string[] },
+  platform: NodeJS.Platform
+): string[] {
+  return [pluginExecutableFile(manifest, platform), ...(manifest.companions ?? [])];
 }

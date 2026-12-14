@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from 'bun:test';
 import { homedir, tmpdir } from 'os';
-import { join, posix, sep, win32 } from 'path';
+import { join, posix, resolve, sep, win32 } from 'path';
 import { existsSync, readFileSync } from 'fs';
 import { lstat } from 'fs/promises';
 import {
@@ -10,6 +10,7 @@ import {
   isWSL,
   getWSLDistroName,
   getArchonHome,
+  agentArchonHomeEnv,
   getArchonWorkspacesPath,
   isPathInside,
   isInsideArchonWorkspaces,
@@ -117,7 +118,7 @@ describe('home-paths', () => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
       process.env.ARCHON_HOME = '/custom/archon';
-      expect(getArchonHome()).toBe('/custom/archon');
+      expect(getArchonHome()).toBe(resolve('/custom/archon'));
     });
 
     test('expands tilde in ARCHON_HOME', () => {
@@ -132,6 +133,35 @@ describe('home-paths', () => {
       delete process.env.ARCHON_HOME;
       delete process.env.ARCHON_DOCKER;
       expect(getArchonHome()).toBe(join(homedir(), '.archon'));
+    });
+
+    test("reads the install's home from ARCHON_INSTALL_HOME only when ARCHON_HOME is empty", () => {
+      expect(getArchonHome({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        resolve('/inst')
+      );
+      expect(getArchonHome({ ARCHON_INSTALL_HOME: '/inst' })).toBe(resolve('/inst'));
+      // A scratch home an agent exports still wins.
+      expect(getArchonHome({ ARCHON_HOME: '/scratch', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        resolve('/scratch')
+      );
+      expect(getArchonHome({ ARCHON_DOCKER: 'true', ARCHON_INSTALL_HOME: '/inst' })).toBe(
+        '/.archon'
+      );
+    });
+
+    test('resolves a relative home against the cwd', () => {
+      expect(getArchonHome({ ARCHON_HOME: 'rel' })).toBe(join(process.cwd(), 'rel'));
+      expect(getArchonHome({ ARCHON_INSTALL_HOME: 'rel' })).toBe(join(process.cwd(), 'rel'));
+    });
+  });
+
+  describe('agentArchonHomeEnv', () => {
+    test("blanks ARCHON_HOME and carries the install's resolved home", () => {
+      const home = join(tmpdir(), 'custom-home');
+      const handoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: home };
+      expect(agentArchonHomeEnv({ ARCHON_HOME: home })).toEqual(handoff);
+      // A nested engine running on the carrier carries the same home on.
+      expect(agentArchonHomeEnv(handoff)).toEqual(handoff);
     });
   });
 
@@ -231,7 +261,7 @@ describe('home-paths', () => {
   describe('getCredentialKeyPath', () => {
     test('returns credential-key inside ARCHON_HOME', () => {
       process.env.ARCHON_HOME = '/custom/archon';
-      expect(getCredentialKeyPath()).toBe(join('/custom/archon', 'credential-key'));
+      expect(getCredentialKeyPath()).toBe(join(resolve('/custom/archon'), 'credential-key'));
     });
   });
 

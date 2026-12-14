@@ -6,12 +6,8 @@
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
 import { createLogger } from '@archon/paths';
-import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import {
-  checkoutInUseMessage,
-  formatRunCommand,
-  pausedRunActionLines,
-} from './checkout-in-use-message';
+import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
+import { checkoutInUseMessage, pausedRunActionLines } from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { StartBlocker } from './resource-start-store';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
@@ -77,7 +73,7 @@ export async function checkoutHold(
 ): Promise<StartHold> {
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
-  const cancel = formatRunCommand(platform, 'cancel', workflowRun.id);
+  const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
   // A paused holder ends only once it is answered, so the wait says how.
   const answer =
     holder?.status === 'paused'
@@ -89,12 +85,12 @@ export async function checkoutHold(
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
         : `This checkout is held by run ${holderRunId}`
-    }. Start again once it ends, or stop it: \`${formatRunCommand(
-      platform,
+    }. Start again once it ends, or stop it: \`${
       // Cancel stops live work; a pending or paused run has none, so it is abandoned.
-      holder?.status === 'running' ? 'cancel' : 'abandon',
-      holderRunId
-    )}\``,
+      holder?.status === 'running'
+        ? spellRunCommand(platform, 'cancel', holderRunId)
+        : spellRunCommand(platform, 'abandon', holderRunId)
+    }\``,
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },

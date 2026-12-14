@@ -1,4 +1,5 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import {
@@ -7,7 +8,7 @@ import {
   terminalReason,
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
-import { readRunUsageReport, USAGE_REPORT_EVENT_TYPES } from '@archon/workflows/run-usage-read';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
@@ -19,8 +20,6 @@ import {
   printRunDetail,
   readParseWarningEvents,
 } from './workflow-inspect';
-
-const USAGE_EVENT_TYPES: ReadonlySet<string> = new Set(USAGE_REPORT_EVENT_TYPES);
 
 /**
  * Show detail for a single workflow run by ID (any status).
@@ -72,10 +71,7 @@ export async function workflowGetCommand(
   const history = await readGetHistory(host, run, json, rawEvents, throughput);
   if (!history) return 1;
   const { events, terminalRecord, throughputReport } = history;
-  // Reuse the root events this command already read; children keep their strict reads.
-  const usage = await readRunUsageReport(host.deps.store, run, {
-    events: events.filter(event => USAGE_EVENT_TYPES.has(event.event_type)),
-  });
+  const usage = await readRunUsageReport(host.deps.store, run);
 
   // Leave-behind view (#2747): what did this run leave, and where. Assembled
   // from existing data — status/outcome, adoption chain, and its artifact file
@@ -97,7 +93,7 @@ export async function workflowGetCommand(
   const origin = await requestedBy(host, run.metadata);
   if (json) {
     return writeWorkflowGetJson(
-      { ...run, requested_by: origin, usage },
+      { ...run, requested_by: origin, usage, event_wait_ref: eventWaitRef(run) ?? null },
       transcriptPath,
       terminalRecord,
       leaveBehind,
@@ -114,7 +110,12 @@ export async function workflowGetCommand(
 }
 
 async function writeWorkflowGetJson(
-  run: WorkflowRun & { requested_by: RequestedBy; usage: RunUsageReport },
+  run: WorkflowRun & {
+    requested_by: RequestedBy;
+    usage: RunUsageReport;
+    /** The ref `workflow signal --ref` takes for the event wait the run is paused at. */
+    event_wait_ref: string | null;
+  },
   transcriptPath: string | null,
   terminalRecord: ReturnType<typeof getTerminalRecord>,
   leaveBehind: LeaveBehind | undefined,

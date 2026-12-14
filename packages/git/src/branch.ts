@@ -1,3 +1,6 @@
+import { lstat } from 'fs/promises';
+import { join } from 'path';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
@@ -91,7 +94,11 @@ export async function getUniqueCommitCount(
 }
 
 /**
- * Removal must see untracked and submodule changes regardless of user status settings.
+ * Whether removing the checkout would discard work. Removal must see untracked and
+ * submodule changes regardless of user status settings, and edits to a file flagged
+ * skip-worktree or assume-unchanged, which a plain status and `git worktree remove`
+ * without `--force` both miss. A submodule alone does not count: without `--force`, Git
+ * itself refuses to remove a worktree holding an initialized one.
  * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
@@ -100,7 +107,8 @@ export async function getUniqueCommitCount(
 export async function hasUncommittedChangesStrict(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
-  return (await readRemovalStatus(workingPath)).length > 0;
+  if ((await readRemovalStatus(workingPath)).length > 0) return true;
+  return (await readIndexHiding(workingPath)).flaggedFile;
 }
 
 /** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
@@ -121,29 +129,55 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
   return stdout;
 }
 
+/** What the index can hide from a plain status. */
+export interface IndexHiding {
+  /** A gitlink (mode 160000): its contents are invisible to the parent's status. */
+  submodule: boolean;
+  /** A skip-worktree or assume-unchanged entry whose path exists in the checkout. */
+  flaggedFile: boolean;
+}
+
 /**
- * Whether the checkout's index holds what a plain status cannot see: a submodule, or a
- * skip-worktree or assume-unchanged flag that can hide edits.
+ * Read what the checkout's index hides from a plain status, from its
+ * `ls-files -v --stage -z` records: `<flag> <mode> <sha> <stage>\t<path>`. Skip-worktree
+ * is the flag `S`, assume-unchanged a lowercase flag letter. A flagged entry counts only
+ * when its path exists: a sparse checkout marks every file outside its cone skip-worktree
+ * with nothing on disk, and an absent file holds nothing removal could discard.
  */
-export async function hasIndexHidingChanges(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
+export async function readIndexHiding(workingPath: RepoPath | WorktreePath): Promise<IndexHiding> {
   const { stdout } = await execFileAsync(
     'git',
     ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
     // Enough for a large checkout's full index listing: tens of MB at worst.
     { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
   );
-  return stdout.split('\0').some(isUnsafeIndexEntry);
+  const hiding: IndexHiding = { submodule: false, flaggedFile: false };
+  for (const record of stdout.split('\0')) {
+    if (record.length === 0) continue;
+    if (record.startsWith('160000 ', 2)) hiding.submodule = true;
+    // Sequential, stopping at the first present file: a sparse monorepo can list tens of
+    // thousands of absent `S` entries.
+    if (!hiding.flaggedFile && /^[Sa-z] /.test(record)) {
+      hiding.flaggedFile = await pathExists(
+        join(workingPath, record.slice(record.indexOf('\t') + 1))
+      );
+    }
+  }
+  return hiding;
 }
 
-/**
- * Whether one `ls-files -v --stage -z` record can hide changes from a plain
- * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
- * flag (a lowercase flag letter). The mode begins after the flag and a space.
- */
-function isUnsafeIndexEntry(entry: string): boolean {
-  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    // ENOTDIR: the path runs through a regular file, so nothing exists at it. A sparse
+    // checkout can hold an ignored file at the name of a directory it excluded.
+    if (isMissingPathError(error) || (error as NodeJS.ErrnoException).code === 'ENOTDIR') {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -373,38 +407,49 @@ async function isCommitAncestor(
   }
 }
 
+/** Git's exit status for `symbolic-ref --quiet` when HEAD is detached. */
+function isDetachedHeadExit(error: unknown): boolean {
+  const code = (error as { code?: number | string }).code;
+  return code === 1 || code === '1';
+}
+
 /**
- * Get the currently checked-out branch name.
+ * The checked-out branch as Git displays it (`symbolic-ref --short`): an unborn branch
+ * reads as its name, and a branch that shares a tag's name reads `heads/<name>`.
  *
- * Returns null for expected errors (detached HEAD, path not found, not a git repo).
- * Returns null on any error since callers use this for non-destructive read-only
- * decisions (ff-merge guard, reminder reporting) and the safe default is "unknown branch".
+ * Returns null only for Git's detached-HEAD result. Other failures (missing path, not a
+ * repository, timeout) throw, so a caller can tell a detached checkout from an unreadable
+ * one. For an exact local branch ref, use `getCurrentBranchStrict`.
  */
 export async function getCurrentBranch(
   workingPath: RepoPath | WorktreePath
 ): Promise<BranchName | null> {
+  let stdout: string;
   try {
-    const { stdout } = await execFileAsync(
+    ({ stdout } = await execFileAsync(
       'git',
-      ['-C', workingPath, 'symbolic-ref', '--short', 'HEAD'],
+      ['-C', workingPath, 'symbolic-ref', '--quiet', '--short', 'HEAD'],
       { timeout: 10000 }
-    );
-    const branch = stdout.trim();
-    return branch ? toBranchName(branch) : null;
+    ));
   } catch (error) {
-    // Expected: detached HEAD, missing path, not a git repo.
-    // Unexpected (permission denied, timeout): same safe default; log for debugging.
-    getLog().debug({ workingPath, err: error as Error }, 'get_current_branch_failed');
-    return null;
+    if (isDetachedHeadExit(error)) return null;
+    throw new Error(
+      `Failed to read the current branch at ${workingPath}: ${(error as Error).message}`,
+      { cause: error }
+    );
   }
+  const branch = stdout.trim();
+  if (!branch) throw new Error(`Git returned no branch for checkout ${workingPath}`);
+  return toBranchName(branch);
 }
 
 /**
  * Read the checked-out branch for an ownership decision.
  *
- * Unlike `getCurrentBranch`, this returns `null` only for Git's explicit
- * detached-HEAD result. Infrastructure and repository errors remain errors so
- * callers never mistake an unreadable checkout for a different branch.
+ * Unlike `getCurrentBranch`, which returns Git's display label (`heads/main` when a tag
+ * shares the branch's name), this returns the exact local branch from `refs/heads/`
+ * (`main`), and refuses a HEAD that points anywhere else. Like it, this returns `null`
+ * only for Git's detached-HEAD result and throws on other failures.
  */
 export async function getCurrentBranchStrict(
   workingPath: RepoPath | WorktreePath
@@ -425,8 +470,8 @@ export async function getCurrentBranchStrict(
     }
     return toBranchName(branch);
   } catch (error) {
-    const err = error as Error & { code?: number | string };
-    if (err.code === 1 || err.code === '1') return null;
+    if (isDetachedHeadExit(error)) return null;
+    const err = error as Error;
     throw new Error(`Failed to inspect the current branch at ${workingPath}: ${err.message}`, {
       cause: error,
     });

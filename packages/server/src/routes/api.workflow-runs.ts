@@ -13,6 +13,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
@@ -36,7 +37,6 @@ import {
   dashboardRunsQuerySchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
-  workflowRunByWorkerResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
   workflowRunsQuerySchema,
@@ -55,22 +55,6 @@ const getDashboardRunsRoute = createRoute({
       description: 'OK',
     },
     400: jsonError('Bad request'),
-    500: jsonError('Server error'),
-  },
-});
-
-const getWorkflowRunByWorkerRoute = createRoute({
-  method: 'get',
-  path: '/api/workflows/runs/by-worker/{platformId}',
-  tags: ['Workflows'],
-  summary: 'Look up a workflow run by its worker conversation platform ID',
-  request: { params: z.object({ platformId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunByWorkerResponseSchema } },
-      description: 'Workflow run',
-    },
-    404: jsonError('Not found'),
     500: jsonError('Server error'),
   },
 });
@@ -185,7 +169,10 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
             ),
-            start_origin: run.start_origin,
+            start_origin:
+              run.start_origin === null
+                ? null
+                : { ...run.start_origin, text: startOriginText(run.start_origin) },
           }))
         ),
       });
@@ -239,22 +226,6 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');
-    }
-  });
-
-  // GET /api/workflows/runs/by-worker/:platformId - Look up run by worker conversation
-  // Must be registered before :runId to avoid "by-worker" matching as a runId
-  registerOpenApiRoute(getWorkflowRunByWorkerRoute, async c => {
-    try {
-      const platformId = c.req.param('platformId') ?? '';
-      const run = await workflowDb.getWorkflowRunByWorkerPlatformId(platformId);
-      if (!run) {
-        return apiError(c, 404, 'No workflow run found for this worker');
-      }
-      return c.json({ run: toApiWorkflowRun(run) });
-    } catch (error) {
-      getLog().error({ err: error }, 'workflow_run_by_worker_lookup_failed');
-      return apiError(c, 500, 'Failed to look up workflow run');
     }
   });
 
@@ -344,9 +315,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
               ? null
               : {
                   questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' || question.kind === 'awaiting_response'
-                      ? [{ message: question.message }]
-                      : []
+                    question.kind === 'attention' ? [{ message: question.message }] : []
                   ),
                   waits: currentItem.waits.map(wait => ({
                     event: wait.event,

@@ -4,10 +4,11 @@ import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
-import { delimiter, join } from 'path';
+import { delimiter, join, resolve } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
+import type { SendQueryOptions } from '@archon/provider-contract';
 import * as git from '@archon/git';
 import {
   createMockStore,
@@ -48,6 +49,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -379,7 +381,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         kind: 'loop',
         loop: {
           prompt: 'Work.',
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -392,7 +393,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
         id: 'shell',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -603,6 +603,7 @@ describe('executeDagWorkflow -- env var injection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -612,13 +613,14 @@ describe('executeDagWorkflow -- env var injection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
     await removeTempTree(testDir);
   });
 
-  it('passes config.envVars as env to sendQuery for Claude node', async () => {
+  it("passes config.envVars and the Claude delivery as env to a Claude node's request", async () => {
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
@@ -637,12 +639,14 @@ describe('executeDagWorkflow -- env var injection', () => {
           ...minimalConfig,
           envVars: {
             MY_SECRET: 'abc123',
-            ANTHROPIC_API_KEY: 'acting-user-secret',
+            ANTHROPIC_API_KEY: 'project-key',
             GIT_AUTHOR_NAME: 'connected-author',
             GIT_AUTHOR_EMAIL: '42+connected-author@users.noreply.github.com',
           },
-          protectedEnvKeys: ['ANTHROPIC_API_KEY', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'],
-          userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
+          protectedEnvKeys: ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'],
+          providerCredentials: {
+            claude: { env: { ANTHROPIC_API_KEY: 'acting-user-secret' }, userCredentials: [] },
+          },
         },
       })
     );
@@ -657,10 +661,178 @@ describe('executeDagWorkflow -- env var injection', () => {
     });
     expect(optionsArg?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
     expect(optionsArg?.protectedEnvKeys).toEqual([
-      'ANTHROPIC_API_KEY',
       'GIT_AUTHOR_NAME',
       'GIT_AUTHOR_EMAIL',
+      'ANTHROPIC_API_KEY',
     ]);
+  });
+
+  it('gives each provider only its own delivery of one subscription, and a shell none of it', async () => {
+    const mockDeps = createMockDeps();
+    // One ChatGPT subscription, delivered to Pi as data and to Codex as env.
+    const grant = {
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
+    } as const;
+    const codexEnv = { ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'pi-grant-access' };
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-provider-env-test',
+          nodes: [
+            {
+              id: 'task',
+              kind: 'agent',
+              provider: 'pi',
+              model: 'openai-codex/gpt-5.5',
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'claude-task',
+              kind: 'agent',
+              provider: 'claude',
+              depends_on: ['task'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'codex-task',
+              kind: 'agent',
+              provider: 'codex',
+              depends_on: ['claude-task'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'shell',
+              kind: 'exec',
+              runtime: 'sh',
+              script: 'printf "%s|%s" "$(env | grep -c pi-grant)" "$MY_SECRET"',
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+        config: {
+          ...minimalConfig,
+          envVars: { MY_SECRET: 'abc123' },
+          providerCredentials: {
+            pi: { env: {}, userCredentials: [grant], current: async () => grant },
+            codex: { env: codexEnv, userCredentials: [] },
+          },
+        },
+      })
+    );
+
+    // `depends_on` orders the three requests: Pi, then Claude, then Codex.
+    for (const provider of ['pi', 'claude', 'codex']) {
+      expect(mockGetAgentProviderDag).toHaveBeenCalledWith(provider);
+    }
+    expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+    const [pi, claude, codex] = mockSendQueryDag.mock.calls.map(
+      call => call[3] as SendQueryOptions
+    );
+    expect(pi?.userCredentials).toEqual([grant]);
+    expect(codex?.env).toMatchObject({ MY_SECRET: 'abc123', ...codexEnv });
+    expect(codex?.userCredentialEnvKeys).toEqual(Object.keys(codexEnv));
+    for (const options of [pi, claude]) {
+      expect(options?.env).toMatchObject({ MY_SECRET: 'abc123' });
+      expect(JSON.stringify(options?.env)).not.toContain('pi-grant');
+    }
+    expect(claude?.userCredentials).toBeUndefined();
+    expect(codex?.userCredentials).toBeUndefined();
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe('0|abc123');
+  });
+
+  // The test preload gives this process a scratch ARCHON_HOME, a non-default home.
+  it("moves the install's ARCHON_HOME to ARCHON_INSTALL_HOME for every agent provider, not for a shell", async () => {
+    const mockDeps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-home-test',
+          nodes: [
+            {
+              id: 'pi',
+              kind: 'agent',
+              provider: 'pi',
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'claude',
+              kind: 'agent',
+              provider: 'claude',
+              depends_on: ['pi'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'codex',
+              kind: 'agent',
+              provider: 'codex',
+              depends_on: ['claude'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            { id: 'shell', kind: 'exec', runtime: 'sh', script: 'printf %s "$ARCHON_HOME"' },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+      })
+    );
+
+    for (const provider of ['pi', 'claude', 'codex']) {
+      expect(mockGetAgentProviderDag).toHaveBeenCalledWith(provider);
+    }
+    expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+    for (const call of mockSendQueryDag.mock.calls) {
+      expect((call[3] as SendQueryOptions).env).toMatchObject({
+        ARCHON_HOME: '',
+        ARCHON_INSTALL_HOME: process.env.ARCHON_HOME,
+      });
+    }
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe(process.env.ARCHON_HOME);
+  });
+
+  // A foreground run started from an agent's shell: the engine has ARCHON_HOME blank and
+  // the install's home in ARCHON_INSTALL_HOME. Its bash node still gets the home.
+  it("gives a bash node the install's ARCHON_HOME when the engine runs on the carrier", async () => {
+    const home = process.env.ARCHON_HOME ?? '';
+    const mockDeps = createMockDeps();
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = home;
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-nested-home-test',
+            nodes: [
+              { id: 'shell', kind: 'exec', runtime: 'sh', script: 'printf %s "$ARCHON_HOME"' },
+            ],
+          },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+    } finally {
+      process.env.ARCHON_HOME = home;
+      process.env.ARCHON_INSTALL_HOME = '';
+    }
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe(home);
   });
 
   describe('run identity', () => {
@@ -682,6 +854,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       WORKFLOW_ID: 'project-run',
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
+      ARCHON_HOME: resolve('/project-home'),
     };
 
     async function runIdentityEnv(
@@ -714,8 +887,17 @@ describe('executeDagWorkflow -- env var injection', () => {
         Object.keys(env)
           .filter(key => key.toUpperCase() !== 'PATH')
           .sort()
-      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'WORKFLOW_ID']);
+      ).toEqual([
+        'ARCHON_AGENT_SHELL',
+        'ARCHON_CLI_COMMAND',
+        'ARCHON_HOME',
+        'ARCHON_INSTALL_HOME',
+        'ARCHON_NODE_EXECUTION',
+        'WORKFLOW_ID',
+      ]);
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      // `archon forge` in the agent's shell bounds its rate-limit wait by this mark.
+      expect(env.ARCHON_AGENT_SHELL).toBe('1');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
@@ -730,24 +912,28 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe('');
+      // Project env cannot move the install either: the carrier is the engine's own home.
+      expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 
     it("a loop node's iterations carry the loop's run and node", async () => {
       mockSendQueryDag.mockImplementationOnce(async function* () {
-        yield { type: 'result', sessionId: 's', text: '<promise>COMPLETE</promise>' };
+        yield { type: 'result', sessionId: 's', text: 'Done.' };
       });
       const { env, execution } = await runIdentityEnv(
         {
           id: 'iterate',
           kind: 'loop',
-          loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 2, fresh_context: false },
+          loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 2, fresh_context: false },
         },
         shadowingEnv
       );
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe('');
       expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
     });
@@ -775,9 +961,10 @@ describe('executeDagWorkflow -- env var injection', () => {
       }
     }
 
-    it("project env cannot shadow a host shell node's CLI command or its archon shim", async () => {
+    it("project env cannot shadow a host shell node's CLI command, archon shim or home", async () => {
       const env = await shellNodeEnv({ ...shadowingEnv, PATH: '/project/bin' });
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe(process.env.ARCHON_HOME);
       expect(env.PATH).toBe(shimDir() + delimiter + '/project/bin');
     });
 

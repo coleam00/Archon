@@ -1,15 +1,18 @@
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { pluginCommandPathSchema, pluginCommandSchema } from '@archon/paths/plugin-command';
+import {
+  pluginCommandPathSchema,
+  pluginCommandSchema,
+  pluginNameSchema,
+} from '@archon/paths/plugin-command';
 import { z } from 'zod';
-import { forgePluginNameSchema } from './operations';
 
 export const forgePluginCommandSchema = pluginCommandSchema.extend({
-  plugin: forgePluginNameSchema,
+  plugin: pluginNameSchema,
   token_env: z.string().min(1).optional(),
 });
 
 export const forgeHostPluginSchema = z.union([
-  forgePluginNameSchema,
+  pluginNameSchema,
   forgePluginCommandSchema
     .extend({ command: pluginCommandPathSchema.optional() })
     .refine(value => value.command !== undefined || value.args.length === 0, {

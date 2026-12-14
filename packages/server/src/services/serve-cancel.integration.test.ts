@@ -174,8 +174,10 @@ nodes:
     const cancelledRun = await startRun('first');
     const otherRun = await startRun('second');
 
-    const cancel = await fetch(`${base}/api/workflows/runs/${cancelledRun}/cancel`, {
+    const cancel = await fetch(`${base}/api/workflows/runs/cancel`, {
       method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ run: cancelledRun }),
     });
     expect(cancel.status).toBe(200);
 

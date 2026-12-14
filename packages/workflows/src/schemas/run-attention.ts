@@ -2,16 +2,11 @@
  * Run attention: what a run needs from outside, if anything, derived from its row alone.
  */
 import { z } from 'zod';
-import {
-  type ApprovalContext,
-  isApprovalContext,
-  isGateResolved,
-  isRecognizedSuspendReason,
-} from './approval-context';
+import { readChildBlock } from './child-block';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
-import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
 import { isContainerRun, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
+import { runItemRef } from './run-item-ref';
 import {
   isTerminalRunStatus,
   terminalWorkflowRunStatusSchema,
@@ -23,6 +18,7 @@ import {
   isWorkflowWaitContext,
   workflowWaitStepName,
   type WorkflowAttentionWaitContext,
+  type WorkflowWaitContext,
 } from './run-wait';
 import {
   attentionFormSchema,
@@ -72,28 +68,24 @@ export function replaceStreamToolCallAttention(
   return [...others, ...snapshot];
 }
 
-/** Where a gate's response must be recorded — this run, or the child blocking it. */
-export const gateAddressSchema = z.object({ runId: z.string(), nodeId: z.string() });
-export type GateAddress = z.infer<typeof gateAddressSchema>;
-
 /**
  * Why a run cannot be described, or why nothing will continue it unless someone looks.
- * An enum rather than prose alone because the
- * reasons are not interchangeable to a reader: `assertRejectable` still rejects a
- * run whose gate metadata is unreadable, but must refuse one whose gate type this
- * build does not know — and no caller should tell those apart by matching strings.
+ * An enum rather than prose alone because the reasons are not interchangeable to a
+ * reader: a run an older version paused at a removed pause shape is offered only
+ * `abandon`, while the others may also be resumed.
  *
- * `malformed_tool_call_attention`, `malformed_gate`, `unrecognized_gate_type`,
- * `child_pointer_missing`, and `source_release_not_continued` come from
- * `runAttention` itself. `child_run_missing` and `child_chain_too_deep` can only be
- * produced by a reader that follows a `blocked_on_child` or `blocked_on_children`
- * pointer into the store (`resolveRunAttention`); the projection is pure and never does.
+ * `malformed_tool_call_attention`, `malformed_gate` (paused with nothing recorded),
+ * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
+ * from `runAttention` itself; `continuation_given_up` from the host that gave up on a run.
+ * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
+ * follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the
+ * projection is pure and never does.
  */
 export const runAttentionUnreadableReasonSchema = z.enum([
   'malformed_tool_call_attention',
   'malformed_gate',
-  'unrecognized_gate_type',
-  'child_pointer_missing',
+  'removed_approval_gate',
+  'wait_without_pause_id',
   'child_run_missing',
   'child_chain_too_deep',
   'source_release_not_continued',
@@ -117,18 +109,13 @@ const nonTerminalRunAttentionSchemas = [
     ),
   }),
   z.object({
-    kind: z.literal('awaiting_response'),
-    runId: z.string(),
-    respondTo: gateAddressSchema,
-    message: z.string(),
-    occurrence: z.string(),
-  }),
-  z.object({
     kind: z.literal('attention'),
     runId: z.string(),
     nodeId: z.string(),
     message: z.string(),
     occurrence: z.string(),
+    /** The ref the wait is answered by (`runItemRef`). */
+    ref: z.string(),
     form: attentionFormSchema,
     options: z.array(attentionOptionSchema),
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
@@ -140,12 +127,6 @@ const nonTerminalRunAttentionSchemas = [
     runId: z.string(),
     nodeId: z.string(),
     resumeAt: z.string().datetime(),
-  }),
-  z.object({
-    kind: z.literal('blocked_on_child'),
-    runId: z.string(),
-    childRunId: z.string(),
-    nodeId: z.string(),
   }),
   z.object({
     kind: z.literal('blocked_on_children'),
@@ -178,24 +159,22 @@ export function createRunAttentionSchema<T extends z.ZodDate | z.ZodString>(
 
 export const runAttentionSchema = createRunAttentionSchema(z.date());
 /**
- * Terminal and gate attention, or advisory attention for overdue live tools.
+ * Terminal and pause attention, or advisory attention for overdue live tools.
  *
  * `runAttention` returns null for ordinary progress without an advisory, including
- * a resolved gate awaiting auto-resume, a `wait:` node whose timer or event has not fired,
- * and a run an operator paused.
+ * an answered attention wait awaiting its continuation, a `wait:` node whose timer or
+ * event has not fired, and a run an operator paused.
  * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
  * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
  *
- * `blocked_on_child` is deliberately NOT an answer to "does someone need to respond".
- * A parent pauses blocked on a child whether that child is sitting on its own gate
- * or merely still running (`pauseParentOnChild` is reached from two sites in
- * `executeWorkflowNode`, the second on a child that is `paused`, `running`, OR `pending`),
- * and the parent row cannot tell those apart. Claiming `awaiting_response` here would
- * wake a host for normal progress; returning null would strand one when the child
- * really is on a gate. So the projection reports what it knows — this run is blocked
- * on that child — and a reader with database access resolves the chain.
- * `blocked_on_children` is the same for a fan-out node waiting on several children:
- * each child is its own queue item, never the parent's.
+ * `blocked_on_children` is deliberately NOT an answer to "does someone need to respond".
+ * A `workflow:` node blocks its run on one sub-run, a `fan_out` node on several, whether
+ * each is sitting at its own pause or merely still running, and the parent row cannot
+ * tell those apart (`readChildBlock`). Claiming an answer is owed here would wake a
+ * host for normal progress; returning null would strand one when a child really waits
+ * on an answer. So the projection reports what it knows — this run is blocked on those
+ * children — and a reader with database access resolves the chain. Each child is its own
+ * queue item, never the parent's.
  */
 export type RunAttention = z.infer<typeof runAttentionSchema>;
 
@@ -249,9 +228,8 @@ export function attentionChoiceSummary(
  * changes it commits an event, which the attention watch uses only as a wake, because
  * a delivered event can later be retracted by recovery.
  *
- * Consumed by `assertApprovable`/`assertRejectable`, the server approve/reject/respond
- * routes, the orchestrator's paused-gate prompt section, `waitForRunAttention`, and the
- * attention queue (`attention-queue.ts`).
+ * Consumed by answer admission, the orchestrator's paused-run prompt section,
+ * `waitForRunAttention`, and the attention queue (`attention-queue.ts`).
  * Before this existed each of those re-derived the same four steps independently, in
  * three different orders, and the load-bearing "act on the child, not this run"
  * conclusion survived only inside an error string.
@@ -290,11 +268,15 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
       };
 }
 
-/** A paused run is released, paused by an operator, waiting, or at a gate, checked in that order. */
+/**
+ * A paused run is released, paused by an operator, blocked on sub-runs, or at a wait,
+ * checked in that order. A run an older version paused at a shape this build no longer
+ * interprets is reported, never read: see `removedPauseAttention`.
+ */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
   // A release is written only by the running -> paused transition and cleared on resume,
-  // so while it is present it is why the run is paused; any gate or wait beside it is
-  // history. The host continues a released run, except a container run.
+  // so while it is present it is why the run is paused; any wait beside it is history.
+  // The host continues a released run, except a container run.
   const release = readSourceRelease(run.metadata);
   if (release) {
     return isContainerRun(run)
@@ -308,40 +290,97 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
   // An operator pause asks nothing; it ends on an explicit resume.
   if (readPauseCause(run.metadata) === 'operator') return null;
 
-  const wait = run.metadata?.wait;
-  if (isWorkflowWaitContext(wait) && wait.kind === 'quota') {
-    return { kind: 'usage_limit', runId: run.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
-  }
-  if (isWorkflowWaitContext(wait) && wait.kind === 'attention') {
-    // Answered: like a resolved gate, it waits on the machine, not on an answer.
-    if (wait.answer !== undefined) return null;
-    return openAttention(run.id, wait);
-  }
+  const block = readChildBlock(run);
+  if (block !== undefined)
+    return {
+      kind: 'blocked_on_children',
+      runId: run.id,
+      nodeId: block.nodeId,
+      childRunIds: [...block.childRunIds],
+    };
 
-  const raw = run.metadata?.approval;
-  if (raw === undefined) {
-    // No gate recorded. A durable `wait:` owns its own resumption. Anything else is a
-    // run parked with nothing that describes why, which nothing but an outside response
-    // can unstick.
-    return isWorkflowWaitContext(wait)
-      ? null
-      : unreadableAttention(
-          run.id,
-          'malformed_gate',
-          'paused with no approval gate and no durable wait recorded'
-        );
+  const wait = run.metadata?.wait;
+  if (!isWorkflowWaitContext(wait)) return removedPauseAttention(run);
+  switch (wait.kind) {
+    case 'quota':
+      return { kind: 'usage_limit', runId: run.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
+    case 'attention':
+      if (wait.pauseId === undefined) return waitWithoutPauseId(run.id, wait);
+      // Answered: it waits on the machine to continue it, not on an answer.
+      return wait.answer === undefined
+        ? openAttention(run.id, { ...wait, pauseId: wait.pauseId })
+        : null;
+    case 'event':
+      return wait.pauseId === undefined ? waitWithoutPauseId(run.id, wait) : null;
+    // A time wait continues on its deadline, with or without a pause id; a children wait
+    // was read as a block above.
+    case 'time':
+    case 'children':
+      return null;
   }
-  return gateAttention(run.id, raw);
+}
+
+/**
+ * A paused run with no wait an older version recorded at an approval gate this build
+ * removed (`metadata.approval`), or with nothing recorded at all. This is the one reader
+ * of `metadata.approval`, and only for its presence: nothing interprets, answers, resumes
+ * or fails such a run; the operator abandons it. A stale `approval` beside a current wait
+ * never reaches here: the wait is read first.
+ */
+function removedPauseAttention(run: RunAttentionInput): RunAttention {
+  return run.metadata?.approval !== undefined
+    ? unreadableAttention(
+        run.id,
+        'removed_approval_gate',
+        'paused by an older version at an approval gate, which 0.20 removed'
+      )
+    : unreadableAttention(run.id, 'malformed_gate', 'paused with no durable wait recorded');
+}
+
+/**
+ * Why anything but `abandon` is refused for `run`, when an older version paused it at a
+ * pause shape this build removed: the unreadable attention `pausedAttention` gives it.
+ * Resume (the operator route and the engine's claim), answer and label admission, and
+ * signal read this one rule; a ref on such a run reads its unreadable item
+ * (`readAttentionQueueItemByRef`). None of them decides that pause another way.
+ */
+export function removedPauseRefusal(run: RunAttentionInput): string | undefined {
+  if (run.status !== 'paused') return undefined;
+  const attention = pausedAttention(run);
+  if (attention?.kind !== 'unreadable' || !isRemovedPauseReason(attention.reason)) return undefined;
+  return (
+    `Run ${run.id} takes only abandon: it was ${attention.detail}. ` +
+    `Abandon it with: archon workflow abandon --run ${run.id}`
+  );
+}
+
+/** Whether an unreadable reason names a pause shape this build removed. */
+export function isRemovedPauseReason(reason: RunAttentionUnreadableReason): boolean {
+  return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
+}
+
+/** An event or attention wait an older version recorded before pauses had an identity. */
+function waitWithoutPauseId(runId: string, wait: WorkflowWaitContext): RunAttention {
+  return unreadableAttention(
+    runId,
+    'wait_without_pause_id',
+    `paused by an older version at ${wait.kind} wait '${workflowWaitStepName(wait)}', recorded without a pause identity`
+  );
 }
 
 /** The attention an unanswered attention wait asks for. */
-function openAttention(runId: string, wait: WorkflowAttentionWaitContext): RunAttention {
+export function openAttention(
+  runId: string,
+  wait: WorkflowAttentionWaitContext & { pauseId: string }
+): Extract<RunAttention, { kind: 'attention' }> {
+  const occurrence = wait.pauseId;
   return {
     kind: 'attention',
     runId,
     nodeId: workflowWaitStepName(wait),
     message: wait.message,
-    occurrence: attentionOccurrence(wait),
+    occurrence,
+    ref: runItemRef(runId, occurrence),
     form: attentionForm(wait),
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
@@ -349,71 +388,10 @@ function openAttention(runId: string, wait: WorkflowAttentionWaitContext): RunAt
   };
 }
 
-/** The attention a recorded gate asks for: none once resolved, else whom to answer. */
-function gateAttention(runId: string, raw: unknown): RunAttention | null {
-  if (!isApprovalContext(raw) || raw.nodeId === '') {
-    // A gate WAS recorded but cannot be read, or names no node. An `awaiting_response`
-    // with an empty address would be a lie, so this stays unreadable.
-    return unreadableAttention(
-      runId,
-      'malformed_gate',
-      'paused with an approval gate this build cannot read'
-    );
-  }
-  if (!isRecognizedSuspendReason(raw.type)) {
-    return unreadableAttention(
-      runId,
-      'unrecognized_gate_type',
-      `unrecognized gate type '${String(raw.type)}'`
-    );
-  }
-  // Resolved: the run is waiting on the machine to resume it, not on a response
-  // (see `isGateResolved`).
-  if (isGateResolved(raw)) return null;
-  if (raw.type === 'child_workflow') return childBlockAttention(runId, raw);
-  if (raw.type === 'fan_out') return childrenBlockAttention(runId, raw);
-
-  // Every remaining recognized reason — `approval`, `interactive_loop`, `writeback`,
-  // and `undefined` for legacy plain gates — needs a response from outside the run.
-  // Who supplies it is the host's business: a person, or an agent through
-  // `archon workflow respond`. The engine only says that one is owed.
-  return {
-    kind: 'awaiting_response',
-    runId,
-    respondTo: { runId, nodeId: raw.nodeId },
-    message: raw.message,
-    occurrence: gateOccurrence(raw),
-  };
-}
-
-function childBlockAttention(runId: string, gate: ApprovalContext): RunAttention {
-  if (gate.childRunId === undefined || gate.childRunId === '') {
-    // A block pointer with nothing to follow is a corrupt row, not a state to
-    // wait on — never a redirect naming '<unknown>'.
-    return unreadableAttention(
-      runId,
-      'child_pointer_missing',
-      `blocked on a sub-run at node '${gate.nodeId}' but the child run id is missing`
-    );
-  }
-  return { kind: 'blocked_on_child', runId, childRunId: gate.childRunId, nodeId: gate.nodeId };
-}
-
-function childrenBlockAttention(runId: string, gate: ApprovalContext): RunAttention {
-  if (gate.childRunIds === undefined || gate.childRunIds.length === 0) {
-    return unreadableAttention(
-      runId,
-      'child_pointer_missing',
-      `blocked on fan-out sub-runs at node '${gate.nodeId}' but no child run ids are recorded`
-    );
-  }
-  return { kind: 'blocked_on_children', runId, nodeId: gate.nodeId, childRunIds: gate.childRunIds };
-}
-
 /** The run-attention of a run the attention queue lists. */
 export type QueuedRunAttention = Extract<
   RunAttention,
-  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' | 'stalled_tool_calls' }
+  { kind: 'attention' | 'usage_limit' | 'unreadable' | 'stalled_tool_calls' }
 >;
 
 /**
@@ -431,7 +409,6 @@ export function queuedRunAttention(
   if (run.status !== 'paused' || attention === null) return undefined;
   switch (attention.kind) {
     case 'attention':
-    case 'awaiting_response':
     case 'usage_limit':
     case 'unreadable':
       return attention;
@@ -451,8 +428,7 @@ export function isAttentionQueueRow(run: RunAttentionInput): boolean {
     queuedRunAttention(run, attention) !== undefined ||
     // A host that gave up on it records why; the queue lists it while it applies.
     (run.status === 'paused' && readContinuationGiveUp(run.metadata ?? {}) !== undefined) ||
-    (run.status === 'paused' &&
-      (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children'))
+    (run.status === 'paused' && attention?.kind === 'blocked_on_children')
   );
 }
 
@@ -463,19 +439,14 @@ export interface PauseContinuation {
 }
 
 /**
- * The answerable pause a paused run sits at, if the continuation host continues it once
- * it is answered: a gate, or an attention wait. `answered` says whether that has
- * happened. This is the one place that decides which answerable pauses the engine
- * continues by itself.
+ * The attention wait a paused run sits at, if the continuation host continues it once it
+ * is answered. `answered` says whether that has happened. This is the one place that
+ * decides which answerable pauses the engine continues by itself.
  *
- * Excluded: a parent blocked on a child (it continues through the child), a container
- * write-back (only a CLI holding the container can apply it), any container run (the
- * host cannot resume one), a run released for its source or paused by an operator (its
- * gate or wait is history, `pauseContextsAreHistory`), and a gate or attention wait from before `pauseId` existed
- * (no identity to claim against). A gate beside a `wait:` is a leftover the wait
- * replaced; that also covers file-store rows written before a wait pause began removing
- * the previous gate's answer. Time and event waits continue on their deadline instead
- * (`pendingWorkflowWaitDeadline`).
+ * Excluded: any container run (the host cannot resume one), a run released for its source
+ * or paused by an operator (its wait is history, `pauseContextsAreHistory`), and a wait
+ * from before `pauseId` existed (no identity to claim against). Time and event waits
+ * continue on their deadline instead (`pendingWorkflowWaitDeadline`).
  */
 export function continuablePause(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
@@ -483,21 +454,9 @@ export function continuablePause(
   if (run.status !== 'paused' || isContainerRun(run) || pauseContextsAreHistory(run))
     return undefined;
   const wait = run.metadata.wait;
-  if (wait !== undefined) {
-    if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || wait.pauseId === undefined)
-      return undefined;
-    return { nodeId: wait.nodeId, pauseId: wait.pauseId, answered: wait.answer !== undefined };
-  }
-  const approval = run.metadata.approval;
-  if (!isApprovalContext(approval)) return undefined;
-  if (
-    approval.type === 'child_workflow' ||
-    approval.type === 'fan_out' ||
-    approval.type === 'writeback'
-  )
+  if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || wait.pauseId === undefined)
     return undefined;
-  if (approval.pauseId === undefined || approval.nodeId === '') return undefined;
-  return { nodeId: approval.nodeId, pauseId: approval.pauseId, answered: isGateResolved(approval) };
+  return { nodeId: wait.nodeId, pauseId: wait.pauseId, answered: wait.answer !== undefined };
 }
 
 /**

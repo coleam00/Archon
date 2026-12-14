@@ -69,7 +69,7 @@ A fan-out child that pauses stays paused as its own run, waiting for an answer l
 
 | Feature | Verdict | Why |
 |---------|---------|-----|
-| `wait: attention` forms (which replace the deprecated `approval:` nodes), `trigger_rule`, `retry:` | ✅ admitted | Pure governance — the engine must see them to pause, validate answers, join, and re-run |
+| `wait: attention` forms (which replaced the `approval:` node, removed in 0.20), `trigger_rule`, `retry:` | ✅ admitted | Pure governance — the engine must see them to pause, validate answers, join, and re-run |
 | `loop:` / `loop_group:` | ✅ admitted | Iteration structure the engine must own for events, gates, and cost accounting |
 | `include:` (load-time inlining, [#2121](https://github.com/coleam00/Archon/issues/2121)) | ✅ admitted | Textual composition, zero new runtime semantics — the engine sees a flat DAG |
 | Named `output_format` schemas | ✅ admitted | A pack-local resource name resolves to a schema mapping at load time. The engine needs that mapping to validate structured output and downstream references. |
@@ -155,7 +155,7 @@ These are the specific mechanisms by which workflow languages rot. Each is liste
 
 **Mechanism.** Languages feel "bad" less because of size than because of *surprise*: behaviors that fire without being declared. Auto-coercions, silent fallbacks, context that appears from nowhere. Each one is added as a convenience; together they make workflows impossible to reason about from the file alone.
 
-**Archon today.** A few deliberate implicits exist (`$CONTEXT` auto-append, parallel-layer session reset, default transient retries on AI nodes). Each is documented and each is either fail-safe or user-visible. Failed-run resume is explicit: users opt in with a CLI flag or command, or the web UI resume action. The engine's broader posture leans hard the other way: unresolvable `$node.output.field` refs *fail loudly*, structured-output misses *fail* rather than degrade, unknown providers *reject the file*, invalid fields *warn*.
+**Archon today.** A few deliberate implicits exist (`$CONTEXT` auto-append, parallel-layer session reset, default transient retries on AI nodes). Each is documented and each is either fail-safe or user-visible. Failed-run resume is explicit: users opt in with a CLI flag or command, or the web UI resume action. The engine's broader posture leans hard the other way: unresolvable `$node.output.field` refs *fail loudly*, structured-output misses *fail* rather than degrade, a node on an uninstalled provider *warns* at load and validate and is *refused* at run start, invalid fields *warn*.
 
 **Lever — the implicit-behavior budget.** Every implicit behavior must be (a) documented in the same table (the authoring docs' behavior list), (b) individually defeatable (`always_run`, `context: fresh`, explicit retry config), and (c) justified as fail-safe. New implicit behaviors require the same admissibility scrutiny as new fields — convenience alone never qualifies. When in doubt: explicit beats implicit, loud beats silent.
 

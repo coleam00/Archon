@@ -109,7 +109,7 @@ describe('a compact row', () => {
     const html = render([attentionRun]);
 
     expect(html).toContain('Rotate the key');
-    expect(html).toContain('Resume');
+    expect(html).toContain('Abandon');
     expect(html).toContain('Waiting for action');
   });
 });

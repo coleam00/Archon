@@ -68,7 +68,10 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
   result?: 'pass' | 'fail' | 'warn' | 'unknown';
   cause?: SkipCause;
   error?: string;
-  /** `gate_decision` only: the resolution the gate's `approval_received` event records. */
+  /**
+   * `gate_decision` only: the resolution an approval gate an older version ran recorded.
+   * Read from old logs; nothing writes it any more.
+   */
   decision?: string;
   /** `watchdog_reset` only. The chunk content is deliberately never retained. */
   chunk_type?: MessageChunk['type'];
@@ -282,25 +285,6 @@ export async function logWorkflowResume(
   await logWorkflowEvent(logDir, workflowRunId, {
     type: 'workflow_resume',
     workflow_name: workflowName,
-  });
-}
-
-/**
- * Record how a gate was resolved. The caller derives it from the `approval_received`
- * event its gate transaction already committed, so the row never claims a decision the
- * database does not hold, and `content` is exactly the comment or rejection reason that
- * event stores. That event records no actor, so neither does this row.
- */
-export async function logGateDecision(
-  logDir: string,
-  workflowRunId: string,
-  gate: { step: string; decision: string; comment?: string }
-): Promise<void> {
-  await logWorkflowEvent(logDir, workflowRunId, {
-    type: 'gate_decision',
-    step: gate.step,
-    decision: gate.decision,
-    ...(gate.comment !== undefined ? { content: gate.comment } : {}),
   });
 }
 

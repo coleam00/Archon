@@ -9,7 +9,7 @@
  * Which item a trigger start lands on needs detached runs and stays in the trigger spec; a
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
-import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   cpSync,
@@ -53,25 +53,16 @@ import { workflowRunsCommand } from './workflow-query';
 import { workflowRuleCommand } from './workflow-rule';
 import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import { workflowRunCommand } from './workflow-run-owned';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
-// as that node's caller. Forge credentials from the operator's shell must not reach the
-// host either: a GitHub App id without its key fails host setup.
+// as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, process.env[key]]));
 
@@ -817,7 +808,7 @@ test.serial(
 );
 
 test.serial(
-  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  'workflow cancel and abandon by item leave the item stopped: a run cancel decides nothing about it',
   async () => {
     const pending = async (key: string) => {
       let id = '';
@@ -849,20 +840,23 @@ test.serial(
     const cancelled = await pending('item-cancel');
     const abandoned = await pending('item-abandon');
     expect(await stops()).toEqual([]);
-    succeeded(
-      await invoke(host =>
-        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
-          json: true,
+    for (const [name, item] of [
+      ['run_cancel', 'item-cancel'],
+      ['run_abandon', 'item-abandon'],
+    ] as const)
+      succeeded(
+        await invoke(async host => {
+          const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+          if (!codebase) throw new Error('The seed run did not register the project');
+          return operatorOperationCommand(
+            host,
+            name,
+            { project: codebase.id, item },
+            true,
+            process.env
+          );
         })
-      )
-    );
-    succeeded(
-      await invoke(host =>
-        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
-          json: true,
-        })
-      )
-    );
+      );
     const listed = await stops();
     expect(listed).toHaveLength(2);
     for (const runId of [cancelled, abandoned])

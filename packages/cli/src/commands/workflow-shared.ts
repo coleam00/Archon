@@ -1,8 +1,7 @@
 /**
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
- * run destination, run-id resolution and the CLI's refusal spelling.
+ * run destination and run-id resolution.
  */
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
@@ -10,7 +9,6 @@ import type { Conversation } from '@archon/core/schemas/conversation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  ChildRunRedirectError,
   resumeRefusalOf,
   workflowOperationErrorMessage,
   type ResumeRefusal,
@@ -46,7 +44,7 @@ export function getLog(): ReturnType<typeof createLogger> {
  *
  * Mutually exclusive: --branch + --no-worktree, --base + --no-worktree.
  *
- * `resume` with `continuationRun` is internal: `resume <id>`, approve, reject and answer
+ * `resume` with `continuationRun` is internal: `resume <id>` and a continuation host's wake
  * continue the run they name through this command; no flag sets it.
  */
 export interface WorkflowRunOptions {
@@ -75,7 +73,7 @@ export interface WorkflowRunOptions {
   resume?: boolean;
   /** The item this run belongs to (`--item <key>`), written once on the run row. */
   item?: string;
-  codebaseId?: string; // Skips path-based codebase lookup when resume/approve/reject already resolved it
+  codebaseId?: string; // Skips path-based codebase lookup when resume already resolved it
   /**
    * Override the directory used for workflow YAML discovery — and, for a fresh run,
    * the source the run captures.
@@ -83,7 +81,7 @@ export interface WorkflowRunOptions {
    * Pass `codebase.default_cwd` here so the source repo is searched even when
    * `working_path` is a worktree or workspace clone that lacks the file. The public
    * `--workflow-source <path>` flag sets the same field, which is why one concept
-   * covers both the internal resume/approve lookups and the user-facing split.
+   * covers both the internal resume lookup and the user-facing split.
    */
   discoveryCwd?: string;
   /**
@@ -128,8 +126,6 @@ export interface WorkflowRunOptions {
   defaultStubs?: boolean;
   /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
   execCode?: boolean;
-  /** Stop at the first approval gate instead of auto-approving it. */
-  pauseAtGates?: boolean;
   /**
    * Raw `--input name=value` assignments (#2554), one per occurrence of the flag.
    * Parsed and validated against the workflow's declared `inputs:` at the invocation
@@ -268,32 +264,6 @@ export async function resolveRunTranscriptPath(
 }
 
 /**
- * How this surface states a refusal. Core keeps a child-run redirect free of any command
- * spelling, so the command is written here, where `archon workflow …` is what the operator
- * can actually type.
- */
-export function cliRefusalText(error: unknown): string {
-  return workflowOperationErrorMessage(error, CLI_WORKFLOW_SURFACE);
-}
-
-/**
- * Run a gate operation, re-throwing a child-run redirect with this surface's spelling.
- * The human path reports an error by propagating it, so the spelling has to be attached
- * before it leaves. Every other error passes through untouched, keeping the type the exit
- * code is derived from.
- */
-export async function spelledForCli<T>(op: () => Promise<T>): Promise<T> {
-  try {
-    return await op();
-  } catch (error) {
-    if (error instanceof ChildRunRedirectError) {
-      throw new Error(cliRefusalText(error), { cause: error });
-    }
-    throw error;
-  }
-}
-
-/**
  * How this surface names an item. The engine refuses a continuation that cannot stay on
  * the continued run's item without naming a flag, because chat and the API reach the same
  * refusal; the CLI adds its flag where it reports one.
@@ -375,7 +345,7 @@ export function jsonWriteError(runId: string, action: string, error: unknown) {
     ok: false,
     runId,
     action,
-    error: cliRefusalText(error),
+    error: workflowOperationErrorMessage(error),
     ...(restartCommand ? { restartCommand } : {}),
   } as const;
 }
@@ -484,8 +454,7 @@ async function resolveProjectScopedRunId(
 export async function resolveDiscoveryCwdForCodebase(
   host: WorkflowHost,
   runId: string,
-  codebaseId: string,
-  action: 'resume' | 'approve' | 'reject' | 'respond' | 'answer'
+  codebaseId: string
 ): Promise<string> {
   try {
     const codebase = await host.records.codebases.getCodebase(codebaseId);
@@ -504,7 +473,7 @@ export async function resolveDiscoveryCwdForCodebase(
     }
     getLog().error(
       { err, errorType: err.constructor.name, runId, codebaseId },
-      `cli.workflow_${action}_codebase_lookup_failed`
+      'cli.workflow_resume_codebase_lookup_failed'
     );
     throw new Error(
       `Failed to load codebase '${codebaseId}' for workflow run '${runId}': ${err.message}\n` +

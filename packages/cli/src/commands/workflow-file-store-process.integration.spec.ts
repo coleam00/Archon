@@ -88,11 +88,9 @@ nodes:
     bash: echo executed >> before-count; echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve?
+      form: approval
   - id: after
     depends_on: [review]
     bash: echo finished > result.txt
@@ -128,9 +126,6 @@ await import(${src('packages/cli/src/cli.ts')});`
     ...process.env,
     ARCHON_HOME: home,
     DATABASE_URL: '',
-    GITHUB_APP_ID: '',
-    GITHUB_APP_PRIVATE_KEY: '',
-    GITHUB_APP_PRIVATE_KEY_PATH: '',
     GITHUB_APP_CLIENT_ID: '',
     TOKEN_ENCRYPTION_KEY: '',
     ARCHON_USER_ID: 'file-operator',
@@ -183,7 +178,6 @@ test('a foreground run refuses per-user GitHub under files, and prints its progr
   expect(started.error).toContain('[workflow] Transcript: ');
   expect(started.error).toContain('[before] Started\n');
   expect(started.error).toMatch(/\[before\] Completed \(\d/);
-  expect(started.error).toContain('[review] Waiting for approval: Approve?\n');
   expect((await listRuns(f, false)).map(run => run.status)).toEqual(['paused']);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
@@ -291,11 +285,9 @@ nodes:
     bash: echo executed > before-count
   - id: review
     depends_on: [before]
-    approval:
-      message: Ready?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Ready?
+      form: approval
   - id: ai
     depends_on: [review]
     prompt: Say hello

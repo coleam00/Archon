@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { afterEach, describe, expect, test, mock } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
@@ -25,11 +25,7 @@ import {
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
-const CLI_ENTRY = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
 const activeRuns = new Map<string, { home: string; pidFile: string }>();
 const observers = new Map<string, Database>();

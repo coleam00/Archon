@@ -86,7 +86,11 @@ function followed(root: string, lastPass: string): FollowedWakeJob {
   return {
     path: definition,
     identity: `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`,
+    env: [],
     lastPass,
+    key: 'key',
+    installation: undefined,
+    revision: undefined,
   };
 }
 

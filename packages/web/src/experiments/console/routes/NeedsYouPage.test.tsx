@@ -48,9 +48,6 @@ const paused = (
     status: 'paused',
     started_at: '2026-12-01T00:00:00.000Z',
     attention,
-    ...(attention.kind === 'awaiting_response'
-      ? { metadata: { approval: { nodeId: 'gate', message: 'Ship it?', pauseId: 'p2' } } }
-      : {}),
   });
 
 /** One of every kind of thing that waits, all in the project `web`. */
@@ -62,15 +59,19 @@ const web: RunsAttention = {
       nodeId: 'ask',
       message: 'Merge it?',
       occurrence: 'p1',
+      ref: 'question:p1',
       form: 'select',
       options: [{ id: 'merge', does: 'Merges it.' }],
     }),
-    paused('gate', 'issue-3', {
-      kind: 'awaiting_response',
-      runId: 'gate',
-      respondTo: { runId: 'gate', nodeId: 'gate' },
+    paused('approval', 'issue-3', {
+      kind: 'attention',
+      runId: 'approval',
+      nodeId: 'ship',
       message: 'Ship it?',
       occurrence: 'p2',
+      ref: 'approval:p2',
+      form: 'approval',
+      options: [{ id: 'approve' }, { id: 'reject' }],
     }),
     paused('limit', 'issue-4', {
       kind: 'usage_limit',
@@ -154,7 +155,7 @@ test("a project's tab shows every kind the install's page shows, with the same a
     'refused_start:issue-8',
     'lost',
     'question',
-    'gate',
+    'approval',
     'limit',
     'item-ask:a1',
   ]);

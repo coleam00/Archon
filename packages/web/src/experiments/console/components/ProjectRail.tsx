@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router';
-import { ChartLine, Factory, Inbox, Settings, PenTool, type LucideIcon } from 'lucide-react';
+import { ChartLine, Factory, Inbox, Settings, type LucideIcon } from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
@@ -10,6 +10,7 @@ import { waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
@@ -378,7 +379,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
                   project={p}
                   selected={scope === p.id}
                   onClick={() => {
-                    navigate(`/console/p/${p.id}`);
+                    navigate(projectPath(p.id));
                   }}
                   onRemove={() => removeProject(p.id)}
                   onRename={name => renameProject(p.id, name)}
@@ -420,13 +421,6 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       <div className="flex flex-col gap-0.5 border-t border-border px-2.5 py-2">
         <NeedsYouLink />
         <RailNavLink to="/console/metrics" icon={ChartLine} label="Metrics" />
-        <RailNavLink
-          to="/console/builder"
-          icon={PenTool}
-          label="Workflow Builder"
-          title="Visual workflow builder (beta)"
-          badge="beta"
-        />
         {/* How it works of the packs projects stage: shown once a project stages one. */}
         {(projects ?? []).some(project => project.itemPacks.length > 0) ? (
           <RailNavLink to="/console/factory" icon={Factory} label="Factory" />
