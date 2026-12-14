@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -130,7 +130,9 @@ describe('install', () => {
     ]);
     const installed = await inspectInstalledSchedule(homeBackupScheduleTarget(), scheduler);
     expect(installed?.job?.programArguments).toEqual([...config.programArguments]);
-    expect(installed?.job?.key).toBe(scheduledJob(config, 'darwin').key);
+    expect(installed?.job?.key).toBe(
+      scheduledJob(config, scheduler.platform ?? process.platform).key
+    );
     expect(installed?.job?.key).toBeDefined();
   });
 });
@@ -226,7 +228,7 @@ describe('status', () => {
       ok: true,
       result: { removed: true },
     });
-    expect(await readdir(scheduler.launchAgentsDirectory ?? '')).toEqual([]);
+    expect(await inspectInstalledSchedule(target, scheduler)).toBeUndefined();
     expect(existsSync(record(target))).toBe(false);
     expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
       result: { installed: false },
