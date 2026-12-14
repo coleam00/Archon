@@ -1,4 +1,6 @@
 import type { ItemStart } from './schemas/item-role';
+import type { IHandOffStore } from './store/hand-off';
+export type * from './store/hand-off';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -217,7 +219,7 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
-  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
@@ -554,7 +556,7 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore {
+export interface IResourceStartStore extends IHandOffStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**

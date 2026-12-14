@@ -4,14 +4,18 @@
  * `./operator-declarations`, which holds its name and its CLI and HTTP address as plain data.
  * The CLI dispatch, the HTTP API and the conformance suite serve every entry from these two,
  * so a new operation joins by declaring it and adding its implementation here: it gets its
- * `archon` command and its `/api` route, with its OpenAPI, from its own data.
+ * `archon` command and, unless it declares none, its `/api` route with its OpenAPI, from its
+ * own data.
  */
 import { attentionOperationEntries } from './attention-operations';
 import { projectOperationEntries } from './project-operations';
 import { capacityOperationEntries } from './capacity-operations';
+import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
+import { homeRestoreOperationEntries } from './home-restore';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
@@ -31,9 +35,12 @@ function operatorTable<
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
   ...projectOperationEntries,
+  ...triggerOperationEntries,
   ...runOperationEntries,
   ...capacityOperationEntries,
+  ...isolationOperationEntries,
   ...homeBackupOperationEntries,
+  ...homeRestoreOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */

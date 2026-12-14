@@ -7,6 +7,7 @@ import { realpathSync } from 'fs';
 import { resolve } from 'path';
 import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
@@ -178,9 +179,19 @@ export async function runState({
   );
 }
 
-export async function runHome({ subcommand, positionals, json }: CliRouteContext): Promise<number> {
+export async function runHome(ctx: CliRouteContext): Promise<number> {
+  const { subcommand, positionals, json } = ctx;
+  // Opens no store: the backup copies the SQLite file, and the store kind comes from the
+  // config and DATABASE_URL, so PostgreSQL and the file store get the backup's own refusal.
+  if (subcommand === 'backup-schedule')
+    return await (
+      await loadRoute(() => import('../commands/home-backup-schedule'), { providers: false })
+    ).homeBackupScheduleCommand(positionals.slice(2), ctx.values);
   if (subcommand !== 'status' || positionals[2] !== undefined)
-    return await fail(json, 'Usage: archon home <status|backup|backups> [--json]');
+    return await fail(
+      json,
+      'Usage: archon home <status|backup|backups|restore|backup-schedule> [--json]'
+    );
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,
   });
@@ -501,39 +512,19 @@ export async function runIsolation({
     );
     return await isolationCleanupScheduleCommand(positionals.slice(3), values);
   }
-  const { isolationListCommand, isolationCleanupCommand, isolationCleanupMergedCommand } =
-    await loadRoute(() => import('../commands/isolation'), { database: true });
-  switch (subcommand) {
-    case 'list':
-      await isolationListCommand();
-      return 0;
-
-    case 'cleanup': {
-      if (values.merged) {
-        return await isolationCleanupMergedCommand({
-          includeClosed: Boolean(values['include-closed']),
-          releaseGone: Boolean(values['release-gone']),
-          json: Boolean(json),
-        });
-      } else if (values['release-gone']) {
-        return await fail(
-          json,
-          '--release-gone requires --merged\nUsage: archon isolation cleanup --merged --release-gone'
-        );
-      } else {
-        const days = parseInt(positionals[2] ?? '7', 10);
-        return await isolationCleanupCommand(days);
-      }
-    }
-
-    default: {
-      const problem =
-        subcommand === undefined
-          ? 'Missing isolation subcommand'
-          : `Unknown isolation subcommand: ${subcommand}`;
-      return await fail(json, `${problem}\nAvailable: list, cleanup`);
-    }
-  }
+  // `isolation list` and `isolation cleanup --days <n> | --merged` are operator operations,
+  // routed from their declarations before this; whatever reaches here selected none of them.
+  const { environments, cleanupStale, cleanupMerged } = operatorDeclarations;
+  const problem =
+    subcommand === 'cleanup'
+      ? 'Choose a cleanup: by age with --days <n>, or merged worktrees with --merged.'
+      : subcommand === undefined
+        ? 'Missing isolation subcommand'
+        : `Unknown isolation subcommand: ${subcommand}`;
+  return await fail(
+    json,
+    [problem, environments.cli.usage, cleanupStale.cli.usage, cleanupMerged.cli.usage].join('\n')
+  );
 }
 
 export async function runValidate({

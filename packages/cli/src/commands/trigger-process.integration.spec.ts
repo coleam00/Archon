@@ -46,7 +46,6 @@ import {
 } from '../test-support/trigger-scratch';
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
-import { workflowAbandonCommand } from './workflow';
 import { operatorOperationCommand } from './operator-operations';
 
 registerTriggerScratch();
@@ -943,7 +942,13 @@ nodes:
           expect(await fixture.fire(host)).toEqual([]);
           expect(await drain(host, fixture.hostId)).toEqual([]);
           expect(fixture.requests()[1]?.status).toBe('queued');
-          return await workflowAbandonCommand(host, first, false, fixture.projectRoot);
+          return await operatorOperationCommand(
+            host,
+            'run_abandon',
+            { run: first },
+            false,
+            process.env
+          );
         });
       });
       expect(abandon.value, abandon.stdout + abandon.stderr).toBe(0);
@@ -1080,7 +1085,7 @@ nodes:
         expect(fixture.runs()[0]?.status).toBe('running');
 
         const abandon = await inProcess(fixture.archonHome, host =>
-          workflowAbandonCommand(host, first, false, fixture.projectRoot)
+          operatorOperationCommand(host, 'run_abandon', { run: first }, false, process.env)
         );
 
         expect(abandon.value).toBe(0);

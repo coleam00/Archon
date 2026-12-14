@@ -648,7 +648,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
             by: null,
             fromRun: null,
           },
-          () => [taken]
+          () => ({ receipts: [taken], read: [], unread: [] })
         )
       ).rejects.toThrow(`Source receipt id '${taken.receipt.id}' already exists`);
       expect(await openRefs(harness)).toEqual([b ?? '']);

@@ -845,7 +845,7 @@ describe('paused approval gate routing', () => {
     expect(prompt).toContain('missing or malformed');
     expect(prompt).toContain('archon workflow get run-1');
     expect(prompt).not.toContain('archon workflow approve run-1');
-    expect(prompt).toContain('archon workflow abandon run-1');
+    expect(prompt).toContain('archon workflow abandon --run run-1');
     expect(prompt).not.toContain('archon workflow reject');
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();
   });

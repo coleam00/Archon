@@ -96,8 +96,7 @@ export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
- * start with one has a recorded run to rebuild it from: `archon trigger retry` accepts it,
- * and attention names that command for it.
+ * start with one has a recorded run: `archon trigger retry` rebuilds it from its trigger file.
  */
 export function formOfSource(
   source: string | undefined

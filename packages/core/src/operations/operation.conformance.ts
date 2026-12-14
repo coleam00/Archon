@@ -17,7 +17,9 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
+import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
@@ -78,8 +80,10 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   projectConformance,
+  triggerConformance,
   runOperationsConformance,
   capacityConformance,
+  isolationConformance,
   homeBackupConformance,
 ];
 
@@ -179,7 +183,10 @@ export function runOperatorConformance(
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
         '../workflows/sql-host'
       );
-      const { createWorkflowStore } = await import('../workflows/store-adapter');
+      const { createWorkflowDeps, createWorkflowStore } = await import(
+        '../workflows/store-adapter'
+      );
+      const { triggerRetryDeps } = await import('./trigger-operations');
       const { createCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
@@ -194,6 +201,8 @@ export function runOperatorConformance(
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         projects: { codebases: records.codebases, users: records.users, deleteProject },
+        // No surface starts what a retry writes here; its host's drain would.
+        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {

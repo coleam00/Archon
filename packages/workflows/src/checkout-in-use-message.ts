@@ -1,6 +1,6 @@
 import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
-import { spellCancelRunCommand, spellWorkflowCommand } from './deps';
+import { spellRunCommand, spellWorkflowCommand } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
@@ -29,7 +29,7 @@ export function checkoutInUseMessage(
     ({ stateLine, actionLines } = pausedCheckoutState(platform, activeWorkflow));
     actionLines +=
       // Cancel stops live work, and a paused run has none: abandon discards it.
-      `• Discard it: \`${formatRunCommand(platform, 'abandon', shortId)}\`\n` +
+      `• Discard it: \`${spellRunCommand(platform, 'abandon', activeWorkflow.id)}\`\n` +
       '• Use a different branch: `--branch <other>`';
   } else {
     const verb = activeWorkflow.status === 'pending' ? 'starting' : 'running';
@@ -37,12 +37,12 @@ export function checkoutInUseMessage(
     // Cancel only accepts a running run; a pending one has nothing executing yet.
     const cancelLine =
       activeWorkflow.status === 'running'
-        ? `• Cancel it: \`${spellCancelRunCommand(platform, activeWorkflow.id)}\`\n`
+        ? `• Cancel it: \`${spellRunCommand(platform, 'cancel', activeWorkflow.id)}\`\n`
         : '';
     actionLines =
       `• Wait for it to finish: \`${formatRunCommand(platform, 'status')}\`\n` +
       cancelLine +
-      `• If its process is gone: \`${formatRunCommand(platform, 'abandon', shortId)}\`\n` +
+      `• If its process is gone: \`${spellRunCommand(platform, 'abandon', activeWorkflow.id)}\`\n` +
       '• Use a different branch: `--branch <other>`';
   }
   return (

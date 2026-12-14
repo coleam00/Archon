@@ -37,6 +37,7 @@ import {
   CLI_WORKFLOW_SURFACE,
   type IWorkflowPlatform,
   type WorkflowDeps,
+  spellRunCommand,
 } from '@archon/workflows/deps';
 import {
   OUTCOME_UNKNOWN_STOP_METADATA,
@@ -64,7 +65,7 @@ export function unverifiableSourceGuidance(
   runId: string,
   error: runSource.WorkflowSourceIntegrityError
 ): string {
-  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with archon workflow resume ${runId}, or abandon with archon workflow abandon ${runId}.`;
+  return `frozen workflow source cannot be verified (${error.path ?? 'path unavailable: invalid recorded source metadata'}). Resume on the owning host with archon workflow resume ${runId}, or abandon with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`;
 }
 /**
  * A continuation's admission: accepted, refused with the run unchanged, or unavailable on

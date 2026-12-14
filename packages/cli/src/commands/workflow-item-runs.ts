@@ -1,17 +1,14 @@
 /**
- * `--item <key>` on `workflow wait` and `abandon`: the item's project (the working
- * directory's), its runs, and the item forms of the two verbs. Which runs a verb applies to,
- * and the refusals when the item does not name exactly those, are the run target's
- * (`@archon/core/operations/run-target`); `workflow cancel` reaches it through the operator
- * table. The engine never chooses between runs; an ambiguous item is refused with its runs
- * listed.
+ * `--item <key>` on `workflow wait`: the item's project (the working directory's), its runs,
+ * and the item form of wait. The item read is the run target's
+ * (`@archon/core/operations/run-target`); `workflow cancel` and `workflow abandon` reach the
+ * run target through the operator table.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   readTargetItem,
-  selectTargetRuns,
   targetRun,
   type RunTargetRefusal,
   type TargetRun,
@@ -19,20 +16,11 @@ import {
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { waitForItemAttention, type ItemRunWait } from '@archon/core/services/item-attention-watch';
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
-import {
-  isLiveRunStatus,
-  TERMINAL_WORKFLOW_STATUSES,
-} from '@archon/workflows/schemas/workflow-run';
+import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { announceWaitAttached, formatWaitOutcome, waitOutcomePayload } from './workflow-inspect';
-import {
-  abandonOneRun,
-  formatAbandonResult,
-  printAbandonResult,
-  type AbandonResult,
-} from './workflow-run-stop';
 import { itemRunLine } from './run-operation-text';
-import { getLog, inheritedWorkflowCodebase, jsonWriteError } from './workflow-shared';
+import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
 
 export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath>> | undefined;
 
@@ -57,16 +45,9 @@ export async function findRunsCodebase(
   }
 }
 
-export type ItemVerb = 'wait' | 'abandon';
+export type ItemRunsRefusalReason = 'no_project' | 'not_found' | 'unreadable' | 'no_run';
 
-export type ItemRunsRefusalReason =
-  | 'no_project'
-  | 'not_found'
-  | 'unreadable'
-  | 'no_run'
-  | 'several_runs';
-
-/** Why `--item` names no run to act on. `runs` lists the runs the operator chooses from. */
+/** Why `--item` names no run to wait on. `runs` lists the item's runs. */
 export class ItemRunsRefusal extends Error {
   constructor(
     readonly reason: ItemRunsRefusalReason,
@@ -89,18 +70,12 @@ export interface ItemRuns {
 const ITEM_REFUSAL_REASON = {
   unknown_item: 'not_found',
   item_unreadable: 'unreadable',
-  no_run: 'no_run',
-  several_runs: 'several_runs',
 } as const satisfies Partial<Record<RunTargetRefusal['code'], ItemRunsRefusalReason>>;
 
 function itemRefusal(
   refusal: Extract<RunTargetRefusal, { code: keyof typeof ITEM_REFUSAL_REASON }>
 ): ItemRunsRefusal {
-  return new ItemRunsRefusal(
-    ITEM_REFUSAL_REASON[refusal.code],
-    refusal.message,
-    'runs' in refusal ? refusal.runs : []
-  );
+  return new ItemRunsRefusal(ITEM_REFUSAL_REASON[refusal.code], refusal.message);
 }
 
 /**
@@ -132,7 +107,6 @@ export async function resolveItemRuns(
 /** Report a refusal (or a failed item read) and return the exit status. */
 export async function writeItemRefusal(
   error: unknown,
-  verb: ItemVerb,
   key: string,
   json: boolean | undefined
 ): Promise<number> {
@@ -141,7 +115,7 @@ export async function writeItemRefusal(
   if (json) {
     await writeJsonLine({
       ok: false,
-      action: verb,
+      action: 'wait',
       item: key,
       ...(refusal ? { reason: refusal.reason } : {}),
       error: message,
@@ -152,86 +126,6 @@ export async function writeItemRefusal(
   const lines = [`Error: ${message}`, ...(refusal?.runs ?? []).map(itemRunLine)];
   await writeStderr(`${lines.join('\n')}\n`);
   return 1;
-}
-
-/** How the item form of abandon acts on one run, reusing the run-id form's parts. */
-interface ItemRunAction<Result> {
-  verb: 'abandon';
-  statePhrase: string;
-  applies: (run: WorkflowRun) => boolean;
-  act: (host: WorkflowHost, runId: string) => Promise<Result>;
-  payload: (runId: string, result: Result) => object;
-  print: (runId: string, result: Result) => void;
-}
-
-const ABANDON_ITEM_RUN: ItemRunAction<AbandonResult> = {
-  verb: 'abandon',
-  statePhrase: 'live',
-  // The item's live work. A failed run or a cancelled run's cleanup retry is abandoned by
-  // id: counting them would make almost every item with history ambiguous.
-  applies: run => isLiveRunStatus(run.status),
-  act: abandonOneRun,
-  payload: formatAbandonResult,
-  print: printAbandonResult,
-};
-
-export interface ItemControlOptions {
-  json?: boolean;
-  /** Act on every run the verb applies to instead of refusing when several do. */
-  allRuns?: boolean;
-}
-
-/** `workflow abandon --item <key>`: abandon the item's live run, or each with `allRuns`. */
-export function workflowAbandonItemCommand(
-  host: WorkflowHost,
-  key: string,
-  cwd: string,
-  opts: ItemControlOptions = {}
-): Promise<number> {
-  return runItemControl(host, key, cwd, opts, ABANDON_ITEM_RUN);
-}
-
-/**
- * Act on the selected runs one at a time, in start order, exactly as the run-id form acts
- * on one, so a live owner is handled the same way. One run's failure does not stop the
- * rest; every run is reported, and the exit status is 1 when any failed.
- */
-async function runItemControl<Result>(
-  host: WorkflowHost,
-  key: string,
-  cwd: string,
-  opts: ItemControlOptions,
-  action: ItemRunAction<Result>
-): Promise<number> {
-  let selected: WorkflowRun[];
-  try {
-    const { runs } = await resolveItemRuns(host, cwd, key);
-    const selection = selectTargetRuns(runs, action.applies, {
-      key,
-      statePhrase: action.statePhrase,
-      all: opts.allRuns,
-    });
-    if (!selection.ok) throw itemRefusal(selection.refusal);
-    selected = selection.runs;
-  } catch (error) {
-    return writeItemRefusal(error, action.verb, key, opts.json);
-  }
-
-  const results: object[] = [];
-  let failed = false;
-  for (const run of selected) {
-    try {
-      const result = await action.act(host, run.id);
-      if (opts.json) results.push(action.payload(run.id, result));
-      else action.print(run.id, result);
-    } catch (error) {
-      failed = true;
-      if (opts.json) results.push(jsonWriteError(run.id, action.verb, error));
-      else await writeStderr(`Error: ${workflowOperationErrorMessage(error)}\n`);
-    }
-  }
-  if (opts.json) await writeJsonLine({ ok: !failed, action: action.verb, item: key, results });
-  return failed ? 1 : 0;
 }
 
 /**
@@ -264,7 +158,7 @@ export async function workflowWaitItemCommand(
   } catch (error) {
     if (!(error instanceof ItemRunsRefusal))
       getLog().error({ err: error, item: key }, 'cli.workflow_wait_item_failed');
-    return writeItemRefusal(error, 'wait', key, json);
+    return writeItemRefusal(error, key, json);
   }
 
   const exitCode = waitItemExitCode(results);

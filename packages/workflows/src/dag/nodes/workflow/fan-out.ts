@@ -17,7 +17,7 @@ import {
 import { describeUnfinishedFanOut, type FanOutOutcome } from '../../../schemas/fan-out-outcome';
 import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
-import { spellWorkflowCommand } from '../../../deps';
+import { spellWorkflowCommand, spellRunCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import type {
   WorkflowChildrenWaitContext,
@@ -359,7 +359,7 @@ export async function executeFanOutWorkflowNode(
   if (ambiguous !== undefined) {
     await notify(
       `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${ambiguous.message} ` +
-        `Abandon: \`${spellWorkflowCommand(platform, `abandon ${ambiguous.child.id}`)}\``
+        `Abandon: \`${spellRunCommand(platform, 'abandon', ambiguous.child.id)}\``
     );
     return failResult(ambiguous.message, 'unknown', undefined, undefined, {
       blockedOnChildRunId: ambiguous.child.id,

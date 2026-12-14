@@ -24,7 +24,7 @@ export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'get', instead: [cli('get <run-id>')] },
   { name: 'cancel', instead: [cli('cancel --run <run-id>')] },
   { name: 'resume', instead: [cli('resume <run-id>')] },
-  { name: 'abandon', instead: [cli('abandon <run-id>')] },
+  { name: 'abandon', instead: [cli('abandon --run <run-id>')] },
   ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];
 
@@ -34,7 +34,7 @@ export const REMOVED_CHAT_COMMANDS: readonly RemovedCommand[] = [
     name: 'worktree',
     instead: [
       'archon isolation list',
-      'archon isolation cleanup [days]',
+      'archon isolation cleanup --days <n>',
       'archon isolation cleanup --merged',
       'archon complete <branch>',
     ],

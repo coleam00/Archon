@@ -47,6 +47,7 @@ mock.module('./console/skills', () => ({
   getProjectForge: mock(),
   answerAttentionItem: mock(),
   endTurnRequest: mock(),
+  pauseRun: mock(),
   cancelConversation: mock(),
   checkAgentCredential: mock(),
   listProviderModels: mock(),

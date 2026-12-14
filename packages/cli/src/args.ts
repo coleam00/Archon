@@ -45,6 +45,11 @@ const commandArgOptions = {
   event: { type: 'string' },
   'resume-at': { type: 'string' },
   interval: { type: 'string' },
+  // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
+  keep: { type: 'string' },
+  // `home backup-schedule run --schedule-id <id>`: the schedule its backups are marked with and
+  // pruned by. Not `--schedule`, which is already a boolean (`pack bindings --apply`).
+  'schedule-id': { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },
@@ -82,11 +87,7 @@ const commandArgOptions = {
   // events of ended runs past retention.days, keeping their rows and other events.
   retention: { type: 'boolean' },
   force: { type: 'boolean' },
-  merged: { type: 'boolean' },
   move: { type: 'boolean' },
-  'include-closed': { type: 'boolean' },
-  // isolation cleanup --merged: release the records of a codebase whose checkout is gone
-  'release-gone': { type: 'boolean' },
   'conversation-id': { type: 'string' },
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
@@ -150,8 +151,6 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow abandon --item <key> --all-runs`: act on every matching run of the item.
-  'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged`, `landing` and `change` write on it.
   'item-of': { type: 'string' },
@@ -193,26 +192,24 @@ const commandArgOptions = {
   'internal-detached-worktree-identifier': { type: 'string' },
 } as const satisfies CliArgOptions;
 
-/**
- * The flag that carries an operation's input key: the key in kebab case, so `baseBranch` in
- * the JSON input is `--base-branch` on the command line. `flagOf` spells it at runtime.
- */
-export type FlagOf<K extends string> = K extends `${infer Head}${infer Tail}`
-  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${FlagOf<Tail>}`
-  : K;
+/** `S` in kebab case: `includeClosed` is `include-closed`. */
+type Kebab<S extends string> = S extends `${infer Head}${infer Tail}`
+  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${Kebab<Tail>}`
+  : S;
 
-/** The flag that carries input key `key`; every surface of the CLI spells flags through it. */
-export function flagOf<K extends string>(key: K): FlagOf<K> {
-  return key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`) as FlagOf<K>;
+/** The CLI flag that fills operation input key `key`: the key in kebab case. */
+export function inputFlag<K extends string>(key: K): Kebab<K> {
+  return key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`) as Kebab<K>;
 }
 
-/** The input flags the operator operations declare. */
-type DeclaredFlag = FlagOf<
-  {
-    [N in keyof OperatorDeclarations]: keyof OperatorDeclarations[N]['cli']['input'];
-  }[keyof OperatorDeclarations] &
-    string
->;
+type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
+
+/** The input flags and mode flags the operator operations declare. */
+type DeclaredFlag = {
+  [N in keyof OperatorDeclarations]:
+    | Kebab<keyof CliAddressOf<N>['input'] & string>
+    | (CliAddressOf<N> extends { modeFlag: { flag: infer M extends string } } ? M : never);
+}[keyof OperatorDeclarations];
 
 /** A flag the CLI parses: every name a command's accepted set may list. */
 export type CliFlag = keyof typeof commandArgOptions | DeclaredFlag;
@@ -234,21 +231,26 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   integer: { type: 'string' },
 };
 
+/** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */
+export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
+  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] =>
+    input === undefined ? [] : [[inputFlag(key), input.kind]]
+  );
+  return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag.flag, 'boolean']];
+}
+
 /**
  * The options of a CLI that serves these operations: the commands' options and every input
- * flag a declaration names. One name is one flag for every command, so a declared flag that a
- * command already declares differently is a defect, refused here rather than parsed one way
- * for both.
+ * and mode flag a declaration names. One name is one flag for every command, so a declared
+ * flag that a command already declares differently is a defect, refused here rather than
+ * parsed one way for both.
  */
 export function cliArgOptionsServing(
   declarations: Readonly<Record<string, OperationDeclaration>>
 ): CliArgOptions {
   const options: CliArgOptions = { ...commandArgOptions };
   for (const operation of Object.values(declarations)) {
-    for (const [key, input] of Object.entries(operation.cli.input)) {
-      if (input === undefined) continue;
-      const { kind } = input;
-      const flag = flagOf(key);
+    for (const [flag, kind] of declaredFlags(operation)) {
       const option = FLAG_OPTIONS[kind];
       const declared = options[flag];
       if (

@@ -1,15 +1,11 @@
 /**
- * Tests for the control commands: resume, abandon and cancel.
+ * Tests for the control commands: resume.
  */
 import {
   mockLogger,
-  mockDetachedTargetStop,
-  mockDetachedTargetRelease,
-  mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   noOwnerAnswers,
   mockDiscoverWorkflowsWithConfig,
-  mockLookupWorkflowRun,
   mockCancelWorkflowRunCommand,
   spyOnJsonStdout,
   firstJsonPayload,
@@ -17,11 +13,11 @@ import {
 } from '../test-support/workflow-command-harness';
 import { describe, it, expect, beforeEach, afterAll, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowResumeCommand, workflowAbandonCommand } from './workflow-control';
+import { workflowResumeCommand } from './workflow-control';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
@@ -53,122 +49,6 @@ describe('write command --json output', () => {
   afterEach(() => {
     consoleSpy.mockRestore();
     stdoutSpy.mockRestore();
-  });
-
-  it('JSON reports failure when abandonment loses cancellation', async () => {
-    mockLookupWorkflowRun.mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'test',
-      conversation_id: 'conv',
-      parent_conversation_id: null,
-      codebase_id: null,
-      status: 'running',
-      outcome: null,
-      completed_outcome: null,
-      user_message: '',
-      metadata: {},
-      active_phase_started_at: null,
-      started_at: new Date(),
-      completed_at: null,
-      last_activity_at: null,
-      working_path: null,
-      user_id: null,
-      parent_run_id: null,
-      adopted_from_run_id: null,
-      output_root: null,
-      checkout_baseline: null,
-      files_retired_at: null,
-      item_id: null,
-      origin: null,
-    });
-    mockCancelWorkflowRunCommand.mockResolvedValueOnce({ cancelled: false });
-    await workflowAbandonCommand(createTestWorkflowHost(), 'run-1', true);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('changed before abandonment'),
-    });
-  });
-
-  it('abandon --json emits a structured cancelled result', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-ab',
-      workflow_name: 'implement',
-      status: 'running',
-      last_activity_at: new Date('2026-09-20T10:00:00.000Z'),
-      parent_run_id: null,
-      metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-
-    await workflowAbandonCommand(createTestWorkflowHost(), 'run-ab', true);
-
-    expect(stdoutSpy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
-      ok: true,
-      runId: 'run-ab',
-      action: 'abandon',
-      status: 'cancelled',
-      workflowName: 'implement',
-      owner: {
-        outcome: 'no_owner_answered',
-        thisHost: hostname(),
-        recordedHost: 'build-box',
-        recordedPid: 4242,
-        recordedUid: null,
-        lastActivityAt: '2026-09-20T10:00:00.000Z',
-      },
-      restartCommand: 'archon workflow run --supersedes run-ab',
-    });
-  });
-
-  it('abandon --json reports the stopped live owner and cancelled status', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-ab',
-      workflow_name: 'implement',
-      status: 'running',
-      parent_run_id: null,
-      metadata: {},
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 42,
-      stop: mockDetachedTargetStop,
-      release: mockDetachedTargetRelease,
-    }));
-
-    expect(await workflowAbandonCommand(createTestWorkflowHost(), 'run-ab', true)).toBe(0);
-
-    expect(stdoutSpy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
-      ok: true,
-      runId: 'run-ab',
-      action: 'abandon',
-      status: 'cancelled',
-      workflowName: 'implement',
-      owner: { outcome: 'stopped', pid: 42 },
-      restartCommand: 'archon workflow run --supersedes run-ab',
-    });
-  });
-
-  it('abandon --json emits {ok:false} on a not-found run (never throws)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    const exitCode = await workflowAbandonCommand(createTestWorkflowHost(), 'missing', true);
-
-    expect(exitCode).toBe(1);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      ok: boolean;
-      error: string;
-    };
-    expect(parsed.ok).toBe(false);
-    expect(parsed.error).toContain('Workflow run not found');
   });
 
   it('resume --json validates resumability without executing (executed:false)', async () => {
@@ -212,13 +92,10 @@ describe('write command --json output', () => {
 });
 
 describe('control commands on an unknown run', () => {
-  it.each([
-    ['resume', workflowResumeCommand],
-    ['abandon', workflowAbandonCommand],
-  ] as const)('%s throws when the run is not found', async (_, command) => {
+  it('resume throws when the run is not found', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    await expect(command(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
+    await expect(workflowResumeCommand(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
       'Workflow run not found: missing-id'
     );
   });
@@ -537,136 +414,5 @@ describe('workflowResumeCommand', () => {
       'its working path no longer exists'
     );
     expect(findRepoRoot).not.toHaveBeenCalled();
-  });
-});
-
-describe('workflowAbandonCommand', () => {
-  let consoleSpy: ReturnType<typeof spyOn>;
-
-  beforeEach(() => {
-    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    mockRequestDetachedRunStop.mockReset();
-    mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-  });
-
-  afterEach(() => {
-    consoleSpy.mockRestore();
-  });
-
-  it('should throw when run is not abandonable', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'test',
-      status: 'completed',
-    });
-
-    await expect(workflowAbandonCommand(createTestWorkflowHost(), 'run-1')).rejects.toThrow(
-      "Cannot abandon run with status 'completed'"
-    );
-  });
-
-  for (const json of [false, true]) {
-    it(`reports container reclaim failure in ${json ? 'JSON' : 'text'} output`, async () => {
-      const workflowDb = await import('@archon/core/db/workflows');
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'run-1',
-        workflow_name: 'implement',
-        status: 'paused',
-        metadata: { isolation: 'container', isolation_env_id: 'env-a' },
-      });
-      (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        cancelled: true,
-      });
-      mockReclaimContainerEnv.mockRejectedValueOnce(new Error('docker down'));
-      const stdout = spyOnJsonStdout();
-      try {
-        await workflowAbandonCommand(createTestWorkflowHost(), 'run-1', json);
-        const output = json
-          ? stdout.mock.calls.map((call: unknown[]) => String(call[0])).join('')
-          : consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
-        expect(output).toContain('Could not reclaim container environment env-a');
-        expect(output).toContain('resources may remain allocated');
-        if (json) expect(JSON.parse(output).cleanupWarnings).toHaveLength(1);
-      } finally {
-        stdout.mockRestore();
-      }
-    });
-  }
-
-  it('stops a live owner before recording cancelled and says so', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const order: string[] = [];
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockReset();
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockImplementation(async () => {
-      order.push('cancel-state');
-      return { cancelled: true };
-    });
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 42,
-      stop: async () => {
-        order.push('terminate');
-        return { warnings: [] };
-      },
-      release: mockDetachedTargetRelease,
-    }));
-
-    await workflowAbandonCommand(createTestWorkflowHost(), 'run-1');
-
-    expect(order).toEqual(['terminate', 'cancel-state']);
-    expect(consoleSpy).toHaveBeenCalledWith("Stopped the run's live owner process (pid 42) first.");
-    expect(consoleSpy).toHaveBeenCalledWith('Abandoned workflow run: run-1');
-  });
-
-  it('prints the recorded owner facts when no owner answers', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'implement',
-      status: 'running',
-      last_activity_at: new Date('2026-09-20T10:00:00.000Z'),
-      metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-
-    await workflowAbandonCommand(createTestWorkflowHost(), 'run-1');
-
-    const printed = (consoleSpy.mock.calls as unknown[][]).map(call => String(call[0]));
-    expect(printed).toContain('Recorded owner: host build-box, pid 4242.');
-    expect(printed).toContain('Last activity: 2026-09-20T10:00:00.000Z.');
-    expect(printed.some(line => line.startsWith('The recorded owner is on another host'))).toBe(
-      true
-    );
-    // The facts come before the cancellation line.
-    expect(printed.indexOf('Recorded owner: host build-box, pid 4242.')).toBeLessThan(
-      printed.indexOf('Abandoned workflow run: run-1')
-    );
-  });
-
-  it('fails with the reason and leaves the run when the owner cannot be stopped', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockClear();
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 42,
-      stop: () => Promise.reject(new Error('process still exists')),
-      release: mockDetachedTargetRelease,
-    }));
-
-    await expect(workflowAbandonCommand(createTestWorkflowHost(), 'run-1')).rejects.toThrow(
-      'Could not stop the live owner of run run-1 (pid 42): process still exists. The run was not changed.'
-    );
-    expect(workflowDb.cancelWorkflowRun).not.toHaveBeenCalled();
   });
 });

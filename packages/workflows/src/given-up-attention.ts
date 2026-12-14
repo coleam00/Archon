@@ -2,6 +2,7 @@ import { readContinuationGiveUp } from './schemas/continuation-give-up';
 import type { QueuedRunAttention, WorkflowRun } from './schemas/workflow-run';
 import { resumeCursorMatches } from './store/continuation-cursors';
 import { checkoutGoneAdvice } from './store/errors';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from './deps';
 
 /**
  * A paused run a continuation host stopped resuming: for a checkout that is gone, until a
@@ -23,6 +24,6 @@ export function givenUpAttention(run: WorkflowRun): QueuedRunAttention | undefin
     kind: 'unreadable',
     runId: run.id,
     reason: 'continuation_given_up',
-    detail: `a host stopped resuming it after ${String(givenUp.attempts)} failed reads of its frozen workflow source (${givenUp.path ?? 'path unavailable'}) at ${givenUp.at}. Resume it on a host that can read it with archon workflow resume ${run.id}, or abandon it with archon workflow abandon ${run.id}.`,
+    detail: `a host stopped resuming it after ${String(givenUp.attempts)} failed reads of its frozen workflow source (${givenUp.path ?? 'path unavailable'}) at ${givenUp.at}. Resume it on a host that can read it with archon workflow resume ${run.id}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`,
   };
 }

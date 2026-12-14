@@ -7,7 +7,7 @@ import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { cliArgOptions, GLOBAL_FLAGS, inputFlag } from './args';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { modeOf } from './accepted-flags';
@@ -146,19 +146,36 @@ describe('help shows only flags the command accepts', () => {
   const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
     [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
 
+  /**
+   * The flags that select an operation: its mode flag, its selecting input flag, or
+   * `--data-file`, which selects every operation that has no mode flag; and the title of its
+   * block in the overview, when the command has another mode.
+   */
+  const selectionOf = (
+    cli: OperationDeclaration['cli']
+  ): { title: string | undefined; selector: Record<string, unknown> } => {
+    if (cli.modeFlag !== undefined)
+      return {
+        title: `Options with --${cli.modeFlag.flag}:`,
+        selector: { [cli.modeFlag.flag]: true },
+      };
+    if (cli.selectedBy === undefined) return { title: undefined, selector: { 'data-file': 'x' } };
+    const flag = inputFlag(cli.selectedBy);
+    return { title: `Options with --${flag} or --data-file:`, selector: { [flag]: 'x' } };
+  };
+
   it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
     for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
       const argv = [...cli.command];
-      // The flag that selects the operation, or `--data-file`, which selects every operation.
-      const selector = { [cli.selectedBy ?? 'data-file']: 'x' };
+      const { title, selector } = selectionOf(cli);
       expect(modeOf(argv, selector)?.kind, argv.join(' ')).toBe('operation');
       const accepted = acceptedOf(argv, selector).sort();
       expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
       // Bare, each mode is its own block: the command mode first, then the operation.
       const overview = optionBlocks(argv);
-      if (cli.selectedBy === undefined) expect([...overview.values()]).toEqual([accepted]);
+      if (title === undefined) expect([...overview.values()]).toEqual([accepted]);
       else {
-        expect(overview.get(`Options with --${cli.selectedBy} or --data-file:`)).toEqual(accepted);
+        expect(overview.get(title), argv.join(' ')).toEqual(accepted);
         const commandMode = acceptedOf(argv, {});
         for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
       }
@@ -638,6 +655,9 @@ Commands:
   home status                Show what the home holds per project and what the next retention pass frees
   home backup --to <dir>     Back up the database and the operator files to a new directory under <dir>, while the install runs
   home backups --from <dir>  List the backups in <dir>: when, by which install and version, and what each holds
+  home restore --backup <path> Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
+  home backup-schedule install|remove|status
+                             Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
@@ -679,8 +699,11 @@ Commands:
                              (defaults to the current project)
   workflow attention label <run-id> --occurrence <id>
                              Set or remove labels on the attention wait a run is paused at
-  workflow pause <run-id>    Request a pause before a running run's next node; a run with no node left completes
+  workflow pause --run <run-id> | --project <project> --item <key>
+                             Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
+                             With --item: the item's running run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
@@ -688,9 +711,10 @@ Commands:
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow abandon <run-id> | --item <key>
-                             Mark a run cancelled, stopping a live owner first
+  workflow abandon --run <run-id> | --project <project> --item <key>
+                             Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
@@ -747,8 +771,9 @@ Commands:
                              script imports, for an editor or tsc over a pack's scripts
   script preload             Write the preload file that provides the archon:script module, to run or
                              test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list             List all active worktrees/environments
-  isolation cleanup [days]   Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)
+  isolation list [--json]    List all active worktrees/environments
+  isolation cleanup --days <n> [--json]
+                             Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--json] Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
@@ -791,7 +816,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
+                             operations (attention --ref, answer --ref, withdraw, cancel, pause), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -836,8 +861,8 @@ Options:
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
                              occurrence (the 'occurrence' that 'workflow wait --json' reports)
-  --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
+  --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
+                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
@@ -845,7 +870,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -883,7 +908,7 @@ Examples:
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
-  archon workflow pause <run-id>
+  archon workflow pause --run <run-id>
   archon workflow resume <run-id>
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42
