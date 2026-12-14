@@ -14,6 +14,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { configProblems, declaredReads } from './declared-reads';
+import { redeliverMappingRefusals } from './retry-start';
 import {
   type BundledSourcePlugins,
   readSourceConfig,
@@ -92,8 +93,8 @@ export interface WebhookSourceHostDependencies {
   acceptReceipt: IWorkflowStore['acceptStartReceipt'];
   isKnownUser: (id: string) => Promise<boolean>;
   hasDeliveryReceipt: (sourceInstanceId: string, deliveryId: string) => Promise<boolean>;
-  /** A recorded receipt by id; observation reads a label read's seen marker with it. */
-  getReceipt: (id: string) => Promise<Pick<StartReceiptInspection, 'occurredAt'> | null>;
+  /** A recorded receipt by id: a label read's seen marker, or a redelivered delivery's. */
+  getReceipt: (id: string) => Promise<StartReceiptInspection | null>;
 }
 
 const log = createLogger('webhook-sources');
@@ -283,6 +284,13 @@ export async function loadWebhookSourceEntries(
       }
       const admitted = await admit(sourceInstanceId, result.acceptance);
       if (admitted.outcome === 'conflict') return 'conflict';
+      if (admitted.replay)
+        await redeliverMappingRefusals(
+          dependencies.getReceipt,
+          acceptance => admit(sourceInstanceId, acceptance),
+          admitted.receiptId,
+          result.acceptance
+        );
       return result.acceptance.outcome === 'malformed' ? 'malformed' : 'accepted';
     },
     async observe(sourceInstanceId, waits, forge): Promise<SourceObservationAdmitted> {

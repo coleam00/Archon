@@ -262,6 +262,8 @@ describe('GitHub source plugin', () => {
         bindingRevision: expect.any(String),
         status: 'rejected',
         reason: "Item: field 'check.result' is missing",
+        // Redelivering the delivery maps the event for the binding again.
+        route: { kind: 'redeliver', deliveryId: 'delivery-items' },
       },
     ]);
   });
@@ -1690,6 +1692,8 @@ describe('GitHub source plugin observing label bindings', () => {
             status: 'rejected',
             itemKey: 'issue-8',
             reason: expect.stringContaining('label.id'),
+            // Each add is its own event: only removing and adding the label starts it again.
+            route: { kind: 'readd_label', label: 'factory' },
           },
         ],
       },
@@ -1955,7 +1959,16 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
         hasDeliveryReceipt: async (_source, deliveryId) => receipts.has(deliveryId),
         getReceipt: async id => {
           const found = [...receipts.values()].find(receipt => receipt.receipt.id === id);
-          return found ? { occurredAt: found.receipt.occurredAt } : null;
+          return found
+            ? {
+                ...found.receipt,
+                itemKey: null,
+                retries: null,
+                outcome: found.outcome,
+                reason: null,
+                bindings: [],
+              }
+            : null;
         },
       });
       const observer = createItemWaitObserver({

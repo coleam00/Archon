@@ -14,6 +14,7 @@ import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './binding-refusal';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
@@ -531,6 +532,8 @@ const sourceReceiptAcceptanceBaseSchema = z
              * map: kept so its refusal names its workflow and is placed in its project.
              */
             intent: resourceStartBindingIntentSchema.optional(),
+            /** How a rejected event reaches the binding again (`SourceRefusalRoute`). */
+            route: sourceRefusalRouteSchema.optional(),
           })
           .strict()
       )

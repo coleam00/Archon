@@ -15,7 +15,7 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { retryCommand } from '@archon/workflows/attention-text';
+import { refusalRouteLine, retryCommand } from '@archon/workflows/attention-text';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import {
@@ -28,7 +28,11 @@ import {
   type SourceReceiptInput,
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import {
+  refusalRedelivers,
+  refusalRoute,
+  refusedStartRetryable,
+} from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import {
@@ -87,29 +91,16 @@ export async function retryRefusedStart(
   if (!refusedStartRetryable(binding.intent, binding.refusal))
     return {
       kind: 'not_retryable',
-      message: `Binding ${binding.bindingId} of receipt ${receipt.id} recorded no start: it was refused while its inputs were mapped (or by an older Archon), so there is nothing to start again, and mapping the same facts again refuses again. Fix what the refusal names, then start the stage by hand, fire the binding again, or let its cause happen again.`,
+      message: `Binding ${binding.bindingId} of receipt ${receipt.id} recorded no start to retry: ${refusalRouteLine(refusalRoute(binding.refusal))}.`,
     };
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
   const itemKey = named ?? receipt.itemKey;
-  const retry: SourceReceiptInput = {
-    id: randomUUID(),
-    sourceInstanceId: receipt.sourceInstanceId,
-    // The once-key: a retry of the same start replays. The link is `retries`, which is what
-    // readers read; this stays an idempotency key, as every source's delivery id is.
-    deliveryId: `${receipt.id}:${binding.bindingId}`,
-    // Stable across retries of one start, so a replay never reads as a digest conflict when
-    // the checkout read again differs.
-    contentDigest: createHash('sha256')
-      .update(JSON.stringify([receipt.id, binding.bindingId]))
-      .digest('hex'),
-    receivedAt: new Date().toISOString(),
-    occurredAt: null,
-    // The same cause, so the stop, the rebuild and the item read it as the refused start's.
+  // The same cause, so the stop, the rebuild and the item read it as the refused start's.
+  const retry = retryReceipt(receipt, binding.bindingId, {
     sourceActor: receipt.sourceActor,
     ...(itemKey === null ? {} : { itemKey }),
-    retries: receipt.id,
-  };
+  });
   const retried = (acceptance: SourceReceiptAcceptance, snapshot: boolean) =>
     store.acceptStartReceipt(acceptance).then(
       (written): RetryRefusedStartResult => ({
@@ -164,6 +155,89 @@ export async function retryRefusedStart(
       : refusedAcceptance(file, retry, rebuilt.refused),
     false
   );
+}
+
+/**
+ * The receipt that starts binding `bindingId` of the refused receipt `refused` again, linked to
+ * it by `retries`: by `archon trigger retry`, or by a redelivery of the event a source refused
+ * while mapping it (`redeliverMappingRefusals`).
+ */
+function retryReceipt(
+  refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId'>,
+  bindingId: string,
+  from: Pick<SourceReceiptInput, 'sourceActor' | 'itemKey'>
+): SourceReceiptInput {
+  return {
+    id: randomUUID(),
+    sourceInstanceId: refused.sourceInstanceId,
+    // The once-key: a retry of the same start replays. The link is `retries`, which is what
+    // readers read; this stays an idempotency key, as every source's delivery id is.
+    deliveryId: `${refused.id}:${bindingId}`,
+    // Stable across retries of one start, so a replay never reads as a digest conflict when
+    // the checkout read again, or the event mapped again, differs.
+    contentDigest: createHash('sha256')
+      .update(JSON.stringify([refused.id, bindingId]))
+      .digest('hex'),
+    receivedAt: new Date().toISOString(),
+    occurredAt: null,
+    ...from,
+    retries: refused.id,
+  };
+}
+
+/**
+ * A redelivery of a recorded delivery (`redelivered`, the source's acceptance of it again)
+ * evaluates again each binding the source refused while mapping it (`refusalRedelivers`),
+ * through the binding's current mapping: each starts as the retry of its refusal, or is refused
+ * again with the current reason. Every other binding of the delivery stays a replay: one it
+ * started, or one refused for any other reason, which `archon trigger retry` starts. The retry's
+ * once-key makes this at most one start per refusal, however often or concurrently the event is
+ * delivered again; a retry refused again is followed along its `retries` chain, so the next
+ * redelivery retries that refusal. Writes nothing for a binding that is not refused so.
+ */
+export async function redeliverMappingRefusals(
+  getReceipt: (id: string) => Promise<StartReceiptInspection | null>,
+  admit: (
+    acceptance: SourceReceiptAcceptance
+  ) => Promise<
+    { outcome: 'conflict' } | { outcome: 'accepted'; receiptId: string; replay: boolean }
+  >,
+  recordedId: string,
+  redelivered: SourceReceiptAcceptance
+): Promise<void> {
+  const { sourceActor } = redelivered.receipt;
+  // Each binding as the source evaluated it now. A start keeps the item it maps on the binding,
+  // as a wake must, so the retry's receipt names none.
+  const evaluated = [
+    ...redelivered.bindings.map(start => ({
+      bindingId: start.bindingId,
+      outcome: 'matched' as const,
+      bindings: [start] as [typeof start],
+    })),
+    ...(redelivered.evaluatedBindings ?? []).map(entry => ({
+      bindingId: entry.bindingId,
+      outcome: 'unmatched' as const,
+      bindings: [] as [],
+      evaluatedBindings: [entry],
+    })),
+  ];
+  for (const { bindingId, ...fresh } of evaluated) {
+    let head = recordedId;
+    for (;;) {
+      const refused = await getReceipt(head);
+      const row = refused?.bindings.find(entry => entry.bindingId === bindingId);
+      if (!refused || row?.status !== 'rejected' || !refusalRedelivers(row.refusal)) break;
+      const retried = await admit({
+        ...fresh,
+        receipt: retryReceipt(refused, bindingId, { sourceActor }),
+      });
+      // The once-key's digest is the same for every retry of one refusal.
+      if (retried.outcome === 'conflict')
+        throw new Error(`Retry ${refused.id}:${bindingId} conflicts with a recorded retry`);
+      if (!retried.replay) break;
+      head = retried.receiptId;
+    }
+  }
 }
 
 /**

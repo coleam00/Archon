@@ -228,17 +228,17 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
 /**
  * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
  * rejection is the hand-off's, with the binding's own report when it cannot start, or the
- * source's.
+ * source's, with the route its source named for the event to reach the binding again.
  */
 function evaluatedRefusal(
   evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
 ): string | null {
   if (evaluated.status !== 'rejected') return null;
-  const { refused } = evaluated;
-  return storedBindingRefusal(
-    refused?.reason ?? 'rejected_by_source',
-    refused?.binding === undefined ? {} : { binding: refused.binding }
-  );
+  const { refused, route } = evaluated;
+  return storedBindingRefusal(refused?.reason ?? 'rejected_by_source', {
+    ...(refused?.binding === undefined ? {} : { binding: refused.binding }),
+    ...(route === undefined ? {} : { route }),
+  });
 }
 
 /**

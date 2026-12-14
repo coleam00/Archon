@@ -3200,6 +3200,16 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        };
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
@@ -4286,6 +4296,16 @@ declare module 'archon:script' {
             readonly file: string;
             readonly reason: string;
             readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
           };
           readonly reasonText: string;
           readonly causedBy?: {

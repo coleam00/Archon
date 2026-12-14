@@ -126,16 +126,21 @@ function evaluateBinding(
   };
 }
 
+/** A delivery's starts, and the bindings it starts none for, each with why. */
 function evaluateBindings(
   configuredBindings: z.infer<typeof githubSourceBindingSchema>[],
-  event: ForgeEvent
+  event: ForgeEvent,
+  deliveryId: string | null
 ) {
   const bindings: ResourceStartBindingIntent[] = [];
   const evaluatedBindings: EvaluatedBinding[] = [];
   for (const binding of configuredBindings) {
     const evaluated = evaluateBinding(binding, event);
     if ('start' in evaluated) bindings.push(evaluated.start);
-    else evaluatedBindings.push(evaluated.skipped);
+    else if (evaluated.skipped.status === 'unmatched' || deliveryId === null)
+      evaluatedBindings.push(evaluated.skipped);
+    // GitHub redelivers a delivery under its id, which maps the event for the binding again.
+    else evaluatedBindings.push({ ...evaluated.skipped, route: { kind: 'redeliver', deliveryId } });
   }
   return { bindings, evaluatedBindings };
 }
@@ -777,7 +782,7 @@ async function labelAcceptance(
         outcome: 'unmatched',
         reason: 'the binding rejects the event',
         bindings: [],
-        evaluatedBindings: [evaluated.skipped],
+        evaluatedBindings: [{ ...evaluated.skipped, route: { kind: 'readd_label', label } }],
       },
     };
   return {
@@ -882,7 +887,8 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
       }
       const { bindings, evaluatedBindings } = evaluateBindings(
         config.bindings,
-        normalized.envelope.event
+        normalized.envelope.event,
+        delivery.deliveryId
       );
       const [first, ...rest] = bindings;
       return {
