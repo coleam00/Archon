@@ -45,6 +45,11 @@ const commandArgOptions = {
   event: { type: 'string' },
   'resume-at': { type: 'string' },
   interval: { type: 'string' },
+  // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
+  keep: { type: 'string' },
+  // `home backup-schedule run --schedule-id <id>`: the schedule its backups are marked with and
+  // pruned by. Not `--schedule`, which is already a boolean (`pack bindings --apply`).
+  'schedule-id': { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },
