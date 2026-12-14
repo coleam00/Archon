@@ -196,18 +196,23 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     resource: 'checks',
     limit: 4,
     previous: null,
-    drainedHosts: ['server-host'],
+    drainedHosts: [],
     failures: [{ hostId: 'server-host', error: 'the queue did not read' }],
     slot: {
       resource: 'checks',
       limit: 4,
       source: 'install_config',
       holders: [],
-      queued: [{ requestId: 'r', hostId: 'other-host', workflowName: 'check' }],
+      queued: [
+        { requestId: 'r', hostId: 'other-host', workflowName: 'check' },
+        { requestId: 's', hostId: 'server-host', workflowName: 'check' },
+      ],
     },
   });
   expect(lines[0]).toBe('Saved: checks runs 4 at once.');
   expect(lines[1]).toContain('Draining host server-host failed: the queue did not read');
   expect(lines[1]).toContain('archon trigger drain --host server-host');
-  expect(lines[2]).toContain('other-host');
+  // The failed host's starts wait on its retry, not on "that host's own drain".
+  expect(lines[2]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
+  expect(lines).toHaveLength(3);
 });

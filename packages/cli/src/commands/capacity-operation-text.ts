@@ -33,16 +33,19 @@ export const CAPACITY_OPERATION_TEXT: {
     text: async ({ resource, limit, previous, drainedHosts, failures, slot }) => {
       const lines = [
         `Set ${resource} to ${String(limit)} runs at once in the install config (${previous === null ? 'it had no number there' : `was ${String(previous)}`}).`,
-        drainedHosts.length === 0
-          ? 'No trigger file on this install names a host to drain.'
-          : `Drained host(s) ${drainedHosts.join(', ')}.`,
       ];
+      // A failed host is in `failures`, not `drainedHosts`: its retry advice below covers it.
+      if (drainedHosts.length > 0) lines.push(`Drained host(s) ${drainedHosts.join(', ')}.`);
+      else if (failures.length === 0)
+        lines.push('No trigger file on this install names a host to drain.');
       if (slot !== null) {
         lines.push(slotLine(slot));
+        const covered = new Set([
+          ...drainedHosts,
+          ...failures.flatMap(failure => (failure.hostId === undefined ? [] : [failure.hostId])),
+        ]);
         const elsewhere = [
-          ...new Set(
-            slot.queued.map(start => start.hostId).filter(host => !drainedHosts.includes(host))
-          ),
+          ...new Set(slot.queued.map(start => start.hostId).filter(host => !covered.has(host))),
         ];
         if (elsewhere.length > 0)
           lines.push(
