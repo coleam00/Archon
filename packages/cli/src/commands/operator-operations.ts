@@ -21,6 +21,7 @@ import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/
 import {
   depsOf,
   invokeOperation,
+  parseOperationInput,
   type AnyOperation,
   type CliInputFlag,
   type DepsOf,
@@ -214,10 +215,12 @@ async function execute<Op extends AnyOperation>(
   try {
     raw = await readInput(operation.cli.input, flags);
     // No input is an empty one for an operation whose every input is optional, and a usage
-    // error for any other.
+    // error for any other: what the schema finds missing, since the usage line is a flat list
+    // that does not say which flags are required.
     if (raw === undefined) {
-      if (!operation.input.safeParse({}).success)
-        throw new UsageError(operationUsage(operation.cli));
+      const empty = parseOperationInput(operation, {});
+      if (!empty.ok)
+        throw new UsageError(`${empty.refusal.message}\n${operationUsage(operation.cli)}`);
       raw = {};
     }
   } catch (error) {

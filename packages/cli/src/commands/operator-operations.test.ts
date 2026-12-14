@@ -129,7 +129,7 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,
-    error: operationUsage(echoOperations.echo.cli),
+    error: `value: Invalid input: expected string, received undefined\n${operationUsage(echoOperations.echo.cli)}`,
   });
   expect(none.status).toBe(1);
 });

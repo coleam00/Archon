@@ -1897,7 +1897,9 @@ item, a label, its priority or what it asks, delivers it again. `open` is every 
 open, so a ref of the cursor missing from it closed; the caller keeps no list of its own.
 `degraded` is added as for the list when a row does not read; an item whose run stops reading
 stays in `open` and is never reported closed, and a degraded row alone does not end a wait.
-Pass the next `cursor` to the next call. When `--timeout <seconds>` (0 to 240, default 240)
+Pass the next `cursor` to the next call. `--timeout <seconds>` is a whole number from 0 to
+240 (default 240): text that is not a whole number (`--timeout 1s`) is a usage error naming the
+flag, exit `1`, and a number out of range is refused as `input_invalid`, exit `2`. When the timeout
 passes first, it prints `{ "ok": true, "outcome": "timeout", "cursor": "…" }` and exits `3`.
 Every kind is covered, also those that open with no event (`stalled`, `usage_limit`,
 `owner_lost`, `no_waker`).
@@ -3364,8 +3366,9 @@ neither, or with a positional such as `isolation cleanup 7`, it prints both usag
 `1`.
 
 `isolation cleanup --days <n>` removes eligible worktrees inactive for `n` or more days and
-eligible containers created `n` or more days ago. `n` is a whole number, `0` or more; any
-other value is refused as `input_invalid`. Recent activity does not
+eligible containers created `n` or more days ago. `n` is a whole number, `0` or more: text
+that is not a whole number (`--days 1.5`) is a usage error naming the flag, exit `1`; a whole
+number below `0`, or a bad value in `--data-file`, is refused as `input_invalid`, exit `2`. Recent activity does not
 reset a container environment's creation age; containers a running, pending, or paused run
 can claim remain protected. `isolation cleanup --merged [--include-closed] [--release-gone]`
 removes worktrees whose existing local
@@ -4369,7 +4372,7 @@ Either takes its whole input as JSON with `--data-file <path|->` instead of the 
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold lift` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). A start still in `slot.queued` for a host not in `drainedHosts` waits for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
-A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not a positive whole number is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
+A `--limit` that is not a whole number (`--limit 2.5`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
 
 ### `pack graph`
 
