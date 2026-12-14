@@ -10,7 +10,6 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import type { WorkflowHost } from './host-store';
-import { resolveRunWorkflow } from './resolve-run-workflow';
 import { launchProjectKey } from './run-ended';
 import type { RunEndedBinding } from './trigger-files';
 
@@ -56,6 +55,9 @@ export async function endedRunWorkflow(
     ? await host.records.codebases.getCodebase(run.codebase_id)
     : null;
   if (!codebase) return { refused: `run ${run.id} is in no registered project` };
+  // Loaded here, as `definition-source.ts` loads discovery: a command that reads no definition
+  // reaches this module through `run-ended.ts` and must not load discovery with it.
+  const { resolveRunWorkflow } = await import('./resolve-run-workflow');
   const resolved = await resolveRunWorkflow(
     host.deps,
     run,
