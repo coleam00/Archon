@@ -55,6 +55,7 @@ import {
 } from './attention-feed-cursor';
 import {
   projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
   resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
@@ -615,8 +616,7 @@ export const attentionFeedRefusals = refusalSet({
   ]),
   kinds: {
     cursor_invalid: 'invalid',
-    unknown_project: 'unknown',
-    project_ambiguous: 'invalid',
+    ...projectTargetRefusalKinds,
     input_invalid: 'invalid',
   },
   described: {

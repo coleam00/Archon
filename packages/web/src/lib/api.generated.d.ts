@@ -3833,7 +3833,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3851,13 +3851,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -3936,7 +3938,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3954,13 +3956,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -9450,7 +9454,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -9502,7 +9509,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'ambiguous_project';
+          code: 'project_ambiguous';
           message: string;
           candidates: {
             id: string;
@@ -9794,7 +9801,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -9967,7 +9977,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10116,7 +10129,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10258,7 +10274,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10688,7 +10707,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -11246,6 +11268,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
