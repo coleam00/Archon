@@ -42,8 +42,11 @@ import {
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
@@ -318,6 +321,29 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
 }
 
 /**
+ * Start what an operation wrote here, before the operation reads it back, as a settlement's
+ * starts are after the close. Their receipts are durable either way: a preparation that refused
+ * or failed is recorded on its binding, which the operation reports, so the failure is logged
+ * with the receipts rather than thrown over that report.
+ */
+function startedHere(
+  host: WorkflowHost,
+  operation: 'trigger_retry' | 'run_restart'
+): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
+  return async written => {
+    const failures = await startWrittenStarts(host, written);
+    if (failures.length > 0)
+      createLogger(`cli.${operation}`).warn(
+        {
+          receiptIds: written.map(({ receipt }) => receipt.id),
+          reasons: drainFailureReasons(failures),
+        },
+        `${operation}.start_failed`
+      );
+  };
+}
+
+/**
  * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
  * the command runs in, the process's own unless `--cwd` names another; a resumed run continues
  * in a detached owner process started there.
@@ -351,20 +377,13 @@ export async function operatorOperationCommand(
     itemConfig: { store: host.deps.store },
     ...(await cliInstallDeps()),
     store: host.deps.store,
-    // A retry's starts are prepared here, before the operation reads them back, as a
-    // settlement's starts are after the close. Their receipts are durable either way: a
-    // preparation that refused or failed is recorded on its binding, which the operation
-    // reports, so the failure is logged with the receipts rather than thrown over that report.
-    ...triggerRetryDeps(host, async written => {
-      const failures = await startWrittenStarts(host, written);
-      if (failures.length > 0)
-        createLogger('cli.trigger-retry').warn(
-          {
-            receiptIds: written.map(({ receipt }) => receipt.id),
-            reasons: drainFailureReasons(failures),
-          },
-          'trigger_retry.start_failed'
-        );
+    // A retry's starts are prepared here, before the operation reads them back.
+    ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
+    // A restart is recorded for the host this install's starts default to, and prepared here,
+    // its run detached, before the operation reads it back, as a retry's starts are.
+    ...runRestartDeps(host, {
+      hostId: defaultTriggerHost().hostId,
+      started: startedHere(host, 'run_restart'),
     }),
   };
   return runOperationCommand(

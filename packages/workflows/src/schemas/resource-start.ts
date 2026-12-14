@@ -96,6 +96,16 @@ export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * `sourceInstanceId` and `sourceActor.source` of a receipt `archon workflow restart` wrote:
+ * `id` is the run it starts again. Its one binding is `RESTART_BINDING_ID`, and what the
+ * start takes from that run's record rides in `startOverrides.restart`.
+ */
+export const RESTART_SOURCE_ACTOR = 'archon-restart';
+
+/** The binding id of the one start a restart's receipt records. */
+export const RESTART_BINDING_ID = 'restart';
+
+/**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
  * start with one has a recorded run: `archon trigger retry` rebuilds it from its trigger file.
  */
@@ -109,8 +119,8 @@ export function formOfSource(
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, or another source (a schedule, a webhook, an
- * operator's fire).
+ * run left settling, a node that fired, an operator's restart, or another source (a
+ * schedule, a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -118,6 +128,8 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_failed'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
+  /** `archon workflow restart` started run `runId` again from its record. */
+  z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -147,6 +159,7 @@ export function startCause(receipt: {
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
+  if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 

@@ -1,8 +1,9 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
- * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause
- * and resume now; restart as it joins) takes this input and resolves it here, so the
+ * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
+ * resume and restart) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
+ * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
  *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
@@ -210,15 +211,27 @@ export async function readTargetItem(
 }
 
 /**
+ * A run verb as an item target reads it: which of the item's runs it applies to, by their
+ * state or by what the engine lists for them, how a refusal names that state, and whether
+ * the verb takes `all`, so a refusal of several runs offers it only where it exists.
+ */
+interface TargetVerb {
+  applies: (run: WorkflowRun) => boolean | Promise<boolean>;
+  statePhrase: string;
+  takesAll: boolean;
+}
+
+/**
  * The runs of `runs` the verb applies to: exactly one, or each one with `all`. None, or
  * several without `all`, is refused with the runs listed.
  */
-function selectTargetRuns(
+async function selectTargetRuns(
   runs: readonly WorkflowRun[],
-  applies: (run: WorkflowRun) => boolean,
-  { key, statePhrase, all }: { key: string; statePhrase: string; all?: boolean }
-): { ok: true; runs: WorkflowRun[] } | Refused<'no_run' | 'several_runs'> {
-  const matching = runs.filter(applies);
+  { applies, statePhrase, takesAll }: TargetVerb,
+  { key, all }: { key: string; all?: boolean }
+): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'no_run' | 'several_runs'>> {
+  const matching: WorkflowRun[] = [];
+  for (const run of runs) if (await applies(run)) matching.push(run);
   if (matching.length === 0)
     return {
       ok: false,
@@ -237,7 +250,7 @@ function selectTargetRuns(
         code: 'several_runs',
         message:
           `${String(matching.length)} runs on item '${key}' are ${statePhrase}; ` +
-          'name one by run id, or ask for all of them.',
+          `name one by run id${takesAll ? ', or ask for all of them' : ''}.`,
         runs: matching.map(targetRun),
       },
     };
@@ -252,7 +265,7 @@ function selectTargetRuns(
 export async function resolveRunTarget(
   { runTargets }: RunTargetDeps,
   target: RunTarget,
-  verb: { applies: (run: WorkflowRun) => boolean; statePhrase: string }
+  verb: TargetVerb
 ): Promise<{ ok: true; runs: WorkflowRun[] } | { ok: false; refusal: RunTargetRefusal }> {
   if ('run' in target) {
     const run = await runTargets.store.getWorkflowRun(target.run);
@@ -272,9 +285,5 @@ export async function resolveRunTarget(
   if (!project.ok) return project;
   const item = await readTargetItem(runTargets.store, project.project, target.item);
   if (!item.ok) return item;
-  return selectTargetRuns(item.runs, verb.applies, {
-    key: target.item,
-    statePhrase: verb.statePhrase,
-    all: target.all,
-  });
+  return selectTargetRuns(item.runs, verb, { key: target.item, all: target.all });
 }

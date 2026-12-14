@@ -124,6 +124,15 @@ export async function resumeRun(id: string): Promise<string> {
   return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
 }
 
+/**
+ * Asks the server to start a stopped run again from its record (`run_restart`); resolves to the
+ * run that replaces it, or null while its start waits for its host to prepare it.
+ */
+export async function restartRun(id: string): Promise<string | null> {
+  const res = await requestJson('/api/workflows/runs/restart', 'post', { body: { run: id } });
+  return res.runs[0]?.newRunId ?? null;
+}
+
 export async function abandonRun(id: string): Promise<void> {
   await requestJson('/api/workflows/runs/abandon', 'post', { body: { run: id } });
 }

@@ -663,7 +663,7 @@ test('a replayed delivery whose preparation failed reports the stored receipt', 
   }
 });
 
-test('fire reports why preparation refused while the receipt keeps only the stage', async () => {
+test('fire reports why preparation refused, and the receipt keeps the stage with what failed', async () => {
   const { host, configPath, inputsPath, restore } = await fireFixture();
   await writeFile(inputsPath, JSON.stringify({ order_id: 'from-the-event' }));
   try {
@@ -685,8 +685,11 @@ test('fire reports why preparation refused while the receipt keeps only the stag
     expect(stored?.bindings[0]).toMatchObject({
       status: 'rejected',
       error: 'launch_preparation_failed',
+      refusal: {
+        reason: 'launch_preparation_failed',
+        problem: expect.stringContaining('declares no inputs'),
+      },
     });
-    expect(JSON.stringify(stored)).not.toContain('declares no inputs');
   } finally {
     restore();
   }
@@ -712,6 +715,10 @@ test('fire redacts credential values from the refusal it prints', async () => {
     expect(failure?.message).toContain('declares no inputs');
     expect(failure?.message).not.toContain(secret);
     expect(failure?.message).toContain('[REDACTED]');
+    // What the refusal stores is masked the same way.
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const stored = await host.deps.store.getStartReceipt(receipt.id);
+    expect(stored?.bindings[0]?.refusal?.problem).toContain("input '[REDACTED]'");
   } finally {
     delete process.env.TRIGGER_TEST_API_TOKEN;
     restore();

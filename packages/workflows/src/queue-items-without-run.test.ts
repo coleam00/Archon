@@ -4,6 +4,7 @@ import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import {
   askQueueItem,
   noWakerItems,
+  refusedStartItems,
   stoppedQueueItem,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
@@ -188,5 +189,39 @@ describe('trigger files that do not read', () => {
     const lines = attentionItemWithoutRunLines(item).join('\n');
     expect(lines).toContain('hand-off may be incomplete');
     expect(lines).toContain(`fix: ${file.fix}`);
+  });
+});
+
+describe('a refused restart', () => {
+  test('is worded as the restart of its run, with what failed, and offers the restart, not a trigger', async () => {
+    const problem = "The binding starts nothing: workflow 'flaky' is not in this project.";
+    const [item] = await refusedStartItems({
+      listRefusedStarts: async () => [
+        {
+          receiptId: 'receipt-1',
+          bindingId: 'restart',
+          hostId: 'host',
+          workflow: 'flaky',
+          itemKey: 'ITEM-1',
+          refusal: { reason: 'launch_preparation_failed', problem },
+          refusedAt: '2026-12-14T10:00:00.000Z',
+          causedBy: null,
+          restartOf: 'run-1',
+          retryable: true,
+          codebase: null,
+          item: null,
+        },
+      ],
+      getItemPriority: async () => null,
+    });
+    if (item === undefined) throw new Error('The refused restart is not listed.');
+    expect(item.start.reasonText).toBe(`preparing its launch failed: ${problem}`);
+    const lines = attentionItemWithoutRunLines(item).join('\n');
+    expect(lines).toContain(
+      `the restart of run run-1 (flaky) on item ITEM-1 was refused: preparing its launch failed: ${problem}`
+    );
+    expect(lines).toContain('restart it again: archon workflow restart --run run-1');
+    for (const trigger of ['trigger retry', 'binding restart', 'trigger file', 'fires again'])
+      expect(lines).not.toContain(trigger);
   });
 });

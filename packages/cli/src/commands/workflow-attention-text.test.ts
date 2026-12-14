@@ -452,7 +452,7 @@ test('a failed observing run names its reason and each way to clear it', () => {
   expect(block).toContain('run-failed:run-9  run failed');
   expect(block).toContain('item pr-7');
   expect(block).toContain('inspect failed: the provider refused the request');
-  for (const clears of ['run --supersedes run-9', 'resume --run run-9', 'abandon --run run-9'])
+  for (const clears of ['restart --run run-9', 'resume --run run-9', 'abandon --run run-9'])
     expect(block).toContain(`archon workflow ${clears}`);
 });
 
@@ -471,7 +471,7 @@ test("a launch failure on a pull request's head offers only what the engine acce
     },
     'brief'
   ).join('\n');
-  expect(block).not.toContain('--supersedes');
+  expect(block).not.toContain('restart --run');
   expect(block).toContain('a new event its binding matches');
   // It failed before its checkout was prepared, so resume is refused too.
   expect(block).not.toContain('resume run-11');
@@ -555,7 +555,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
-  expect(failed).toContain('archon workflow run --supersedes run-9');
+  expect(failed).toContain('archon workflow restart --run run-9');
   expect(failed).toContain('archon workflow run check --supersedes run-9 --input');
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.
@@ -572,7 +572,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(unknown).toContain('fan__b__write');
   expect(unknown).toContain('archon workflow resume --run run-9');
   expect(unknown).toContain('archon workflow abandon --run run-9');
-  expect(unknown).not.toContain('--supersedes');
+  expect(unknown).not.toContain('restart --run');
   expect(unknown).not.toContain('--item-of');
 
   // Stopped by a start refused at its limit: it names the limit and starts that workflow.

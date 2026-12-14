@@ -61,7 +61,15 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
   }
 }
 
-export const RUN_ACTIONS = ['respond', 'cancel', 'pause', 'abandon', 'resume', 'signal'] as const;
+export const RUN_ACTIONS = [
+  'respond',
+  'cancel',
+  'pause',
+  'abandon',
+  'resume',
+  'restart',
+  'signal',
+] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];
 

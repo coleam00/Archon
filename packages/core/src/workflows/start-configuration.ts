@@ -8,7 +8,7 @@
  */
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -16,6 +16,7 @@ import {
   itemRunConfig,
   loadWorkflowRunConfigFile,
   sealWorkflowRunConfig,
+  workflowRunConfigFromRun,
 } from '../config/run-config';
 
 /** The item a start is on: its project and key, and the item once it has been written. */
@@ -89,16 +90,29 @@ export async function itemStartConfig(
  * rebinds tiers and `@alias`es over whichever config applies and is not recorded. The binding's
  * `configSource` is written once for the install (`pack bindings --config`): a default for an
  * item that records no config yet.
+ *
+ * A restart (`startOverrides.restart`) replays the run it starts again instead: that run's
+ * recorded config and, through `aiConfigurationRun`, the AI configuration it ran on, whatever
+ * checkout the restart is handed. It records nothing on the item, which may have moved on.
  */
 export async function startConfiguration(
-  store: ItemConfigStore,
+  store: ItemConfigStore & Pick<IWorkflowStore, 'getWorkflowRun'>,
   intent: ResourceStartBindingIntent,
   place: StartItemPlace | null
 ): Promise<{
   runConfig: WorkflowRunConfigInput | undefined;
   models: RunModelOverrides | undefined;
+  /** A restart's: the run whose AI configuration it restores, its config layer with it. */
+  replay?: { aiConfigurationRun: WorkflowRun; inheritAiConfiguration: true };
 }> {
   const overrides = intent.startOverrides;
+  if (overrides?.restart) {
+    const { runId } = overrides.restart;
+    const run = await store.getWorkflowRun(runId);
+    if (!run) throw new Error(`Run ${runId} is gone; nothing to restart from.`);
+    const replay = { aiConfigurationRun: run, inheritAiConfiguration: true } as const;
+    return { runConfig: workflowRunConfigFromRun(run), models: undefined, replay };
+  }
   const fired = overrides?.config;
   const { configSource } = intent.launch;
   const { runConfig, record } = await itemStartConfig(

@@ -430,7 +430,7 @@ describe('a continuation a host gave up on', () => {
     expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
     const child = await goneDetail('parent-run');
     expect(child).toContain('archon workflow abandon --run parent-run');
-    expect(child).not.toContain('--supersedes parked');
+    expect(child).not.toContain('restart --run parked');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

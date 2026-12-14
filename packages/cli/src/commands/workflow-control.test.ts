@@ -80,7 +80,7 @@ describe('continueResumedRun', () => {
     });
 
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-no-path')).rejects.toThrow(
-      'Start it again with: archon workflow run --supersedes run-no-path'
+      'Start it again with: archon workflow restart --run run-no-path'
     );
   });
 
@@ -96,7 +96,7 @@ describe('continueResumedRun', () => {
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(cancelled);
 
     await expect(continueResumedRun(createTestWorkflowHost(), 'run-gone')).rejects.toThrow(
-      'with: archon workflow run --supersedes run-gone'
+      'with: archon workflow restart --run run-gone'
     );
   });
 
@@ -121,7 +121,7 @@ describe('continueResumedRun', () => {
         refusal: {
           code: 'not_resumable',
           final: true,
-          restartCommand: 'archon workflow run --supersedes run-gone',
+          restartCommand: 'archon workflow restart --run run-gone',
         },
       });
     } finally {

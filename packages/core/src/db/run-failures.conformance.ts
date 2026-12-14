@@ -258,7 +258,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
       if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
       const lines = runFailedLines(stepEntry).join('\n');
-      expect(lines).toContain(`run --supersedes ${step}`);
+      expect(lines).toContain(`restart --run ${step}`);
       expect(lines).toContain(`abandon --run ${step}`);
       expect(lines).not.toContain(`resume ${step}`);
       // A step of another workflow on the item closes neither.
@@ -267,7 +267,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       expect(Object.keys(await failedByRef()).sort()).toEqual(
         [observer, step, onEnded, onOpen].map(id => `run-failed:${id}`).sort()
       );
-      // `run --supersedes` starts a later run of the same workflow on the item; abandon cancels.
+      // `workflow restart` starts a later run of the same workflow on the item; abandon cancels.
       await createOnItem(harness, 'landed', 'pr-7', true);
       const restart = await createOnItem(harness, 'discoveries', 'pr-7');
       await store.cancelWorkflowRun(onOpen);

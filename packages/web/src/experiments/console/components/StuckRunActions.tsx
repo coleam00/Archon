@@ -2,14 +2,21 @@
 import type { ReactElement } from 'react';
 import { useRunActions } from '../lib/use-run-actions';
 import type { StuckRun } from '../primitives/run';
-import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
+import { AbandonButton, ActionFeedback, RestartButton, ResumeButton } from './RunActionButtons';
 
+/**
+ * Resume, restart and abandon for a run nothing else moves. Restart is offered where the run's
+ * entry offers a restart from its record (`restartable`), and once per card: a second click
+ * would start a second run.
+ */
 export function StuckRunActions({
   stuck,
+  restartable = false,
 }: {
   stuck: Pick<StuckRun, 'runId' | 'workflow' | 'resumable'>;
+  restartable?: boolean;
 }): ReactElement {
-  const { busy, error, notice, resumeRefused, call } = useRunActions({
+  const { busy, error, notice, resumeRefused, restarted, call } = useRunActions({
     id: stuck.runId,
     workflow: stuck.workflow,
   });
@@ -18,8 +25,41 @@ export function StuckRunActions({
       {stuck.resumable && resumeRefused?.closed !== true ? (
         <ResumeButton busy={busy} onClick={() => void call('resume')} />
       ) : null}
+      {restartable && restarted === null ? (
+        <RestartButton busy={busy} onClick={() => void call('restart')} />
+      ) : null}
       <AbandonButton busy={busy} onClick={() => void call('abandon')} />
-      <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
+      <ActionFeedback
+        notice={notice}
+        error={error}
+        resumeRefused={resumeRefused}
+        restarted={restarted}
+      />
+    </div>
+  );
+}
+
+/** A stopped item's one action: start its run again from its record. */
+export function StoppedRunActions({
+  run,
+}: {
+  run: Pick<StuckRun, 'runId' | 'workflow'>;
+}): ReactElement {
+  const { busy, error, notice, resumeRefused, restarted, call } = useRunActions({
+    id: run.runId,
+    workflow: run.workflow,
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-2.75">
+      {restarted === null ? (
+        <RestartButton busy={busy} onClick={() => void call('restart')} />
+      ) : null}
+      <ActionFeedback
+        notice={notice}
+        error={error}
+        resumeRefused={resumeRefused}
+        restarted={restarted}
+      />
     </div>
   );
 }

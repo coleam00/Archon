@@ -577,6 +577,43 @@ export const operatorDeclarations = {
       failure: 'Failed to resume the run',
     },
   },
+  run_restart: {
+    name: 'run_restart',
+    permission: 'runStarter',
+    cli: {
+      command: ['workflow', 'restart'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The run to start again from its record, by its full id: a failed, cancelled or completed top-level run',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description:
+            'In place of --run: the item whose stopped run to start again, as attention lists it',
+        },
+      },
+      usage:
+        'Usage: archon workflow restart --run <run-id> | --project <project> --item <key> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/restart',
+      summary:
+        'Start a stopped run again from its record, by run id or by item: its workflow, message, inputs, definitions, item, base branch and checkout hand-off',
+      names: { input: 'RestartRunBody', result: 'RestartRunResponse' },
+      failure: 'Failed to restart the run',
+    },
+  },
   itemConfigSet: {
     name: 'itemConfigSet',
     // The config decides which providers and accounts the items' runs spend.

@@ -79,6 +79,10 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'workflow', subcommand: 'resume' },
   },
   {
+    text: 'archon workflow restart --run <run-id>',
+    owner: { command: 'workflow', subcommand: 'restart' },
+  },
+  {
     text: 'archon workflow cancel --run <run-id>',
     owner: { command: 'workflow', subcommand: 'cancel' },
   },

@@ -21,7 +21,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'run',
       spec: 'workflow run <name> [msg]',
       description:
-        'Run a workflow with optional message\nWith no name, --supersedes <run-id> starts that run again from its record',
+        "Run a workflow with optional message\nTo start a stopped run again from its record, use 'workflow restart'",
     },
     {
       command: 'workflow',
@@ -140,6 +140,13 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow resume --run <run-id> | --project <project> --item <key>',
       description:
         "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }",
+    },
+    {
+      command: 'workflow',
+      subcommand: 'restart',
+      spec: 'workflow restart --run <run-id> | --project <project> --item <key>',
+      description:
+        "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the run attention lists as the item's stop\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',
