@@ -1248,8 +1248,9 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
   ON remote_agent_workflow_runs(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
   ON remote_agent_workflow_runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
--- An item's runs, newest first. It replaces the single-column index, keeping item_id as its
--- leading key and ordering each item's runs by started_at.
+-- An item's runs, in start order: the stopped-item read compares start times, so the key
+-- carries one. It replaces the single-column index, which could not answer that comparison
+-- without visiting every run of the item.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
   ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
 DROP INDEX IF EXISTS idx_workflow_runs_item;
