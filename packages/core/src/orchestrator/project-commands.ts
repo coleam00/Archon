@@ -11,6 +11,9 @@ import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
+import { mayChangeProjects, PROJECT_CHANGE_FORBIDDEN } from '../operations/project-operations';
+import { UserLookupFailedError, type RunActor } from '../operations/run-authorization';
+import * as userDb from '../db/users';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
   decideLocalProject,
@@ -187,12 +190,19 @@ export async function handleUpdateProject(message: string): Promise<string> {
 
 /**
  * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
- * refusing while something holds one of them.
+ * refusing while something holds one of them. Only the operator or an admin may, as for
+ * `archon project remove` (`mayChangeProjects`).
  */
-export async function handleRemoveProject(message: string): Promise<string> {
+export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /remove-project <id|name>';
+  }
+  try {
+    if (!(await mayChangeProjects(userDb, actor))) return PROJECT_CHANGE_FORBIDDEN;
+  } catch (error) {
+    if (error instanceof UserLookupFailedError) return error.message;
+    throw error;
   }
 
   const projectName = args[0];

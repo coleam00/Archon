@@ -9,7 +9,6 @@ import {
   refusedStartWords,
   type StartWait,
 } from '../../lib/start-wait';
-import { stopReason } from '../../lib/stop-reason';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -167,7 +166,8 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence.
+ * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop needs someone is
+ * the engine's own words for it (`cause` on the stopped question).
  */
 export function decisionReason(
   read: ItemRead,
@@ -208,12 +208,13 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  return stopReason(
-    stop,
+  const subject =
     stop.cancelled === true
       ? `${stage} was cancelled`
-      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
-  );
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`;
+  const what =
+    stop.cause === undefined ? `${subject} and nothing followed` : `${subject}, but ${stop.cause}`;
+  return stop.summary === null ? what : `${what}: ${stop.summary}`;
 }
 
 /**

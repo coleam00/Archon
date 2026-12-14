@@ -7,7 +7,6 @@
 import type { components } from '@/lib/api.generated';
 import type { ItemRead } from '../skills/items';
 import { shortRunId } from './format';
-import { refusalCause } from './stop-reason';
 
 /** Why a start waits, and the run that holds it when one does. */
 export interface StartWait {
@@ -123,17 +122,16 @@ export function itemStartWait(read: ItemRead): StartWait | null {
 type RefusedStart = Extract<ItemRead['questions'][number], { kind: 'refused_start' }>['start'];
 
 /**
- * Why a start was refused, from what the refusal names: the limit, the file setting, or the
- * run that held its checkout and how to release it; else the engine's words for its code
- * (`reasonText`).
+ * Why a start was refused, from what the refusal names: the limit, or the run that held its
+ * checkout and how to release it; else the engine's words for it (`reasonText`), which name
+ * the binding or file setting it could not use.
  */
 export function refusedStartWords(start: RefusedStart): StartWait {
-  const { limit, fileSetting, checkoutHeld } = start;
+  const { limit, checkoutHeld } = start;
   if (limit !== undefined)
     return {
       text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
     };
-  if (fileSetting !== undefined) return { text: refusalCause(start) };
   return checkoutHeld === undefined ? { text: start.reasonText } : checkoutHeldWords(checkoutHeld);
 }
 

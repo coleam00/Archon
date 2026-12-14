@@ -24,21 +24,26 @@ import { operatorOperations, type OperatorDeps } from '@archon/core/operations/o
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, getValidatedQuery, jsonError } from './api-route-kit';
+import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
+
+type RefusalStatus = 400 | 403 | 404 | 409 | 500;
 
 /**
  * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
  * caller may not act, 409 when the state refuses the request, 400 when the request itself
- * does not fit. A caller who cannot be looked up is not a refusal: 503.
+ * does not fit, 500 when part of the work was done or could not be done. A caller who cannot
+ * be looked up is not a refusal: 503.
  */
 const REFUSAL_KIND_STATUS = {
   unknown: 404,
   forbidden: 403,
   conflict: 409,
   invalid: 400,
-} as const satisfies Record<RefusalKind, 400 | 403 | 404 | 409>;
+  failed: 500,
+} as const satisfies Record<RefusalKind, RefusalStatus>;
 
 /** The status a refusal of `operation` with `code` answers with. */
-function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
+function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
   return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
 }
 
@@ -80,6 +85,13 @@ function registerOperation<Op extends AnyOperation>(
       },
     ])
   );
+  // A `failed` refusal and a thrown failure share 500; a client tells them apart by `refusal`.
+  const serverError = kinds.has('failed')
+    ? {
+        content: { 'application/json': { schema: z.union([errorSchema, errorResponseSchema]) } },
+        description: `${refusals.set.describe('failed')}; or a server error`,
+      }
+    : jsonError('Server error');
   const definition = createRoute({
     method: http.method,
     path: http.path,
@@ -97,7 +109,7 @@ function registerOperation<Op extends AnyOperation>(
         description: 'Done, or nothing changed because it already was',
       },
       ...refused,
-      500: jsonError('Server error'),
+      500: serverError,
       // Only an operation that checks the caller's permission needs to look them up.
       ...(kinds.has('forbidden') ? { 503: jsonError('The caller could not be looked up') } : {}),
     },

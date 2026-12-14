@@ -31,10 +31,11 @@ export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
 /**
  * What a refusal means, with no transport in it: nothing has what the input names
  * (`unknown`), the caller may not act (`forbidden`), the state refuses the request
- * (`conflict`), or the request does not fit (`invalid`). A surface maps each kind to its own
- * signal; the HTTP API to a status.
+ * (`conflict`), the request does not fit (`invalid`), or part of the work was done or could
+ * not be done and the operator must act (`failed`), in which case the refusal says what was
+ * already done. A surface maps each kind to its own signal; the HTTP API to a status.
  */
-export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid';
+export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid' | 'failed';
 
 /**
  * The refusals a family of operations can return: their schema, under one OpenAPI component

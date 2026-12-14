@@ -181,6 +181,9 @@ describe('trigger files that do not read', () => {
       run
     );
     expect(item?.handOffIncomplete).toEqual([file]);
+    expect(item?.cause).toBe(
+      'its hand-off may be incomplete: a trigger file that may bind its end does not read'
+    );
     if (!item) throw new Error('no item');
     const lines = attentionItemWithoutRunLines(item).join('\n');
     expect(lines).toContain('hand-off may be incomplete');
