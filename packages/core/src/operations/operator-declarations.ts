@@ -15,6 +15,8 @@ import type { OperationDeclaration } from './operation';
 const REF_SCOPE =
   'a ref: a ref names one item across the install, and project scope on refs comes in a later change.';
 
+/** Why `--chat-project-id` does not apply to an operation over every project. */
+const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';
 /** Why `--chat-project-id` does not apply to an operation on a run target. */
 const RUN_TARGET_SCOPE =
   'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
@@ -105,6 +107,145 @@ export const operatorDeclarations = {
       summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
       names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
       failure: 'Failed to withdraw the attention item',
+    },
+  },
+  setBaseBranch: {
+    name: 'setBaseBranch',
+    cli: {
+      command: ['project', 'set'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        baseBranch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch its worktrees start from; the project's reachable remote must advertise it",
+        },
+        clearBaseBranch: {
+          kind: 'boolean',
+          description: "Follow the remote's default branch instead of a pinned one",
+        },
+      },
+      usage:
+        'Usage: archon project set --project <id|name> --base-branch <name> | --clear-base-branch [--json]\n' +
+        '       archon project set --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/projects/base-branch',
+      summary: "Set a registered project's base branch, or let it follow the remote default",
+      names: { input: 'SetProjectBaseBranchBody', result: 'SetProjectBaseBranchResponse' },
+      failure: "Failed to set the project's base branch",
+    },
+  },
+  removeProject: {
+    name: 'removeProject',
+    cli: {
+      command: ['project', 'remove'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        force: {
+          kind: 'boolean',
+          description:
+            'Remove even while runs or asks hold its checkouts; containers and a worktree\nGit will not remove still keep the project',
+        },
+      },
+      usage:
+        'Usage: archon project remove --project <id|name> [--force] [--json]\n' +
+        '       archon project remove --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/projects/remove',
+      summary: 'Remove a project: its worktrees, its registration, and its managed clone',
+      names: { input: 'RemoveProjectBody', result: 'RemoveProjectResponse' },
+      failure: 'Failed to remove the project',
+    },
+  },
+  environments: {
+    name: 'environments',
+    cli: {
+      command: ['isolation', 'list'],
+      input: {},
+      usage: 'Usage: archon isolation list [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'get',
+      path: '/api/isolation/environments',
+      summary: "List every project's active worktrees and the container environments",
+      names: {
+        input: 'ListIsolationEnvironmentsQuery',
+        result: 'ListIsolationEnvironmentsResponse',
+      },
+      failure: 'Failed to list isolation environments',
+    },
+  },
+  cleanupStale: {
+    name: 'cleanupStale',
+    cli: {
+      command: ['isolation', 'cleanup'],
+      input: {
+        days: {
+          kind: 'integer',
+          value: '<n>',
+          description:
+            'Remove worktrees inactive for <n> days or more, and containers created that long ago',
+        },
+      },
+      selectedBy: 'days',
+      usage: 'Usage: archon isolation cleanup --days <n> | --data-file <path|-> [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/isolation/cleanup/stale',
+      summary:
+        'Remove eligible worktrees inactive for a number of days, and containers created that long ago',
+      names: { input: 'CleanupStaleEnvironmentsBody', result: 'CleanupStaleEnvironmentsResponse' },
+      failure: 'Failed to clean up stale environments',
+    },
+  },
+  cleanupMerged: {
+    name: 'cleanupMerged',
+    cli: {
+      // The installed cleanup timer runs exactly `isolation cleanup --merged`.
+      command: ['isolation', 'cleanup'],
+      modeFlag: {
+        flag: 'merged',
+        description:
+          "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
+      },
+      input: {
+        includeClosed: {
+          kind: 'boolean',
+          description: 'Also remove worktrees covered by closed PRs',
+        },
+        releaseGone: {
+          kind: 'boolean',
+          description:
+            "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
+        },
+      },
+      usage:
+        'Usage: archon isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]',
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/isolation/cleanup/merged',
+      summary:
+        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
+      names: { input: 'CleanupMergedWorktreesBody', result: 'CleanupMergedWorktreesResponse' },
+      failure: 'Failed to clean up merged worktrees',
     },
   },
   triggerRetry: {

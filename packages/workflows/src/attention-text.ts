@@ -199,9 +199,10 @@ export function checkoutHeldText(held: CheckoutHeld): string {
 
 /**
  * Why a start was refused: what its binding or the setting it is about names, else its code.
- * The binding's own reason beats the code, which says only the stage that failed.
+ * The binding's own reason beats the code, which says only the stage that failed. A refused
+ * start's `reasonText` on the queue item is this text.
  */
-function refusalReasonText({
+export function refusalReasonText({
   reason,
   fileSetting,
   binding,
@@ -250,6 +251,36 @@ const ended = (workflow: string, outcome: string | null): string =>
 
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 
+/** A stop's start refused at its limit, and how many starts the limit has had. */
+function limitText(limit: NonNullable<StoppedItem['limit']>): string {
+  return `its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`;
+}
+
+/** That a stop's hand-off may be incomplete, for `files.length` unread trigger files. */
+function handOffIncompleteText(files: readonly TriggerFileReport[]): string {
+  return `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`;
+}
+
+/**
+ * Why a stop needs someone, as one clause that does not name its run: its limit, each refused
+ * start and why, and an incomplete hand-off. Undefined when the stop records none of them.
+ * A surface that names the run its own way appends this (`cause` on the stopped queue item).
+ */
+export function stopCause({
+  limit,
+  refused = [],
+  handOffIncomplete = [],
+}: Pick<StoppedItem, 'limit' | 'refused' | 'handOffIncomplete'>): string | undefined {
+  const causes = [
+    ...(limit === undefined ? [] : [limitText(limit)]),
+    ...refused.map(
+      start => `the start of ${start.workflow} was refused: ${refusalReasonText(start)}`
+    ),
+    ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
+  ];
+  return causes.length === 0 ? undefined : causes.join(' and ');
+}
+
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
@@ -257,7 +288,7 @@ function stopCauseLines(item: StoppedItem): string[] {
   // A limit and refusals before launch can come from one run's end; each keeps its lines.
   if (limit !== undefined)
     return [
-      `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
+      `${ended(workflow, outcome)}; ${limitText(limit)}`,
       `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
       // Only a start a run caused is refused onto its stop, so retry accepts every one; a
       // stop recorded before the limit named its receipt has none to name.
@@ -337,7 +368,7 @@ export function handOffIncompleteLines(
 ): string[] {
   if (files.length === 0) return [];
   return [
-    `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
+    handOffIncompleteText(files),
     ...unreadTriggerFileLines(files),
     `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
   ];
@@ -604,11 +635,8 @@ export function bindingRefusalText(
     : checkoutHeldText(refusal.checkoutHeld);
 }
 
-/**
- * A stored refusal code as text, for every surface that shows one (`reasonText` on a refused
- * start). A code a newer binary wrote is shown as it is.
- */
-export function refusalText(reason: string): string {
+/** A stored refusal code as text. A code a newer binary wrote is shown as it is. */
+function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
     ? REFUSAL_REASONS[reason as BindingRefusalReason]
     : reason;

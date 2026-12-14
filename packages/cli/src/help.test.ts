@@ -7,7 +7,7 @@ import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
 import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions, GLOBAL_FLAGS } from './args';
+import { cliArgOptions, GLOBAL_FLAGS, inputFlag } from './args';
 import type { OperationDeclaration } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { modeOf } from './accepted-flags';
@@ -146,19 +146,36 @@ describe('help shows only flags the command accepts', () => {
   const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
     [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
 
+  /**
+   * The flags that select an operation: its mode flag, its selecting input flag, or
+   * `--data-file`, which selects every operation that has no mode flag; and the title of its
+   * block in the overview, when the command has another mode.
+   */
+  const selectionOf = (
+    cli: OperationDeclaration['cli']
+  ): { title: string | undefined; selector: Record<string, unknown> } => {
+    if (cli.modeFlag !== undefined)
+      return {
+        title: `Options with --${cli.modeFlag.flag}:`,
+        selector: { [cli.modeFlag.flag]: true },
+      };
+    if (cli.selectedBy === undefined) return { title: undefined, selector: { 'data-file': 'x' } };
+    const flag = inputFlag(cli.selectedBy);
+    return { title: `Options with --${flag} or --data-file:`, selector: { [flag]: 'x' } };
+  };
+
   it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
     for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
       const argv = [...cli.command];
-      // The flag that selects the operation, or `--data-file`, which selects every operation.
-      const selector = { [cli.selectedBy ?? 'data-file']: 'x' };
+      const { title, selector } = selectionOf(cli);
       expect(modeOf(argv, selector)?.kind, argv.join(' ')).toBe('operation');
       const accepted = acceptedOf(argv, selector).sort();
       expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
       // Bare, each mode is its own block: the command mode first, then the operation.
       const overview = optionBlocks(argv);
-      if (cli.selectedBy === undefined) expect([...overview.values()]).toEqual([accepted]);
+      if (title === undefined) expect([...overview.values()]).toEqual([accepted]);
       else {
-        expect(overview.get(`Options with --${cli.selectedBy} or --data-file:`)).toEqual(accepted);
+        expect(overview.get(title), argv.join(' ')).toEqual(accepted);
         const commandMode = acceptedOf(argv, {});
         for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
       }
@@ -649,6 +666,8 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
+  project set --project <id|name> Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
+  project remove --project <id|name> Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
@@ -756,8 +775,9 @@ Commands:
                              script imports, for an editor or tsc over a pack's scripts
   script preload             Write the preload file that provides the archon:script module, to run or
                              test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list             List all active worktrees/environments
-  isolation cleanup [days]   Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)
+  isolation list [--json]    List all active worktrees/environments
+  isolation cleanup --days <n> [--json]
+                             Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--json] Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
@@ -808,7 +828,8 @@ Options:
                              Cannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.
   --branch, -b <name>        Create worktree for branch (or reuse existing)
   --from, --from-branch <name> Create new branch from specific start point
-  --base-branch <name>       Initial repository registration only; omit to follow the remote default. Use --base for a run override.
+  --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
+                             to follow the remote default. Use --base for a run override.
   --base <branch>            Per-dispatch base override for epic slices (worktree cut-from + PR target)
   --workflow-source <path>   Read the workflow, its commands and scripts from this checkout root as it is
                              (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
@@ -886,6 +907,8 @@ Examples:
   archon project list --json
   archon project add --json
   archon project config <id|name> --json
+  archon project set --project <id|name> --clear-base-branch
+  archon project remove --project <id|name> --json
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
@@ -949,7 +972,7 @@ Examples:
 it('workflow run help distinguishes initial registration from the dispatch override', () => {
   const text = scopedHelpOptions(['workflow', 'run']);
   expect(text).toContain('--base-branch <name>');
-  expect(text).toContain('Initial repository registration only');
+  expect(text).toContain('Initial repository registration');
   expect(text).toContain('--base <branch>');
 });
 

@@ -51,6 +51,14 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'project', subcommand: 'config' },
   },
   {
+    text: 'archon project set --project <id|name> --clear-base-branch',
+    owner: { command: 'project', subcommand: 'set' },
+  },
+  {
+    text: 'archon project remove --project <id|name> --json',
+    owner: { command: 'project', subcommand: 'remove' },
+  },
+  {
     text: 'archon workflow logs <run-id> --follow',
     owner: { command: 'workflow', subcommand: 'logs' },
   },

@@ -28,6 +28,20 @@ export const operatorHelp: HelpGroup = {
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
     {
+      command: 'project',
+      subcommand: 'set',
+      spec: 'project set --project <id|name>',
+      description:
+        "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)",
+    },
+    {
+      command: 'project',
+      subcommand: 'remove',
+      spec: 'project remove --project <id|name>',
+      description:
+        'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts',
+    },
+    {
       command: 'trigger',
       spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',

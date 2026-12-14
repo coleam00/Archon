@@ -252,7 +252,7 @@ while:
   the install, and restore cannot tell whether that process still runs. If
   none does, run `archon hold lift`;
 - any run is live or waiting on a hold in its own process. Wait for it to end;
-  if its process is gone, settle it with `archon workflow abandon <id>`.
+  if its process is gone, settle it with `archon workflow abandon --run <id>`.
   Restore never marks a run;
 - any process has the database open that no record above names, such as a
   server whose discovery record did not write or a command still running.
@@ -287,7 +287,7 @@ After a restore:
 
 - A run the restored store records as live is not running: the process that
   ran it is gone. Restore lists these runs; settle each with
-  `archon workflow abandon <id>`.
+  `archon workflow abandon --run <id>`.
 - A backup `archon update` took records the install hold the update set.
   Restore reports it and leaves it set; run `archon hold lift` when you are
   ready for runs to start.
