@@ -225,7 +225,7 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(outcome.ok ? '' : outcome.refusal.message).not.toContain('all of them');
     });
 
-    test('a later step on the item closes its stop, so restart by item finds none', async () => {
+    test("a later step on the item closes a failed step's stop, so restart by item finds none", async () => {
       const item = newItem();
       const failed = await failedRun({ item });
       // A fresh start on the item, recorded as replacing nothing.
@@ -260,6 +260,23 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
         refused('no_run', { runs: expect.any(Array) })
       );
+    });
+
+    test('a step that failed at launch stays the stop attention lists after another stage starts, so restart by item takes it', async () => {
+      const item = newItem();
+      const failed = await failedRun({ item, status: 'running' });
+      await host.store.failWorkflowRun(failed.runId, 'failed', { exitReason: 'launch_failed' });
+      const { codebaseId, workflow } = await newWorkflow();
+      const other = await host.store.createWorkflowRun({
+        workflow_name: workflow,
+        user_message: '',
+        codebase_id: codebaseId,
+        item_key: item,
+      });
+      const outcome = await call('run_restart', { project: 'restart-conformance', item });
+      expect(outcome).toEqual(restarted(failed.runId, failed.workflow));
+      await admitted(outcome);
+      await host.store.cancelWorkflowRun(other.id);
     });
 
     test('a run that has not ended is refused not_terminal, and is unchanged', async () => {

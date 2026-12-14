@@ -158,8 +158,8 @@ const { refuse } = runRestartRefusals;
 /**
  * Whether attention lists `run` as its item's stop, by the queue's own reads: the run a
  * `stopped` entry names (`listStoppedItemRuns`), or a `run_failed` entry's
- * (`listRunFailures`). Any later step on the item closes the stop, a restart included, so a
- * run another run moved the item on from is not restarted by item.
+ * (`listRunFailures`). Restart by item follows attention: when each entry closes is the
+ * queue's rule, not restart's.
  */
 async function isListedStop(
   store: RunRestartDeps['runRestart']['store'],
