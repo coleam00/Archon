@@ -187,7 +187,7 @@ async function runsRefusal(reader: HeldStartsReader) {
   return refuse({
     code: 'runs_live',
     runs,
-    message: `Runs go on in a process that holds the store: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with \`archon workflow abandon <id>\`; restore never marks a run.`,
+    message: `Runs go on in a process that holds the store: ${runs.map(run => `${run.runId} (${run.state})`).join(', ')}. Wait for them to end. If a run's process is gone, settle it with \`archon workflow abandon --run <id>\`; restore never marks a run.`,
   });
 }
 

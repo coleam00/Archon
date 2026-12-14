@@ -5,15 +5,15 @@ export const worktreeHelp: HelpGroup = {
     {
       command: 'isolation',
       subcommand: 'list',
-      spec: 'isolation list',
+      spec: 'isolation list [--json]',
       description: 'List all active worktrees/environments',
     },
     {
       command: 'isolation',
       subcommand: 'cleanup',
-      spec: 'isolation cleanup [days]',
+      spec: 'isolation cleanup --days <n> [--json]',
       description:
-        'Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)',
+        'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago',
     },
     {
       command: 'isolation',
@@ -21,31 +21,15 @@ export const worktreeHelp: HelpGroup = {
       spec: 'isolation cleanup --merged [--json]',
       description:
         "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-      scopedFlags: [
-        {
-          spec: '--merged',
-          description:
-            "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-        },
-        {
-          spec: '--include-closed',
-          description: 'Also remove worktrees covered by closed PRs',
-        },
-        {
-          spec: '--release-gone',
-          description:
-            "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
-        },
-      ],
     },
     {
       command: 'isolation',
-      subcommand: 'cleanup',
+      subcommand: 'cleanup schedule',
       spec: 'isolation cleanup schedule install|remove|status',
       description: 'Manage the OS timer that runs the merged cleanup',
       scopedFlags: [
         {
-          spec: 'schedule install --interval <seconds>',
+          spec: 'install --interval <seconds>',
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],

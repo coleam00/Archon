@@ -31,10 +31,11 @@ export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
 /**
  * What a refusal means, with no transport in it: nothing has what the input names
  * (`unknown`), the caller may not act (`forbidden`), the state refuses the request
- * (`conflict`), or the request does not fit (`invalid`). A surface maps each kind to its own
- * signal; the HTTP API to a status.
+ * (`conflict`), the request does not fit (`invalid`), or part of the work was done or could
+ * not be done and the operator must act (`failed`), in which case the refusal says what was
+ * already done. A surface maps each kind to its own signal; the HTTP API to a status.
  */
-export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid';
+export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid' | 'failed';
 
 /**
  * The refusals a family of operations can return: their schema, under one OpenAPI component
@@ -124,9 +125,11 @@ export interface CliAddress<Input = FlaggedInput> {
   /** The words after `archon` that name the command. */
   command: readonly [string, string];
   /**
-   * The flags that carry the input, each named as the input key it fills, with the kind its
-   * value's type allows and its help. The CLI parses, accepts and prints help for them from
-   * here; they, `--data-file`, `--as` and the global flags are all the operation takes.
+   * The flags that carry the input, each keyed by the input key it fills, with the kind its
+   * value's type allows and its help. The CLI spells a key's flag in kebab case
+   * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
+   * from here; they, the mode flag, `--data-file`, `--as` and the global flags are all the
+   * operation takes.
    */
   input: {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
@@ -136,6 +139,12 @@ export interface CliAddress<Input = FlaggedInput> {
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
   selectedBy?: InputKey<Input>;
+  /**
+   * When the command has another mode, a boolean flag that selects this operation and
+   * carries no input (`isolation cleanup --merged`). Only that flag selects it, ahead of any
+   * operation `selectedBy` or `--data-file` would select. It is never an input key.
+   */
+  modeFlag?: { flag: string; description: string };
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
@@ -237,6 +246,10 @@ export function operationOver<Deps>() {
       cli: CliAddress<NoInfer<Input>> & {
         input: {
           readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
+        };
+        // A mode flag carries no input, so it may not be named as an input key.
+        modeFlag?: {
+          flag: Exclude<NonNullable<D['cli']['modeFlag']>['flag'], InputKey<Input>>;
         };
       };
     },

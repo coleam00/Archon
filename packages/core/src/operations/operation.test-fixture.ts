@@ -47,3 +47,58 @@ const echo = operationOver<object>()(
 );
 
 export const echoOperations = operationTable({ echo });
+
+/** The http address every `tally` fixture shares but its path. */
+const tallyHttp = (path: string) =>
+  ({
+    method: 'post',
+    path,
+    summary: 'Tally',
+    names: { input: `${path}Body`, result: `${path}Response` },
+    failure: 'Failed to tally',
+  }) as const;
+
+/**
+ * Two operations on one command, as `isolation cleanup` has: `tally` selected by its number
+ * flag `--at-most` (or `--data-file`), `tallyEvery` by its mode flag `--every`, which carries
+ * no input. `tallyEvery`'s input is all optional, so it runs with no input flag at all.
+ */
+const tally = operationOver<object>()(
+  {
+    name: 'tally',
+    cli: {
+      command: ['test', 'tally'],
+      input: { atMost: { kind: 'integer', value: '<n>', description: 'The most to tally' } },
+      selectedBy: 'atMost',
+      usage: 'Usage: archon test tally --at-most <n> | --data-file <path|->',
+    },
+    http: tallyHttp('/api/test/tally'),
+  },
+  {
+    input: z.strictObject({ atMost: z.number().int().min(0) }),
+    result: z.object({ atMost: z.number() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { atMost }) => ({ ok: true, result: { atMost } }),
+  }
+);
+
+const tallyEvery = operationOver<object>()(
+  {
+    name: 'tallyEvery',
+    cli: {
+      command: ['test', 'tally'],
+      modeFlag: { flag: 'every', description: 'Tally every item' },
+      input: { includeHidden: { kind: 'boolean', description: 'Count hidden items too' } },
+      usage: 'Usage: archon test tally --every [--include-hidden]',
+    },
+    http: tallyHttp('/api/test/tally/every'),
+  },
+  {
+    input: z.strictObject({ includeHidden: z.boolean().optional() }),
+    result: z.object({ includeHidden: z.boolean() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { includeHidden = false }) => ({ ok: true, result: { includeHidden } }),
+  }
+);
+
+export const tallyOperations = operationTable({ tally, tallyEvery });

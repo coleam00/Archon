@@ -149,7 +149,7 @@ Each row's `total` is split into four parts that add up to it:
   that each path could be removed: a path removal would be refused, such as one in a
   directory without write permission, is not counted and is printed as a failure.
   Worktrees are never eligible: retention does not remove them, and
-  [`isolation cleanup`](#isolation-cleanup-days) owns them.
+  [`isolation cleanup`](#isolation-cleanup) owns them.
 - `orphan` is files that belong to no run the store records, which
   `archon workflow cleanup --orphans` lists. A shared source entry no run links to is
   counted as eligible rather than orphan when the next pass sweeps that project's store.
@@ -793,7 +793,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--workflow-source <path>` | Read the workflow, its commands, and its scripts from this checkout root instead of `--cwd`. `<path>` is the directory that contains `.archon/`: Archon reads `<path>/.archon/workflows`, `.archon/commands`, and `.archon/scripts`. `<path>` may also be a pack's own folder, the directory holding its workflow-pack `archon-plugin.json`: it is read as the project pack named by the manifest `name` (see [A pack folder as the source](#a-pack-folder-as-the-source)). The named workflow must be found there, or the run is refused before it starts. Lets an **uncommitted** workflow in one checkout run against a different checkout, repository, or folder project, with no commit, push, or merge. Fresh runs only: a resumed run executes the source it already captured. Without it, a worktree run reads its definitions from the base branch with `--cwd`'s uncommitted changes on top. See [Running a workflow from another checkout](#running-a-workflow-from-another-checkout). Repo config is not part of an explicit source: the run reads `.archon/config.yaml` from the launch checkout (`--cwd`); see [Where a run reads `.archon/config.yaml`](/reference/configuration/#where-a-run-reads-archonconfigyaml). |
 | `--branch`, `-b <name>` | Branch name for the worktree; reuses a healthy active task worktree registered in Archon for the project and branch, or a usable checkout at the configured target path. If another path holds the branch and was not reused, check for a live Archon run before freeing it and retrying. A worktree created for a named branch is never removed when the run ends; `isolation cleanup --merged` removes it |
 | `--from <branch>`, `--from-branch <branch>` | Start point for the new worktree only. An existing worktree whose history lacks it is refused, not reused; see [Where the run executes](#where-the-run-executes). Unlike `--base`, it does not change the PR target. |
-| `--base-branch <name>` | Choose the project base branch on first registration only. Omit to follow the remote default at use time; no prompt. Rejected for folder projects, existing projects, adoption/supersedes, dry runs, and every subcommand other than `workflow run` and [`project add`](#project-add). A reachable remote must advertise the branch. With `--base`, this flag stores the project choice while `--base` overrides only this dispatch. |
+| `--base-branch <name>` | Choose the project base branch on first registration; [`project set`](#project-set) changes it on a registered project. Omit to follow the remote default at use time; no prompt. Rejected for folder projects, existing projects, adoption/supersedes, dry runs, and every subcommand other than `workflow run`, [`project add`](#project-add) and `project set`. A reachable remote must advertise the branch. With `--base`, this flag stores the project choice while `--base` overrides only this dispatch. |
 | `--base <branch>` | Per-dispatch base override, inherited by fresh shared-checkout children. Sets **both** the worktree cut-from **and** the PR target (`$BASE_BRANCH`), and outranks the item's [landing branch](#workflow-landing), `worktree.baseBranch` in config and the codebase default; see [Base branch precedence](#base-branch-precedence) below. The branch **must already exist on the remote** (in a repository with no remote, as a local branch); a missing one is a hard error, not a fallback. Combine with `--from` to drive the two separately. Rejected with `--no-worktree`, `--folder`, and workflows pinning `worktree.enabled: false`. |
 | `--project <id\|name>` | Bind a fresh run to an existing registered repository by ID or exact name (for example `owner/repo`); see `archon project list`. Folder projects are unsupported. See `archon workflow run --help` for incompatible flags. |
 | `--no-worktree` | Run directly in the live checkout, without isolation |
@@ -3189,9 +3189,25 @@ Show all active worktree environments.
 
 ```bash
 archon isolation list
+archon isolation list --json
 ```
 
-Groups by codebase, shows branch, workflow type, platform, and days since activity.
+Groups by codebase, shows branch, workflow type, platform, and days since activity. Listing
+changes nothing: a record whose worktree directory is gone is listed as it is, so a disk
+that is not mounted cannot cost a record. `isolation cleanup --days <n>` retires such a
+record when its project's checkout is there, and `--merged` releases the records of a project
+whose checkout is gone only with `--release-gone`.
+
+`isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are
+operator operations: the same operations answer `GET /api/isolation/environments`,
+`POST /api/isolation/cleanup/stale` and `POST /api/isolation/cleanup/merged` (see the
+[API reference](/reference/api/)). Each takes its input as flags or as JSON with
+`--data-file <path|->`, and covers every project registered in the install, so
+`--chat-project-id` does not apply. With `--json`, each prints `{ "ok": true, ... }` with
+the operation's result beside `ok`. `isolation list --json` prints `projects` (each with
+`codebaseId`, `repositoryUrl`, `path` and its `environments`: `id`, `branchName`,
+`workflowId`, `workflowType`, `workingPath`, `createdByPlatform`, `daysSinceActivity` and,
+when cleanup keeps it, `cleanupSkipReason`), `totalEnvironments` and `containers` (`envId`, `codebaseName`, `workingPath`, `ageDays`, `runId`, `runStatus`).
 
 Also lists active container environments. `run lookup failed` means the listing's
 environment-ID lookup failed; `no run (orphan)` means no run matched that lookup
@@ -3205,26 +3221,39 @@ up exactly like top-level run worktrees. Avoid `complete` on one while its run t
 resumable: a resume reuses the child's recorded worktree and fails if it has been removed.
 `cleanup` removes it only under the run-lock rule below.
 
-### `isolation cleanup [days]`
+### `isolation cleanup`
 
-Remove eligible worktrees by inactivity and eligible containers by age since the container
-environment was created. The threshold is `[days]` (default 7). Recent activity does not
+`isolation cleanup` runs one of two cleanups, so it needs `--days <n>` or `--merged`; with
+neither, or with a positional such as `isolation cleanup 7`, it prints both usages and exits
+`1`.
+
+`isolation cleanup --days <n>` removes eligible worktrees inactive for `n` or more days and
+eligible containers created `n` or more days ago. `n` is a whole number, `0` or more; any
+other value is refused as `input_invalid`. Recent activity does not
 reset a container environment's creation age; containers a running, pending, or paused run
-can claim remain protected. With `--merged`, remove worktrees whose existing local
-tips are covered by Git integration or an eligible PR head instead. Worktree cleanup only handles
+can claim remain protected. `isolation cleanup --merged [--include-closed] [--release-gone]`
+removes worktrees whose existing local
+tips are covered by Git integration or an eligible PR head instead. A flag of one cleanup is
+refused on the other: `--merged --days 3` and `--days 3 --release-gone` print the usage and
+exit `1`. Worktree cleanup only handles
 worktree records. Container cleanup removes eligible containers and their volumes
 through the container backend,
 including when no stale worktrees exist. A missing host folder does not make a container
 destroyed. To clean eligible containers without waiting for the default age threshold,
-run `archon isolation cleanup 0`; containers owned by resumable runs remain protected.
+run `archon isolation cleanup --days 0`; containers owned by resumable runs remain protected.
 
-Project deletion (`DELETE /api/codebases/{id}`) returns `409` while active container
+Project removal ([`archon project remove`](#project-remove), or `POST /api/projects/remove`) is refused while active container
 environments remain. The error lists their environment IDs and the cleanup command.
 Clean them up explicitly, then retry deletion.
 
-Cleanup continues after individual errors and exits with status `1` if any removal fails;
-protected skips (a worktree with uncommitted changes, unpushed commits, or a run that can
-still claim it) exit with status `0`. After container teardown, cleanup attempts image
+Cleanup continues after individual errors and reports each one; protected skips (a worktree
+with uncommitted changes, unpushed commits, or a run that can still claim it) are reported
+as skipped. Both exit with status `0` once the pass has run: the counts it prints, and
+`totals.failed` under `--json`, say whether anything failed. With `--days`, `totals` counts
+worktrees and containers together, and `failed` also counts a failed container removal or
+image release, and each project whose pass stopped. An input
+the operation refuses exits `2` with `{ ok: false, refusal: { code: "input_invalid", message } }`;
+a usage error exits `1`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
 the container was successfully removed.
 
@@ -3267,11 +3296,8 @@ inspect it (`lsof` when output is still held), resolve the warning, then retry a
 When removal proceeds, it deletes uncommitted work there and keeps a branch that holds commits; see [`workflow abandon`](#workflow-abandon) for what it keeps and how to retry.
 
 ```bash
-# Default: 7 days
-archon isolation cleanup
-
-# Custom threshold
-archon isolation cleanup 14
+# Worktrees inactive 7+ days, containers created 7+ days ago
+archon isolation cleanup --days 7
 
 # Remove environments covered by a merged PR (retains remote refs for operator inspection)
 archon isolation cleanup --merged
@@ -3356,8 +3382,7 @@ added by hand elsewhere or a symlink that resolves outside it, naming the path i
 `Skipped` keeps a record in two cases: a live run, a failed run or a waiting start holds
 it, and it stays until that holder ends (abandon a run to end it now); or the platform that
 created it is no longer registered, which abandoning a run does not clear, only registering
-that platform again. `Failed` keeps a record whose directory could not be deleted, and makes the exit
-status 1. Skipped and failed records stay active and are reported again on the next pass;
+that platform again. `Failed` keeps a record whose directory could not be deleted, and counts as failed. Skipped and failed records stay active and are reported again on the next pass;
 a second pass reports nothing for the project only when every record was released. The
 flag changes nothing for a project whose checkout exists, and `--release-gone` without
 `--merged` is refused. The timer `isolation cleanup schedule` installs runs `--merged`
@@ -3371,14 +3396,39 @@ or the scheduled sweep is kept instead and reported as skipped, with a reason th
 run-ownership rules above. These skips are not failures and do not change the exit status.
 `--merged` prints the reason; the scheduled sweep's server log records only totals.
 
-With `--json`, `--merged` prints one document, `{ "codebases": [...] }`. Each entry carries
+With `--json`, `--merged` prints one document, `{ "ok": true, "projects": [...], "totals": {...} }`.
+`totals` counts `cleaned`, `skipped`, `failed` and `notChecked` (records of a gone repository
+left unchecked) over every project. Each entry of `projects` carries
 `codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
-`released: false` and `environments` (`branchName`, `workingPath`), or, with `--release-gone`,
+`released: false`, `reason`, `release` (the call that releases them: `operation`
+`cleanupMerged` with `input` `{ "releaseGone": true }`) and `environments` (`branchName`,
+`workingPath`), or, with `--release-gone`,
 `released: true` and `releases`, each with `branchName`, `workingPath` and a `kind`:
 `released` with `directory` (`removed`, `already-gone` or `kept-outside-base`), `held` or
-`refused` with `reason`, or `failed` with `error`; or `failed` with `error`. The exit status is
-the same as without `--json`.
+`refused` with `reason`, or `failed` with `error`; or `failed` with `error`, when the
+project's sweep stopped; the next project is still swept. The exit status is the same as
+without `--json`.
+
+`--days <n>` runs project by project. It first retires each project's ghosts (records whose
+worktree directory is gone and that nothing holds), then removes that project's stale
+worktrees and containers. A project whose checkout directory does not exist is not checked:
+age says nothing about whether a disk is unplugged, so its worktree records are kept and
+listed as not checked, with the command that releases them,
+`archon isolation cleanup --merged --release-gone`. Its containers are still reaped. A
+project whose records cannot be read, or whose containers cannot be listed, stops there: its
+report keeps what was already done, adds the `error`, and the next project is still swept.
+With `--json` it prints `{ "ok": true, "days", "projects": [...], "totals" }`. `totals`
+counts `cleaned`, `skipped`, `failed` and `notChecked` over every project. Each entry of
+`projects` carries `codebaseId`, `repositoryUrl`, `path`, `repositoryGone` when its checkout
+is missing (`reason`, `release` and `environments`, as `--merged` reports a gone repository),
+`ghostsReconciled`, `unknownPlatform` (records kept because their
+platform is not registered, each `branchName` and `reason`), `worktrees`, `containers` and,
+when the project's pass stopped, `error`. Each worktree
+carries `envId`, `codebaseId`, `branchName`, `workingPath`, `warnings` and an `outcome`:
+`cleaned` (with `released`, the failed run whose lock the age released, when one held it),
+`skipped` or `failed` with `reason`. `containers` holds `removed` (environment ids),
+`skipped` (`id`, `reason`) and `errors` (`id`, `error`).
 
 Manual `--merged` cleanup reports ordinary retained work as
 `no cleanup evidence covers all local tips`. A missing branch ref with no discovered PR is
@@ -3721,7 +3771,7 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "projects": [ { ...project row, "key" } ] }
 ```
 
-`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), and remove one through the Web UI or chat.
+`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
 
 ### `project add`
 
@@ -3747,6 +3797,47 @@ archon project config <project-id> --json  # { "project": { "id", "name" }, "con
 ```
 
 The project is matched by ID, then by exact name; a name shared by several projects is refused with their IDs. An unknown project, an ambiguous name and an invalid config file exit 1.
+
+### `project set`
+
+`archon project set --project <id|name> --base-branch <name>` changes the branch a registered project's worktrees start from; `--clear-base-branch` makes the project follow its remote's default branch again. Exactly one of the two is required. It applies the checks `project add --base-branch` applies at registration and refuses, with nothing written, a folder project, an invalid branch name, and a branch the project's remote does not advertise. A project with no remote, or one that cannot be reached, accepts the branch with a warning. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks the stored branch, and `workflow run --base` overrides both for one dispatch. It needs no server and works on either store. `POST /api/projects/base-branch` is the same operation.
+
+```bash
+archon project set --project acme/widget --base-branch release
+archon project set --project <project-id> --clear-base-branch --json   # { "ok": true, "project": { "id", "name" }, "baseBranch": null }
+```
+
+### `project remove`
+
+`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/projects/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
+
+```bash
+archon project remove --project acme/widget
+archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
+```
+
+Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`. Each input key's flag is its kebab-case spelling.
+
+`--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
+
+| `code` | Meaning |
+| --- | --- |
+| `not_permitted` | The caller may not change projects: only the operator or an admin may ([Who can change a project](/reference/security/#who-can-change-a-project)). The CLI always acts as the operator, so it sees this code only from the API |
+| `unknown_project` | No registered project has this ID or name |
+| `ambiguous_project` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
+| `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
+| `base_branch_not_found` | The project's reachable remote does not advertise the branch |
+| `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
+| `clone_holds_other_checkouts` | Nothing removed: the managed clone holds another registered project or another project's worktree. `--force` removes the clone with them |
+| `clone_path_unreadable` | Nothing removed: a path the other-checkout check must read cannot be read |
+| `active_containers` | Container environments remain (clean them with `archon isolation cleanup --days 0`). Found before anything is removed, or after the worktrees were removed when one appeared during the removal |
+| `active_worktrees` | Worktree environments remained at the end, after the worktrees were removed: the project changed during the removal |
+| `registration_changed` | A worktree's registration changed, or another process is removing it, when the removal claimed it |
+| `worktree_cleanup_failed` | Git refused to remove a worktree. Refused with nothing removed when the check finds it first: the worktree is locked, holds an initialized submodule, holds uncommitted or untracked work, or is missing from disk while Git still registers it (storage that may only be unmounted). When Git refuses a removal that check did not foresee, the message names the worktrees already removed |
+| `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
+| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither |
+
+Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Removal reads the database directly, so an install with `store: files` refuses `project remove` with exit `1` and keeps the project.
 
 ### state
 
