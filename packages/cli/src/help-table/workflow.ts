@@ -131,15 +131,15 @@ export const workflowHelp: HelpGroup = {
       ],
     },
     operationEntry(
-      'run_pause',
+      'runPause',
       "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
-      'run_resume',
+      'runResume',
       "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }"
     ),
     operationEntry(
-      'run_restart',
+      'runRestart',
       "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the run attention lists as the item's stop\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     {
@@ -177,15 +177,15 @@ export const workflowHelp: HelpGroup = {
       ],
     },
     operationEntry(
-      'wait-signal',
+      'waitSignal',
       'Signal the event wait a ref names, as workflow get and status show it'
     ),
     operationEntry(
-      'run_cancel',
+      'runCancel',
       "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
-      'run_abandon',
+      'runAbandon',
       "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     {
@@ -194,13 +194,13 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow end-turn <run-id>',
       description: 'Record a request to end stalled tools or reported work',
     },
-    operationEntry('answer', 'Answer a paused attention wait, or an ask, by its ref'),
+    operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
-      'withdraw',
+      'attentionWithdraw',
       'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered'
     ),
     operationEntry(
-      'label',
+      'attentionLabel',
       "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels"
     ),
     {

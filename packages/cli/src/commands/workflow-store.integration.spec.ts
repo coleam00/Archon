@@ -169,7 +169,7 @@ nodes:
     const answer = { choose: ['approve'], text: 'Ship it' };
     await operatorOperationCommand(
       host,
-      'answer',
+      'attentionAnswer',
       { ref: `${paused.id}:stale`, ...answer },
       true,
       process.env
@@ -181,7 +181,7 @@ nodes:
     output.length = 0;
     await operatorOperationCommand(
       host,
-      'answer',
+      'attentionAnswer',
       { ref: attention.ref, ...answer },
       true,
       process.env
@@ -307,7 +307,7 @@ nodes:
     if (question?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
     await operatorOperationCommand(
       host,
-      'answer',
+      'attentionAnswer',
       { ref: question.ref, choose: ['approve'], text: 'Proceed' },
       true,
       process.env
@@ -505,7 +505,7 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     expect(
       await operatorOperationCommand(
         host,
-        'answer',
+        'attentionAnswer',
         { ref: attention.ref, choose: ['reject'], text: 'no' },
         true,
         process.env

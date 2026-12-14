@@ -186,7 +186,10 @@ export interface CliAddress<Input = FlaggedInput> {
   noProjectScope?: string;
 }
 
-/** How the HTTP API reaches an operation. */
+/**
+ * How the HTTP API reaches an operation. `path` and `names` are derived from the operation's
+ * resource and action (`./operation-names`); a declaration states only the rest.
+ */
 export interface OperationHttp {
   method: 'get' | 'post';
   path: string;
@@ -217,11 +220,15 @@ export interface PermissionDeps {
 }
 
 /**
- * What an operation is, as plain data: its name, who may use it and its CLI and HTTP
- * addresses. A surface that routes before it knows whether an operation is selected reads
- * only this; the operation's implementation joins it by type (`operationOver`).
+ * What an operation is, as plain data: its resource and action, the name derived from them,
+ * who may use it and its CLI and HTTP addresses. A surface that routes before it knows whether
+ * an operation is selected reads only this; the operation's implementation joins it by type
+ * (`operationOver`). It is the resolved form: `declareOperations` (`./operation-names`) fills
+ * in `name`, `cli.command` when the declaration states none, `http.path` and `http.names`.
  */
 export interface OperationDeclaration {
+  resource: string;
+  action: string;
   name: string;
   permission: OperationPermission;
   cli: CliAddress;
@@ -252,6 +259,12 @@ export interface Operation<
   refusals: { set: RefusalSet<R>; codes: readonly Code[] };
   cli: CliAddress<NoInfer<Input>>;
   http: OperationHttp;
+  /**
+   * Whether `actor` may use the operation, checked before its input is read: the
+   * `not_permitted` refusal of an `admin` entry's caller who may not, else nothing.
+   * `operationOver` builds it from the declared permission.
+   */
+  admit(deps: Deps, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
   /** Unexpected failures still throw: a refusal is the caller's to act on, a throw is not. */
   run(
     deps: Deps,
@@ -270,6 +283,7 @@ export interface AnyOperation extends OperationDeclaration {
   input: z.ZodType;
   result: z.ZodType;
   refusals: { set: RefusalSet<Refusal>; codes: readonly string[] };
+  admit(deps: never, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
   run(
     deps: never,
     input: never,
@@ -282,6 +296,24 @@ export interface AnyOperation extends OperationDeclaration {
 type PermittedDeps<P extends OperationPermission, Deps> = P extends 'admin'
   ? Deps & PermissionDeps
   : Deps;
+
+/**
+ * How each permission admits a caller, typed against the deps an entry with it reads, so
+ * `operationOver` picks one by an entry's permission and its deps stay checked.
+ */
+type Admitter<P extends OperationPermission> = (
+  deps: PermittedDeps<P, unknown>,
+  actor: RunActor,
+  declaration: OperationDeclaration
+) => Promise<NotPermittedRefusal | undefined>;
+const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
+  anyone: async () => undefined,
+  // The engine refuses who did not start the run (`assertMayAct`).
+  runStarter: async () => undefined,
+  // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
+  admin: async (deps, actor, declaration) =>
+    (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
+};
 
 /**
  * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
@@ -344,13 +376,17 @@ export function operationOver<Deps>() {
     },
     implementation: Omit<
       Operation<D['name'], Deps, Input, Result, R, Code>,
-      keyof OperationDeclaration
+      keyof OperationDeclaration | 'admit'
     > &
       PermissionRefusals<D['permission'], R, Code>
-  ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => ({
-    ...declaration,
-    ...implementation,
-  });
+  ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => {
+    const admit: Admitter<D['permission']> = admitters[declaration.permission];
+    return {
+      ...declaration,
+      ...implementation,
+      admit: (deps, actor) => admit(deps, actor, declaration),
+    };
+  };
 }
 
 type Run<Op extends AnyOperation> = Parameters<Op['run']>;
@@ -408,25 +444,23 @@ export function inputInvalid(error: z.ZodError): InputInvalidRefusal {
 }
 
 /**
- * Run `operation` on an input its own schema parsed. A surface that serves every entry
- * holds it as a type parameter, so TypeScript reads `run` and `input` through `AnyOperation`;
- * an entry's `run` takes what its `input` parses to, which this signature restores. Private:
- * every surface runs an entry through `invokeOperation`, which checks who may first.
+ * `operation`'s methods as its own types declare them. A surface that serves every entry
+ * holds it as a type parameter, so TypeScript reads `admit`, `run` and `input` through
+ * `AnyOperation`; an entry's methods take its own deps, and `run` what its `input` parses to,
+ * which this restores. Private: every surface runs an entry through `invokeOperation`.
  */
-function runOperation<Op extends AnyOperation>(
-  operation: Op,
-  deps: DepsOf<Op>,
-  input: InputOf<Op>,
-  actor: RunActor,
-  via: RecordSurface
-): Promise<Outcome<Op>> {
-  const run = operation.run as (
+function ownMethods<Op extends AnyOperation>(
+  operation: Op
+): {
+  admit(deps: DepsOf<Op>, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
+  run(
     deps: DepsOf<Op>,
     input: InputOf<Op>,
     actor: RunActor,
     via: RecordSurface
-  ) => Promise<Outcome<Op>>;
-  return run.call(operation, deps, input, actor, via);
+  ): Promise<Outcome<Op>>;
+} {
+  return operation as never;
 }
 
 /**
@@ -455,13 +489,14 @@ export async function invokeOperation<Op extends AnyOperation>(
   via: RecordSurface,
   prepare?: (input: InputOf<Op>) => Promise<InputOf<Op>>
 ): Promise<OperationOutcome<ResultOf<Op>, RefusalOf<Op>>> {
-  // `operationOver` put `roleOf` in every admin entry's deps; a generic `Op` cannot show it.
-  if (operation.permission === 'admin' && !(await adminMay(actor, (deps as PermissionDeps).roleOf)))
-    return { ok: false, refusal: adminOnlyRefusal(operation) as RefusalOf<Op> };
+  const own = ownMethods(operation);
+  const refused = await own.admit(deps, actor);
+  // Only an `admin` entry refuses here, and its refusals include `not_permitted`.
+  if (refused !== undefined) return { ok: false, refusal: refused as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);
   if (!parsed.ok) return parsed;
   const input = prepare === undefined ? parsed.input : await prepare(parsed.input);
-  return runOperation(operation, deps, input, actor, via);
+  return own.run(deps, input, actor, via);
 }
 
 /** The names of `table`'s entries. */

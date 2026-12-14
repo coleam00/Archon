@@ -75,7 +75,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       const runId = await runningRun();
       const ref = await pauseAtEvent(runId, { pauseId: 'checks-1' });
       expect(ref).toBe(`${runId}:checks-1`);
-      expect(await call('wait-signal', { ref, data: { conclusion: 'success' } })).toEqual({
+      expect(await call('waitSignal', { ref, data: { conclusion: 'success' } })).toEqual({
         ok: true,
         result: {
           ref,
@@ -89,7 +89,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         signaledAt: expect.any(String),
         payload: { conclusion: 'success' },
       });
-      expect(await call('wait-signal', { ref })).toEqual(refused('item_closed'));
+      expect(await call('waitSignal', { ref })).toEqual(refused('item_closed'));
     });
 
     test('a wait an older version paused without a pause identity takes no signal, naming why and abandon', async () => {
@@ -97,7 +97,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       await expect(pauseAtEvent(runId)).rejects.toThrow('the run shows no event wait');
       const before = await storedWait(runId);
       // The `legacy:<step>` ref an older version handed out reads the run's unreadable item.
-      expect(await call('wait-signal', { ref: `${runId}:legacy:checks` })).toEqual(
+      expect(await call('waitSignal', { ref: `${runId}:legacy:checks` })).toEqual(
         refused('not_event_wait', {
           message: expect.stringMatching(
             new RegExp(
@@ -115,7 +115,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         pauseId: 'late',
         resumeAt: new Date(Date.now() - 1000).toISOString(),
       });
-      expect(await call('wait-signal', { ref })).toEqual(refused('item_closed'));
+      expect(await call('waitSignal', { ref })).toEqual(refused('item_closed'));
       expect(await storedWait(runId)).not.toHaveProperty('signaledAt');
     });
 
@@ -124,7 +124,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       const first = await pauseAtEvent(runId, { pauseId: 'first' });
       await host.store.resumeWorkflowRun(runId);
       const second = await pauseAtEvent(runId, { pauseId: 'second' });
-      expect(await call('wait-signal', { ref: first })).toEqual(
+      expect(await call('waitSignal', { ref: first })).toEqual(
         refused('item_moved', { movedTo: second })
       );
       expect(await storedWait(runId)).not.toHaveProperty('signaledAt');
@@ -135,7 +135,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       const ref = await pauseAtEvent(runId, { pauseId: 'only' });
       await host.store.resumeWorkflowRun(runId);
       await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
-      expect(await call('wait-signal', { ref })).toEqual(refused('item_closed'));
+      expect(await call('waitSignal', { ref })).toEqual(refused('item_closed'));
     });
 
     /** Delete run `runId`'s row, as deleting its project does to a paused run. */
@@ -154,7 +154,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         return write.apply(store, args);
       };
       try {
-        expect(await call('wait-signal', { ref })).toEqual(refused('run_deleted'));
+        expect(await call('waitSignal', { ref })).toEqual(refused('run_deleted'));
       } finally {
         store.signalWorkflowWait = write;
       }
@@ -165,7 +165,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       const runId = await runningRun();
       const ref = await pauseAtEvent(runId, { pauseId: 'gone' });
       await deleteRun(runId);
-      expect(await call('wait-signal', { ref })).toEqual(refused('unknown_ref'));
+      expect(await call('waitSignal', { ref })).toEqual(refused('unknown_ref'));
     });
 
     test('a ref to a pause that is not an event wait, or to an ask, is refused as such', async () => {
@@ -186,7 +186,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
       const question = await readAttentionQueueItem(host.deps.queue, asked);
       if (question === null || question === undefined)
         throw new Error('the attention wait is not in the queue');
-      expect(await call('wait-signal', { ref: question.ref })).toEqual(refused('not_event_wait'));
+      expect(await call('waitSignal', { ref: question.ref })).toEqual(refused('not_event_wait'));
 
       const asking = await runningRun();
       await host.store.completeWorkflowRun(asking, { duration_ms: 1 }, undefined, {
@@ -207,7 +207,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         entry => !isAttentionDegraded(entry) && entry.runId === asking
       );
       if (ask === undefined || isAttentionDegraded(ask)) throw new Error('the ask did not open');
-      expect(await call('wait-signal', { ref: askItemRef(ask.id) })).toEqual(
+      expect(await call('waitSignal', { ref: askItemRef(ask.id) })).toEqual(
         refused('not_event_wait')
       );
     });
@@ -219,7 +219,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         'garbage',
         'garbage:x',
       ])
-        expect(await call('wait-signal', { ref })).toEqual(refused('unknown_ref'));
+        expect(await call('waitSignal', { ref })).toEqual(refused('unknown_ref'));
     });
 
     test("an actor the run's rule refuses is not permitted, and nothing is signaled", async () => {
@@ -231,7 +231,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         throw new RunActionForbiddenError('signal', 'someone-else');
       };
       try {
-        expect(await call('wait-signal', { ref })).toEqual(refused('not_permitted'));
+        expect(await call('waitSignal', { ref })).toEqual(refused('not_permitted'));
       } finally {
         operations.assertRunActionAllowed = allowed;
       }
@@ -239,8 +239,8 @@ export function eventWaitConformance(host: ConformanceHost): void {
     });
 
     test('an input the schema refuses is input_invalid', async () => {
-      expect(await call('wait-signal', { ref: '' })).toEqual(refused('input_invalid'));
-      expect(await call('wait-signal', { ref: 'x', event: 'checks.complete' })).toEqual(
+      expect(await call('waitSignal', { ref: '' })).toEqual(refused('input_invalid'));
+      expect(await call('waitSignal', { ref: 'x', event: 'checks.complete' })).toEqual(
         refused('input_invalid')
       );
     });

@@ -1,7 +1,9 @@
 import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliFlagKind, OperationDeclaration } from '@archon/core/operations/operation';
-// Plain data: the one core module CLI startup may load (`check:cli-import-boundary`).
+// Plain data and the names derived from it: the core modules CLI startup may load
+// (`check:cli-import-boundary`).
+import { kebab, type Kebab } from '@archon/core/operations/operation-names';
 import {
   operatorDeclarations,
   type OperatorDeclarations,
@@ -189,16 +191,6 @@ const commandArgOptions = {
   'internal-detached-worktree-identifier': { type: 'string' },
 } as const satisfies CliArgOptions;
 
-/** `S` in kebab case: `includeClosed` is `include-closed`. */
-type Kebab<S extends string> = S extends `${infer Head}${infer Tail}`
-  ? `${Head extends Lowercase<Head> ? Head : `-${Lowercase<Head>}`}${Kebab<Tail>}`
-  : S;
-
-/** The CLI flag that fills operation input key `key`: the key in kebab case. */
-export function inputFlag<K extends string>(key: K): Kebab<K> {
-  return key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`) as Kebab<K>;
-}
-
 type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
 
 /** The input flags and mode flags the operator operations declare. */
@@ -232,7 +224,7 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
 /** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */
 export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
   const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] =>
-    input === undefined ? [] : [[inputFlag(key), input.kind]]
+    input === undefined ? [] : [[kebab(key), input.kind]]
   );
   return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag.flag, 'boolean']];
 }

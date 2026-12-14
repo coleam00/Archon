@@ -156,10 +156,10 @@ export const routes = {
   run: runWorkflowRun,
   runs: runWorkflowRuns,
   get: runWorkflowGet,
-  abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'run_abandon'),
+  abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'runAbandon'),
   cleanup: runWorkflowCleanup,
   // `workflow answer` is the operator operation's, by ref.
-  answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'answer'),
+  answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'attentionAnswer'),
 } as const;
 /**
  * `archon workflow <positionals> <values>` through its route, as cli.ts dispatches it once

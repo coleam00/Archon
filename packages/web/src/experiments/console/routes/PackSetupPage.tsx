@@ -14,8 +14,8 @@ import { getObserving, getPackGraph, type Observing, type PackGraph } from '../s
 import {
   listCapacity,
   setCapacity,
-  type ListCapacityResponse,
-  type SetCapacityResponse,
+  type CapacityListResult,
+  type CapacitySetResult,
 } from '../skills/capacity';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
@@ -214,7 +214,7 @@ function ObservingCheck(): ReactElement | null {
   );
 }
 
-type ResourceSlot = ListCapacityResponse['resources'][number];
+type ResourceSlot = CapacityListResult['resources'][number];
 
 const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
   install_config: 'install config',
@@ -225,7 +225,7 @@ const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
  * What a set did, in words: the number it saved, each drain that failed and how to retry it,
  * and the set's `undrainedHosts`, whose queued starts wait for that host's own drain.
  */
-export function capacitySetLines(result: SetCapacityResponse): string[] {
+export function capacitySetLines(result: CapacitySetResult): string[] {
   const lines = [
     `Saved: ${result.resource} runs ${String(result.limit)} at once${result.previous === null ? '' : ` (was ${String(result.previous)})`}.`,
   ];
@@ -366,7 +366,7 @@ function CapacityRow({
 
 /**
  * How much runs at once: the pack's resources, then every other resource on the install, each
- * as `capacity list` reads it (`GET /api/capacity`), the one read of a resource's limit,
+ * as `capacity list` reads it (`GET /api/capacity/list`), the one read of a resource's limit,
  * holders and queue.
  */
 export function CapacitySection({
@@ -376,7 +376,7 @@ export function CapacitySection({
   pack: PackGraph['capacity'];
   heading: string;
 }): ReactElement | null {
-  const { data, error } = useEntity<ListCapacityResponse>(K.capacity, listCapacity);
+  const { data, error } = useEntity<CapacityListResult>(K.capacity, listCapacity);
   const listed = data?.resources ?? [];
   const named = new Set(pack.map(entry => entry.resource));
   const others = listed.filter(slot => !named.has(slot.resource));

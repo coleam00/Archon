@@ -15,6 +15,9 @@ const repoRoot = join(import.meta.dir, '..');
  * only when one is selected.
  */
 const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
+/** How an operation is named: the declarations derive their names through it, at load. */
+const OPERATION_NAMES = 'packages/core/src/operations/operation-names.ts';
+const DECLARATION_MODULES = [OPERATOR_DECLARATIONS, OPERATION_NAMES];
 /** The operator table, which joins each declaration to its implementation. */
 const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
 const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
@@ -250,7 +253,9 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
       .map(imported => repositoryInput(imported.path))
       .filter(
         (input): input is string =>
-          input !== undefined && input.startsWith('packages/') && input !== OPERATOR_DECLARATIONS
+          input !== undefined &&
+          input.startsWith('packages/') &&
+          !DECLARATION_MODULES.includes(input)
       ),
   ]);
   const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-module-loads-'));
@@ -298,7 +303,7 @@ try {
     .filter(
       (input): input is string =>
         input !== undefined &&
-        input !== OPERATOR_DECLARATIONS &&
+        !DECLARATION_MODULES.includes(input) &&
         (input.startsWith('packages/cli/src/commands/') ||
           input.startsWith('packages/core/src/') ||
           input.startsWith('packages/git/src/') ||
@@ -312,8 +317,8 @@ try {
     join(buildDir, 'declarations')
   );
   assert.deepEqual(
-    Object.keys(declarationsMetafile.inputs).map(repositoryInput),
-    [OPERATOR_DECLARATIONS],
+    Object.keys(declarationsMetafile.inputs).map(repositoryInput).sort(),
+    [...DECLARATION_MODULES].sort(),
     'The operator declarations import code; CLI startup would load it'
   );
   await assertNoOperationLoads(

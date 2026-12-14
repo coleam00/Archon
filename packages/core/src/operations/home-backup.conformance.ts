@@ -24,7 +24,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
       await writeFile(join(host.home, 'config.yaml'), 'defaultAssistant: claude\n');
       await writeFile(join(host.home, 'credential-key'), 'conformance-key', { mode: 0o600 });
       const to = await destination();
-      const backedUp = await call('backup', { to });
+      const backedUp = await call('backupCreate', { to });
       expect(backedUp.ok).toBe(true);
       const result = (backedUp as { result: BackupHomeResult }).result;
       expect(result.database.quickCheck).toBe('ok');
@@ -32,7 +32,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
         expect.arrayContaining(['config.yaml', 'credential-key'])
       );
 
-      const listed = await call('listBackups', { from: to });
+      const listed = await call('backupList', { from: to });
       expect(listed.ok).toBe(true);
       const { backups, unreadable } = (listed as { result: ListBackupsResult }).result;
       expect(unreadable).toEqual([]);
@@ -42,15 +42,15 @@ export function homeBackupConformance(host: ConformanceHost): void {
 
     test('refuses a destination inside the home unless the caller says so on purpose', async () => {
       const to = join(host.home, 'backups');
-      expect(await call('backup', { to })).toMatchObject({
+      expect(await call('backupCreate', { to })).toMatchObject({
         ok: false,
         refusal: { code: 'destination_inside_home' },
       });
-      expect(await call('backup', { to, 'inside-home': true })).toMatchObject({ ok: true });
+      expect(await call('backupCreate', { to, insideHome: true })).toMatchObject({ ok: true });
     });
 
     test('refuses a relative destination', async () => {
-      expect(await call('backup', { to: 'backups' })).toMatchObject({
+      expect(await call('backupCreate', { to: 'backups' })).toMatchObject({
         ok: false,
         refusal: { code: 'input_invalid' },
       });
@@ -58,7 +58,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
 
     test('refuses to list a directory that does not exist', async () => {
       expect(
-        await call('listBackups', { from: join(await destination(), 'missing') })
+        await call('backupList', { from: join(await destination(), 'missing') })
       ).toMatchObject({ ok: false, refusal: { code: 'destination_missing' } });
     });
   });
@@ -68,7 +68,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
     const { call } = host;
     const track = trackTempRoots();
     const refusal = async (backup: string) => {
-      const outcome = await call('restore', { backup });
+      const outcome = await call('backupRestore', { backup });
       return outcome.ok ? undefined : outcome.refusal.code;
     };
 
@@ -84,18 +84,18 @@ export function homeBackupConformance(host: ConformanceHost): void {
       await writeFile(join(unreadable, 'manifest.json'), '{ not json');
       expect(await refusal(unreadable)).toBe('backup_unreadable');
 
-      const backedUp = await call('backup', { to: from });
+      const backedUp = await call('backupCreate', { to: from });
       if (!backedUp.ok) throw new Error(backedUp.refusal.message);
       const { path } = backedUp.result as BackupHomeResult;
       await rm(join(path, 'archon.db'));
-      expect(await call('restore', { backup: path })).toMatchObject({
+      expect(await call('backupRestore', { backup: path })).toMatchObject({
         ok: false,
         refusal: { code: 'backup_incomplete', missing: ['archon.db'] },
       });
     });
 
     test('refuses while a server holds the store, naming the server, then the runs its store records', async () => {
-      const backedUp = await call('backup', {
+      const backedUp = await call('backupCreate', {
         to: track(await mkdtemp(join(tmpdir(), 'archon-restore-conformance-'))),
       });
       if (!backedUp.ok) throw new Error(backedUp.refusal.message);
@@ -113,7 +113,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
         host.home
       );
       try {
-        expect(await call('restore', { backup: path })).toMatchObject({
+        expect(await call('backupRestore', { backup: path })).toMatchObject({
           ok: false,
           refusal: { code: 'server_running', pid: process.pid, port: 3090 },
         });
@@ -127,7 +127,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
         user_message: '',
       });
       try {
-        const outcome = await call('restore', { backup: path });
+        const outcome = await call('backupRestore', { backup: path });
         expect(outcome.ok).toBe(false);
         expect(!outcome.ok && outcome.refusal).toMatchObject({
           code: 'runs_live',

@@ -430,7 +430,13 @@ test('a run started and answered by another process reaches the watch from the s
     const { ref, run } = opened.item as { ref: string; run: { occurrence: string } };
     const { occurrence } = run;
     expect(
-      await operatorOperationCommand(host, 'answer', { ref, text: 'yes' }, false, process.env)
+      await operatorOperationCommand(
+        host,
+        'attentionAnswer',
+        { ref, text: 'yes' },
+        false,
+        process.env
+      )
     ).toBe(0);
     expect(await watch.next('resolved', ofRun(runId, 'resolved'))).toMatchObject({
       occurrence,
@@ -528,7 +534,7 @@ test('fan-out questions have independent stream identities and resolve second fi
         expect(
           await operatorOperationCommand(
             host,
-            'answer',
+            'attentionAnswer',
             { ref: item.ref, choose: [choose] },
             false,
             process.env

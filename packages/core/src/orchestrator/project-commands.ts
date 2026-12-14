@@ -192,7 +192,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
 /**
  * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
  * refusing while something holds one of them. Only the operator or an admin may, as the
- * `removeProject` operation declares and the operator table checks.
+ * `projectRemove` operation declares and the operator table checks.
  */
 export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
   const { args } = parseSlashCommand(message);
@@ -201,7 +201,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
   }
   try {
     if (!(await adminMay(actor, async id => (await userDb.getUserById(id))?.role)))
-      return adminOnlyRefusal(operatorDeclarations.removeProject).message;
+      return adminOnlyRefusal(operatorDeclarations.projectRemove).message;
   } catch (error) {
     if (error instanceof UserLookupFailedError) return error.message;
     throw error;

@@ -1,7 +1,7 @@
 /**
  * A restart: start a stopped run again from its record, fresh, without its completed nodes.
  * This module owns whether a run can be restarted and what start its record describes; the
- * `run_restart` operation writes that start as a receipt, and the host that drains it prepares
+ * `runRestart` operation writes that start as a receipt, and the host that drains it prepares
  * and admits it like any other resource start (`resource-start-host`).
  */
 import { createHash, randomUUID } from 'node:crypto';

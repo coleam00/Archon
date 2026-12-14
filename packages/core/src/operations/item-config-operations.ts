@@ -65,8 +65,8 @@ export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
   inputInvalidRefusalSchema,
 ]);
 
-export const itemConfigRefusals = refusalSet({
-  name: 'ItemConfigRefusal',
+export const itemConfigSetRefusals = refusalSet({
+  name: 'ItemConfigSetRefusal',
   schema: itemConfigRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
@@ -82,7 +82,7 @@ export const itemConfigRefusals = refusalSet({
       'The config file does not read as a run config, or the input is not a project, an optional item and an absolute path',
   },
 });
-const { refuse } = itemConfigRefusals;
+const { refuse } = itemConfigSetRefusals;
 
 export const setItemConfigInputSchema = z.strictObject({
   project: z.string().min(1),
@@ -167,7 +167,7 @@ const itemConfigSet = operation(operatorDeclarations.itemConfigSet, {
   input: setItemConfigInputSchema,
   result: setItemConfigResultSchema,
   refusals: {
-    set: itemConfigRefusals,
+    set: itemConfigSetRefusals,
     codes: ['config_invalid', 'unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input, actor, via) => {

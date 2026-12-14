@@ -6,7 +6,7 @@ import { consumeDetachedResumeReceiptRequest } from '../utils/detached-resume-re
 import { getLog, resolveDiscoveryCwdForCodebase } from './workflow-shared';
 
 /**
- * Continue run `runId` in this process, as the owner of a resume the `run_resume` operation
+ * Continue run `runId` in this process, as the owner of a resume the `runResume` operation
  * admitted: the detached child `cliContinueRun` starts (`workflow run --internal-resume-run`).
  * It admits the run again, now in the process that executes it, then re-executes it through
  * `workflowRunCommand`, which skips its completed nodes. When the launcher asked for a receipt,

@@ -133,10 +133,10 @@ export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('store_unreadable'), message: z.string(), reason: z.string() }),
   inputInvalidRefusalSchema,
 ]);
-export type HomeBackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
+export type BackupRefusal = z.infer<typeof homeBackupRefusalSchema>;
 
-export const homeBackupRefusals = refusalSet({
-  name: 'HomeBackupRefusal',
+export const backupRefusals = refusalSet({
+  name: 'BackupRefusal',
   schema: homeBackupRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
@@ -168,7 +168,7 @@ export const homeBackupRefusals = refusalSet({
   },
 });
 
-export const { refuse } = homeBackupRefusals;
+export const { refuse } = backupRefusals;
 const operation = operationOver<HomeBackupDeps>();
 
 /**
@@ -193,14 +193,14 @@ const storedFileSchema = z.looseObject({
   secret: z.boolean(),
   /** Where a file from outside the home came from. */
   originalPath: z.string().optional(),
-  /** Every item written for this entry: the inventory `listBackups` checks a backup against. */
+  /** Every item written for this entry: the inventory `backupList` checks a backup against. */
   items: z.array(payloadItemSchema),
 });
 
 const notHeldSchema = z.looseObject({ name: z.string(), path: z.string(), reason: z.string() });
 
 /**
- * What a backup holds, read by `listBackups` and by a restore. Loose throughout, so a later
+ * What a backup holds, read by `backupList` and by a restore. Loose throughout, so a later
  * version may add keys and this one still reads its backups.
  */
 export const homeBackupManifestSchema = z.looseObject({
@@ -234,7 +234,7 @@ const fileSummarySchema = z.object({ name: z.string(), secret: z.boolean(), byte
 export const backupHomeInputSchema = z.strictObject({
   to: absolutePath,
   /** Allow a destination inside the home, which deleting the home would delete too. */
-  'inside-home': z.literal(true).optional(),
+  insideHome: z.literal(true).optional(),
 });
 type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
@@ -356,18 +356,18 @@ export function storeRefusal(store: ArchonStoreKind) {
 /** The refusal for a destination inside the home or inside an entry the backup copies. */
 function destinationRefusal(
   home: string,
-  input: Pick<BackupHomeInput, 'to' | 'inside-home'>,
+  input: Pick<BackupHomeInput, 'to' | 'insideHome'>,
   sources: readonly HomeFileSource[]
 ) {
   // Real paths, so a link into the home is inside it too.
   const to = archonHomeIdentity(input.to);
   if (
-    input['inside-home'] !== true &&
+    input.insideHome !== true &&
     isPathInside(archonHomeIdentity(home), to, { includeRoot: true })
   )
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass inside-home to mean it.`,
+      message: `${input.to} is inside the Archon home ${home}, so deleting the home would delete the backup too. Choose a directory outside it, or pass insideHome (--inside-home) to mean it.`,
     });
   // Even where the home is meant, a backup cannot go inside an entry it copies.
   const copiedInto = sources.find(source =>
@@ -376,7 +376,7 @@ function destinationRefusal(
   if (copiedInto !== undefined)
     return refuse({
       code: 'destination_inside_home',
-      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with inside-home.`,
+      message: `${input.to} is inside ${copiedInto.name}, which the backup copies, so it would copy itself. Choose a directory outside the home, or one such as ${join(home, 'backups')} with insideHome (--inside-home).`,
     });
   return undefined;
 }
@@ -387,7 +387,7 @@ function destinationRefusal(
  */
 export function backupTargetRefusal(
   store: ArchonStoreKind,
-  input: Pick<BackupHomeInput, 'to' | 'inside-home'>
+  input: Pick<BackupHomeInput, 'to' | 'insideHome'>
 ) {
   const home = getArchonHome();
   return storeRefusal(store) ?? destinationRefusal(home, input, homeBackupSources(home));
@@ -540,11 +540,11 @@ export async function takeBackup(deps: HomeBackupDeps, input: BackupHomeInput, s
 }
 
 /** Back up the install's database and operator-owned files into a new directory under `to`. */
-const backup = operation(operatorDeclarations.backup, {
+const backupCreate = operation(operatorDeclarations.backupCreate, {
   input: backupHomeInputSchema,
   result: backupHomeResultSchema,
   refusals: {
-    set: homeBackupRefusals,
+    set: backupRefusals,
     codes: ['store_not_copyable', 'store_absent', 'destination_inside_home', 'copy_failed'],
   },
   run: async (deps, input) => takeBackup(deps, input),
@@ -586,7 +586,7 @@ type Listed =
 /**
  * What the backup at `path` holds, from its manifest, with whether the database and each item
  * the manifest lists is there as the manifest records it (its type, and a file's size): the one
- * reader `listBackups` and a restore share.
+ * reader `backupList` and a restore share.
  */
 export type BackupRead =
   | { kind: 'missing' }
@@ -693,10 +693,10 @@ async function readBackups(from: string): Promise<ListBackupsResult> {
 }
 
 /** List the backups in a directory, from their manifests. */
-const listBackups = operation(operatorDeclarations.listBackups, {
+const backupList = operation(operatorDeclarations.backupList, {
   input: listBackupsInputSchema,
   result: listBackupsResultSchema,
-  refusals: { set: homeBackupRefusals, codes: ['destination_missing'] },
+  refusals: { set: backupRefusals, codes: ['destination_missing'] },
   run: async (_deps, { from }) => {
     try {
       return { ok: true, result: await readBackups(from) };
@@ -753,4 +753,4 @@ export async function pruneScheduledBackups(options: {
 }
 
 /** The backup operations; each is an entry on the operator table. */
-export const homeBackupOperationEntries = { backup, listBackups } as const;
+export const homeBackupOperationEntries = { backupCreate, backupList } as const;

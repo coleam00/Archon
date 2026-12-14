@@ -64,7 +64,7 @@ async function exec(
 /** The update's backup: the backup operation, as the operator, into `dir`. */
 export const backupHome: UpdateDeps['backupHome'] = async dir =>
   invokeOperation(
-    operatorOperations.backup,
+    operatorOperations.backupCreate,
     await cliInstallDeps(),
     { to: dir },
     { kind: 'operator' },

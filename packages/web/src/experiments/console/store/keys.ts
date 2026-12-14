@@ -40,7 +40,7 @@ export const K = {
   /** The forge's numbers for the pull requests some runs named. */
   forgeChanges: (projectId: string, changes: readonly { run: string; url: string }[]): string =>
     `forge-changes:${projectId}:${changes.map(c => `${c.run}@${encodeURIComponent(c.url)}`).join(',')}`,
-  /** Every resource's limit, holders and queue (`GET /api/capacity`), install-wide. */
+  /** Every resource's limit, holders and queue (`GET /api/capacity/list`), install-wide. */
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
     `pack-graph:${projectId}:${encodeURIComponent(pack)}`,

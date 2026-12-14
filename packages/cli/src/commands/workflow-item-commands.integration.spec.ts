@@ -841,8 +841,8 @@ test.serial(
     const abandoned = await pending('item-abandon');
     expect(await stops()).toEqual([]);
     for (const [name, item] of [
-      ['run_cancel', 'item-cancel'],
-      ['run_abandon', 'item-abandon'],
+      ['runCancel', 'item-cancel'],
+      ['runAbandon', 'item-abandon'],
     ] as const)
       succeeded(
         await invoke(async host => {

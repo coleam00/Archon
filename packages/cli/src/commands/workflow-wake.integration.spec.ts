@@ -427,7 +427,7 @@ describe('cold CLI continuation host', () => {
         command(f, host =>
           operatorOperationCommand(
             host,
-            'answer',
+            'attentionAnswer',
             { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
             true,
             process.env
@@ -494,13 +494,7 @@ describe('cold CLI continuation host', () => {
     expect(second).not.toBe(first);
     const signal = (ref: string) =>
       command(f, host =>
-        operatorOperationCommand(
-          host,
-          'wait-signal',
-          { 'data-file': input(ref) },
-          true,
-          process.env
-        )
+        operatorOperationCommand(host, 'waitSignal', { 'data-file': input(ref) }, true, process.env)
       );
     const stale = await signal(first);
     expect(stale.exitCode).toBe(2);
@@ -521,7 +515,7 @@ describe('cold CLI continuation host', () => {
     setMetadata(f, '$.isolation', 'container');
     const ref = `${row(f).id}:${metadata(f).wait.pauseId}`;
     const output = await command(f, host =>
-      operatorOperationCommand(host, 'wait-signal', { ref }, true, process.env)
+      operatorOperationCommand(host, 'waitSignal', { ref }, true, process.env)
     );
     expect(output.exitCode).toBe(0);
     expect(output.docs).toMatchObject([

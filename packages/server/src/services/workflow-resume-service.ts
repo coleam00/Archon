@@ -161,7 +161,7 @@ async function startingChat(
 }
 
 /**
- * How this server continues a resume the `run_resume` operation admitted: on its own host, in
+ * How this server continues a resume the `runResume` operation admitted: on its own host, in
  * the web chat the run was started from (whose chat is told), or headless for a run with no
  * chat. A run started from another platform's conversation is not continued here; its refusal
  * names the CLI on the host that runs it.

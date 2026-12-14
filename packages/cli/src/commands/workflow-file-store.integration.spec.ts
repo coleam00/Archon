@@ -317,7 +317,7 @@ test('JSON resume returns a refusal status to the process', async () => {
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const id = randomUUID();
   const result = await inProcess(host =>
-    operatorOperationCommand(host, 'run_resume', { run: id }, true, process.env, f.project)
+    operatorOperationCommand(host, 'runResume', { run: id }, true, process.env, f.project)
   );
   expect(result.code).toBe(2);
   expect(JSON.parse(result.output)).toMatchObject({

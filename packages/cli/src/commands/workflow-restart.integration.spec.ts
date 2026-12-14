@@ -118,14 +118,14 @@ async function archon(
         resume: () =>
           commands.operatorOperationCommand(
             host,
-            'run_resume',
+            'runResume',
             { run: positionals[1] },
             undefined,
             process.env,
             cwd
           ),
         abandon: (abandon: WorkflowRoute) =>
-          runOperation(abandon, operatorCliOperations, 'run_abandon'),
+          runOperation(abandon, operatorCliOperations, 'runAbandon'),
       };
       const handler = routes[positionals[0] as keyof typeof routes];
       const code = await handler(route);

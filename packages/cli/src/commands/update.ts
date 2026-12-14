@@ -19,7 +19,7 @@
  * directory and the move's own change. Its report is printed, never stored; the command line
  * reaches it through `update-entry.ts`.
  */
-import type { BackupHomeResult, HomeBackupRefusal } from '@archon/core/operations/home-backup';
+import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/home-backup';
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
@@ -134,7 +134,7 @@ export interface UpdateDeps {
    * Back up the install into a new directory under `dir`, through the backup operation: the
    * checked database copy and the operator-owned files of the home.
    */
-  backupHome(dir: string): Promise<OperationOutcome<BackupHomeResult, HomeBackupRefusal>>;
+  backupHome(dir: string): Promise<OperationOutcome<BackupHomeResult, BackupRefusal>>;
   /** Quick-installer: the tag of the latest Archon release. */
   latestRelease(): Promise<string>;
   /** Quick-installer: the files of one Archon release. */

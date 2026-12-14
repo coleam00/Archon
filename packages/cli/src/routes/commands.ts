@@ -487,7 +487,7 @@ export async function runIsolation({
   }
   // `isolation list` and `isolation cleanup --days <n> | --merged` are operator operations,
   // routed from their declarations before this; whatever reaches here selected none of them.
-  const { environments, cleanupStale, cleanupMerged } = operatorDeclarations;
+  const { isolationList, isolationCleanupStale, isolationCleanupMerged } = operatorDeclarations;
   const problem =
     subcommand === 'cleanup'
       ? 'Choose a cleanup: by age with --days <n>, or merged worktrees with --merged.'
@@ -498,7 +498,9 @@ export async function runIsolation({
     json,
     [
       problem,
-      ...[environments, cleanupStale, cleanupMerged].map(({ cli }) => operationUsage(cli)),
+      ...[isolationList, isolationCleanupStale, isolationCleanupMerged].map(({ cli }) =>
+        operationUsage(cli)
+      ),
     ].join('\n')
   );
 }

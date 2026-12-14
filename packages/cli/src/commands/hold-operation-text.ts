@@ -66,7 +66,7 @@ type HoldEntries = typeof holdOperationEntries;
 export const HOLD_OPERATION_TEXT: {
   [Name in keyof HoldEntries]: OperationText<HoldEntries[Name]>;
 } = {
-  'hold-set': {
+  holdSet: {
     text: async ({ hold, alreadySet }) => {
       const scope = describeHoldScope(hold.target);
       return alreadySet
@@ -74,7 +74,7 @@ export const HOLD_OPERATION_TEXT: {
         : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Lift with: archon hold lift${scopeFlags(hold.target)}`;
     },
   },
-  'hold-allow': {
+  holdAllow: {
     text: async result =>
       [
         ...result.allows.map(allowLine),
@@ -84,7 +84,7 @@ export const HOLD_OPERATION_TEXT: {
         ...openedLines(result, 'The allow is set'),
       ].join('\n'),
   },
-  'hold-lift': {
+  holdLift: {
     text: async result => {
       const lines =
         result.lifted === 'hold'
@@ -103,7 +103,7 @@ export const HOLD_OPERATION_TEXT: {
       return [...lines, ...openedLines(result, 'The hold is lifted')].join('\n');
     },
   },
-  'hold-list': {
+  holdList: {
     text: async ({ holds, allows }) =>
       [
         ...(holds.length === 0 ? ['No hold is set.'] : []),

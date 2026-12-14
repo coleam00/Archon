@@ -156,7 +156,7 @@ function isolationCallers(host: ConformanceHost): void {
     test('a member lists worktrees', async () => {
       const { codebaseId, envId } = await projectWithRecord('callers-listed', 'present');
       const member = await asUser('member-lists', 'member');
-      const listed = await member.call('environments', {});
+      const listed = await member.call('isolationList', {});
       if (!listed.ok) throw new Error(`refused: ${listed.refusal.code}`);
       const { projects } = listed.result as {
         projects: { codebaseId: string; environments: { id: string }[] }[];
@@ -170,14 +170,14 @@ function isolationCallers(host: ConformanceHost): void {
       // The checkout is there and the worktree is not: the sweep retires the record.
       const { envId } = await projectWithRecord('callers-stale', 'present');
       const member = await asUser('member-stale', 'member');
-      expect(await member.call('cleanupStale', { days: 1000 })).toMatchObject({
+      expect(await member.call('isolationCleanupStale', { days: 1000 })).toMatchObject({
         ok: false,
         refusal: { code: 'not_permitted' },
       });
       expect(await statusOf(envId)).toBe('active');
 
       const admin = await asUser('admin-stale', 'admin');
-      expect(await admin.call('cleanupStale', { days: 1000 })).toMatchObject({ ok: true });
+      expect(await admin.call('isolationCleanupStale', { days: 1000 })).toMatchObject({ ok: true });
       expect(await statusOf(envId)).toBe('destroyed');
     });
 
@@ -185,14 +185,14 @@ function isolationCallers(host: ConformanceHost): void {
       // The checkout is gone: only a sweep run with releaseGone releases the record.
       const { envId } = await projectWithRecord('callers-merged', 'gone');
       const member = await asUser('member-merged', 'member');
-      expect(await member.call('cleanupMerged', { releaseGone: true })).toMatchObject({
+      expect(await member.call('isolationCleanupMerged', { releaseGone: true })).toMatchObject({
         ok: false,
         refusal: { code: 'not_permitted' },
       });
       expect(await statusOf(envId)).toBe('active');
 
       const admin = await asUser('admin-merged', 'admin');
-      expect(await admin.call('cleanupMerged', { releaseGone: true })).toMatchObject({
+      expect(await admin.call('isolationCleanupMerged', { releaseGone: true })).toMatchObject({
         ok: true,
       });
       expect(await statusOf(envId)).toBe('destroyed');
@@ -220,7 +220,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
     return run.id;
   }
   async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
-    return operatorApp(host.deps).request(`/api/workflows/runs/${verb}`, {
+    return operatorApp(host.deps).request(`/api/run/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
       body: JSON.stringify(body),

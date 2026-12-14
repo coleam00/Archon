@@ -291,7 +291,7 @@ describe('the attention queue over HTTP', () => {
       for (const item of items) {
         expect(item.kind).toBe('attention');
         // Each child reads by its own ref, the one read of a single item.
-        const read = await app.request(`/api/attention/item?ref=${encodeURIComponent(item.ref)}`);
+        const read = await app.request(`/api/attention/get?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);
         expect(await read.json()).toEqual({ item });
       }

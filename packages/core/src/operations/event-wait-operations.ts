@@ -1,5 +1,5 @@
 /**
- * Signal an event wait by its ref: the implementation of the `wait-signal` declaration in
+ * Signal an event wait by its ref: the implementation of the `waitSignal` declaration in
  * `./operator-declarations`. The ref is the one a run shows wherever it shows its wait
  * (`eventWaitRef`): its run and the wait's occurrence. Signalling records the event and its
  * data on the wait, and the surface's `continueSignaledWait` then continues the run, or says
@@ -144,7 +144,7 @@ function notThisWait(read: AttentionItemRead, current: string | undefined, ref: 
 }
 
 /** Signal the event wait a ref names, with optional data as its payload. */
-const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], {
+const waitSignal = operationOver<SignalDeps>()(operatorDeclarations.waitSignal, {
   input: signalEventWaitInputSchema,
   result: signalEventWaitResultSchema,
   refusals: {
@@ -159,7 +159,7 @@ const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], 
     ],
   },
   run: async (deps, input, actor) => {
-    // The read `get` makes, on the one resolver every ref-addressed operation reads through.
+    // The read `attentionGet` makes, on the one resolver every ref-addressed operation reads through.
     // A healthy event wait is not a queue item, so it is read from the run the resolver
     // returns with the ref.
     const read = await readAttentionItem(deps, input.ref);
@@ -173,4 +173,4 @@ const signal = operationOver<SignalDeps>()(operatorDeclarations['wait-signal'], 
 });
 
 /** The event-wait operations; each is an entry on the operator table. */
-export const eventWaitOperationEntries = { 'wait-signal': signal } as const;
+export const eventWaitOperationEntries = { waitSignal } as const;

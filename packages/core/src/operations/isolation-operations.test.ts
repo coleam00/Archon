@@ -258,7 +258,7 @@ describe('sweepMergedCleanup', () => {
       kind: 'repository-gone',
       released: false,
       reason: '/repo does not exist; its environments were not checked',
-      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+      release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/worktrees/x' },
         { branchName: 'probe/y', workingPath: '/worktrees/y' },
@@ -487,7 +487,7 @@ describe('sweepStaleCleanup', () => {
     expect(project).toMatchObject({
       repositoryGone: {
         reason: '/repo does not exist; its environments were not checked',
-        release: { operation: 'cleanupMerged', input: { releaseGone: true } },
+        release: { operation: 'isolationCleanupMerged', input: { releaseGone: true } },
         environments: [{ branchName: 'gone', workingPath: '/w/gone' }],
       },
       ghostsReconciled: 0,

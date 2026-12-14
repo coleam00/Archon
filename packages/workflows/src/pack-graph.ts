@@ -250,7 +250,7 @@ export const packGraphSchema = z.object({
   /**
    * How much runs at once: each resource the pack's registered arrows start work on, its
    * stages, and the capacity those files name (`declared`, null when none does). The limit
-   * admission applies, its holders and its queue are `capacity list`'s (`GET /api/capacity`).
+   * admission applies, its holders and its queue are `capacity list`'s (`GET /api/capacity/list`).
    */
   capacity: z.array(
     z.object({

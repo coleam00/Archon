@@ -14,7 +14,8 @@ import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, declaredFlags, inputFlag } from '../args';
+import { kebab } from '@archon/core/operations/operation-names';
+import { type CliFlag, declaredFlags } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -73,7 +74,7 @@ export function operationFlags(cli: CliAddress): readonly string[] {
 
 /** How the input flag of `key` is written with its value placeholder: `--ref <ref>`, or `--all`. */
 export function inputFlagSpec(key: string, input: CliInputFlag): string {
-  return 'value' in input ? `--${inputFlag(key)} ${input.value}` : `--${inputFlag(key)}`;
+  return 'value' in input ? `--${kebab(key)} ${input.value}` : `--${kebab(key)}`;
 }
 
 /** The input flags declared for `cli`, in declaration order. */
@@ -134,7 +135,7 @@ function selects(cli: CliAddress, flags: Flags): boolean {
   if (cli.modeFlag !== undefined) return flags[cli.modeFlag.flag] === true;
   return (
     cli.selectedBy === undefined ||
-    flags[inputFlag(cli.selectedBy)] !== undefined ||
+    flags[kebab(cli.selectedBy)] !== undefined ||
     flags['data-file'] !== undefined
   );
 }

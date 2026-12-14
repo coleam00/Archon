@@ -235,9 +235,9 @@ can fail before either write.
 ## `isolation list` Flow
 
 `isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are the
-`environments`, `cleanupStale` and `cleanupMerged` entries of the operator operation table
+`isolationList`, `isolationCleanupStale` and `isolationCleanupMerged` entries of the operator operation table
 (`packages/core/src/operations/isolation-operations.ts`), routed from their declarations
-like every operator operation. `--merged` is the `cleanupMerged` address's mode flag: it
+like every operator operation. `--merged` is the `isolationCleanupMerged` address's mode flag: it
 selects that entry and carries no input. Each run refuses a file-store install. The CLI
 only prints the result (`packages/cli/src/commands/isolation-operation-text.ts`).
 
@@ -261,7 +261,7 @@ archon isolation list → environments operation
      or run lookup failed
 ```
 
-**Code:** `packages/core/src/operations/isolation-operations.ts` (`environments`,
+**Code:** `packages/core/src/operations/isolation-operations.ts` (`isolationList`,
 `listEnvironments`), `packages/core/src/services/cleanup/containers.ts`
 (`listContainerEnvironments`), `packages/core/src/db/workflow-run-reads.ts`
 (`getRunByIsolationEnvId`).
@@ -311,7 +311,7 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
 
 ## `isolation cleanup --merged` Flow
 
-1. The `cleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
+1. The `isolationCleanupMerged` operation's `sweepMergedCleanup` reads the codebases with an active
    worktree through `listWorktreeCodebases`, which reconciles nothing (unlike the stale
    sweep's per-project reconciliation), and calls `cleanupMergedWorktrees` for
    each codebase. A codebase whose sweep throws is reported as `failed` and the next one is

@@ -16,11 +16,14 @@ import {
 import { UserLookupFailedError, type RunActor } from './run-authorization';
 
 const operation = operationOver<object>();
+/** A resolved declaration under any name, as `declareOperations` would give one. */
 const declaration = <const P extends OperationPermission = 'anyone'>(
   name: string,
   permission = 'anyone' as P
 ) =>
   ({
+    resource: 'test',
+    action: name,
     name,
     permission,
     cli: {

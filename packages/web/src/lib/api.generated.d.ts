@@ -1963,7 +1963,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/attention/item': {
+  '/api/attention/get': {
     parameters: {
       query?: never;
       header?: never;
@@ -1988,7 +1988,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['GetAttentionItemResponse'];
+            'application/json': components['schemas']['AttentionGetResult'];
           };
         };
         /** @description The request does not fit the item */
@@ -2056,7 +2056,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['AnswerAttentionItemBody'];
+          'application/json': components['schemas']['AttentionAnswerInput'];
         };
       };
       responses: {
@@ -2066,7 +2066,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AnswerAttentionItemResponse'];
+            'application/json': components['schemas']['AttentionAnswerResult'];
           };
         };
         /** @description The request does not fit the item */
@@ -2159,7 +2159,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['WithdrawAttentionItemBody'];
+          'application/json': components['schemas']['AttentionWithdrawInput'];
         };
       };
       responses: {
@@ -2169,7 +2169,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['WithdrawAttentionItemResponse'];
+            'application/json': components['schemas']['AttentionWithdrawResult'];
           };
         };
         /** @description The request does not fit the item */
@@ -2262,7 +2262,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['LabelAttentionItemBody'];
+          'application/json': components['schemas']['AttentionLabelInput'];
         };
       };
       responses: {
@@ -2272,7 +2272,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LabelAttentionItemResponse'];
+            'application/json': components['schemas']['AttentionLabelResult'];
           };
         };
         /** @description The request does not fit the item */
@@ -2365,7 +2365,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['AttentionFeedBody'];
+          'application/json': components['schemas']['AttentionFeedInput'];
         };
       };
       responses: {
@@ -2375,7 +2375,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AttentionFeedResponse'];
+            'application/json': components['schemas']['AttentionFeedResult'];
           };
         };
         /** @description The cursor is not one this install signed, or the request does not fit */
@@ -2422,7 +2422,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/waits/signal': {
+  '/api/wait/signal': {
     parameters: {
       query?: never;
       header?: never;
@@ -2441,7 +2441,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['SignalEventWaitBody'];
+          'application/json': components['schemas']['WaitSignalInput'];
         };
       };
       responses: {
@@ -2451,7 +2451,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['SignalEventWaitResponse'];
+            'application/json': components['schemas']['WaitSignalResult'];
           };
         };
         /** @description The request does not fit the item */
@@ -2525,7 +2525,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/projects/base-branch': {
+  '/api/project/set': {
     parameters: {
       query?: never;
       header?: never;
@@ -2544,7 +2544,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['SetProjectBaseBranchBody'];
+          'application/json': components['schemas']['ProjectSetInput'];
         };
       };
       responses: {
@@ -2554,7 +2554,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['SetProjectBaseBranchResponse'];
+            'application/json': components['schemas']['ProjectSetResult'];
           };
         };
         /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
@@ -2619,7 +2619,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/projects/remove': {
+  '/api/project/remove': {
     parameters: {
       query?: never;
       header?: never;
@@ -2638,7 +2638,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['RemoveProjectBody'];
+          'application/json': components['schemas']['ProjectRemoveInput'];
         };
       };
       responses: {
@@ -2648,7 +2648,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['RemoveProjectResponse'];
+            'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
         /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
@@ -2724,7 +2724,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/triggers/retry': {
+  '/api/trigger/retry': {
     parameters: {
       query?: never;
       header?: never;
@@ -2743,7 +2743,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['TriggerRetryBody'];
+          'application/json': components['schemas']['TriggerRetryInput'];
         };
       };
       responses: {
@@ -2753,7 +2753,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['TriggerRetryResponse'];
+            'application/json': components['schemas']['TriggerRetryResult'];
           };
         };
         /** @description The request does not name one refused start or one stopped item */
@@ -2827,7 +2827,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/cancel': {
+  '/api/run/cancel': {
     parameters: {
       query?: never;
       header?: never;
@@ -2846,7 +2846,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['CancelRunBody'];
+          'application/json': components['schemas']['RunCancelInput'];
         };
       };
       responses: {
@@ -2856,7 +2856,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['CancelRunResponse'];
+            'application/json': components['schemas']['RunCancelResult'];
           };
         };
         /** @description The target is not one run or one item of one project */
@@ -2930,7 +2930,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/abandon': {
+  '/api/run/abandon': {
     parameters: {
       query?: never;
       header?: never;
@@ -2949,7 +2949,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['AbandonRunBody'];
+          'application/json': components['schemas']['RunAbandonInput'];
         };
       };
       responses: {
@@ -2959,7 +2959,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AbandonRunResponse'];
+            'application/json': components['schemas']['RunAbandonResult'];
           };
         };
         /** @description The target is not one run or one item of one project */
@@ -3033,7 +3033,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/pause': {
+  '/api/run/pause': {
     parameters: {
       query?: never;
       header?: never;
@@ -3052,7 +3052,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['PauseRunBody'];
+          'application/json': components['schemas']['RunPauseInput'];
         };
       };
       responses: {
@@ -3062,7 +3062,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['PauseRunResponse'];
+            'application/json': components['schemas']['RunPauseResult'];
           };
         };
         /** @description The target is not one run or one item of one project */
@@ -3136,7 +3136,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/resume': {
+  '/api/run/resume': {
     parameters: {
       query?: never;
       header?: never;
@@ -3155,7 +3155,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['ResumeRunBody'];
+          'application/json': components['schemas']['RunResumeInput'];
         };
       };
       responses: {
@@ -3165,7 +3165,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ResumeRunResponse'];
+            'application/json': components['schemas']['RunResumeResult'];
           };
         };
         /** @description The target is not one run or one item of one project */
@@ -3239,7 +3239,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/restart': {
+  '/api/run/restart': {
     parameters: {
       query?: never;
       header?: never;
@@ -3258,7 +3258,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['RestartRunBody'];
+          'application/json': components['schemas']['RunRestartInput'];
         };
       };
       responses: {
@@ -3268,7 +3268,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['RestartRunResponse'];
+            'application/json': components['schemas']['RunRestartResult'];
           };
         };
         /** @description The target is not one run or one item of one project */
@@ -3342,7 +3342,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/items/config': {
+  '/api/item/config-set': {
     parameters: {
       query?: never;
       header?: never;
@@ -3361,7 +3361,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['SetItemConfigBody'];
+          'application/json': components['schemas']['ItemConfigSetInput'];
         };
       };
       responses: {
@@ -3371,7 +3371,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['SetItemConfigResponse'];
+            'application/json': components['schemas']['ItemConfigSetResult'];
           };
         };
         /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
@@ -3380,7 +3380,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemConfigRefusalError'];
+            'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
         /** @description Only the operator or an admin may change the config items run on */
@@ -3389,7 +3389,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemConfigRefusalError'];
+            'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
         /** @description No project, or no item in it, matches the target */
@@ -3398,7 +3398,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemConfigRefusalError'];
+            'application/json': components['schemas']['ItemConfigSetRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -3436,7 +3436,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/capacity': {
+  '/api/capacity/list': {
     parameters: {
       query?: never;
       header?: never;
@@ -3461,7 +3461,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ListCapacityResponse'];
+            'application/json': components['schemas']['CapacityListResult'];
           };
         };
         /** @description The input does not fit: a resource name and a positive whole number */
@@ -3520,7 +3520,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['SetCapacityBody'];
+          'application/json': components['schemas']['CapacitySetInput'];
         };
       };
       responses: {
@@ -3530,7 +3530,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['SetCapacityResponse'];
+            'application/json': components['schemas']['CapacitySetResult'];
           };
         };
         /** @description The input does not fit: a resource name and a positive whole number */
@@ -3595,7 +3595,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/isolation/environments': {
+  '/api/isolation/list': {
     parameters: {
       query?: never;
       header?: never;
@@ -3618,7 +3618,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ListIsolationEnvironmentsResponse'];
+            'application/json': components['schemas']['IsolationListResult'];
           };
         };
         /** @description The input does not fit the operation */
@@ -3649,7 +3649,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/isolation/cleanup/stale': {
+  '/api/isolation/cleanup-stale': {
     parameters: {
       query?: never;
       header?: never;
@@ -3668,7 +3668,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['CleanupStaleEnvironmentsBody'];
+          'application/json': components['schemas']['IsolationCleanupStaleInput'];
         };
       };
       responses: {
@@ -3678,7 +3678,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['CleanupStaleEnvironmentsResponse'];
+            'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
         /** @description The input does not fit the operation */
@@ -3734,7 +3734,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/isolation/cleanup/merged': {
+  '/api/isolation/cleanup-merged': {
     parameters: {
       query?: never;
       header?: never;
@@ -3753,7 +3753,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['CleanupMergedWorktreesBody'];
+          'application/json': components['schemas']['IsolationCleanupMergedInput'];
         };
       };
       responses: {
@@ -3763,7 +3763,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['CleanupMergedWorktreesResponse'];
+            'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
         /** @description The input does not fit the operation */
@@ -3819,7 +3819,103 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/home/backups': {
+  '/api/backup/create': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Back up the install's database and operator files to a directory */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['BackupCreateInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupCreateResult'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['BackupRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/backup/list': {
     parameters: {
       query?: never;
       header?: never;
@@ -3844,7 +3940,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ListBackupsResponse'];
+            'application/json': components['schemas']['BackupListResult'];
           };
         };
         /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
@@ -3853,7 +3949,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description Only the operator or an admin may back up, list or restore the install */
@@ -3862,7 +3958,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description The directory to list, or the backup to restore, does not exist */
@@ -3871,7 +3967,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description Server error */
@@ -3895,94 +3991,14 @@ export interface paths {
       };
     };
     put?: never;
-    /** Back up the install's database and operator files to a directory */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['BackupHomeBody'];
-        };
-      };
-      responses: {
-        /** @description Done, or nothing changed because it already was */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['BackupHomeResponse'];
-          };
-        };
-        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
-          };
-        };
-        /** @description Only the operator or an admin may back up, list or restore the install */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
-          };
-        };
-        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
-          };
-        };
-        /** @description The body is not a JSON document */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json':
-              | components['schemas']['HomeBackupRefusalError']
-              | components['schemas']['Error'];
-          };
-        };
-        /** @description The caller could not be looked up */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
     patch?: never;
     trace?: never;
   };
-  '/api/home/restore': {
+  '/api/backup/restore': {
     parameters: {
       query?: never;
       header?: never;
@@ -4001,7 +4017,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['RestoreHomeBody'];
+          'application/json': components['schemas']['BackupRestoreInput'];
         };
       };
       responses: {
@@ -4011,7 +4027,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['RestoreHomeResponse'];
+            'application/json': components['schemas']['BackupRestoreResult'];
           };
         };
         /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
@@ -4020,7 +4036,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description Only the operator or an admin may back up, list or restore the install */
@@ -4029,7 +4045,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description The directory to list, or the backup to restore, does not exist */
@@ -4038,7 +4054,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
@@ -4047,7 +4063,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HomeBackupRefusalError'];
+            'application/json': components['schemas']['BackupRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -4066,7 +4082,7 @@ export interface paths {
           };
           content: {
             'application/json':
-              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['BackupRefusalError']
               | components['schemas']['Error'];
           };
         };
@@ -4087,7 +4103,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/holds/set': {
+  '/api/hold/set': {
     parameters: {
       query?: never;
       header?: never;
@@ -4106,7 +4122,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['SetHoldBody'];
+          'application/json': components['schemas']['HoldSetInput'];
         };
       };
       responses: {
@@ -4116,7 +4132,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['SetHoldResponse'];
+            'application/json': components['schemas']['HoldSetResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -4190,7 +4206,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/holds/allow': {
+  '/api/hold/allow': {
     parameters: {
       query?: never;
       header?: never;
@@ -4209,7 +4225,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['AllowHoldBody'];
+          'application/json': components['schemas']['HoldAllowInput'];
         };
       };
       responses: {
@@ -4219,7 +4235,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AllowHoldResponse'];
+            'application/json': components['schemas']['HoldAllowResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -4293,7 +4309,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/holds/lift': {
+  '/api/hold/lift': {
     parameters: {
       query?: never;
       header?: never;
@@ -4312,7 +4328,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['LiftHoldBody'];
+          'application/json': components['schemas']['HoldLiftInput'];
         };
       };
       responses: {
@@ -4322,7 +4338,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LiftHoldResponse'];
+            'application/json': components['schemas']['HoldLiftResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -4396,7 +4412,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/holds': {
+  '/api/hold/list': {
     parameters: {
       query?: never;
       header?: never;
@@ -4419,7 +4435,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Holds'];
+            'application/json': components['schemas']['HoldListResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -8209,7 +8225,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
-      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
@@ -9347,7 +9363,7 @@ export interface components {
             };
           }[];
         };
-    GetAttentionItemResponse: {
+    AttentionGetResult: {
       item: components['schemas']['AttentionQueueItem'];
     };
     AttentionRefusalError: {
@@ -9432,7 +9448,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    AnswerAttentionItemResponse:
+    AttentionAnswerResult:
       | {
           ref: string;
           unchanged: boolean;
@@ -9472,14 +9488,14 @@ export interface components {
           continues: boolean;
           resumeCommand?: string;
         };
-    AnswerAttentionItemBody: {
+    AttentionAnswerInput: {
       ref: string;
       choose?: string[];
       /** @enum {boolean} */
       recommended?: true;
       text?: string;
     };
-    WithdrawAttentionItemResponse: {
+    AttentionWithdrawResult: {
       ref: string;
       unchanged: boolean;
       settled?: boolean;
@@ -9505,10 +9521,10 @@ export interface components {
       action: 'withdraw';
       item: components['schemas']['AttentionQueueItem'];
     };
-    WithdrawAttentionItemBody: {
+    AttentionWithdrawInput: {
       ref: string;
     };
-    LabelAttentionItemResponse: {
+    AttentionLabelResult: {
       ref: string;
       /** @enum {string} */
       action: 'label';
@@ -9518,14 +9534,14 @@ export interface components {
         [key: string]: string;
       };
     };
-    LabelAttentionItemBody: {
+    AttentionLabelInput: {
       ref: string;
       set?: {
         [key: string]: string;
       };
       unset?: string[];
     };
-    AttentionFeedResponse:
+    AttentionFeedResult:
       | {
           /** @enum {string} */
           outcome: 'changed';
@@ -9574,7 +9590,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    AttentionFeedBody: {
+    AttentionFeedInput: {
       after?: string;
       timeout?: number;
       project?: string;
@@ -9584,7 +9600,7 @@ export interface components {
         [key: string]: string;
       };
     };
-    SignalEventWaitResponse: {
+    WaitSignalResult: {
       ref: string;
       /** @enum {string} */
       action: 'signal';
@@ -9718,11 +9734,11 @@ export interface components {
             kind: 'not_scheduled';
           };
     };
-    SignalEventWaitBody: {
+    WaitSignalInput: {
       ref: string;
       data?: unknown;
     };
-    SetProjectBaseBranchResponse: {
+    ProjectSetResult: {
       project: {
         id: string;
         name: string;
@@ -9781,24 +9797,24 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    SetProjectBaseBranchBody: {
+    ProjectSetInput: {
       project: string;
       baseBranch?: string;
       /** @enum {boolean} */
       clearBaseBranch?: true;
     };
-    RemoveProjectResponse: {
+    ProjectRemoveResult: {
       removed: {
         id: string;
         name: string;
       };
     };
-    RemoveProjectBody: {
+    ProjectRemoveInput: {
       project: string;
       /** @enum {boolean} */
       force?: true;
     };
-    TriggerRetryResponse:
+    TriggerRetryResult:
       | {
           receiptId: string;
           retries: string;
@@ -10000,7 +10016,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    TriggerRetryBody:
+    TriggerRetryInput:
       | {
           receipt: string;
           binding?: string;
@@ -10008,7 +10024,7 @@ export interface components {
       | {
           ref: string;
         };
-    CancelRunResponse: {
+    RunCancelResult: {
       runs: (
         | {
             runId: string;
@@ -10195,7 +10211,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    CancelRunBody:
+    RunCancelInput:
       | {
           run: string;
         }
@@ -10205,7 +10221,7 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
-    AbandonRunResponse: {
+    RunAbandonResult: {
       runs: {
         runId: string;
         workflowName: string;
@@ -10374,7 +10390,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    AbandonRunBody:
+    RunAbandonInput:
       | {
           run: string;
         }
@@ -10384,7 +10400,7 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
-    PauseRunResponse: {
+    RunPauseResult: {
       runs: {
         runId: string;
         workflowName: string;
@@ -10519,7 +10535,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    PauseRunBody:
+    RunPauseInput:
       | {
           run: string;
         }
@@ -10529,7 +10545,7 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
-    ResumeRunResponse: {
+    RunResumeResult: {
       runs: {
         runId: string;
         workflowName: string;
@@ -10904,7 +10920,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    ResumeRunBody:
+    RunResumeInput:
       | {
           run: string;
         }
@@ -10914,7 +10930,7 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
-    RestartRunResponse: {
+    RunRestartResult: {
       runs: {
         runId: string;
         workflowName: string;
@@ -11094,7 +11110,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    RestartRunBody:
+    RunRestartInput:
       | {
           run: string;
         }
@@ -11102,7 +11118,7 @@ export interface components {
           project: string;
           item: string;
         };
-    SetItemConfigResponse: {
+    ItemConfigSetResult: {
       items: {
         item: {
           projectKey: string;
@@ -11153,11 +11169,11 @@ export interface components {
         key: string;
       }[];
     };
-    ItemConfigRefusalError: {
+    ItemConfigSetRefusalError: {
       error: string;
-      refusal: components['schemas']['ItemConfigRefusal'];
+      refusal: components['schemas']['ItemConfigSetRefusal'];
     };
-    ItemConfigRefusal:
+    ItemConfigSetRefusal:
       | {
           /** @enum {string} */
           code: 'not_permitted';
@@ -11192,12 +11208,12 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    SetItemConfigBody: {
+    ItemConfigSetInput: {
       project: string;
       item?: string;
       config: string;
     };
-    ListCapacityResponse: {
+    CapacityListResult: {
       resources: {
         resource: string;
         limit: number;
@@ -11234,7 +11250,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    SetCapacityResponse: {
+    CapacitySetResult: {
       resource: string;
       limit: number;
       previous: number | null;
@@ -11260,11 +11276,11 @@ export interface components {
       } | null;
       undrainedHosts: string[];
     };
-    SetCapacityBody: {
+    CapacitySetInput: {
       resource: string;
       limit: number;
     };
-    ListIsolationEnvironmentsResponse: {
+    IsolationListResult: {
       projects: {
         codebaseId: string;
         repositoryUrl: string | null;
@@ -11308,7 +11324,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    CleanupStaleEnvironmentsResponse: {
+    IsolationCleanupStaleResult: {
       days: number;
       projects: {
         codebaseId: string;
@@ -11318,7 +11334,7 @@ export interface components {
           reason: string;
           release: {
             /** @enum {string} */
-            operation: 'cleanupMerged';
+            operation: 'isolationCleanupMerged';
             input: {
               /** @enum {boolean} */
               releaseGone: true;
@@ -11390,10 +11406,10 @@ export interface components {
         notChecked: number;
       };
     };
-    CleanupStaleEnvironmentsBody: {
+    IsolationCleanupStaleInput: {
       days: number;
     };
-    CleanupMergedWorktreesResponse: {
+    IsolationCleanupMergedResult: {
       projects: ({
         codebaseId: string;
         repositoryUrl: string | null;
@@ -11428,7 +11444,7 @@ export interface components {
             reason: string;
             release: {
               /** @enum {string} */
-              operation: 'cleanupMerged';
+              operation: 'isolationCleanupMerged';
               input: {
                 /** @enum {boolean} */
                 releaseGone: true;
@@ -11493,11 +11509,11 @@ export interface components {
         notChecked: number;
       };
     };
-    CleanupMergedWorktreesBody: {
+    IsolationCleanupMergedInput: {
       includeClosed?: boolean;
       releaseGone?: boolean;
     };
-    BackupHomeResponse: {
+    BackupCreateResult: {
       path: string;
       takenAt: string;
       database: {
@@ -11517,11 +11533,11 @@ export interface components {
         reason: string;
       }[];
     };
-    HomeBackupRefusalError: {
+    BackupRefusalError: {
       error: string;
-      refusal: components['schemas']['HomeBackupRefusal'];
+      refusal: components['schemas']['BackupRefusal'];
     };
-    HomeBackupRefusal:
+    BackupRefusal:
       | {
           /** @enum {string} */
           code: 'not_permitted';
@@ -11620,12 +11636,12 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    BackupHomeBody: {
+    BackupCreateInput: {
       to: string;
       /** @enum {boolean} */
-      'inside-home'?: true;
+      insideHome?: true;
     };
-    ListBackupsResponse: {
+    BackupListResult: {
       backups: {
         name: string;
         path: string;
@@ -11660,7 +11676,7 @@ export interface components {
         reason: string;
       }[];
     };
-    RestoreHomeResponse: {
+    BackupRestoreResult: {
       backup: string;
       takenAt: string;
       fromHome: string;
@@ -11692,10 +11708,10 @@ export interface components {
         };
       };
     };
-    RestoreHomeBody: {
+    BackupRestoreInput: {
       backup: string;
     };
-    SetHoldResponse: {
+    HoldSetResult: {
       hold: {
         id: string;
         target:
@@ -11774,12 +11790,12 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    SetHoldBody: {
+    HoldSetInput: {
       project?: string;
       item?: string;
       reason?: string;
     };
-    AllowHoldResponse: {
+    HoldAllowResult: {
       allows: {
         target:
           | {
@@ -11914,12 +11930,12 @@ export interface components {
       }[];
       undrainedHosts: string[];
     };
-    AllowHoldBody: {
+    HoldAllowInput: {
       project: string;
       item?: string;
       reason?: string;
     };
-    LiftHoldResponse:
+    HoldLiftResult:
       | {
           /** @enum {string} */
           lifted: 'hold';
@@ -12219,11 +12235,11 @@ export interface components {
           }[];
           undrainedHosts: string[];
         };
-    LiftHoldBody: {
+    HoldLiftInput: {
       project?: string;
       item?: string;
     };
-    Holds: {
+    HoldListResult: {
       holds: {
         id: string;
         target:
@@ -14321,7 +14337,7 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
-      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      /** @description The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
       event_wait_ref: string | null;
     };
     /** @enum {string|null} */

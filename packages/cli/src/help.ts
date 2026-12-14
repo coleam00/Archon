@@ -21,7 +21,8 @@ import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { type CommandMode, modeOf } from './accepted-flags';
 import { operationFlags } from './routes/operator-operations';
-import { GLOBAL_FLAGS, inputFlag } from './args';
+import { kebab } from '@archon/core/operations/operation-names';
+import { GLOBAL_FLAGS } from './args';
 import { flagsIn, inputFlagRows, OPERATION_FLAG_ROWS, orderedFlags } from './help-table/options';
 import { stateHelp } from './help-table/state';
 import { trackerHelp } from './help-table/tracker';
@@ -156,8 +157,8 @@ function flagGroupsFor(
         : selectedBy === undefined
           ? undefined
           : {
-              flag: inputFlag(selectedBy),
-              title: `Options with --${inputFlag(selectedBy)} or --data-file:`,
+              flag: kebab(selectedBy),
+              title: `Options with --${kebab(selectedBy)} or --data-file:`,
             };
     const mode = selector === undefined ? undefined : modeOf(path, { [selector.flag]: true });
     return mode === undefined || selector === undefined ? [] : [{ title: selector.title, mode }];

@@ -29,11 +29,11 @@ export const operatorHelp: HelpGroup = {
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
     operationEntry(
-      'setBaseBranch',
+      'projectSet',
       "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
     ),
     operationEntry(
-      'removeProject',
+      'projectRemove',
       'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts'
     ),
     {
@@ -42,18 +42,18 @@ export const operatorHelp: HelpGroup = {
       description: 'Start configured workflows and inspect durable resource admission',
     },
     operationEntry(
-      'hold-set',
+      'holdSet',
       'Hold new runs on the install, a --project or an --item in it; running runs continue'
     ),
     operationEntry(
-      'hold-allow',
+      'holdAllow',
       'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts'
     ),
     operationEntry(
-      'hold-lift',
+      'holdLift',
       'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
-    operationEntry('hold-list', 'List every hold and every allow through one'),
+    operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(
       'capacityList',
       "Show each resource's limit and its source, holders and queue (--resource <name> for one)"

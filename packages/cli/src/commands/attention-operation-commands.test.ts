@@ -24,7 +24,7 @@ const names = operationNames(attentionOperationEntries);
  */
 const BY_REF = { argv: ['--ref', 'ask:a1'], input: { ref: 'ask:a1' } };
 const CASES: Partial<Record<(typeof names)[number], { argv: string[]; input: object }>> = {
-  label: {
+  attentionLabel: {
     argv: [...BY_REF.argv, '--set', 'class=ci'],
     input: { ...BY_REF.input, set: { class: 'ci' } },
   },
@@ -89,7 +89,7 @@ test.each([
   [['workflow', 'signal', '--ref', 'r', '--data', '{}']],
 ])('%p is refused, and no signal runs', async argv => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-signal-commands-')));
-  const run = spyOn(operatorOperations['wait-signal'], 'run');
+  const run = spyOn(operatorOperations.waitSignal, 'run');
   try {
     const { status } = await captureCli([...argv, '--json', '--cwd', home], {
       ARCHON_HOME: home,
@@ -127,7 +127,7 @@ test('--chat-project-id on a ref is refused with the text it has always had', as
   expect(status).toBe(1);
   expect((JSON.parse(stdout) as { error: string }).error).toBe(
     '--chat-project-id does not apply to a ref: a ref names one item across the install, and project scope on refs comes in a later change.\n' +
-      operationUsage(operatorOperations.withdraw.cli)
+      operationUsage(operatorOperations.attentionWithdraw.cli)
   );
 });
 

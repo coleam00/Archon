@@ -240,14 +240,14 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Notices | `archon workflow attention --notices --since <duration\|ISO> --json [--label k=v]… [--count-by project\|label:<key>]` | none yet |
 | Stream | `archon workflow attention --watch [--notices \| --protocol [--after <cursor>]] --json [--project … \| --all] [--label k=v]…` | `GET /api/runs/attention/stream?project=…&label=…&level=…` (SSE) |
 | Wait for a change | `archon workflow attention --wait [--after <cursor>] [--timeout <seconds>] --json [--project <id\|name\|key> \| --all] [--label k=v]…` | `POST /api/attention/feed` |
-| Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/item?ref=<ref>` |
-| Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/item?ref=<ref>` |
+| Read one | `archon workflow attention <run-id> --json` | by its ref: `GET /api/attention/get?ref=<ref>` |
+| Read one by ref | `archon workflow attention --ref <ref> --json` | `GET /api/attention/get?ref=<ref>` |
 | Label | `archon workflow label --ref <ref> [--set k=v]… [--unset k]…` | `POST /api/attention/label` |
 | Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
-| Retry a refused start | `archon trigger retry --receipt <receipt-id> [--binding <binding-id>]` | `POST /api/triggers/retry` |
-| Finish a hand-off an unread trigger file left incomplete | `archon trigger retry --ref stopped:<run-id>` | `POST /api/triggers/retry` |
-| Give up on the run | `archon workflow abandon --run <run-id>` | `POST /api/workflows/runs/abandon` |
+| Retry a refused start | `archon trigger retry --receipt <receipt-id> [--binding <binding-id>]` | `POST /api/trigger/retry` |
+| Finish a hand-off an unread trigger file left incomplete | `archon trigger retry --ref stopped:<run-id>` | `POST /api/trigger/retry` |
+| Give up on the run | `archon workflow abandon --run <run-id>` | `POST /api/run/abandon` |
 
 An unreadable stored origin cannot become an item. Batch list and count results instead include
 an optional `degraded` array with one `{ "type": "degraded", "reason": "run_unreadable", "runId": "<id>" }`

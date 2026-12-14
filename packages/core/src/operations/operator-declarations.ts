@@ -1,15 +1,18 @@
 /**
- * What each operator operation is, as plain data: its name, who may use it, its CLI address
- * (with the help of its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
- * implementation, and the type of that join checks the declaration against the
- * implementation's input, so the two cannot drift.
+ * What each operator operation is, as plain data: its resource and action, who may use it,
+ * its CLI address (with the help of its input flags) and its HTTP method and text. Its name,
+ * route, OpenAPI type names and default CLI command are derived from the resource and action
+ * (`declareOperations`), and a declaration that states one does not compile. The operator
+ * table (`./operator-operations`) joins every declaration here to its implementation, and the
+ * type of that join checks the declaration against the implementation's input, so the two
+ * cannot drift.
  *
  * The CLI reads this module at startup, to parse, route and print help, before it knows
  * whether any operation is selected; the implementations load only when one is. So this
- * module imports nothing at runtime: `check:cli-import-boundary` allows it on the CLI's
- * startup graph and proves it stays alone there.
+ * module and `./operation-names` import nothing at runtime: `check:cli-import-boundary`
+ * allows them on the CLI's startup graph and proves they stay alone there.
  */
-import type { OperationDeclaration } from './operation';
+import { declareOperations } from './operation-names';
 
 /** Why `--chat-project-id` does not apply to an operation on a ref. */
 const REF_SCOPE =
@@ -40,9 +43,10 @@ const HOLD_REASON = {
   reason: { kind: 'string', value: '<text>', description: 'Why, shown wherever the hold is read' },
 } as const;
 
-export const operatorDeclarations = {
-  get: {
-    name: 'get',
+export const operatorDeclarations = declareOperations({
+  attentionGet: {
+    resource: 'attention',
+    action: 'get',
     permission: 'anyone',
     cli: {
       command: ['workflow', 'attention'],
@@ -60,14 +64,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'get',
-      path: '/api/attention/item',
       summary: 'Read the open attention item a ref names',
-      names: { input: 'GetAttentionItemQuery', result: 'GetAttentionItemResponse' },
       failure: 'Failed to get the attention item',
     },
   },
   attentionFeed: {
-    name: 'attentionFeed',
+    resource: 'attention',
+    action: 'feed',
     permission: 'anyone',
     cli: {
       command: ['workflow', 'attention'],
@@ -110,15 +113,14 @@ export const operatorDeclarations = {
     // POST: a cursor over many items outgrows a query string.
     http: {
       method: 'post',
-      path: '/api/attention/feed',
       summary:
         'Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor',
-      names: { input: 'AttentionFeedBody', result: 'AttentionFeedResponse' },
       failure: 'Failed to read the attention feed',
     },
   },
-  answer: {
-    name: 'answer',
+  attentionAnswer: {
+    resource: 'attention',
+    action: 'answer',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'answer'],
@@ -149,14 +151,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/attention/answer',
       summary: 'Answer an attention queue item by its ref',
-      names: { input: 'AnswerAttentionItemBody', result: 'AnswerAttentionItemResponse' },
       failure: 'Failed to answer the attention item',
     },
   },
-  withdraw: {
-    name: 'withdraw',
+  attentionWithdraw: {
+    resource: 'attention',
+    action: 'withdraw',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'withdraw'],
@@ -172,14 +173,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/attention/withdraw',
       summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
-      names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
       failure: 'Failed to withdraw the attention item',
     },
   },
-  label: {
-    name: 'label',
+  attentionLabel: {
+    resource: 'attention',
+    action: 'label',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'label'],
@@ -198,14 +198,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/attention/label',
       summary: 'Set or remove labels on the attention wait a ref names',
-      names: { input: 'LabelAttentionItemBody', result: 'LabelAttentionItemResponse' },
       failure: 'Failed to label the attention item',
     },
   },
-  'wait-signal': {
-    name: 'wait-signal',
+  waitSignal: {
+    resource: 'wait',
+    action: 'signal',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'signal'],
@@ -222,18 +221,16 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/waits/signal',
       summary: 'Signal the event wait a ref names, with optional event data',
-      names: { input: 'SignalEventWaitBody', result: 'SignalEventWaitResponse' },
       failure: 'Failed to signal the event wait',
     },
   },
-  setBaseBranch: {
-    name: 'setBaseBranch',
+  projectSet: {
+    resource: 'project',
+    action: 'set',
     // A project has no starter: changing or removing one reaches every run in it.
     permission: 'admin',
     cli: {
-      command: ['project', 'set'],
       input: {
         project: {
           kind: 'string',
@@ -255,17 +252,15 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/projects/base-branch',
       summary: "Set a registered project's base branch, or let it follow the remote default",
-      names: { input: 'SetProjectBaseBranchBody', result: 'SetProjectBaseBranchResponse' },
       failure: "Failed to set the project's base branch",
     },
   },
-  removeProject: {
-    name: 'removeProject',
+  projectRemove: {
+    resource: 'project',
+    action: 'remove',
     permission: 'admin',
     cli: {
-      command: ['project', 'remove'],
       input: {
         project: {
           kind: 'string',
@@ -282,33 +277,27 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/projects/remove',
       summary: 'Remove a project: its worktrees, its registration, and its managed clone',
-      names: { input: 'RemoveProjectBody', result: 'RemoveProjectResponse' },
       failure: 'Failed to remove the project',
     },
   },
-  environments: {
-    name: 'environments',
+  isolationList: {
+    resource: 'isolation',
+    action: 'list',
     permission: 'anyone',
     cli: {
-      command: ['isolation', 'list'],
       input: {},
       noProjectScope: INSTALL_SCOPE,
     },
     http: {
       method: 'get',
-      path: '/api/isolation/environments',
       summary: "List every project's active worktrees and the container environments",
-      names: {
-        input: 'ListIsolationEnvironmentsQuery',
-        result: 'ListIsolationEnvironmentsResponse',
-      },
       failure: 'Failed to list isolation environments',
     },
   },
-  cleanupStale: {
-    name: 'cleanupStale',
+  isolationCleanupStale: {
+    resource: 'isolation',
+    action: 'cleanupStale',
     // A cleanup reaches every project's worktrees.
     permission: 'admin',
     cli: {
@@ -327,15 +316,14 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/isolation/cleanup/stale',
       summary:
         'Remove eligible worktrees inactive for a number of days, and containers created that long ago',
-      names: { input: 'CleanupStaleEnvironmentsBody', result: 'CleanupStaleEnvironmentsResponse' },
       failure: 'Failed to clean up stale environments',
     },
   },
-  cleanupMerged: {
-    name: 'cleanupMerged',
+  isolationCleanupMerged: {
+    resource: 'isolation',
+    action: 'cleanupMerged',
     permission: 'admin',
     cli: {
       // The installed cleanup timer runs exactly `isolation cleanup --merged`.
@@ -360,19 +348,17 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/isolation/cleanup/merged',
       summary:
         "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-      names: { input: 'CleanupMergedWorktreesBody', result: 'CleanupMergedWorktreesResponse' },
       failure: 'Failed to clean up merged worktrees',
     },
   },
   triggerRetry: {
-    name: 'triggerRetry',
+    resource: 'trigger',
+    action: 'retry',
     // A refused start has no starter.
     permission: 'admin',
     cli: {
-      command: ['trigger', 'retry'],
       input: {
         receipt: {
           kind: 'string',
@@ -394,15 +380,14 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/triggers/retry',
       summary:
         "Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed",
-      names: { input: 'TriggerRetryBody', result: 'TriggerRetryResponse' },
       failure: 'Failed to retry',
     },
   },
-  run_cancel: {
-    name: 'run_cancel',
+  runCancel: {
+    resource: 'run',
+    action: 'cancel',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'cancel'],
@@ -431,14 +416,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/workflows/runs/cancel',
       summary: 'Cancel a pending or running run, by run id or by item',
-      names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
       failure: 'Failed to cancel the run',
     },
   },
-  run_abandon: {
-    name: 'run_abandon',
+  runAbandon: {
+    resource: 'run',
+    action: 'abandon',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'abandon'],
@@ -469,15 +453,14 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/workflows/runs/abandon',
       summary:
         'Abandon a run: stop a live owner, record it cancelled, and release its worktrees, by run id or by item',
-      names: { input: 'AbandonRunBody', result: 'AbandonRunResponse' },
       failure: 'Failed to abandon the run',
     },
   },
-  run_pause: {
-    name: 'run_pause',
+  runPause: {
+    resource: 'run',
+    action: 'pause',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'pause'],
@@ -506,14 +489,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/workflows/runs/pause',
       summary: 'Request a pause of a running run at its next node boundary, by run id or by item',
-      names: { input: 'PauseRunBody', result: 'PauseRunResponse' },
       failure: 'Failed to pause the run',
     },
   },
-  run_resume: {
-    name: 'run_resume',
+  runResume: {
+    resource: 'run',
+    action: 'resume',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'resume'],
@@ -543,15 +525,14 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/workflows/runs/resume',
       summary:
         'Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues',
-      names: { input: 'ResumeRunBody', result: 'ResumeRunResponse' },
       failure: 'Failed to resume the run',
     },
   },
-  run_restart: {
-    name: 'run_restart',
+  runRestart: {
+    resource: 'run',
+    action: 'restart',
     permission: 'runStarter',
     cli: {
       command: ['workflow', 'restart'],
@@ -578,15 +559,14 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/workflows/runs/restart',
       summary:
         'Start a stopped run again from its record, by run id or by item: its workflow, message, inputs, definitions, item, base branch and checkout hand-off',
-      names: { input: 'RestartRunBody', result: 'RestartRunResponse' },
       failure: 'Failed to restart the run',
     },
   },
   itemConfigSet: {
-    name: 'itemConfigSet',
+    resource: 'item',
+    action: 'configSet',
     // The config decides which providers and accounts the items' runs spend.
     permission: 'admin',
     cli: {
@@ -614,18 +594,16 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/items/config',
       summary:
         'Set the run config one item, or every open item of a project, runs on from its next start',
-      names: { input: 'SetItemConfigBody', result: 'SetItemConfigResponse' },
       failure: 'Failed to set the item config',
     },
   },
   capacityList: {
-    name: 'capacityList',
+    resource: 'capacity',
+    action: 'list',
     permission: 'anyone',
     cli: {
-      command: ['capacity', 'list'],
       input: {
         resource: {
           kind: 'string',
@@ -636,18 +614,16 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'get',
-      path: '/api/capacity',
       summary: "List each resource's limit, where it comes from, its holders and its queue",
-      names: { input: 'ListCapacityQuery', result: 'ListCapacityResponse' },
       failure: 'Failed to list capacity',
     },
   },
   capacitySet: {
-    name: 'capacitySet',
+    resource: 'capacity',
+    action: 'set',
     // An install-wide number reaches every user's runs.
     permission: 'admin',
     cli: {
-      command: ['capacity', 'set'],
       input: {
         resource: {
           kind: 'string',
@@ -665,14 +641,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/capacity/set',
       summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
-      names: { input: 'SetCapacityBody', result: 'SetCapacityResponse' },
       failure: 'Failed to set capacity',
     },
   },
-  backup: {
-    name: 'backup',
+  backupCreate: {
+    resource: 'backup',
+    action: 'create',
     // A backup copies the install's secrets; a list reads any directory on the server's machine.
     permission: 'admin',
     cli: {
@@ -684,7 +659,7 @@ export const operatorDeclarations = {
           value: '<dir>',
           description: 'The absolute directory the new backup directory is made in',
         },
-        'inside-home': {
+        insideHome: {
           kind: 'boolean',
           description: 'Allow <dir> inside the home, which deleting the home would delete too',
         },
@@ -692,14 +667,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/home/backups',
       summary: "Back up the install's database and operator files to a directory",
-      names: { input: 'BackupHomeBody', result: 'BackupHomeResponse' },
       failure: 'Failed to back up the install',
     },
   },
-  listBackups: {
-    name: 'listBackups',
+  backupList: {
+    resource: 'backup',
+    action: 'list',
     permission: 'admin',
     cli: {
       command: ['home', 'backups'],
@@ -714,14 +688,13 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'get',
-      path: '/api/home/backups',
       summary: 'List the backups of the install in a directory',
-      names: { input: 'ListBackupsQuery', result: 'ListBackupsResponse' },
       failure: 'Failed to list the backups',
     },
   },
-  restore: {
-    name: 'restore',
+  backupRestore: {
+    resource: 'backup',
+    action: 'restore',
     permission: 'admin',
     cli: {
       command: ['home', 'restore'],
@@ -738,34 +711,30 @@ export const operatorDeclarations = {
     // The route exists so an HTTP caller gets that typed refusal, not a missing route.
     http: {
       method: 'post',
-      path: '/api/home/restore',
       summary: 'Restore the install from a backup (refused while a server holds the store)',
-      names: { input: 'RestoreHomeBody', result: 'RestoreHomeResponse' },
       failure: 'Failed to restore the install',
     },
   },
-  'hold-set': {
-    name: 'hold-set',
+  holdSet: {
+    resource: 'hold',
+    action: 'set',
     // A hold has no starter: it keeps every run in its scope.
     permission: 'admin',
     cli: {
-      command: ['hold', 'set'],
       input: { ...HOLD_TARGET, ...HOLD_REASON },
       noProjectScope: HOLD_SCOPE,
     },
     http: {
       method: 'post',
-      path: '/api/holds/set',
       summary: 'Hold new runs on the install, a project or an item',
-      names: { input: 'SetHoldBody', result: 'SetHoldResponse' },
       failure: 'Failed to set the hold',
     },
   },
-  'hold-allow': {
-    name: 'hold-allow',
+  holdAllow: {
+    resource: 'hold',
+    action: 'allow',
     permission: 'admin',
     cli: {
-      command: ['hold', 'allow'],
       // An allow names the project it lets through; a set or lift with none names the install.
       input: {
         ...HOLD_TARGET,
@@ -776,17 +745,15 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/holds/allow',
       summary: 'Allow a project or an item through every broader hold that keeps it',
-      names: { input: 'AllowHoldBody', result: 'AllowHoldResponse' },
       failure: 'Failed to allow through the hold',
     },
   },
-  'hold-lift': {
-    name: 'hold-lift',
+  holdLift: {
+    resource: 'hold',
+    action: 'lift',
     permission: 'admin',
     cli: {
-      command: ['hold', 'lift'],
       input: HOLD_TARGET,
       // A lift records only what it removed, not who removed it.
       refusesAs: true,
@@ -794,30 +761,26 @@ export const operatorDeclarations = {
     },
     http: {
       method: 'post',
-      path: '/api/holds/lift',
       summary: 'Lift the hold, or the allows, set on the install, a project or an item',
-      names: { input: 'LiftHoldBody', result: 'LiftHoldResponse' },
       failure: 'Failed to lift the hold',
     },
   },
-  'hold-list': {
-    name: 'hold-list',
+  holdList: {
+    resource: 'hold',
+    action: 'list',
     permission: 'anyone',
     cli: {
-      command: ['hold', 'list'],
       input: {},
       refusesAs: true,
       noProjectScope: HOLD_SCOPE,
     },
     http: {
       method: 'get',
-      path: '/api/holds',
       summary: 'Every hold on the install, a project or an item, and every allow through one',
-      names: { input: 'ListHoldsQuery', result: 'Holds' },
       failure: 'Failed to read the holds',
     },
   },
-} as const satisfies Readonly<Record<string, OperationDeclaration>>;
+});
 
 export type OperatorDeclarations = typeof operatorDeclarations;
 export type OperatorOperationName = keyof OperatorDeclarations;

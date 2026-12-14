@@ -408,7 +408,13 @@ test.each(['apply', 'discard'] as const)(
       const host = await f.restarted();
       const ref = `${run.id}:${wait.pauseId}`;
       const answered = await captureCommand(process.env, () =>
-        operatorOperationCommand(host, 'answer', { ref, choose: [decision] }, false, process.env)
+        operatorOperationCommand(
+          host,
+          'attentionAnswer',
+          { ref, choose: [decision] },
+          false,
+          process.env
+        )
       );
       expect(answered.status).toBe(0);
       expect(answered.stdout).toContain(`Continue it with archon workflow resume --run ${run.id}.`);
@@ -428,7 +434,7 @@ test.each(['apply', 'discard'] as const)(
       expect(
         await operatorOperationCommand(
           host,
-          'answer',
+          'attentionAnswer',
           { ref, choose: ['apply'] },
           true,
           process.env
@@ -446,7 +452,13 @@ test('a failed apply after an answered write-back wait fails the run and keeps t
     const host = await f.restarted();
     const ref = `${run.id}:${wait.pauseId}`;
     expect(
-      await operatorOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true, process.env)
+      await operatorOperationCommand(
+        host,
+        'attentionAnswer',
+        { ref, choose: ['apply'] },
+        true,
+        process.env
+      )
     ).toBe(0);
     await expect(continueResumedRun(host, run.id)).rejects.toThrow();
     const failed = await host.deps.store.getWorkflowRun(run.id);

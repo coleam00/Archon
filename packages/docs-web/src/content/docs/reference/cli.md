@@ -270,7 +270,7 @@ to its original path only when nothing is there. `--json` prints
 `restoredStore` names the install hold and the live runs the restored store records, which
 restore reports and never changes.
 
-Over HTTP (`POST /api/home/restore`) restore runs inside the server, which holds the store open, so
+Over HTTP (`POST /api/backup/restore`) restore runs inside the server, which holds the store open, so
 it always refuses there: `server_running` or, when the server's record is missing, what the store
 records (`install_held`, `runs_live`) or else `store_in_use`. It reads the store through the
 server's own connection and leaves it open.
@@ -340,7 +340,7 @@ Each run:
 1. takes a backup into `--to` with the code `home backup` runs, so its checks and refusals
    are exactly those of `home backup`, and records the schedule's id and the home's store id
    in its manifest. Only the job can record a schedule's id: `home backup` and
-   `POST /api/home/backups` refuse a `schedule` key. A home with no `store-id` gets one
+   `POST /api/backup/create` refuse a `schedule` key. A home with no `store-id` gets one
    first;
 2. only when that backup checked, removes the oldest backups this schedule took of this home
    beyond `--keep`, counting the new one among those kept, so the new backup is never
@@ -1795,8 +1795,8 @@ exits `1`. The item shape is described in the [Operate page](/getting-started/op
 
 `--ref <ref>` reads the open item the queue lists under that ref, from any directory, exactly
 as the list shows it: anyone who can reach the install reads every item. Only an answer or a
-withdrawal is held to the rule of the run behind the item. It is the `get`
-attention operation, so it prints and exits as [answering by ref](#answering-by-ref) does:
+withdrawal is held to the rule of the run behind the item. It is the `attentionGet`
+operation, so it prints and exits as [answering by ref](#answering-by-ref) does:
 `{ ok: true, item }`, or a refusal with exit `2`: `unknown_ref`, `item_closed` (with
 `closedAs` for an ask: `answered`, `withdrawn` or `replaced`) or `item_moved` (the pause the
 ref named is over; `movedTo` is the ref of what its run asks now). `--data-file <path|->`
@@ -1920,7 +1920,7 @@ whole install, as for the list's route.
 HTTP: `GET /api/runs/attention` takes `project`, `all`, `label` (repeated), `sort` and
 `countBy` (`project` or `label:<key>`; it counts open items, so not `answerer`), and returns `items` beside the console's `runs`, or `{ counts }`. A server has
 no working directory, so without `project` it covers the whole install.
-`GET /api/attention/item?ref=<ref>` reads one item by its ref. `POST /api/attention/feed` waits for a change, as `--wait` does.
+`GET /api/attention/get?ref=<ref>` reads one item by its ref. `POST /api/attention/feed` waits for a change, as `--wait` does.
 
 ### `workflow notice`
 
@@ -2270,7 +2270,7 @@ archon workflow config --data-file <path|-> [--as <name>] [--json]
 ```
 
 `workflow config` is an operator operation: the CLI and the HTTP API
-([`POST /api/items/config`](/reference/api/)) reach the same `itemConfigSet` entry, take the
+([`POST /api/item/config-set`](/reference/api/)) reach the same `itemConfigSet` entry, take the
 same input and give the same result and refusals. It takes no positional and no
 `--chat-project-id`. `--data-file` takes the same input as JSON:
 `{ "project", "item"?, "config" }`. Only the operator or an admin may set it.
@@ -2538,7 +2538,7 @@ attention command by ref takes only its own flags and `--json`, `--cwd`, `--quie
 `--verbose`, and `--as` except on `workflow label`; `--chat-project-id` is refused, since a ref
 names one item across the install and project scope on refs comes in a later change).
 It is also a failure of Archon's own. The HTTP
-equivalents are `GET /api/attention/item`, `POST /api/attention/answer`,
+equivalents are `GET /api/attention/get`, `POST /api/attention/answer`,
 `POST /api/attention/withdraw` and `POST /api/attention/label`, which answer the same refusal
 with an HTTP status.
 
@@ -2616,8 +2616,8 @@ archon workflow pause --run <run-id> --as ops   # record who asked
 ```
 
 `workflow pause` is an operator operation: the CLI, the HTTP API
-([`POST /api/workflows/runs/pause`](/reference/api/)) and the Web console's Pause action reach
-the same `run_pause` entry, take the same input and give the same result and refusals. It
+([`POST /api/run/pause`](/reference/api/)) and the Web console's Pause action reach
+the same `runPause` entry, take the same input and give the same result and refusals. It
 takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
 names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 `{ "project", "item", "all"? }`. With `--project <project> --item <key>`, pause acts on the
@@ -2669,7 +2669,7 @@ archon workflow resume --data-file <path|-> [--json]
 ```
 
 `workflow resume` is an operator operation: the CLI and
-[`POST /api/workflows/runs/resume`](/reference/api/) reach the same `run_resume` entry, take
+[`POST /api/run/resume`](/reference/api/) reach the same `runResume` entry, take
 the same input and give the same result and refusals. It takes no positional and no
 `--chat-project-id`. `--run` takes the run's full id; a prefix names no run. `--data-file`
 takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`. The input names
@@ -2767,8 +2767,8 @@ archon workflow restart --run <run-id> --as ops   # record who asked
 ```
 
 `workflow restart` is an operator operation: the CLI, the HTTP API
-([`POST /api/workflows/runs/restart`](/reference/api/)) and the Web console's Restart action
-reach the same `run_restart` entry, take the same input and give the same result and refusals.
+([`POST /api/run/restart`](/reference/api/)) and the Web console's Restart action
+reach the same `runRestart` entry, take the same input and give the same result and refusals.
 It takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
 names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 `{ "project", "item" }`. There is no `--all`: a restart names one run. The input names the run,
@@ -2848,7 +2848,7 @@ A usage error, such as no input at all, exits `1`.
 
 Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
 surface (this command, the Web UI's Cancel action,
-[`POST /api/workflows/runs/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
+[`POST /api/run/cancel`](/reference/api/), and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, no owner answers for
@@ -2907,7 +2907,7 @@ archon workflow cancel --data-file <path|-> [--json]
 ```
 
 `workflow cancel` is an operator operation: the CLI, the HTTP API and the Web console reach
-the same `run_cancel` entry, take the same input and give the same result and refusals. It
+the same `runCancel` entry, take the same input and give the same result and refusals. It
 takes no positional and no `--chat-project-id`. `--run` takes the run's full id; a prefix
 names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 `{ "project", "item", "all"? }`.
@@ -3050,8 +3050,8 @@ archon workflow abandon --data-file <path|-> [--json]
 ```
 
 `workflow abandon` is an operator operation: the CLI, the HTTP API
-([`POST /api/workflows/runs/abandon`](/reference/api/)) and the Web console reach the same
-`run_abandon` entry, take the same input and give the same result and refusals as each
+([`POST /api/run/abandon`](/reference/api/)) and the Web console reach the same
+`runAbandon` entry, take the same input and give the same result and refusals as each
 other. It takes the same input as [`workflow cancel`](#workflow-cancel): no positional and no
 `--chat-project-id`; `--run` takes the run's full id, and a prefix names no run.
 `--data-file` takes the same input as JSON: `{ "run" }` or `{ "project", "item", "all"? }`.
@@ -3434,8 +3434,8 @@ record when its project's checkout is there, and `--merged` releases the records
 whose checkout is gone only with `--release-gone`.
 
 `isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are
-operator operations: the same operations answer `GET /api/isolation/environments`,
-`POST /api/isolation/cleanup/stale` and `POST /api/isolation/cleanup/merged` (see the
+operator operations: the same operations answer `GET /api/isolation/list`,
+`POST /api/isolation/cleanup-stale` and `POST /api/isolation/cleanup-merged` (see the
 [API reference](/reference/api/)). Each takes its input as flags or as JSON with
 `--data-file <path|->`, and covers every project registered in the install, so
 `--chat-project-id` does not apply. With `--json`, each prints `{ "ok": true, ... }` with
@@ -3478,7 +3478,7 @@ including when no stale worktrees exist. A missing host folder does not make a c
 destroyed. To clean eligible containers without waiting for the default age threshold,
 run `archon isolation cleanup --days 0`; containers owned by resumable runs remain protected.
 
-Project removal ([`archon project remove`](#project-remove), or `POST /api/projects/remove`) is refused while active container
+Project removal ([`archon project remove`](#project-remove), or `POST /api/project/remove`) is refused while active container
 environments remain. The error lists their environment IDs and the cleanup command.
 Clean them up explicitly, then retry deletion.
 
@@ -3638,7 +3638,7 @@ left unchecked) over every project. Each entry of `projects` carries
 `codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
 `released: false`, `reason`, `release` (the call that releases them: `operation`
-`cleanupMerged` with `input` `{ "releaseGone": true }`) and `environments` (`branchName`,
+`isolationCleanupMerged` with `input` `{ "releaseGone": true }`) and `environments` (`branchName`,
 `workingPath`), or, with `--release-gone`,
 `released: true` and `releases`, each with `branchName`, `workingPath` and a `kind`:
 `released` with `directory` (`removed`, `already-gone` or `kept-outside-base`), `held` or
@@ -4036,7 +4036,7 @@ The project is matched by ID, then by exact name; a name shared by several proje
 
 ### `project set`
 
-`archon project set --project <id|name> --base-branch <name>` changes the branch a registered project's worktrees start from; `--clear-base-branch` makes the project follow its remote's default branch again. Exactly one of the two is required. It applies the checks `project add --base-branch` applies at registration and refuses, with nothing written, a folder project, an invalid branch name, and a branch the project's remote does not advertise. A project with no remote, or one that cannot be reached, accepts the branch with a warning. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks the stored branch, and `workflow run --base` overrides both for one dispatch. It needs no server and works on either store. `POST /api/projects/base-branch` is the same operation.
+`archon project set --project <id|name> --base-branch <name>` changes the branch a registered project's worktrees start from; `--clear-base-branch` makes the project follow its remote's default branch again. Exactly one of the two is required. It applies the checks `project add --base-branch` applies at registration and refuses, with nothing written, a folder project, an invalid branch name, and a branch the project's remote does not advertise. A project with no remote, or one that cannot be reached, accepts the branch with a warning. `worktree.baseBranch` in the project's `.archon/config.yaml` still outranks the stored branch, and `workflow run --base` overrides both for one dispatch. It needs no server and works on either store. `POST /api/project/set` is the same operation.
 
 ```bash
 archon project set --project acme/widget --base-branch release
@@ -4045,7 +4045,7 @@ archon project set --project <project-id> --clear-base-branch --json   # { "ok":
 
 ### `project remove`
 
-`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/projects/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
+`archon project remove --project <id|name>` removes a project: its worktrees, its registration, and its clone when Archon manages it (a repository registered from elsewhere stays on disk). `POST /api/project/remove` is the same operation. `--force` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; containers and a worktree Git would refuse to remove still keep the project.
 
 ```bash
 archon project remove --project acme/widget
@@ -4318,7 +4318,7 @@ Start workflows from deployment bindings and inspect durable resource admission;
 
 When a binding fails launch preparation, `trigger fire` exits nonzero and prints the refusal (with `--json`, in `error`), with the [`trigger retry`](#trigger) command that starts it again once the cause is fixed; a start refused at admission, such as at its start limit, prints that command on stderr beside the receipt. The stored receipt keeps the failed stage as its error, for example `launch_preparation_failed`, and its refusal records what failed as `problem`, with remote addresses and every secret Archon knows masked; `trigger retry`, `workflow restart` and attention show it with the stage. When a run's end or its settled asks caused the refused start, the item is also listed as [`stopped`](/guides/workflow-triggers/#when-nothing-follows-a-run) on that run, with the refusal. When another process is already preparing the fired binding, `trigger fire` waits for it and reports that preparation's outcome with the same exit code; the refusal itself is printed by that process. If the binding is still preparing after a minute, `trigger fire` exits 0 and prints it with `"status": "preparing"` and that process's `ownerId`, and stderr names `trigger recover-preparation` for when that process has stopped. A binding refused for its [pack's forge needs](/reference/workflow-language/#pack-forge-needs) also stores `forgeRefusal`: `{ pack, failures }`, each failure `{ remote, reason, message, unsupported, remedy }`, with the remote named, never its URL; it is null for every other failure. A worktree start without a named `branch` that is already known to fail is refused here too, before it takes a slot: a project with several remotes and no `origin` or `worktree.remote`, or a project with no remote whose base branch is missing or has no commit. With a remote, the base is fetched when the run starts, and the item's landing branch can replace it then, so a base the remote lacks is admitted and fails on its run. For each admitted or queued start, `trigger fire` prints a note on stderr naming the run or request to watch and saying its checkout is still to be prepared. `trigger whoami` prints the Archon user ID of your CLI identity, for a binding's `runAsUserId`.
 
-`trigger retry --receipt <receipt-id> [--binding <binding-id>]` starts a refused start again once its cause is fixed, from the start the refusal recorded; `--data-file <path|->` takes `{ "receipt": "<id>", "binding": "<id>" }` instead. `POST /api/triggers/retry` is the same operation over HTTP. It retries the receipt's one refused binding, or the one `--binding` names; a receipt that refused several is refused as `binding_required`, listing them, and one that refused none, or a binding that was not refused, as `not_refused`. Any refused start that recorded its start can be retried, whatever its source: a fire, a schedule, a webhook, a label, a run's end or failure, or settled asks, refused at the hand-off, in preparation or at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item). A start refused before it was recorded records none, so it is refused as `not_retryable`: an event a source rejected while mapping it or whose wake did not resolve (`rejected_by_source`), and a run's end, failure or settled asks whose binding maps an input that names nothing (`inputs_unmapped`), since mapping the same recorded facts again refuses again. Its message names what starts it instead. For `rejected_by_source`, that is fixing what the refusal names, restarting the process that loads the sources file when the fix was to it (`archon serve`, or `archon workflow wake --watch` for an observed label), and bringing the event back through the source, which evaluates the binding again: redeliver the GitHub delivery, resend the Standard Webhooks message under its id, or remove and add an observed label again. For `inputs_unmapped`, fix what the refusal names, then start the stage by hand or run the causing workflow again. Its inputs always come from the recorded start and the binding's mapping, never from the command line.
+`trigger retry --receipt <receipt-id> [--binding <binding-id>]` starts a refused start again once its cause is fixed, from the start the refusal recorded; `--data-file <path|->` takes `{ "receipt": "<id>", "binding": "<id>" }` instead. `POST /api/trigger/retry` is the same operation over HTTP. It retries the receipt's one refused binding, or the one `--binding` names; a receipt that refused several is refused as `binding_required`, listing them, and one that refused none, or a binding that was not refused, as `not_refused`. Any refused start that recorded its start can be retried, whatever its source: a fire, a schedule, a webhook, a label, a run's end or failure, or settled asks, refused at the hand-off, in preparation or at its [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item). A start refused before it was recorded records none, so it is refused as `not_retryable`: an event a source rejected while mapping it or whose wake did not resolve (`rejected_by_source`), and a run's end, failure or settled asks whose binding maps an input that names nothing (`inputs_unmapped`), since mapping the same recorded facts again refuses again. Its message names what starts it instead. For `rejected_by_source`, that is fixing what the refusal names, restarting the process that loads the sources file when the fix was to it (`archon serve`, or `archon workflow wake --watch` for an observed label), and bringing the event back through the source, which evaluates the binding again: redeliver the GitHub delivery, resend the Standard Webhooks message under its id, or remove and add an observed label again. For `inputs_unmapped`, fix what the refusal names, then start the stage by hand or run the causing workflow again. Its inputs always come from the recorded start and the binding's mapping, never from the command line.
 
 A start no run caused (a fire, a schedule, a webhook or a label) is accepted again exactly as it was recorded: the same binding revision, run-as user, resource, limit and inputs, judged again by admission and preparation. It reads no trigger file, so a fix to the binding since the refusal is not in it: the result says so with `snapshot: true` and the `bindingRevision` it ran, and to run the binding's current definition, fire the binding again. A start a run's end, failure or settled asks caused is rebuilt from the trigger file that registers it, which must be unchanged since the refusal (its revision is the one the refusal recorded); a removed or changed file is refused as `not_retryable`. It starts on the item it was for (for a linked start, the linked item). Such a start refused after its inputs mapped (a checkout that could not be handed on, or a refusal in preparation) keeps the inputs it mapped then, so an answer given on the item since is no part of it. One refused because its linked item held no such link yet (`link_refused`), or by an Archon before this release that recorded no inputs, is mapped again from the recorded cause through the binding's own mapping. One that recorded no checkout hand-off reads the source run's checkout again; for settled asks, a hand-off it now finds is recorded on the asking run's `asks_checkout`, where execution checks it.
 
@@ -4421,7 +4421,7 @@ archon hold lift [--project <p> [--item <k>]]     # remove what that scope has s
 archon hold list                                  # every hold and allow
 ```
 
-Each is an operator operation: the CLI, `POST /api/holds/set`, `/allow`, `/lift` and `GET /api/holds` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
+Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/lift` and `GET /api/hold/list` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
 
 | Flag | Effect |
 | --- | --- |
@@ -4450,7 +4450,7 @@ Runs already running or paused are not touched: they finish, pause, resume and t
 
 `hold lift` removes what the scope has set: its hold, with the allows that except it, or its allows. `stillHeld` lists each waiting start the lift (or an allow) took a hold from that another hold still keeps, each with its `holds`, and `waitingHosts` each host that has a start no hold keeps. A lift or an allow then drains every host this install serves (the hosts its trigger files name), as [`trigger drain`](#trigger) and `capacity set` do: each held binding no other hold keeps is prepared in arrival order (its workflow source and run configuration are captured now, not when it fired) and then admitted, queued or skipped by its binding's `overlap`, so an `overlap: skip` start is skipped only for capacity, its item or its checkout, never for a hold. Each start is admitted at most once. Waiting hand starts start on their next poll, and a server hosting triggers picks the rest up on its next pass. `drainedHosts` names each host whose drain ran, and the text says "Drained" only for those. A waiting host the drain neither drained nor failed is in `undrainedHosts`: no trigger file on this install names it, so it is another machine's; the text names it, and that host's own drain starts its work. A host whose drain fails is listed in `failures`, not in `drainedHosts`; the text output names it with the `archon trigger drain --host` command to retry, and with `--json` it is only in `failures`. The lift stands and the command exits 0. Over HTTP the server drains its own trigger host at once, the same way.
 
-Holds are read wherever an operator looks: `hold list`, [`workflow status`](#workflow-status), the [item read](#workflow-runs) (`holds`), [`workflow attention`](#workflow-attention) (`holds` and `allows` beside its items), `trigger list` and `trigger fire` (`holds`), and `GET /api/holds`, the HTTP form of `hold list`.
+Holds are read wherever an operator looks: `hold list`, [`workflow status`](#workflow-status), the [item read](#workflow-runs) (`holds`), [`workflow attention`](#workflow-attention) (`holds` and `allows` beside its items), `trigger list` and `trigger fire` (`holds`), and `GET /api/hold/list`, the HTTP form of `hold list`.
 
 Holds need the database store; with `store: files` setting one is refused. A binary older than the install hold does not read it and admits as before. A binary older than project and item holds honours the install hold but not the others, and admits past them, so every process on the install must run a version that knows them.
 
@@ -4469,7 +4469,7 @@ Either takes its whole input as JSON with `--data-file <path|->` instead of the 
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold lift` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
-A `--limit` that is not a whole number (`--limit 2.5`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
+A `--limit` that is not a whole number (`--limit 2.5`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
 
 ### `pack graph`
 

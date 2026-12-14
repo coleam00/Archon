@@ -30,7 +30,7 @@ runOperatorConformance('chat', ({ deps, users }) => {
   const parser = nativeToolInputParser(tool.inputSchema);
   return {
     call: async (name, input) => {
-      if (name !== 'label') return core.call(name, input);
+      if (name !== 'attentionLabel') return core.call(name, input);
       const { ref, set, unset, ...rest } = input;
       const args = parser.safeParse({
         ...rest,

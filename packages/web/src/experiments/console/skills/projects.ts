@@ -49,8 +49,8 @@ export async function renameProject(id: string, name: string): Promise<Project> 
 }
 
 export async function removeProject(id: string): Promise<void> {
-  await requestJson('/api/projects/remove', 'post', {
-    body: { project: id } satisfies components['schemas']['RemoveProjectBody'],
+  await requestJson('/api/project/remove', 'post', {
+    body: { project: id } satisfies components['schemas']['ProjectRemoveInput'],
   });
 }
 

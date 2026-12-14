@@ -3,7 +3,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { smallGraph } from '../factory/__fixtures__/small-pack';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { ListCapacityResponse, SetCapacityResponse } from '../skills/capacity';
+import type { CapacityListResult, CapacitySetResult } from '../skills/capacity';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { capacitySetLines, PackSetupPage } from './PackSetupPage';
@@ -12,13 +12,13 @@ const { dom, mount, settle } = await installDom();
 
 const holder = { runId: 'run-1', workflowName: 'check' };
 const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check' };
-/** What `GET /api/capacity` answers now. */
-let listed: ListCapacityResponse;
+/** What `GET /api/capacity/list` answers now. */
+let listed: CapacityListResult;
 /** What `POST /api/capacity/set` answers. */
 let answer: () => Response;
 let posted: unknown[];
 let capacityReads: number;
-/** When set, `GET /api/capacity` answers only once it resolves. */
+/** When set, `GET /api/capacity/list` answers only once it resolves. */
 let capacityLoaded: Promise<void> | null;
 
 beforeEach(() => {
@@ -46,7 +46,7 @@ beforeEach(() => {
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const path = String(input);
-      if (path === '/api/capacity') {
+      if (path === '/api/capacity/list') {
         capacityReads += 1;
         await capacityLoaded;
         return Response.json(listed);
@@ -124,7 +124,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         queued: [],
       },
       undrainedHosts: [],
-    } satisfies SetCapacityResponse);
+    } satisfies CapacitySetResult);
   const { container, unmount } = await page();
   const reads = capacityReads;
   listed = {
