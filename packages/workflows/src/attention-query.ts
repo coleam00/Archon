@@ -65,8 +65,8 @@ export function parseAttentionQueueCountBy(text: string): AttentionQueueCountBy 
 }
 
 /**
- * Parse `k=v` label assignments, for filters and label writes alike. The key ends at the
- * first `=`; the value is the rest, and may be empty. A key given twice is refused.
+ * Parse `--label k=v` filter assignments. The key ends at the first `=`; the value is the
+ * rest, and may be empty. A key given twice is refused.
  */
 export function parseAttentionLabelPairs(pairs: readonly string[]): AttentionLabels {
   const labels: AttentionLabels = {};

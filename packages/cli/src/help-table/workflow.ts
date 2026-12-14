@@ -137,16 +137,6 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
-      subcommand: 'attention label',
-      spec: 'workflow attention label <run-id> --occurrence <id>',
-      description: 'Set or remove labels on the attention wait a run is paused at',
-      scopedFlags: [
-        { spec: '--set <k=v>', description: 'Set a label; repeatable' },
-        { spec: '--unset <k>', description: 'Remove a label; repeatable' },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'pause',
       spec: 'workflow pause --run <run-id> | --project <project> --item <key>',
       description:
@@ -242,6 +232,13 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow withdraw --ref <ref>',
       description:
         'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
+    },
+    {
+      command: 'workflow',
+      subcommand: 'label',
+      spec: 'workflow label --ref <ref>',
+      description:
+        "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels",
     },
     {
       command: 'workflow',
