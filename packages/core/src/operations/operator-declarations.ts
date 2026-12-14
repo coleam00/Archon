@@ -66,6 +66,59 @@ export const operatorDeclarations = {
       failure: 'Failed to get the attention item',
     },
   },
+  attentionFeed: {
+    name: 'attentionFeed',
+    cli: {
+      command: ['workflow', 'attention'],
+      modeFlag: {
+        flag: 'wait',
+        description:
+          'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; exit 3 when --timeout passes first',
+      },
+      // Help shows one row per flag for the whole command, so `--after`, `--project`, `--all`
+      // and `--label` describe the list and `--watch` modes too.
+      input: {
+        after: {
+          kind: 'string',
+          value: '<cursor>',
+          description:
+            'With --wait: the cursor the last batch printed; without it the current set, at once\nWith --watch --protocol: replay readable events after a cursor; gaps may remain',
+        },
+        timeout: {
+          kind: 'integer',
+          value: '<seconds>',
+          description: 'With --wait --after: how long to wait, at most 240 (the default)',
+        },
+        project: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: 'Scope to another project',
+        },
+        all: { kind: 'boolean', description: 'The whole install' },
+        label: {
+          kind: 'pairs',
+          value: '<k=v>',
+          description: 'Exact label match; repeat to require several',
+        },
+      },
+      // A read records nothing, so a declared name would be dropped.
+      refusesAs: true,
+      usage:
+        'Usage: archon workflow attention --wait [--after <cursor>] [--timeout <seconds>] [--project <id|name|key> | --all] [--label <k=v>]... [--json]\n' +
+        '       archon workflow attention --wait --data-file <path|-> [--json]',
+      noProjectScope:
+        "this command: its scope is --project, --all, or the working directory's project.",
+    },
+    // POST: a cursor over many items outgrows a query string.
+    http: {
+      method: 'post',
+      path: '/api/attention/feed',
+      summary:
+        'Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor',
+      names: { input: 'AttentionFeedBody', result: 'AttentionFeedResponse' },
+      failure: 'Failed to read the attention feed',
+    },
+  },
   answer: {
     name: 'answer',
     cli: {

@@ -46,6 +46,27 @@ import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
+/** What a host's queue source reads from the store. */
+type QueueStore = AttentionQueueSource['store'] &
+  AskItemStore &
+  WaitItemStore &
+  StoppedItemStore &
+  RunFailedItemStore &
+  PreparingItemStore &
+  RefusedStartItemStore &
+  UnreadableStartItemStore &
+  UsageLimitedStartItemStore &
+  Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
+
+type QueueIsolation = Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+
+/** A host's queue source: the queue's, keeping the store's type, with what item reads add. */
+type HostQueueSource<Store> = AttentionQueueSource & {
+  store: Store;
+  startExecutor: StartExecutorObserver;
+  limitBindings: LimitBindingsReader;
+};
+
 /**
  * The queue's source on a host, keeping the store's type so a reader that needs more of
  * the store (`readItem`) takes the same source. A run's branch is the newest isolation record for its
@@ -56,25 +77,10 @@ import { eligibleDueContinuations } from '../workflows/continuation-eligibility'
  * item read tells a start that is starting from one nobody runs; observing never changes
  * the run.
  */
-export function attentionQueueSource<
-  Store extends AttentionQueueSource['store'] &
-    AskItemStore &
-    WaitItemStore &
-    StoppedItemStore &
-    RunFailedItemStore &
-    PreparingItemStore &
-    RefusedStartItemStore &
-    UnreadableStartItemStore &
-    UsageLimitedStartItemStore &
-    Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>,
->(
+export function attentionQueueSource<Store extends QueueStore>(
   store: Store,
-  isolation: Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>
-): AttentionQueueSource & {
-  store: Store;
-  startExecutor: StartExecutorObserver;
-  limitBindings: LimitBindingsReader;
-} {
+  isolation: QueueIsolation
+): HostQueueSource<Store> {
   return {
     store,
     itemsWithoutRun: async (scope, reads) => [
@@ -152,17 +158,18 @@ async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
 }
 
 /**
- * `source` with the install's `no_waker` item among the items no run holds: the due
- * continuations a wake pass would take, while the wakers' records prove none can pass
- * (`wakerAbsence`). Only the surfaces the item is scoped to add it, the CLI's attention list
- * and the chat attention tool; a server's routes and the attention stream do not.
+ * The queue every operator surface lists and reads through: the CLI's attention list, the
+ * operator table's deps on the CLI, the server and the chat host, and the chat attention
+ * tool. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
+ * no run holds: the due continuations a wake pass would take, while the wakers' records
+ * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
+ * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
  */
-export function withNoWakerItem<
-  Source extends AttentionQueueSource & {
-    store: Pick<IWorkflowStore, 'listDueWorkflowContinuations' | 'getCodebase'>;
-  },
->(source: Source): Source {
-  const { store, itemsWithoutRun } = source;
+export function operatorAttentionQueue<
+  Store extends QueueStore & Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
+>(store: Store, isolation: QueueIsolation): HostQueueSource<Store> {
+  const source = attentionQueueSource(store, isolation);
+  const { itemsWithoutRun } = source;
   return {
     ...source,
     itemsWithoutRun: async (scope, reads) => [

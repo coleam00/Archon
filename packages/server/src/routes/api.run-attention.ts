@@ -1,7 +1,4 @@
-import {
-  splitAttentionRead,
-  scopeAttentionDegraded,
-} from '@archon/workflows/schemas/attention-degraded';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -14,10 +11,9 @@ import {
   type AttentionItemDeps,
 } from '@archon/core/operations/attention-items';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
-import { listAttentionQueue, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
+import { readAttentionList, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
-  selectAttentionQueue,
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
 import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
@@ -230,17 +226,18 @@ export function registerRunAttentionRoutes(app: OpenAPIHono, attention: Attentio
       // One read backs both the items and the console's dashboard rows for the same runs:
       // the queue builds the items from the rows read here.
       const rows = await workflowDb.listAttentionQueueRows();
-      const { values: items, degraded } = splitAttentionRead(
-        await listAttentionQueue(attentionQueue, rows)
-      );
-      const reports = scopeAttentionDegraded(degraded, scope);
       const { labels, order, countBy } = request;
+      const { items: selected, degraded } = await readAttentionList(
+        attentionQueue,
+        { scope, labels, order },
+        rows
+      );
+      const reports = degraded.length === 0 ? {} : { degraded };
       if (countBy !== undefined)
         return c.json({
-          counts: countAttentionQueue(items, { scope, labels, countBy }),
+          counts: countAttentionQueue(selected, { scope, labels, countBy }),
           ...reports,
         });
-      const selected = selectAttentionQueue(items, { scope, labels, order });
       // A run whose owner is gone has nothing to answer: its item is all there is to show.
       const ids = new Set(
         selected.flatMap(item => (item.kind === 'owner_lost' ? [] : (heldRunOf(item)?.id ?? [])))

@@ -13,7 +13,7 @@ import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
 import { homeBackupInstall } from '@archon/core/operations/home-backup';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
 import {
@@ -175,7 +175,7 @@ export function registerApiRoutes(
   // One queue for the attention routes and the forge routes' delivered-run reads.
   const workflowStore = createWorkflowStore();
   const hostStore = createWorkflowHostStore();
-  const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
+  const queueSource = operatorAttentionQueue(workflowStore, hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
   registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, {

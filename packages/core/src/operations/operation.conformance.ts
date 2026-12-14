@@ -17,6 +17,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
+import { attentionFeedConformance } from './attention-feed.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
@@ -83,6 +84,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  attentionFeedConformance,
   eventWaitConformance,
   projectConformance,
   triggerConformance,
@@ -188,7 +190,7 @@ export function runOperatorConformance(
       // A backup copies the App key file the env names; the scratch install names none.
       process.env.GITHUB_APP_PRIVATE_KEY_PATH = '';
       // Loaded only now, so the database they open is the scratch home's.
-      const { attentionQueueSource } = await import('./attention-queue');
+      const { operatorAttentionQueue } = await import('./attention-queue');
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
         '../workflows/sql-host'
       );
@@ -207,7 +209,7 @@ export function runOperatorConformance(
       // One second apart, so two backups into one directory never share a name.
       let tick = 0;
       const deps: OperatorDeps = {
-        queue: attentionQueueSource(store, records.isolation),
+        queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         projects: { codebases: records.codebases, users: records.users, deleteProject },
         // No surface starts what a retry writes here; its host's drain would.

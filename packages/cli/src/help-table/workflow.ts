@@ -86,11 +86,8 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'attention',
       spec: 'workflow attention [<run-id>]',
       description:
-        'List, count or stream the attention queue, or read the item one run stands for\n(defaults to the current project)',
+        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project)',
       scopedFlags: [
-        { spec: '--project <id|name|key>', description: 'Scope to another project' },
-        { spec: '--all', description: 'The whole install' },
-        { spec: '--label <k=v>', description: 'Exact label match; repeat to require several' },
         {
           spec: '--sort age|label:<key>',
           description: 'Oldest pause first (default), or by a label',
@@ -127,11 +124,6 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --watch: the full sync protocol for programs (ready, bookmark,\n' +
             'every run end and resume)',
-        },
-        {
-          spec: '--after <cursor>',
-          description:
-            'With --watch --protocol: replay readable events after a cursor; gaps may remain',
         },
       ],
     },

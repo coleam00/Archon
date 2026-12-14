@@ -10,9 +10,16 @@
  */
 import {
   isAttentionDegraded,
+  scopeAttentionDegraded,
   splitAttentionRead,
+  type AttentionDegraded,
   type AttentionRead,
 } from './schemas/attention-degraded';
+import {
+  selectAttentionQueue,
+  type AttentionQueueOrder,
+  type AttentionQueueQuery,
+} from './attention-query';
 import {
   isRemovedPauseReason,
   queuedRunAttention,
@@ -397,6 +404,36 @@ export async function listAttentionQueue(
     ...ownerLost,
     ...((await source.itemsWithoutRun?.()) ?? []),
   ];
+}
+
+/**
+ * The attention list in a query's scope: the items the query selects, in its order, and the
+ * rows that did not read. In project scope `degraded` withholds each row's run id
+ * (`scopeAttentionDegraded`), since an unreadable row's project is unknown.
+ * `unreadableRunIds` names them all, for a reader that must not take an item of an
+ * unreadable run as closed; it is never printed.
+ */
+export interface AttentionList {
+  items: AttentionQueueItem[];
+  degraded: AttentionDegraded[];
+  unreadableRunIds: ReadonlySet<string>;
+}
+
+/**
+ * The attention list as every operator surface lists it: the CLI list, the HTTP list, the
+ * chat tool and the attention feed. `runs` is as for `listAttentionQueue`.
+ */
+export async function readAttentionList(
+  source: AttentionQueueSource,
+  query: AttentionQueueQuery & { order: AttentionQueueOrder },
+  runs?: readonly AttentionRead<WorkflowRun>[]
+): Promise<AttentionList> {
+  const { values, degraded } = splitAttentionRead(await listAttentionQueue(source, runs));
+  return {
+    items: selectAttentionQueue(values, query),
+    degraded: scopeAttentionDegraded(degraded, query.scope).degraded ?? [],
+    unreadableRunIds: new Set(degraded.map(report => report.runId)),
+  };
 }
 
 /** The sub-runs `run` is paused on; none for any other run. */

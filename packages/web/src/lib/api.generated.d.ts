@@ -2346,6 +2346,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/attention/feed': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionFeedBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedResponse'];
+          };
+        };
+        /** @description The cursor is not one this install signed, or the request does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedRefusalError'];
+          };
+        };
+        /** @description No project matches the spec */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/waits/signal': {
     parameters: {
       query?: never;
@@ -9334,6 +9410,62 @@ export interface components {
         [key: string]: string;
       };
       unset?: string[];
+    };
+    AttentionFeedResponse:
+      | {
+          /** @enum {string} */
+          outcome: 'changed';
+          cursor: string;
+          items: components['schemas']['AttentionQueueItem'][];
+          open: string[];
+          degraded?: {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_unreadable';
+            runId?: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          outcome: 'timeout';
+          cursor: string;
+        };
+    AttentionFeedRefusalError: {
+      error: string;
+      refusal: components['schemas']['AttentionFeedRefusal'];
+    };
+    AttentionFeedRefusal:
+      | {
+          /** @enum {string} */
+          code: 'cursor_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    AttentionFeedBody: {
+      after?: string;
+      timeout?: number;
+      project?: string;
+      /** @enum {boolean} */
+      all?: true;
+      label?: {
+        [key: string]: string;
+      };
     };
     SignalEventWaitResponse: {
       ref: string;

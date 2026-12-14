@@ -4,9 +4,10 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { runOperatorConformance } from '@archon/core/operations/operation.conformance';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { cliSurface } from '../test-support/operation-surface';
+import { OPERATOR_TEXT } from './operator-operations';
 
 const track = trackTempRoots();
 
 runOperatorConformance('the CLI', ({ home, deps, store }) =>
-  cliSurface(operatorOperations, { ...deps, store }, home, track)
+  cliSurface(operatorOperations, { ...deps, store }, home, track, OPERATOR_TEXT)
 );

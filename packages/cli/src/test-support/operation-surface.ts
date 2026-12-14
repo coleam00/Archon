@@ -2,20 +2,25 @@
  * The CLI as a conformance surface over any operation table: each input goes in as the public
  * command a person or script types, through the CLI's own parse, dispatch, project gate and
  * argv check, to the operation over the deps given, and the outcome is read back from stdout
- * and the exit code (0, or 2 for a refusal), as a script would read them. An input the
+ * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
+ * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
  * command's flags cannot spell (a key it does not take, a value no flag carries, or no flag
- * selecting the operation) goes in as `--data-file`.
+ * selecting the operation) goes in as `--data-file`, after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CliAddress, OperationTable } from '@archon/core/operations/operation';
+import type { CliAddress, OperationTable, ResultOf } from '@archon/core/operations/operation';
 import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
 import { inputFlag } from '../args';
-import { runOperationCommand, type OperationCommandDeps } from '../commands/operator-operations';
+import {
+  runOperationCommand,
+  type OperationCommandDeps,
+  type OperationTexts,
+} from '../commands/operator-operations';
 import type { CliOperations } from '../routes/operator-operations';
 import { captureCli } from './command';
 
@@ -51,17 +56,20 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
 
 /**
  * `table`'s operations through the CLI's dispatch over `deps`, against the install in `home`;
- * `track` owns the input files' temp directories.
+ * `track` owns the input files' temp directories. `texts` are the operations' CLI texts, which
+ * give a result's exit code.
  */
 export function cliSurface<T extends OperationTable>(
   table: T,
   deps: OperationCommandDeps<T>,
   home: string,
-  track: (path: string) => string
+  track: (path: string) => string,
+  texts: OperationTexts<T> = {}
 ): OperationSurface<keyof T & string> {
   const operations: CliOperations<T> = {
     declarations: table,
-    run: (route, name) => runOperationCommand(table, deps, name, route.values, route.json),
+    run: (route, name) =>
+      runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
   return {
     call: async (name, input) => {
@@ -73,7 +81,8 @@ export function cliSurface<T extends OperationTable>(
           'input.json'
         );
         await writeFile(file, JSON.stringify(input));
-        argv = [...cli.command, '--data-file', file];
+        const mode = cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`];
+        argv = [...cli.command, ...mode, '--data-file', file];
       }
       const { status, stdout, stderr } = await captureCli(
         [...argv, '--json', '--cwd', home],
@@ -88,8 +97,11 @@ export function cliSurface<T extends OperationTable>(
         throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
       }
       if (printed.ok === true) {
-        if (status !== 0) throw new Error(`ok with exit ${String(status)}: ${stderr}`);
         const { ok: _ok, ...result } = printed;
+        // The printed result is the operation's own, read back from the wire.
+        const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
+        if (status !== exit)
+          throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
         return { ok: true, result };
       }
       if (printed.ok !== false || !('refusal' in printed))
