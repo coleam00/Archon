@@ -11,7 +11,7 @@ import { askQueueItem } from '@archon/workflows/queue-items-without-run';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { labeledAttentionWait, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   authorizeRunAction,
@@ -119,7 +119,7 @@ function harness(
   });
   const queue: AttentionToolContext['queue'] = {
     store: {
-      listAttentionQueueRows: async () => runs,
+      listAttentionQueueRows: async () => [...byId.values()],
       getWorkflowRun: async id => byId.get(id) ?? null,
       getWorkflowRunForAttention: async id => byId.get(id) ?? null,
       getCodebase: async id => [WEB, API].find(codebase => codebase.id === id) ?? null,
@@ -134,6 +134,14 @@ function harness(
       },
       withdrawItemWaits: async () => {
         throw new Error('not used');
+      },
+      // The store's own commit rule, over the in-memory runs.
+      labelAttentionWait: async (id, write) => {
+        const run = byId.get(id);
+        const wait = run === undefined ? undefined : labeledAttentionWait(run, write);
+        if (run === undefined || wait === undefined) return { labeled: false };
+        byId.set(id, { ...run, metadata: { ...run.metadata, wait } });
+        return { labeled: true, wait };
       },
     },
     branchOf: async () => null,
@@ -165,7 +173,13 @@ function harness(
     },
     codebaseId,
   };
-  return { tool: buildAttentionTool(ctx), answerWorkflow, respondToWorkflow, answerItemAsk };
+  return {
+    tool: buildAttentionTool(ctx),
+    answerWorkflow,
+    respondToWorkflow,
+    answerItemAsk,
+    store: queue.store,
+  };
 }
 
 /** The items a list result carries: the JSON block between its count line and the answer guide. */
@@ -303,6 +317,25 @@ describe('attention tool', () => {
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
+  test("a user who may not act for an item's run is refused a label write, and nothing changes", async () => {
+    const theirs = { ...apiAsk, user_id: 'user-2' };
+    const { tool, store } = harness([theirs], null, { kind: 'user', userId: 'user-1' });
+    const out = await tool.handler({
+      action: 'label',
+      item: '00000000-0000-4000-8000-000000000010:pause-api',
+      set: '{"class":"ci"}',
+    });
+    expect(JSON.parse(out.split('\n').at(-1) ?? '')).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+    const wait = (await store.getWorkflowRun('00000000-0000-4000-8000-000000000010'))?.metadata
+      ?.wait;
+    expect(wait).toMatchObject({ pauseId: 'pause-api' });
+    expect(wait).not.toHaveProperty('labels');
+    expect(wait).not.toHaveProperty('revision');
+  });
+
   test('one turn can answer several items, each pinned to the occurrence it was listed at', async () => {
     const { tool, answerWorkflow } = harness([webAsk, apiAsk]);
     await tool.handler({
@@ -357,6 +390,57 @@ describe('attention tool', () => {
 
     expect(out).toContain("nothing matches item 'no-such-run:pause-web'");
     expect(answerWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a label write sets and removes labels on the wait the ref names, as the list reads back', async () => {
+    const { tool, answerWorkflow } = harness([webAsk]);
+    const ref = '00000000-0000-4000-8000-000000000014:pause-web';
+    // One label whose value reads like two: the JSON outcome keeps it one.
+    const set = await tool.handler({
+      action: 'label',
+      item: ref,
+      set: '{"class":"ci, urgency=high","team":"web"}',
+    });
+    expect(set.split('\n')).toEqual([
+      `Labeled item '${ref}' (run 00000000-0000-4000-8000-000000000014) at revision 2.`,
+      JSON.stringify({
+        ok: true,
+        ref,
+        action: 'label',
+        runId: '00000000-0000-4000-8000-000000000014',
+        revision: 2,
+        labels: { class: 'ci, urgency=high', team: 'web' },
+      }),
+    ]);
+    const unset = await tool.handler({ action: 'label', item: ref, unset: '["team"]' });
+    expect(JSON.parse(unset.split('\n').at(-1) ?? '')).toMatchObject({
+      ok: true,
+      revision: 3,
+      labels: { class: 'ci, urgency=high' },
+    });
+    const [item] = listed(await tool.handler({ action: 'list' }));
+    expect(item).toMatchObject({ ref, revision: 3, labels: { class: 'ci, urgency=high' } });
+    expect(answerWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a label write with any field that does not decode is refused whole', async () => {
+    const { tool } = harness([webAsk]);
+    const ref = '00000000-0000-4000-8000-000000000014:pause-web';
+    await tool.handler({ action: 'label', item: ref, set: '{"class":"ci"}' });
+    for (const write of [
+      { set: '', unset: '["class"]' },
+      { set: 'ci', unset: '["class"]' },
+      { set: '{"__proto__":"x","team":"web"}' },
+      { set: '{"team":"web"}', text: 'stray' },
+    ]) {
+      const out = await tool.handler({ action: 'label', item: ref, ...write });
+      expect(JSON.parse(out.split('\n').at(-1) ?? '')).toMatchObject({
+        ok: false,
+        refusal: { code: 'input_invalid' },
+      });
+    }
+    const [item] = listed(await tool.handler({ action: 'list' }));
+    expect(item).toMatchObject({ revision: 2, labels: { class: 'ci' } });
   });
 
   test('a gate item is answered with one declared decision', async () => {

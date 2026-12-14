@@ -158,7 +158,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'notices',
     'after',
   ],
-  'workflow attention label': [CHAT, 'occurrence', 'set', 'unset'],
   'workflow change': [...ITEM_TARGET, 'change'],
   'workflow cleanup': ['retention', 'orphans', 'yes'],
   'workflow end': [CHAT, 'item', 'as'],
@@ -205,10 +204,12 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
 
 /**
  * The flags one operation reads besides the global flags: its input flags, in kebab case,
- * its mode flag, and the operation flags.
+ * its mode flag, and the operation flags, without `--as` when it records no declared name
+ * (`refusesAs`).
  */
 export function operationFlags(cli: CliAddress): readonly string[] {
-  return [...declaredFlags({ cli }).map(([flag]) => flag), ...OPERATION_FLAGS];
+  const taken = cli.refusesAs ? OPERATION_FLAGS.filter(flag => flag !== 'as') : OPERATION_FLAGS;
+  return [...declaredFlags({ cli }).map(([flag]) => flag), ...taken];
 }
 
 /** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */

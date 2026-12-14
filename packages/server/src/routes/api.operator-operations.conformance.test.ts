@@ -29,6 +29,7 @@ const REFUSAL_STATUS = {
   takes_no_answer: 409,
   not_withdrawable: 409,
   not_event_wait: 400,
+  not_labelable: 409,
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,

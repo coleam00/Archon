@@ -34,7 +34,6 @@ export interface WorkflowOperationsDeps {
     | 'resolveApprovalGate'
     | 'resolveAndCancelApprovalGate'
     | 'answerAttentionWait'
-    | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'

@@ -69,6 +69,30 @@ export function attentionConformance(host: ConformanceHost): void {
     }
 
     /**
+     * Pause `runId` at a `wait: attention` and return the ref the queue lists it under. With
+     * no `pauseId` it is a pause from before pause identities.
+     */
+    async function pauseAtAttentionWait(runId: string, pauseId: string | undefined) {
+      await host.store.pauseWorkflowRunForWait(
+        runId,
+        {
+          owner: 'node',
+          nodeId: 'decide',
+          kind: 'attention',
+          form: 'select',
+          options: [{ id: 'apply' }, { id: 'discard' }],
+          ...(pauseId === undefined ? {} : { pauseId }),
+          waitingSince: new Date().toISOString(),
+          message: 'Apply the changes?',
+        },
+        { kind: 'started', stepName: 'decide' }
+      );
+      const item = await readAttentionQueueItem(host.deps.queue, runId);
+      if (item === null || item === undefined) throw new Error('the wait is not in the queue');
+      return item.ref;
+    }
+
+    /**
      * The ref of a start that a fire wrote and its preparation refused: an item on its own,
      * with no run behind it.
      */
@@ -229,29 +253,14 @@ export function attentionConformance(host: ConformanceHost): void {
       await host.store.updateWorkflowRun(runId, {
         metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
       });
-      await host.store.pauseWorkflowRunForWait(
-        runId,
-        {
-          owner: 'node',
-          nodeId: 'decide',
-          kind: 'attention',
-          form: 'select',
-          options: [{ id: 'apply' }, { id: 'discard' }],
-          pauseId: 'decide-1',
-          waitingSince: new Date().toISOString(),
-          message: 'Apply the changes?',
-        },
-        { kind: 'started', stepName: 'decide' }
-      );
-      const item = await readAttentionQueueItem(host.deps.queue, runId);
-      if (item === null || item === undefined) throw new Error('the wait is not in the queue');
-      expect(await call('answer', { ref: item.ref, choose: ['apply'] })).toEqual({
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      expect(await call('answer', { ref, choose: ['apply'] })).toEqual({
         ok: true,
         result: {
-          ref: item.ref,
+          ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref: item.ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'attention' }),
           runId,
           continues: false,
           cancelled: false,
@@ -275,6 +284,9 @@ export function attentionConformance(host: ConformanceHost): void {
         refused('item_moved', { movedTo: second })
       );
       expect(await call('withdraw', { ref: first })).toEqual(
+        refused('item_moved', { movedTo: second })
+      );
+      expect(await call('label', { ref: first, set: { class: 'ci' } })).toEqual(
         refused('item_moved', { movedTo: second })
       );
     });
@@ -386,6 +398,9 @@ export function attentionConformance(host: ConformanceHost): void {
         refused('takes_no_answer', { item })
       );
       expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
+      expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(
+        refused('takes_no_answer', { item })
+      );
     });
 
     test("an actor the run's rule refuses reads the item, and is refused an answer or a withdrawal", async () => {
@@ -424,6 +439,168 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('get', { ref })).toEqual(refused('unknown_ref'));
       expect(await call('answer', { ref, choose: ['keep'] })).toEqual(refused('unknown_ref'));
       expect(await call('withdraw', { ref })).toEqual(refused('unknown_ref'));
+      const wait = 'no-such-run:pause-1';
+      expect(await call('label', { ref: wait, set: { class: 'ci' } })).toEqual(
+        refused('unknown_ref')
+      );
+    });
+
+    test('an attention wait takes labels by its ref, and every read sees the same revision', async () => {
+      const runId = await runningRun('build');
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      expect(await call('label', { ref, set: { class: 'ci', urgency: 'high' } })).toEqual({
+        ok: true,
+        result: {
+          ref,
+          action: 'label',
+          runId,
+          revision: 2,
+          labels: { class: 'ci', urgency: 'high' },
+        },
+      });
+      expect(await call('label', { ref, unset: ['urgency'] })).toEqual({
+        ok: true,
+        result: { ref, action: 'label', runId, revision: 3, labels: { class: 'ci' } },
+      });
+      expect(await call('get', { ref })).toEqual({
+        ok: true,
+        result: { item: expect.objectContaining({ ref, revision: 3, labels: { class: 'ci' } }) },
+      });
+    });
+
+    test('a label write the input schema refuses is input_invalid and writes nothing', async () => {
+      const runId = await runningRun('build');
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      expect(await call('label', { ref })).toEqual(refused('input_invalid'));
+      expect(await call('label', { ref, set: {}, unset: [] })).toEqual(refused('input_invalid'));
+      expect(await call('label', { ref, set: { ci: 'x' }, unset: ['ci'] })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('label', { ref, set: { 'bad key': 'x' } })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('label', { ref, unset: ['a=b'] })).toEqual(refused('input_invalid'));
+      // An own `__proto__` key, as JSON carries it, refuses the whole write.
+      const proto = JSON.parse('{"class":"ci","__proto__":"bad"}') as Record<string, string>;
+      expect(await call('label', { ref, set: proto })).toEqual(refused('input_invalid'));
+      expect(await call('label', { ref, set: { ci: 'x' }, occurrence: 'decide-1' })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('get', { ref })).toEqual({
+        ok: true,
+        result: { item: expect.objectContaining({ ref, revision: 1, labels: {} }) },
+      });
+    });
+
+    test('only an open attention wait a run holds takes labels', async () => {
+      const gate = await pauseAtGate(await runningRun('ship'), 'first');
+      expect(await call('label', { ref: gate, set: { class: 'ci' } })).toEqual(
+        refused('not_labelable')
+      );
+      const ask = await openAsk();
+      expect(await call('label', { ref: ask, set: { class: 'ci' } })).toEqual(
+        refused('not_labelable')
+      );
+      const legacy = await pauseAtAttentionWait(await runningRun('build'), undefined);
+      expect(await call('label', { ref: legacy, set: { class: 'ci' } })).toEqual(
+        refused('not_labelable')
+      );
+
+      const answered = await pauseAtAttentionWait(await runningRun('build'), 'decide-1');
+      expect(await call('answer', { ref: answered, choose: ['apply'] })).toMatchObject({
+        ok: true,
+      });
+      expect(await call('label', { ref: answered, set: { class: 'ci' } })).toEqual(
+        refused('item_closed')
+      );
+    });
+
+    test("an actor the run's rule refuses is refused a label write, and nothing is written", async () => {
+      const ref = await pauseAtAttentionWait(await runningRun('build'), 'decide-1');
+      const operations = host.deps.operations;
+      const allowed = operations.assertRunActionAllowed;
+      operations.assertRunActionAllowed = async () => {
+        throw new RunActionForbiddenError('respond', 'someone-else');
+      };
+      try {
+        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(
+          refused('not_permitted')
+        );
+      } finally {
+        operations.assertRunActionAllowed = allowed;
+      }
+      expect(await call('get', { ref })).toEqual({
+        ok: true,
+        result: { item: expect.objectContaining({ ref, revision: 1 }) },
+      });
+    });
+
+    test("a blocked parent's ref takes no labels, and its sub-run's wait is unchanged", async () => {
+      const parentId = await runningRun('fan');
+      const child = await host.store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        parent_run_id: parentId,
+      });
+      await host.store.claimPendingWorkflowRun(child.id);
+      const childRef = await pauseAtAttentionWait(child.id, 'decide-1');
+      await host.store.pauseWorkflowRun(parentId, {
+        nodeId: 'each',
+        message: 'Waiting on sub-runs',
+        type: 'fan_out',
+        childRunIds: [child.id],
+        unspawnedItems: 0,
+        pauseId: 'each-1',
+      });
+      const parentRef = `${parentId}:each-1`;
+      expect(await call('label', { ref: parentRef, set: { class: 'ci' } })).toEqual(
+        refused('item_moved', { movedTo: childRef })
+      );
+      expect(await call('get', { ref: childRef })).toEqual({
+        ok: true,
+        result: { item: expect.objectContaining({ ref: childRef, revision: 1, labels: {} }) },
+      });
+    });
+
+    test('a label write whose run is deleted before its permission is read is run_deleted', async () => {
+      const runId = await runningRun('build');
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      const store = host.deps.queue.store;
+      const read = store.getWorkflowRun;
+      // Resolving the ref reads this run once; it goes before the permission check reads it.
+      let reads = 0;
+      store.getWorkflowRun = async id => {
+        if (id === runId) reads += 1;
+        if (id === runId && reads === 2) {
+          const { getDatabase } = await import('../db/connection');
+          await getDatabase().query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
+        }
+        return read.call(store, id);
+      };
+      try {
+        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(refused('run_deleted'));
+      } finally {
+        store.getWorkflowRun = read;
+      }
+    });
+
+    test('a label write whose run ends between the read and the write is closed', async () => {
+      const runId = await runningRun('build');
+      const ref = await pauseAtAttentionWait(runId, 'decide-1');
+      const store = host.deps.queue.store;
+      const write = store.labelAttentionWait;
+      // The store's commit-time check finds no open wait, and the ref is read again.
+      store.labelAttentionWait = async (id, labels) => {
+        await host.store.resumeWorkflowRun(runId);
+        await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
+        return write.call(store, id, labels);
+      };
+      try {
+        expect(await call('label', { ref, set: { class: 'ci' } })).toEqual(refused('item_closed'));
+      } finally {
+        store.labelAttentionWait = write;
+      }
     });
   });
 }

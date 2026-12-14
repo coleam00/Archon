@@ -17,7 +17,6 @@ export const WORKFLOW_PERSISTENCE_CONSUMERS = [
   'packages/core/src/operations/workflow/cancel.ts',
   'packages/core/src/operations/workflow/context.ts',
   'packages/core/src/operations/workflow/gate-publishing.ts',
-  'packages/core/src/operations/workflow/label.ts',
   'packages/core/src/operations/workflow/reject.ts',
   'packages/core/src/operations/workflow/respond.ts',
   'packages/core/src/operations/workflow/run-actions.ts',

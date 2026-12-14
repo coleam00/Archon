@@ -7,18 +7,12 @@ import { streamSSE } from 'hono/streaming';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as workflowDb from '@archon/core/db/workflows';
 import { resolveAttentionProject } from '@archon/core/operations/attention-queue';
-import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import {
   answerRefusalReason,
   mayAnswer,
   type AttentionItemDeps,
 } from '@archon/core/operations/attention-items';
-import {
-  StaleGateAnswerError,
-  assertLabelable,
-  type WorkflowOperations,
-} from '@archon/core/operations/workflow-operations';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
 import { listAttentionQueue, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
@@ -32,11 +26,10 @@ import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
-import { authorizeRunAction, resolveRunActor } from './api-request-auth';
+import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
-  getValidatedBody,
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
@@ -47,8 +40,6 @@ import {
   attentionQueueQuerySchema,
   attentionStreamLineResponseSchema,
   attentionStreamQuerySchema,
-  labelAttentionBodySchema,
-  labelAttentionResponseSchema,
   runsNeedingAttentionResponseSchema,
 } from './schemas/workflow.schemas';
 
@@ -70,28 +61,6 @@ const getRunsNeedingAttentionRoute = createRoute({
     400: jsonError('Bad request'),
     500: jsonError('Server error'),
     503: jsonError('The caller could not be looked up'),
-  },
-});
-
-const labelRunAttentionRoute = createRoute({
-  method: 'post',
-  path: '/api/runs/{runId}/attention/labels',
-  tags: ['Workflows'],
-  summary: 'Set or remove labels on the attention wait a run is paused at',
-  request: {
-    params: z.object({ runId: z.string() }),
-    body: { content: { 'application/json': { schema: labelAttentionBodySchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: labelAttentionResponseSchema } },
-      description: 'Labeled',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    409: jsonError('The write names an occurrence the run is no longer paused at'),
-    500: jsonError('Server error'),
   },
 });
 
@@ -240,17 +209,11 @@ export function registerAttentionStreamRoute(
 }
 
 /**
- * The attention queue's list, per-run read and label routes. `attention` is the queue and
- * answer rule the attention operations use, so a listed item's `answerRefusals` say what an
- * answer through them would.
+ * The attention queue's list route. `attention` is the queue and answer rule the attention
+ * operations use, so a listed item's `answerRefusals` say what an answer through them would.
  */
-export function registerRunAttentionRoutes(
-  app: OpenAPIHono,
-  attention: AttentionItemDeps,
-  operations: Pick<WorkflowOperations, 'assertRunActionAllowed' | 'labelAttentionWait'>
-): void {
+export function registerRunAttentionRoutes(app: OpenAPIHono, attention: AttentionItemDeps): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { assertRunActionAllowed, labelAttentionWait } = operations;
   const attentionQueue = attention.queue;
 
   // GET /api/runs/attention - The attention queue. A server has no working directory, so
@@ -312,31 +275,6 @@ export function registerRunAttentionRoutes(
       if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
       getLog().error({ err: error }, 'list_runs_needing_attention_failed');
       return apiError(c, 500, 'Failed to list runs needing attention');
-    }
-  });
-
-  // POST /api/runs/:runId/attention/labels - Merge a label write into the open attention wait.
-  registerOpenApiRoute(labelRunAttentionRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const authorized = await authorizeRunAction(c, runId, 'respond', assertRunActionAllowed);
-      if (authorized instanceof Response) return authorized;
-      const { run, actor } = authorized;
-      const body = getValidatedBody(c, labelAttentionBodySchema);
-      const request = { occurrence: body.occurrence, set: body.set ?? {}, unset: body.unset ?? [] };
-      try {
-        assertLabelable(run, request, 'api');
-      } catch (refusal) {
-        if (refusal instanceof StaleGateAnswerError) return apiError(c, 409, refusal.message);
-        return apiError(c, 400, (refusal as Error).message);
-      }
-      return c.json(await labelAttentionWait(runId, request, actor, 'api'));
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      // A race lost after the pre-check above: the run moved to another pause meanwhile.
-      if (error instanceof StaleGateAnswerError) return apiError(c, 409, error.message);
-      getLog().error({ err: error, runId }, 'api.run_attention_label_failed');
-      return apiError(c, 500, 'Failed to label the attention wait');
     }
   });
 }

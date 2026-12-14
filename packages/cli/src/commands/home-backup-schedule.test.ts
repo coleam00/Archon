@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -44,13 +44,18 @@ beforeEach(async () => {
   await mkdir(home);
   for (const key of SAVED) delete process.env[key];
   process.env.ARCHON_HOME = home;
-  // Every scheduler command succeeds, so an installed job reads as loaded.
-  scheduler = {
-    platform: 'darwin',
-    uid: 501,
-    launchAgentsDirectory: join(root, 'LaunchAgents'),
-    runCommand: async () => undefined,
-  };
+  // Every scheduler command succeeds, so an installed job reads as loaded. The backend is the
+  // host's: a job's paths are checked by its platform's rules, and the test's paths are the host's.
+  const runCommand = async (): Promise<void> => undefined;
+  scheduler =
+    process.platform === 'win32'
+      ? { platform: 'win32', windowsUserId: 'me', runCommand }
+      : {
+          platform: 'darwin',
+          uid: 501,
+          launchAgentsDirectory: join(root, 'LaunchAgents'),
+          runCommand,
+        };
 });
 
 afterEach(() => {
@@ -125,7 +130,9 @@ describe('install', () => {
     ]);
     const installed = await inspectInstalledSchedule(homeBackupScheduleTarget(), scheduler);
     expect(installed?.job?.programArguments).toEqual([...config.programArguments]);
-    expect(installed?.job?.key).toBe(scheduledJob(config, 'darwin').key);
+    expect(installed?.job?.key).toBe(
+      scheduledJob(config, scheduler.platform ?? process.platform).key
+    );
     expect(installed?.job?.key).toBeDefined();
   });
 });
@@ -221,7 +228,7 @@ describe('status', () => {
       ok: true,
       result: { removed: true },
     });
-    expect(await readdir(scheduler.launchAgentsDirectory ?? '')).toEqual([]);
+    expect(await inspectInstalledSchedule(target, scheduler)).toBeUndefined();
     expect(existsSync(record(target))).toBe(false);
     expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
       result: { installed: false },
