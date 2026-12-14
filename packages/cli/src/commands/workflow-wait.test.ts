@@ -98,7 +98,7 @@ describe('workflowWaitCommand', () => {
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain("attention wait 'rerun-ci'");
-    expect(printed).toContain(`archon workflow abandon ${FULL_ID}`);
+    expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
     expect(printed).not.toContain('resume');
   });
 
@@ -199,7 +199,7 @@ describe('workflowWaitCommand', () => {
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain(`lost its execution owner while still running`);
     expect(printed).toContain('The run was not changed');
-    expect(printed).toContain(`archon workflow abandon ${FULL_ID}`);
+    expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
   });
 
   it('emits owner_lost JSON without inventing attention or terminal status', async () => {

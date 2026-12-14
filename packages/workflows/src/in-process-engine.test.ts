@@ -399,7 +399,7 @@ describe('InProcessWorkflowEngine', () => {
         run: paused,
         legacyWorkflow: parent,
       })
-    ).rejects.toThrow(`Abandon it with: archon workflow abandon ${run.id}`);
+    ).rejects.toThrow(`Abandon it with: archon workflow abandon --run ${run.id}`);
     expect(await store.getWorkflowRun(run.id)).toEqual(paused);
   });
 

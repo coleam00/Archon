@@ -91,6 +91,12 @@ export async function cancelRun(id: string): Promise<void> {
   await requestJson('/api/workflows/runs/cancel', 'post', { body: { run: id } });
 }
 
+/** Requests a pause at the run's next node boundary; says whether one was already requested. */
+export async function pauseRun(id: string): Promise<{ alreadyRequested: boolean }> {
+  const res = await requestJson('/api/workflows/runs/pause', 'post', { body: { run: id } });
+  return res.runs[0];
+}
+
 /** Records a request to end stalled tool turns; resolves to the server's account of it. */
 export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
   const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
@@ -121,7 +127,7 @@ export async function resumeRun(id: string): Promise<string> {
 }
 
 export async function abandonRun(id: string): Promise<void> {
-  await requestJson('/api/workflows/runs/{runId}/abandon', 'post', { params: { runId: id } });
+  await requestJson('/api/workflows/runs/abandon', 'post', { body: { run: id } });
 }
 
 /**

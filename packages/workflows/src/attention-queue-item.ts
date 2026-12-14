@@ -195,6 +195,8 @@ const stoppedItemSchema = z
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
+     * Every such stop is retryable by its `ref` (`archon trigger retry --ref`), which hands the
+     * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /** Set when the run failed. */
@@ -254,8 +256,8 @@ const refusedStartItemSchema = z
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
       /**
-       * `archon trigger retry <receiptId>` accepts it: its receipt names a run's end, failure
-       * or settled asks as its cause, which the retry rebuilds it from.
+       * `archon trigger retry` can start it again: it recorded the start it would have made
+       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped.
        */
       retryable: z.boolean(),
     }),

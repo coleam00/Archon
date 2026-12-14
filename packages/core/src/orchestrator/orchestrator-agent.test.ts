@@ -845,7 +845,7 @@ describe('paused run routing', () => {
     // It takes no answer and cannot continue, so the prompt offers only abandon.
     const prompt = lastPrompt();
     expect(prompt).toContain('## Paused run');
-    expect(prompt).toContain('archon workflow abandon run-1');
+    expect(prompt).toContain('archon workflow abandon --run run-1');
     expect(prompt).not.toContain('archon workflow resume run-1');
     expect(prompt).not.toContain('archon workflow answer');
   });

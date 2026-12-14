@@ -98,5 +98,12 @@ export function resolveRequestedTestGroups(
         ? optionTokens.filter(token => token.name === 'test-name-pattern').at(-1)?.value
         : undefined,
     reporterOutfile: junitDestination(optionTokens),
+    /**
+     * The request names a console reporter (`--reporter=dots`). Bun keeps only the last
+     * `--reporter`, so the runner's own JUnit pair would replace it.
+     */
+    consoleReporter:
+      optionTokens.some(token => token.name === 'reporter') &&
+      junitDestination(optionTokens) === undefined,
   };
 }

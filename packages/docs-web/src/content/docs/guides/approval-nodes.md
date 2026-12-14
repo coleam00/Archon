@@ -207,7 +207,7 @@ A container-isolated run refuses any `wait:` node before it starts, so a
 container-isolated workflow has no authored pause in 0.20.
 
 A run an older version paused at an old gate is not continued. Attention lists it
-as needing the operator, with the reason and `archon workflow abandon <run-id>`.
+as needing the operator, with the reason and `archon workflow abandon --run <run-id>`.
 Finish or abandon such runs before upgrading; see
 [Upgrading to 0.20](/upgrading/0-20/).
 

@@ -90,7 +90,6 @@
     "src/commands/workflow-runs.test.ts": 1.1,
     "src/commands/workflow-shared.test.ts": 0.9,
     "src/commands/workflow-store.integration.spec.ts": 25.6,
-    "src/commands/workflow-terminal-event.integration.spec.ts": 31.7,
     "src/commands/workflow-transcript.integration.spec.ts": 9.2,
     "src/commands/workflow-transcript.test.ts": 2.3,
     "src/commands/workflow-types.test.ts": 6.2,

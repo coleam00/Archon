@@ -506,7 +506,7 @@ describe('formatPausedGateSection', () => {
     const section = formatPausedGateSection(pausedRun(JSON.parse(JSON.stringify(metadata))));
 
     expect(section).toContain('## Paused run');
-    expect(section).toContain('archon workflow abandon run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('archon workflow resume');
     expect(section).not.toContain('--choose');
   });
@@ -516,7 +516,7 @@ describe('formatPausedGateSection', () => {
 
     expect(section).toContain('Needs a look');
     expect(section).toContain('archon workflow resume run-abc');
-    expect(section).toContain('archon workflow abandon run-abc');
+    expect(section).toContain('archon workflow abandon --run run-abc');
     expect(section).not.toContain('--choose');
   });
 });

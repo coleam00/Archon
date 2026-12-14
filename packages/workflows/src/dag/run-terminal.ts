@@ -2,7 +2,7 @@
  * How a DAG pass ends once its layers have run: the node-outcome tally, the failure and
  * usage-limit dispositions, the write-back gate, and the completion write.
  */
-import type { RunEndedFacts, RunEndedStarts, WorkflowDeps } from '../deps';
+import type { RunEndedStarts, WorkflowDeps } from '../deps';
 import type {
   NodeOutput,
   ResolvedWorkflow,
@@ -24,18 +24,18 @@ import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
 import { failRun } from './fail-run';
 import { rootOutputFields, type DeclaredOutputPaths, type JsonValue } from '../output-ref';
-import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
+import { declaredOutcome, readCompletedOutcome, runEndedFacts } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
 import {
   asksCheckoutMetadata,
   type AsksCheckout,
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
+import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { keepHandedOff } from './handed-off-worktree';
-import { retryCommand } from '../attention-text';
+import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
@@ -237,10 +237,17 @@ async function reportUnstartedStages(
 ): Promise<void> {
   for (const accepted of receipts) {
     if (accepted.outcome === 'matched') continue;
+    // The retry is offered only on a refused binding that recorded its start.
+    const retries = (accepted.evaluatedBindings ?? [])
+      .filter(
+        binding =>
+          binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
+      )
+      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(accepted.receipt.id)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand: with archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id})${retries.join('')}. To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }
@@ -301,29 +308,6 @@ async function readHandOffs(
     );
     return undefined;
   }
-}
-
-/** The ended run as a run-ended binding reads it: its result, inputs and declarations. */
-function runEndedFacts(
-  workflow: ResolvedWorkflow,
-  workflowRun: WorkflowRun,
-  outcome: RunCompletedOutcome,
-  result: JsonValue | undefined
-): RunEndedFacts {
-  const declared = declaredOutcome(workflow);
-  // Unreachable: a run completes with an outcome only when its workflow declares one.
-  if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
-  return {
-    run: workflowRun,
-    declaredInputs: [
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ],
-    outcomeForm: declared.form,
-    outcome,
-    result,
-    inputs: resolveRunInputs(workflowRun) ?? {},
-  };
 }
 
 /**

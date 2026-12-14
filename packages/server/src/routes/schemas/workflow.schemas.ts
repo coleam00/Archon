@@ -305,7 +305,7 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** Generic workflow run action response (resume, abandon). */
+/** Generic workflow run action response (resume, signal, end-turn). */
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');

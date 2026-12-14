@@ -62,14 +62,17 @@ export {
   type AttentionLabelResult,
 } from './workflow/label';
 export {
+  abandonOwnerFacts,
+  abandonOwnerSchema,
   describeAbandonOwner,
+  type AbandonOwner,
   type AbandonOwnerOutcome,
   type AbandonWorkflowResult,
 } from './workflow/teardown';
 export {
-  AbandonOwnerNotStoppedError,
   AbandonRefusedError,
   describeReleasedWorktrees,
+  type AbandonRefusal,
   type AbandonConversationRunsResult,
 } from './workflow/abandon';
 export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';

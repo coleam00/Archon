@@ -52,6 +52,7 @@ import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
+import { completeHandOff } from '../db/handoff-completion';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
@@ -319,6 +320,7 @@ export function createWorkflowStore(): IWorkflowStore {
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
+    completeHandOff,
     getStartReceipt: resourceStarts.getStartReceipt,
     listStartReceipts: resourceStarts.listStartReceipts,
     listPendingStartBindings: resourceStarts.listPendingStartBindings,

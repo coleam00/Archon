@@ -44,6 +44,11 @@ const commandArgOptions = {
   sources: { type: 'string' },
   event: { type: 'string' },
   interval: { type: 'string' },
+  // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
+  keep: { type: 'string' },
+  // `home backup-schedule run --schedule-id <id>`: the schedule its backups are marked with and
+  // pruned by. Not `--schedule`, which is already a boolean (`pack bindings --apply`).
+  'schedule-id': { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },
@@ -148,8 +153,6 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow abandon --item <key> --all-runs`: act on every matching run of the item.
-  'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged`, `landing` and `change` write on it.
   'item-of': { type: 'string' },

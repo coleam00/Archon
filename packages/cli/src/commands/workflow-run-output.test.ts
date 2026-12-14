@@ -598,7 +598,7 @@ describe('workflowRunCommand — progress rendering', () => {
     async metadata => {
       const text = await runPauseFixture(metadata);
       expect(text).toContain('Needs the operator:');
-      expect(text).toContain('archon workflow abandon run-ask');
+      expect(text).toContain('archon workflow abandon --run run-ask');
       expect(text).not.toContain('resume');
       expect(text).not.toContain('answer');
     }
@@ -633,7 +633,7 @@ describe('workflowRunCommand — progress rendering', () => {
     const { pauseId: _pauseId, form: _form, ...legacyWait } = attentionWait;
     const text = await runPauseFixture({ wait: legacyWait });
     expect(text).toContain('Needs the operator:');
-    expect(text).toContain('archon workflow abandon run-ask');
+    expect(text).toContain('archon workflow abandon --run run-ask');
     expect(text).not.toContain('resume');
     expect(text).not.toContain('archon workflow answer');
   });

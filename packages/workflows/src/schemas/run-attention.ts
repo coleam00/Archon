@@ -350,7 +350,7 @@ export function removedPauseRefusal(run: RunAttentionInput): string | undefined 
   if (attention?.kind !== 'unreadable' || !isRemovedPauseReason(attention.reason)) return undefined;
   return (
     `Run ${run.id} takes only abandon: it was ${attention.detail}. ` +
-    `Abandon it with: archon workflow abandon ${run.id}`
+    `Abandon it with: archon workflow abandon --run ${run.id}`
   );
 }
 

@@ -1156,7 +1156,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 **How to resume:**
 
 - **CLI**: `archon workflow resume <run-id>` continues that run: a failed or paused one, or one its killed process left `running`. Find the id with `archon workflow runs`. See the [CLI reference](/reference/cli/#workflow-resume) for what it checks before resuming a `running` run.
-- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attention` tool) continues it from where it left off. An answer given through `attention` is recorded in the turn; a continuation host continues the run afterwards. Chat has no resume command. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume <id>`), abandon it (`archon workflow abandon <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume <id>` command for each, and `--force` to start fresh.
+- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attention` tool) continues it from where it left off. An answer given through `attention` is recorded in the turn; a continuation host continues the run afterwards. Chat has no resume command. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume <id>`), abandon it (`archon workflow abandon --run <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume <id>` command for each, and `--force` to start fresh.
 - **Web UI**: Open the failed run in the console and use **Resume** in the run detail action bar.
 
 **What happens on resume:**
@@ -1170,7 +1170,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 To stop or discard a run instead:
 
 - **Web UI cleanup**: open the run and use **Cancel** in the run detail action bar. When no owner answers, Cancel refuses, shows what the run recorded, and offers **Abandon**; use it to discard the run after verifying the owner is gone.
-- **CLI orphan cleanup**: after verifying the owner is gone, use `archon workflow abandon <run-id>` to discard the run.
+- **CLI orphan cleanup**: after verifying the owner is gone, use `archon workflow abandon --run <run-id>` to discard the run.
 - **Live detached CLI run**: use `archon workflow cancel --run <run-id>` (or Cancel on any surface) to stop the exact run's owner before marking it `cancelled`; see the reaped-leader exception under [Bash and script node timeouts](#bash-and-script-node-timeouts).
 
 Plain `archon workflow run` never resumes implicitly.
@@ -1197,7 +1197,7 @@ The rule: while a run holds a live unknown outcome, nothing continues it by itse
 - A process can stop between storing such a failure and failing the run (a crash, a kill, a full disk), leaving the run paused at a parallel wait or source release. The next continuation pass that comes due for it fails it with stop reason `outcome_unknown`, as its pass would have, but only while the run still carries that pass's claim. A run left failed with a scheduled resume, which an older binary wrote, has the schedule dropped instead.
 - `archon workflow attention` lists the failed run as `stopped`, naming the nodes whose outcome is unknown, also when it is a child run or has no item, until it is resumed or abandoned. A new run on its item does not close it.
 
-The operator decides what happens next: check what the node did, then resume the run with `archon workflow resume <run-id>`, which runs the failed node again when the pass reaches it, or discard it with `archon workflow abandon <run-id>`. The unknown outcome never refuses a resume by hand; the usual admission checks (the item, the run limit, a busy resource) still apply. Only that resume by hand runs an uncertain node again: a continuation by itself never does, and a join it recomputes gets back the failure its own join absorbed instead of running that instance again.
+The operator decides what happens next: check what the node did, then resume the run with `archon workflow resume <run-id>`, which runs the failed node again when the pass reaches it, or discard it with `archon workflow abandon --run <run-id>`. The unknown outcome never refuses a resume by hand; the usual admission checks (the item, the run limit, a busy resource) still apply. Only that resume by hand runs an uncertain node again: a continuation by itself never does, and a join it recomputes gets back the failure its own join absorbed instead of running that instance again.
 
 What each aggregate does with a node or instance that fails this way:
 
@@ -3137,7 +3137,7 @@ conversation normally *continues that run* rather than starting a new one, witho
 them so you can name one by id. New `inputs` values passed on such a call are
 **not applied**: the continued run keeps what it started with, and Archon says so, naming the
 values it ignored. To run fresh with different values, abandon the existing run first
-(`archon workflow abandon <id>`, or the run's controls in the Web UI) and invoke again. The CLI has no such implicit continuation: a plain
+(`archon workflow abandon --run <id>`, or the run's controls in the Web UI) and invoke again. The CLI has no such implicit continuation: a plain
 `archon workflow run` always starts fresh, and `archon workflow resume <run-id>` takes no `--input`.
 
 Adoption and supersede declarations are exceptions: if the dispatch would continue an existing run,

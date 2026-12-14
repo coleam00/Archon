@@ -339,7 +339,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('Wait for it to finish');
     expect(message).toContain('archon workflow status');
     expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).toContain('--branch');
   });
 
@@ -383,7 +383,7 @@ describe('checkout-in-use message', () => {
       expect(message).toContain(resumeAt);
       expect(message).toContain('Wait until');
       expect(message).toContain('archon workflow status');
-      expect(message).toContain('archon workflow abandon abc12345');
+      expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
       expect(message).toContain('--branch <other>');
       for (const absent of [
         'user input',
@@ -420,7 +420,7 @@ describe('checkout-in-use message', () => {
       })
     );
     expect(message).toContain('archon workflow get abc12345');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     for (const absent of ['answer --ref', 'workflow resume', 'legacy:'])
       expect(message).not.toContain(absent);
   });
@@ -445,7 +445,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('paused, needs attention');
     expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose approve/);
     expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose reject/);
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).toContain('--branch <other>');
     expect(message).not.toContain('Wait for it to finish');
   });
@@ -475,7 +475,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('paused by an operator');
     expect(message).not.toContain('answer --ref');
     expect(message).toContain('archon workflow resume abc12345');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
       expect(message).not.toContain(absent);
   });
@@ -500,7 +500,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('paused waiting on sub-runs');
     for (const id of ['child-1', 'child-2']) expect(message).toContain(`\`${id}\``);
     expect(message).toContain('archon workflow status`');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     for (const absent of ['user input', 'answer --ref']) expect(message).not.toContain(absent);
   });
 
@@ -510,7 +510,7 @@ describe('checkout-in-use message', () => {
       makeCliPlatform()
     );
     expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).not.toContain('/workflow ');
   });
 
@@ -520,7 +520,7 @@ describe('checkout-in-use message', () => {
       makeCliPlatform()
     );
     expect(message).toContain('starting');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).not.toContain('workflow cancel');
   });
 
@@ -529,7 +529,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('archon workflow get abc12345');
     expect(message).not.toContain('answer --ref');
     // A paused run has no live work for cancel to stop; abandon discards it.
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).not.toContain('workflow cancel');
   });
 });

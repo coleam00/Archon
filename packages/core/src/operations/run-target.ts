@@ -1,6 +1,6 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
- * matching run or each of them. Every run entry on the operator table (cancel now; abandon,
+ * matching run or each of them. Every run entry on the operator table (cancel and abandon now;
  * pause, resume and restart as they join) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
  *
@@ -150,7 +150,7 @@ export async function readTargetItem(
  * The runs of `runs` the verb applies to: exactly one, or each one with `all`. None, or
  * several without `all`, is refused with the runs listed.
  */
-export function selectTargetRuns(
+function selectTargetRuns(
   runs: readonly WorkflowRun[],
   applies: (run: WorkflowRun) => boolean,
   { key, statePhrase, all }: { key: string; statePhrase: string; all?: boolean }

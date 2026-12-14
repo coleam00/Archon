@@ -317,7 +317,8 @@ async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promi
  * points to for a detached run.
  */
 export function printRefusedStart(run: WorkflowRun | null): void {
-  const stopped = run === null ? undefined : readItemStopped(run.metadata);
+  if (run === null) return;
+  const stopped = readItemStopped(run.metadata);
   if (stopped?.refused === undefined && stopped?.handOffIncomplete === undefined) return;
   console.log(
     stopped.refused === undefined
@@ -326,7 +327,7 @@ export function printRefusedStart(run: WorkflowRun | null): void {
   );
   for (const line of [
     ...refusedStartLines(stopped.refused ?? []),
-    ...handOffIncompleteLines(stopped.handOffIncomplete ?? []),
+    ...handOffIncompleteLines(run.id, stopped.handOffIncomplete ?? []),
   ])
     console.log(`    ${line}`);
 }

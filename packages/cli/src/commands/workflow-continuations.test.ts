@@ -1222,7 +1222,7 @@ test('a run an older version paused at a removed gate is refused naming why and 
   expect(output[0]).toMatchObject({
     ok: false,
     error: expect.stringMatching(
-      /^Run old takes only abandon: .*approval gate.*archon workflow abandon old$/
+      /^Run old takes only abandon: .*approval gate.*archon workflow abandon --run old$/
     ),
   });
   expect(signal).not.toHaveBeenCalled();

@@ -21,7 +21,6 @@ import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowCommands from '../commands/workflow';
 import {
-  runWorkflowAbandon,
   runWorkflowCleanup,
   runWorkflowGet,
   runWorkflowResume,
@@ -159,7 +158,7 @@ export const routes = {
   runs: runWorkflowRuns,
   get: runWorkflowGet,
   resume: runWorkflowResume,
-  abandon: runWorkflowAbandon,
+  abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'run_abandon'),
   cleanup: runWorkflowCleanup,
   // `workflow answer` is the operator operation's, by ref.
   answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'answer'),

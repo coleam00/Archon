@@ -426,12 +426,12 @@ nodes:
   expect(held, held.output + held.error).toMatchObject({ code: 0 });
   expect(existsSync(join(f.home, 'store/runs', queued.requestId))).toBe(false);
   expect(existsSync(join(f.home, 'store/runs', skipped.requestId))).toBe(false);
-  const cancelled = await workflow(f, ['abandon', first.runId]);
+  const cancelled = await workflow(f, ['abandon'], { run: first.runId });
   expect(cancelled, cancelled.output + cancelled.error).toMatchObject({ code: 0 });
   const drained = await drain();
   expect(drained, drained.output + drained.error).toMatchObject({ code: 0 });
   await paused(queued.requestId);
-  const cancelledNext = await workflow(f, ['abandon', queued.requestId]);
+  const cancelledNext = await workflow(f, ['abandon'], { run: queued.requestId });
   expect(cancelledNext, cancelledNext.output + cancelledNext.error).toMatchObject({ code: 0 });
   expect(readFileSync(join(f.project, 'timer-count'), 'utf8')).toBe('timer\ntimer\n');
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);

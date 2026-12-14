@@ -219,7 +219,7 @@ describe('answering an attention wait', () => {
     const legacy = await paused(undefined, null);
     const before = await storedWait(legacy);
     const takesOnlyAbandon = new RegExp(
-      `^Run ${legacy} takes only abandon: .*without a pause identity\\. Abandon it with: archon workflow abandon ${legacy}$`
+      `^Run ${legacy} takes only abandon: .*without a pause identity\\. Abandon it with: archon workflow abandon --run ${legacy}$`
     );
     await expect(
       operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, cli)

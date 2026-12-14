@@ -90,13 +90,13 @@ Stopping is best-effort: a backend failure is logged and reported to the operato
 
 Container pauses are only resumable **from the CLI**, where the Docker backend is wired. An answer from any surface, the CLI included, records the decision and does not continue the container; its reply names the command that does (`resumeCommand` in the HTTP and `--json` result). The run stays paused until you run `archon workflow resume <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
 
-A run that an older version paused at the earlier write-back approval gate, before write-back became an attention wait, is not continued: attention lists it as `unreadable` with reason `removed_approval_gate`, and only `archon workflow abandon <run-id>` ends it. Apply or discard its work on the older version before upgrading.
+A run that an older version paused at the earlier write-back approval gate, before write-back became an attention wait, is not continued: attention lists it as `unreadable` with reason `removed_approval_gate`, and only `archon workflow abandon --run <run-id>` ends it. Apply or discard its work on the older version before upgrading.
 
 ## Selection and configuration
 
 Precedence: `--container` flag > workflow `container.enabled` > config `container.enabled` > off. See [configuration](/reference/configuration/#container-isolation-folder-projects) for the `container:` config block (image, network, memory, pids) and the `container.write_back` workflow policy.
 
-`archon isolation list` shows active container environments with their age. `archon isolation cleanup` reaps containers and volumes older than the threshold only when no claimable run owns the environment and platform policy permits removal. It preserves containers for pending, running, paused, and resumable failed runs, including failed resume setup. The displayed run status or `no run (orphan)` label does not establish eligibility: cleanup checks run metadata, conversation links, and same-codebase checkout paths. If that ownership lookup fails, cleanup reports the error and skips removal. To discard a failed run and its retry overlay, use `archon workflow abandon <run-id>`.
+`archon isolation list` shows active container environments with their age. `archon isolation cleanup` reaps containers and volumes older than the threshold only when no claimable run owns the environment and platform policy permits removal. It preserves containers for pending, running, paused, and resumable failed runs, including failed resume setup. The displayed run status or `no run (orphan)` label does not establish eligibility: cleanup checks run metadata, conversation links, and same-codebase checkout paths. If that ownership lookup fails, cleanup reports the error and skips removal. To discard a failed run and its retry overlay, use `archon workflow abandon --run <run-id>`.
 
 ## Provider support
 
