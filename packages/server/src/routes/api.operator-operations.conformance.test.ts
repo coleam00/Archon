@@ -60,7 +60,6 @@ const REFUSAL_STATUS = {
   item_held: 409,
   checkout_held: 409,
   run_limit_full: 409,
-  held: 409,
   run_files_retired: 409,
   checkout_released: 409,
   checkout_missing: 409,
