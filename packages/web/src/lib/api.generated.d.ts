@@ -9473,6 +9473,133 @@ export interface components {
       action: 'signal';
       runId: string;
       event: string;
+      continuation:
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'paused';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'completed';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'cancelled_by_node';
+            cancelledByNode: {
+              nodeId: string;
+              reason: string;
+            };
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'failed';
+            error: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'handed_off';
+            /** @enum {string|null} */
+            observedStatus: 'pending' | 'running' | 'completed' | 'paused' | null;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'unavailable';
+            reason: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'not-accepted';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'waiting_for_capacity';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'resource_busy';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
+            /** @enum {string} */
+            refusal: 'failed' | 'paused';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'run_limit_full';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'failed';
+            error: string;
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            kind: 'scheduled';
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            kind: 'not_scheduled';
+          };
     };
     SignalEventWaitBody: {
       ref: string;

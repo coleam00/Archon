@@ -651,7 +651,11 @@ import { WebPushDestination } from '../services/web-push';
 
 export * from './api-workflow-runs-fixtures';
 
-export function makeApp(lockManager?: ConversationLockManager): {
+export function makeApp(
+  lockManager?: ConversationLockManager,
+  /** Whether the server's continuation scheduler wakes due runs, as `--no-wake` unsets it. */
+  wakes = false
+): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
@@ -684,6 +688,7 @@ export function makeApp(lockManager?: ConversationLockManager): {
     githubAppAuthProvider: null,
     webhookSources: undefined,
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    wakes,
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
   });
