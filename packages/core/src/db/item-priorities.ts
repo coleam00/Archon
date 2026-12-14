@@ -12,16 +12,26 @@ import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
 
 /**
- * `prio(item_id, source_id)`: every item with priority and each item whose own row gives it.
- * For a `WITH RECURSIVE` clause. Links are operator data and may form a cycle; `UNION` ends
- * the recursion there, since the pairs are finite.
+ * `name(item_id, source_id)`: each item `seed` selects (one `item_id` column), paired with
+ * itself, and every item `part_of` it through active links, at any depth, paired with it. The
+ * one walk of what an item inherits from the items it is part of: priority and holds both
+ * read it. For a `WITH RECURSIVE` clause. Links are operator data and may form a cycle;
+ * `UNION` ends the recursion there, since the pairs are finite.
  */
-export const PRIORITY_ITEMS_CTE = `prio(item_id, source_id) AS (
-  SELECT item_id, item_id FROM remote_agent_item_priorities
+export function partOfClosureCte(name: string, seed: string): string {
+  return `${name}(item_id, source_id) AS (
+  SELECT item_id, item_id FROM (${seed}) seed
   UNION
   SELECT l.from_item_id, p.source_id FROM remote_agent_item_links l
-    JOIN prio p ON l.to_item_id = p.item_id
+    JOIN ${name} p ON l.to_item_id = p.item_id
    WHERE l.kind = 'part_of' AND l.ended_at IS NULL)`;
+}
+
+/** `prio(item_id, source_id)`: every item with priority and each item whose own row gives it. */
+export const PRIORITY_ITEMS_CTE = partOfClosureCte(
+  'prio',
+  'SELECT item_id FROM remote_agent_item_priorities'
+);
 
 /** A queued request's rank under `PRIORITY_ITEMS_CTE`: 0 on an item with priority, else 1. */
 export function queueRankSql(alias: string): string {

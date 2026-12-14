@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, rename, symlink, utimes, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
+  getArchonConfigPath,
   getArchonHome,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
@@ -332,7 +333,7 @@ test.skipIf(!permissionsHold)('--retention exits 1 naming a path it could not re
 
 test('--retention says retention is off when retention.days is false, and removes nothing', async () => {
   const paths = await writeRunFiles(id(1));
-  await writeFile(join(getArchonHome(), 'config.yaml'), 'retention:\n  days: false\n');
+  await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
   const code = await workflowRetentionCommand(
     storeRetaining([{ id: id(1), output_root: root, codebase_id: null }]),
     { yes: true }

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { AuthStatusError } from '@/components/auth/AuthStatusError';
 import { consoleReturnDestination } from '@/lib/auth-navigation';
-import { authStatusQuery } from '@/lib/auth-status';
+import { useAuthStatus } from '@/lib/auth-status';
 import { signIn, signUp, useSession } from '@/lib/auth-client';
 
 type Mode = 'login' | 'signup';
@@ -20,7 +20,7 @@ export function LoginPage(): React.ReactElement {
   const location = useLocation();
   const returnTo = consoleReturnDestination(location.state);
   const { data: session } = useSession();
-  const { data: status } = useQuery(authStatusQuery);
+  const { data: status, error: statusError, refetch } = useAuthStatus();
 
   const [mode, setMode] = useState<Mode>('login');
   const [name, setName] = useState('');
@@ -28,6 +28,11 @@ export function LoginPage(): React.ReactElement {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Without a status, auth may be off and the form would ask for credentials nobody has.
+  if (statusError) {
+    return <AuthStatusError error={statusError} onRetry={refetch} />;
+  }
 
   // Already signed in (or auth disabled) → bounce to the app. Declarative
   // redirect (not an imperative navigate() in render) so we short-circuit before

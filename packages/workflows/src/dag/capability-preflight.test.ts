@@ -1,8 +1,8 @@
 // @archon-test-isolated
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { mkdir, mkdtemp } from 'fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { providerRegistry, getProviderCapabilities } from '@archon/providers';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type {
@@ -14,10 +14,11 @@ import type {
   ResolvedWorkflow,
 } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { makeTestResolvedWorkflow } from '../test-utils';
+import { makeTestResolvedWorkflow, runStart } from '../test-utils';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
+import { collapseWorkflowScope } from '../include/workflow-scope';
 import {
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
@@ -26,13 +27,20 @@ import {
   providerInvocation,
   type ProviderInvocation,
 } from './capability-preflight';
+import type { NodeFate } from './replay-plan';
 import {
   createMockDeps,
+  createMockStore,
   makeWorkflowRun,
   dagOptions,
+  mockClaudeCapabilities,
+  mockProviderRegistry,
   mockSendQueryDag,
   minimalConfig,
+  persistedEvents,
+  withProviderCapabilities,
 } from './test-utils';
+import { discoverWorkflows } from '../workflow-discovery';
 
 describe('collectContainerIncompatibleProviders', () => {
   const promptNode = (id: string, provider?: string): DagNode =>
@@ -52,12 +60,12 @@ describe('collectContainerIncompatibleProviders', () => {
       list: () => [blocked],
     };
     const nodes = [promptNode('a', 'claude')];
-    expect([...collectContainerIncompatibleProviders(providers, nodes, 'claude')]).toEqual([
-      'claude',
-    ]);
-    expect([...collectContainerIncompatibleProviders(providerRegistry, nodes, 'claude')]).toEqual(
-      []
-    );
+    expect([
+      ...collectContainerIncompatibleProviders(providers, nodes, runStart('claude')),
+    ]).toEqual(['claude']);
+    expect([
+      ...collectContainerIncompatibleProviders(providerRegistry, nodes, runStart('claude')),
+    ]).toEqual([]);
   });
 
   it('coordination wrappers do not require a parent default provider', () => {
@@ -69,17 +77,20 @@ describe('collectContainerIncompatibleProviders', () => {
       ],
     });
     const visited: string[] = [];
-    visitProviderInvokingNodes(workflow.nodes, undefined, undefined, (_node, provider) =>
+    visitProviderInvokingNodes(workflow.nodes, runStart(undefined), (_node, provider) =>
       visited.push(provider)
     );
     expect(visited).toEqual([]);
     expect([
-      ...collectContainerIncompatibleProviders(providerRegistry, workflow.nodes, undefined),
+      ...collectContainerIncompatibleProviders(
+        providerRegistry,
+        workflow.nodes,
+        runStart(undefined)
+      ),
     ]).toEqual([]);
     visitProviderInvokingNodes(
       [promptNode('explicit', 'codex')],
-      undefined,
-      undefined,
+      runStart(undefined),
       (_node, provider) => visited.push(provider)
     );
     expect(visited).toEqual(['codex']);
@@ -189,12 +200,25 @@ describe('container preflight provider equivalence with dispatch', () => {
       name: 'gate rework',
       node: gate({ provider: 'codex' }),
       workflowProvider: 'claude',
-      provider: 'claude',
+      provider: 'codex',
     },
     {
       name: 'gate rework alias',
       node: gate({ provider: 'codex', model: '@review' }),
       workflowProvider: 'codex',
+      provider: 'claude',
+    },
+    {
+      // Discovery collapses the workflow's `provider:` onto the gate; the rework turn
+      // keeps it rather than falling back to the default assistant.
+      name: 'gate rework under a workflow provider',
+      node: collapseWorkflowScope({
+        name: 'equivalence',
+        description: '',
+        provider: 'codex',
+        nodes: [gate()],
+      }).nodes.find((n): n is GateNode => n.kind === 'gate')!,
+      workflowProvider: 'claude',
       provider: 'codex',
     },
   ];
@@ -213,6 +237,7 @@ describe('container preflight provider equivalence with dispatch', () => {
             yield { type: 'result', sessionId: 'equivalence-session' };
           },
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           getType: () => selected,
           getCapabilities: () => getProviderCapabilities(selected),
         });
@@ -247,13 +272,21 @@ describe('container preflight provider equivalence with dispatch', () => {
       );
       expect([...new Set(dispatched)]).toEqual([provider]);
       const preflightProviders: string[] = [];
-      visitProviderInvokingNodes([node], workflowProvider, aiProfile, (visited, selected) => {
-        if (visited.kind !== 'loop_group') preflightProviders.push(selected);
-      });
+      visitProviderInvokingNodes(
+        [node],
+        runStart(workflowProvider, aiProfile),
+        (visited, selected) => {
+          if (visited.kind !== 'loop_group') preflightProviders.push(selected);
+        }
+      );
       expect([...new Set(preflightProviders)]).toEqual([...new Set(dispatched)]);
       const incompatible = dispatched.filter(p => !getProviderCapabilities(p).containerExec);
       expect(
-        collectContainerIncompatibleProviders(providerRegistry, [node], workflowProvider, aiProfile)
+        collectContainerIncompatibleProviders(
+          providerRegistry,
+          [node],
+          runStart(workflowProvider, aiProfile)
+        )
       ).toEqual(new Set(incompatible));
     } finally {
       await removeTempTree(cwd);
@@ -267,7 +300,7 @@ describe('container preflight provider equivalence with dispatch', () => {
       agent({ provider: 'unknown-provider' }),
     ];
     expect(
-      collectContainerIncompatibleProviders(providerRegistry, nodes, 'codex', aiProfile)
+      collectContainerIncompatibleProviders(providerRegistry, nodes, runStart('codex', aiProfile))
     ).toEqual(new Set());
   });
 });
@@ -291,7 +324,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema })],
-      'codex'
+      runStart('codex')
     );
     expect(violations).toHaveLength(1);
     expect(violations[0]).toEqual({
@@ -315,7 +348,7 @@ describe('collectStrictSchemaViolations', () => {
           },
         }),
       ],
-      'codex'
+      runStart('codex')
     );
 
     expect(violations).toEqual([
@@ -332,7 +365,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema })],
-      'claude'
+      runStart('claude')
     );
     expect(violations).toEqual([]);
   });
@@ -341,7 +374,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema, provider: 'claude' })],
-      'codex'
+      runStart('codex')
     );
     expect(violations).toEqual([]);
   });
@@ -355,7 +388,7 @@ describe('collectStrictSchemaViolations', () => {
         nodes: [agentNode('inner', { output_format: looseSchema })],
       },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
     expect(violations).toHaveLength(1);
     expect(violations[0].nodeId).toBe('inner');
   });
@@ -371,7 +404,7 @@ describe('collectStrictSchemaViolations', () => {
       },
     } as unknown as DagNode;
 
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'claude');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'));
 
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatchObject({ provider: 'codex', nodeId: 'inner' });
@@ -393,7 +426,9 @@ describe('collectStrictSchemaViolations', () => {
       },
     } as unknown as DagNode;
 
-    expect(collectStrictSchemaViolations(providerRegistry, [group], 'claude')).toEqual([]);
+    expect(collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'))).toEqual(
+      []
+    );
   });
 
   it('skips loop_group inert output_format', () => {
@@ -403,7 +438,7 @@ describe('collectStrictSchemaViolations', () => {
       output_format: looseSchema,
       loop_group: { max_iterations: 1, nodes: [] },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -414,7 +449,7 @@ describe('collectStrictSchemaViolations', () => {
       decisions: [{ rework: 'reassess' }],
       output_format: looseSchema,
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [gate], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [gate], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -424,12 +459,16 @@ describe('collectStrictSchemaViolations', () => {
       provider: 'unknown-provider',
     });
     expect(() =>
-      collectStrictSchemaViolations(providerRegistry, [node], 'unknown-provider')
+      collectStrictSchemaViolations(providerRegistry, [node], runStart('unknown-provider'))
     ).not.toThrow();
   });
 
   it('skips node without output_format entirely', () => {
-    const violations = collectStrictSchemaViolations(providerRegistry, [agentNode('a')], 'codex');
+    const violations = collectStrictSchemaViolations(
+      providerRegistry,
+      [agentNode('a')],
+      runStart('codex')
+    );
     expect(violations).toEqual([]);
   });
 });
@@ -542,7 +581,7 @@ describe('assertRunCapabilities', () => {
         ],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).not.toThrow();
       workflow.nodes[0].output_format = {
         type: 'array',
@@ -550,10 +589,10 @@ describe('assertRunCapabilities', () => {
         [keyword]: [{ items: { properties: { b: {} }, required: ['b'] } }],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).toThrow('output_format.items');
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
       ).not.toThrow();
     }
   });
@@ -587,10 +626,10 @@ describe('assertRunCapabilities', () => {
         ],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).toThrow(/node 'work'.*output_format.*complete inline oneOf\/anyOf branches/);
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
       ).not.toThrow();
     }
   });
@@ -615,9 +654,11 @@ describe('assertRunCapabilities', () => {
         },
       ],
     };
-    expect(collectStrictSchemaViolations(providerRegistry, workflow.nodes, 'codex')).toEqual([]);
+    expect(
+      collectStrictSchemaViolations(providerRegistry, workflow.nodes, runStart('codex'))
+    ).toEqual([]);
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
     ).not.toThrow();
   });
 
@@ -638,12 +679,12 @@ describe('assertRunCapabilities', () => {
       ],
     };
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
     ).toThrow(
       /node 'work'.*output_format.properties.child.not.*complete inline oneOf\/anyOf branches/
     );
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
     ).not.toThrow();
   });
 
@@ -665,13 +706,44 @@ describe('assertRunCapabilities', () => {
     };
     const host = { kind: 'host' } as const;
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, host)
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), host)
     ).toThrow(
       "output_format schema strict-mode violation: workflow 'preflight', node 'work', output_format declares note not in 'required'"
     );
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, host)
+      assertRunCapabilities(providerRegistry, workflow, runStart('claude'), host)
     ).not.toThrow();
+  });
+
+  it('checks a continued run only on the nodes its replay plan can dispatch', () => {
+    const workflow: Pick<ResolvedWorkflow, 'name' | 'nodes'> = {
+      name: 'preflight',
+      nodes: [
+        {
+          id: 'work',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Do the work' },
+          skills: ['review'],
+        },
+      ],
+    };
+    const host = { kind: 'host' } as const;
+    const continued = (fate: NodeFate) => ({
+      plan: new Map([['work', fate]]),
+      nodeSessionHandles: new Map(),
+    });
+    expect(() =>
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), host, continued('reuse'))
+    ).not.toThrow();
+    expect(() =>
+      assertRunCapabilities(
+        providerRegistry,
+        workflow,
+        runStart('codex'),
+        host,
+        continued('may_run')
+      )
+    ).toThrow("Node 'work' (provider 'codex') names skills");
   });
 });
 
@@ -684,10 +756,14 @@ describe('providerInvocation', () => {
     gate: { id: 'gate', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } },
     halt: { id: 'halt', cancel: 'stop' },
     wait: { id: 'wait', wait: { duration_ms: 10 } },
-    loop: { id: 'loop', loop: { prompt: 'work', until: 'DONE', max_iterations: 2 } },
+    loop: { id: 'loop', loop: { prompt: 'work', until_bash: 'true', max_iterations: 2 } },
     loop_group: {
       id: 'loop_group',
-      loop_group: { max_iterations: 2, until: 'DONE', nodes: [{ id: 'body', prompt: 'work' }] },
+      loop_group: {
+        max_iterations: 2,
+        until_bash: 'true',
+        nodes: [{ id: 'body', prompt: 'work' }],
+      },
     },
     workflow: { id: 'workflow', workflow: 'child' },
     compose_fan_out: {
@@ -724,5 +800,255 @@ describe('providerInvocation', () => {
   it('gives a gate without rework no provider invocation', () => {
     const gate = dagNodeSchema.parse({ id: 'gate', approval: { message: 'ok?' } });
     expect(providerInvocation(gate)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('assertRunCapabilities — session capability on the resolved provider', () => {
+  // No shipped provider lacks session resume, so `stateless` is Pi without it.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const stateless = {
+    ...pi,
+    id: 'stateless',
+    capabilities: { ...pi.capabilities, sessionResume: false, sessionFork: false },
+  };
+  const registry = {
+    get: (id: string) => (id === 'stateless' ? stateless : providerRegistry.get(id)),
+    list: () => [...providerRegistry.list(), stateless],
+  };
+  const aiProfile = buildAiProfile('claude', {
+    repoTiers: undefined,
+    repoAliases: {
+      '@stateless': { provider: 'stateless', model: 'm' },
+      '@claude': { provider: 'claude', model: 'sonnet' },
+    },
+  });
+  const assert =
+    (nodes: Parameters<typeof makeTestResolvedWorkflow>[0]['nodes'], persist_sessions?: boolean) =>
+    () =>
+      assertRunCapabilities(
+        registry,
+        {
+          name: 'w',
+          nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes,
+          persist_sessions,
+        },
+        runStart('claude', aiProfile),
+        { kind: 'host' }
+      );
+
+  it('refuses persist_session behind a warmup node when its model ref resolves to a provider without resume', () => {
+    expect(
+      assert([
+        { id: 'warmup', prompt: 'p' },
+        {
+          id: 'step',
+          prompt: 'p',
+          model: '@stateless',
+          persist_session: true,
+          depends_on: ['warmup'],
+        },
+      ])
+    ).toThrow("Node 'step' has persist_session: true but resolved provider 'stateless'");
+  });
+
+  it('admits a node whose model ref overrides a declared provider without resume', () => {
+    expect(
+      assert([
+        { id: 'step', prompt: 'p', provider: 'stateless', model: '@claude', persist_session: true },
+      ])
+    ).not.toThrow();
+  });
+
+  it('does not give a loop_group body the workflow-level persist_sessions default', () => {
+    const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
+    const group = {
+      id: 'group',
+      loop_group: { until_bash: 'true', max_iterations: 2, nodes: body },
+    };
+    expect(assert([group], true)).not.toThrow();
+    expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(
+      "Node 'top' has persist_session: true"
+    );
+  });
+});
+
+describe('a run is refused before any node when a composed fan-out body cannot resume', () => {
+  let cwd: string;
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'preflight-compose-'));
+  });
+
+  afterEach(async () => {
+    await removeTempTree(cwd);
+  });
+
+  it('refuses the parent before its upstream node starts', async () => {
+    const dir = join(cwd, '.archon', 'workflows');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'block.yaml'),
+      'name: block\ndescription: d\nnodes:\n  - id: work\n    prompt: work\n    persist_session: true\n'
+    );
+    await writeFile(
+      join(dir, 'parent.yaml'),
+      [
+        'name: parent',
+        'description: d',
+        'nodes:',
+        '  - id: list',
+        `    bash: echo '["a"]'`,
+        '  - id: fan',
+        '    include: block',
+        '    depends_on: [list]',
+        '    fan_out: { items: $list.output, as: item }',
+      ].join('\n')
+    );
+    const registry = withProviderCapabilities(mockProviderRegistry, 'claude', {
+      ...mockClaudeCapabilities(),
+      sessionResume: false,
+      sessionFork: false,
+    });
+    const catalog = await discoverWorkflows(cwd, { providers: registry, loadDefaults: false });
+    const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
+    if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
+    const store = createMockStore();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store, registry),
+          cwd,
+          workflow: parent.workflow,
+          workflowRun: makeWorkflowRun(),
+        })
+      )
+    ).rejects.toThrow('does not support sessionResume');
+
+    expect(persistedEvents(store).some(event => event.event_type === 'node_started')).toBe(false);
+  });
+});
+
+describe('assertRunCapabilities — a spend ceiling needs every provider to report cost', () => {
+  // Codex declares costReporting: false; Claude reports cost.
+  const host = { kind: 'host' } as const;
+  const assert = (
+    nodes: Parameters<typeof makeTestResolvedWorkflow>[0]['nodes'],
+    budget: ResolvedWorkflow['budget'] = { max_spend_usd: 5 },
+    continuation?: Parameters<typeof assertRunCapabilities>[4],
+    workflowProvider = 'claude'
+  ) =>
+    assertRunCapabilities(
+      providerRegistry,
+      { name: 'w', nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes, budget },
+      runStart(workflowProvider),
+      host,
+      continuation
+    );
+
+  it('refuses a Codex node, naming the node, provider and capability', () => {
+    expect(() => assert([{ id: 'work', prompt: 'p', provider: 'codex' }])).toThrow(
+      "Workflow declares budget.max_spend_usd, but node 'work' runs on provider 'codex', which does not report cost (costReporting capability)"
+    );
+  });
+
+  it('refuses a Claude-then-Codex run before the Claude node runs', () => {
+    expect(() =>
+      assert([
+        { id: 'first', prompt: 'p' },
+        { id: 'second', prompt: 'p', provider: 'codex', depends_on: ['first'] },
+      ])
+    ).toThrow("node 'second' runs on provider 'codex'");
+  });
+
+  it('refuses a Codex node on a when: branch the run may not take', () => {
+    expect(() =>
+      assert([{ id: 'maybe', prompt: 'p', provider: 'codex', when: "'a' == 'b'" }])
+    ).toThrow("node 'maybe' runs on provider 'codex'");
+  });
+
+  it('refuses an approval gate whose rework turn runs on Codex', () => {
+    const gate = { id: 'review', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } };
+    expect(() => assert([gate], undefined, undefined, 'codex')).toThrow(
+      "node 'review' runs on provider 'codex'"
+    );
+  });
+
+  it('admits Codex under max_work_units alone, and Claude under max_spend_usd', () => {
+    expect(() =>
+      assert([{ id: 'work', prompt: 'p', provider: 'codex' }], { max_work_units: 3 })
+    ).not.toThrow();
+    expect(() => assert([{ id: 'work', prompt: 'p' }])).not.toThrow();
+  });
+
+  it('does not judge a Codex node a continued run reuses', () => {
+    const nodes = [
+      { id: 'done', prompt: 'p', provider: 'codex' },
+      { id: 'next', prompt: 'p', depends_on: ['done'] },
+    ];
+    const continued = (fate: NodeFate) => ({
+      plan: new Map<string, NodeFate>([
+        ['done', fate],
+        ['next', 'run'],
+      ]),
+      nodeSessionHandles: new Map(),
+    });
+    expect(() => assert(nodes, undefined, continued('reuse'))).not.toThrow();
+    expect(() => assert(nodes, undefined, continued('may_run'))).toThrow("node 'done'");
+  });
+});
+
+describe('assertRunCapabilities — node maxBudgetUsd needs cost control', () => {
+  const assert = (provider: string) => () =>
+    assertRunCapabilities(
+      providerRegistry,
+      {
+        name: 'w',
+        nodes: makeTestResolvedWorkflow({
+          name: 'w',
+          nodes: [{ id: 'capped', prompt: 'p', provider, maxBudgetUsd: 1 }],
+        }).nodes,
+      },
+      runStart('claude'),
+      { kind: 'host' }
+    );
+
+  it('refuses it on a provider that cannot cap spend, and admits it on Claude', () => {
+    expect(assert('codex')).toThrow("Node 'capped' (provider 'codex') names costControl");
+    expect(assert('pi')).toThrow("Node 'capped' (provider 'pi') names costControl");
+    expect(assert('claude')).not.toThrow();
+  });
+});
+
+describe('executeDagWorkflow — a spend ceiling on Codex is refused before any spend', () => {
+  it('makes no provider query and reserves no work unit', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dag-spend-ceiling-'));
+    mockSendQueryDag.mockClear();
+    const store = createMockStore();
+    try {
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd,
+            workflow: {
+              name: 'budgeted',
+              budget: { max_spend_usd: 5 },
+              nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],
+            },
+            workflowRun: makeWorkflowRun('budgeted'),
+            workflowProvider: 'codex',
+            config: { ...minimalConfig, assistant: 'codex' },
+          })
+        )
+      ).rejects.toThrow("node 'work' runs on provider 'codex'");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+      expect(persistedEvents(store).map(event => event.event_type)).not.toContain(
+        'run_budget_work_unit'
+      );
+    } finally {
+      await removeTempTree(cwd);
+    }
   });
 });

@@ -5,16 +5,13 @@
  */
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isMissingPathError } from './missing-path';
 
 /**
  * Filesystem calls in flight at once. A worktree holds hundreds of thousands of files, and
  * one call at a time takes tens of seconds over a home of a few gigabytes.
  */
 const FS_CALLS = 32;
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
 
 /** Runs at most `limit` calls at once. Only the filesystem calls queue, never the recursion. */
 function callLimit(limit: number): <T>(call: () => Promise<T>) => Promise<T> {
@@ -51,7 +48,7 @@ export async function pathBytes(
     try {
       info = await limited(() => lstat(at));
     } catch (error) {
-      if (isNotFound(error)) return 0;
+      if (isMissingPathError(error)) return 0;
       throw error;
     }
     if (info.isSymbolicLink()) links?.push(at);
@@ -60,7 +57,7 @@ export async function pathBytes(
     try {
       entries = await limited(() => readdir(at));
     } catch (error) {
-      if (isNotFound(error)) return 0;
+      if (isMissingPathError(error)) return 0;
       throw error;
     }
     const sizes = await Promise.all(entries.map(entry => measure(join(at, entry))));

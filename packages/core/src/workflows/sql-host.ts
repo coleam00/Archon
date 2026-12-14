@@ -3,7 +3,6 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createLogger } from '@archon/paths';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from '../db/adapters/types';
 import * as connection from '../db/connection';
-import { deleteWorkflowRun } from '../db/workflows';
 import type { IWorkflowHostStore, WorkflowHost } from './host-store';
 import * as isolationDb from '../db/isolation-environments';
 import * as codebases from '../db/codebases';
@@ -20,7 +19,7 @@ import {
 import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
 
 export function createWorkflowHostStore(): IWorkflowHostStore {
   return {
@@ -45,12 +44,12 @@ export function createSqlWorkflowOperations(
 ): WorkflowOperations {
   return createWorkflowOperations({
     getUserRole: async userId => (await hostStore.users.getUserById(userId))?.role,
-    store: { ...store, deleteWorkflowRun },
+    store,
     hostStore,
     releaseRunResources: effects.releaseRunResources,
     requestDetachedRunStop,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimRunWorktree: async (run, isolation) => {
       const { reclaimRunWorktree } = await import('../services/cleanup/run-worktree');
       return reclaimRunWorktree(run, isolation);

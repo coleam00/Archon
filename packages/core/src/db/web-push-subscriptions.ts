@@ -2,11 +2,15 @@ import { pool, getDialect } from './connection';
 import type { IDatabase } from './adapters/types';
 import type { WebPushSubscription, WebPushSubscriptionRow } from '../schemas/web-push';
 
+/** A stored subscription as delivery reads it. Its creation time has no reader, so it is not returned. */
+export type StoredWebPushSubscription = Omit<WebPushSubscriptionRow, 'created_at'>;
+
 export async function listWebPushSubscriptions(
   query: IDatabase['query'] = pool.query
-): Promise<WebPushSubscriptionRow[]> {
-  const result = await query<WebPushSubscriptionRow>(
-    'SELECT * FROM remote_agent_web_push_subscriptions ORDER BY created_at, id'
+): Promise<StoredWebPushSubscription[]> {
+  const result = await query<StoredWebPushSubscription>(
+    `SELECT id, user_id, endpoint, p256dh, auth FROM remote_agent_web_push_subscriptions
+      ORDER BY created_at, id`
   );
   return [...result.rows];
 }

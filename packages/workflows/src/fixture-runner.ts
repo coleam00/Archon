@@ -43,6 +43,7 @@ import {
   dryRunStubsSchema,
   dryRunIterationStubsSchema,
   type DryRunIterationStubs,
+  dryRunResultSchema,
   dryRunWorkflow,
   DryRunProbeTreeSurvivedError,
   formatDryRunTraceLine,
@@ -84,7 +85,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export const fixtureDeclarationSchema = z
   .object({
-    expect: z.enum(['completed', 'failed', 'paused', 'cancelled']).default('completed'),
+    expect: dryRunResultSchema.shape.outcome.default('completed'),
     // The outcome the run completes with: `succeeded`/`failed` for a boolean
     // `returns.outcome`, the value itself for an enum one.
     authored: z.string().min(1).optional(),

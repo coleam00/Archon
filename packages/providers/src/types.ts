@@ -27,7 +27,6 @@ export type {
   TokenUsage,
 } from '@archon/provider-contract';
 export {
-  CONTAINER_ENV_DENYLIST,
   defineNativeToolInputSchema,
   CREDENTIAL_KINDS,
   mergeTokenUsage,

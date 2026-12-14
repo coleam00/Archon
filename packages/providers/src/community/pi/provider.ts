@@ -1,13 +1,9 @@
-import { listPiModels } from './model-catalog';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
-  ProviderModelList,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
 import { createLogger } from '@archon/paths';
 
@@ -26,10 +22,13 @@ import { piExtensionFailureEvidence } from './extension-error-broker';
 import {
   applyPiEnvOverride,
   createPiModelRuntime,
+  deliveredCredentialStore,
   piAuthEnv,
   resolvePiModel,
   resolvePiTurnAuth,
 } from './auth';
+import { listPiRuntimeModels } from './model-list';
+import { createRequestModelRuntime } from './request-auth';
 import { ensurePiOAuthFlowsRegistered, ensurePiPackageDirShim } from './sdk-setup';
 import { streamPiTurn } from './turn';
 
@@ -64,22 +63,70 @@ function getLog(): ReturnType<typeof createLogger> {
  * (no reuse) so concurrent calls don't collide.
  */
 export class PiProvider implements IAgentProvider {
+  /**
+   * Both scopes list what Pi itself resolves as available: the install scope over Pi's own
+   * login (auth.json, models.json, the env), the user scope over a runtime holding only the
+   * delivered credentials, kept to the backends they serve so the host's env never adds a
+   * backend to a user's list. A delivered backend Pi does not accept is `failed`.
+   *
+   * Listing runs no model request. Pi's built-in backends have static catalogs and Pi
+   * checks only that a credential is configured, so a key the vendor has revoked still
+   * lists until a turn uses it.
+   */
   async listModels(
-    request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
-  ): Promise<ProviderModelList> {
-    return {
-      models: (await listPiModels(request.signal)).map(model => ({
-        id: model.ref,
-        label: model.name,
-        details: {
-          provider: model.provider,
-          modelId: model.id,
-          reasoning: model.reasoning,
-          cost: model.cost,
-          contextWindow: model.contextWindow,
-        },
-      })),
-    };
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    const { signal } = request;
+    let credentialValues: readonly string[] = [];
+    try {
+      const piConfig = parsePiConfig(request.assistantConfig ?? {});
+      const authEnv = piAuthEnv(
+        piConfig.env,
+        request.env,
+        request.protectedEnvKeys,
+        request.userCredentials
+      );
+      credentialValues = authEnv.credentialValues;
+      const { delivered } = authEnv;
+      if (request.scope === 'user' && !delivered) return { state: 'not_connected' };
+      signal.throwIfAborted();
+      ensurePiPackageDirShim();
+      const oauthFlowsReady = ensurePiOAuthFlowsRegistered();
+      const piCodingAgent = await import('@earendil-works/pi-coding-agent');
+      const { getSupportedThinkingLevels, InMemoryModelsStore } = await import(
+        '@earendil-works/pi-ai'
+      );
+      await oauthFlowsReady;
+      const { runtime, release } = await createRequestModelRuntime(
+        options =>
+          piCodingAgent.ModelRuntime.create({
+            ...options,
+            signal,
+            // Refreshed below, where its catalog errors are read.
+            refreshOnCreate: false,
+            // The install's saved catalog is narrowed to the install's own accounts (Pi
+            // personalizes OpenRouter's to the key that fetched it), so a personal listing
+            // reads only Pi's bundled catalog.
+            ...(delivered ? { modelsStore: new InMemoryModelsStore() } : {}),
+          }),
+        delivered ? deliveredCredentialStore(delivered.entries) : undefined,
+        undefined
+      );
+      try {
+        return await listPiRuntimeModels(runtime, authEnv, getSupportedThinkingLevels, signal);
+      } finally {
+        release();
+      }
+    } catch (error) {
+      return {
+        state: 'failed',
+        reason:
+          redactCredentialValues(
+            error instanceof Error ? error.message : String(error),
+            credentialValues
+          ) || 'Pi model lookup failed',
+      };
+    }
   }
 
   async diagnose(
@@ -99,7 +146,7 @@ export class PiProvider implements IAgentProvider {
             id: 'pi-sdk',
             label: 'Pi SDK',
             status: 'fail',
-            message: `Pi SDK could not load: ${redactCredentialValues(error instanceof Error ? error.message : String(error), collectCredentialValues(process.env))}`,
+            message: `Pi SDK could not load: ${redactCredentialValues(error instanceof Error ? error.message : String(error))}`,
             remedy: 'Reinstall the Pi provider',
           },
         ],
@@ -118,14 +165,10 @@ export class PiProvider implements IAgentProvider {
     checks.push({
       id: 'pi-credentials',
       label: 'Pi backend credentials',
+      // Fails where run preflight refuses (`not_connected`, `unusable`) and where no model or
+      // runtime resolves (`check_failed`). Only a backend that cannot be checked is skipped.
       status:
-        credential.state === 'usable'
-          ? 'ok'
-          : credential.state === 'not_checked'
-            ? 'skip'
-            : credential.state === 'check_failed'
-              ? 'fail'
-              : 'warn',
+        credential.state === 'usable' ? 'ok' : credential.state === 'not_checked' ? 'skip' : 'fail',
       message: `Backend credential status: ${credential.state}${'evidence' in credential ? `: ${credential.evidence}` : ''}`,
       ...(credential.state === 'usable'
         ? {}
@@ -171,7 +214,12 @@ export class PiProvider implements IAgentProvider {
       );
       const { runtime } = requestModelRuntime;
       try {
-        await applyPiEnvOverride(runtime, parsed.provider, authEnv, requestModelRuntime.authPath);
+        await applyPiEnvOverride(
+          runtime,
+          parsed.provider,
+          authEnv,
+          requestModelRuntime.usesDeliveredStore
+        );
         const { status } = await resolvePiTurnAuth(
           runtime,
           parsed.provider,

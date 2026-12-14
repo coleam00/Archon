@@ -3,29 +3,20 @@
  * the built web UI, and the provider, forge plugin and server entry points.
  */
 
-import { join, dirname } from 'path';
+import { join } from 'path';
 import { access } from 'fs/promises';
 import { realpathSync } from 'fs';
 import { BUNDLED_IS_BINARY } from './bundled-build';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
 import { createLogger } from './logger';
+import { isMissingPathError } from './missing-path';
+import { getSourceRepoRoot } from './source-root';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('archon-paths');
   return cachedLog;
-}
-
-/**
- * Root of the checkout this build runs from.
- *
- * This file is at packages/paths/src/source-tree-paths.ts, so the repo root is three
- * levels up from `import.meta.dir` (src → paths → packages → root). In Docker
- * that is /app.
- */
-function getSourceRepoRoot(): string {
-  return dirname(dirname(dirname(import.meta.dir)));
 }
 
 /**
@@ -43,7 +34,7 @@ export function runningBuildInsideWorkspaces(
     workspaces = realpathSync(getArchonWorkspacesPath());
   } catch (error) {
     // A home with no workspaces directory manages no checkout.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
   const build = realpathSync(buildLocation);
@@ -122,7 +113,7 @@ async function checkPathAccessible(path: string, label: string): Promise<boolean
     return true;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       getLog().warn({ path }, `app_default_${label}_not_found`);
     } else {
       getLog().warn({ path, err, code: err.code }, `app_default_${label}_inaccessible`);

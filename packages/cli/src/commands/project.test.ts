@@ -17,7 +17,9 @@ import { clearConfigCache } from '@archon/core/config/config-loader';
 import { clearPlatformPolicies, setPlatformPolicies } from '@archon/core/platforms/registry';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { captureWorkflowCommand } from '../test-support/command';
+import * as projectDelete from '@archon/core/operations/project-delete';
+import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
+import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import {
   projectAddCommand,
   projectCommand,
@@ -78,6 +80,14 @@ describe('projectListCommand', () => {
         key: projectKeyForCodebase(row, row.default_cwd),
       }))
     );
+  });
+
+  it('shows a project address without its credential', async () => {
+    const repository_url = 'https://user:synthetic-secret@git.example/acme/app';
+    const row = codebase({ id: 'cb', name: 'acme/app', kind: 'repo', repository_url });
+    await projectListCommand({ listCodebases: async () => [row] }, { json: true });
+    const { projects } = JSON.parse(stdout.join('')) as { projects: Codebase[] };
+    expect(projects[0]?.repository_url).toBe('https://***@git.example/acme/app');
   });
 
   it('prints one line per project, or says none are registered', async () => {
@@ -292,5 +302,149 @@ describe('projectAddCommand', () => {
       error: `Error: Not in a git repository.\nRegister this directory as a folder project: run archon project add '${dir}' --folder.`,
     });
     expect(lines[1]).toMatchObject({ registered: true, project: { kind: 'folder' } });
+  });
+
+  it('answers a registered path with its row even after the directory is gone', async () => {
+    const dir = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-add-moved-'))));
+    const notes = join(dir, 'notes');
+    mkdirSync(notes);
+    const lines = await withStore(async add => {
+      expect(await add(notes, true)).toBe(0);
+      rmSync(notes, { recursive: true });
+      expect(await add(notes)).toBe(0);
+    });
+    expect(lines[1]).toMatchObject({
+      registered: false,
+      project: { id: (lines[0] as { project: { id: string } }).project.id },
+    });
+  });
+
+  it('refuses a non-git child of a registered folder rather than returning the folder', async () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-add-folder-')));
+    mkdirSync(join(dir, 'child'));
+    const lines = await withStore(async add => {
+      expect(await add(dir, true)).toBe(0);
+      expect(await add(join(dir, 'child'))).toBe(1);
+    });
+    expect(lines[1]).toMatchObject({ ok: false });
+    expect(String(lines[1]?.error)).toContain('Not in a git repository');
+  });
+});
+
+describe('archon project set and remove through the CLI', () => {
+  const trackTempRoot = trackTempRoots();
+
+  function git(cwd: string, args: string[]): void {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000 });
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+  }
+
+  /** A checkout whose origin has `main` and `release`. */
+  function repoWithRemote(): string {
+    const root = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-project-set-'))));
+    const repo = join(root, 'repo');
+    mkdirSync(repo);
+    git(root, ['init', '-q', '--bare', '-b', 'main', 'origin.git']);
+    git(repo, ['init', '-qb', 'main']);
+    writeFileSync(join(repo, 'file.txt'), 'x\n');
+    git(repo, ['add', '.']);
+    git(repo, ['-c', 'user.name=F', '-c', 'user.email=f@example.test', 'commit', '-qm', 'init']);
+    git(repo, ['remote', 'add', 'origin', join(root, 'origin.git')]);
+    git(repo, ['push', '-q', 'origin', 'main', 'main:release']);
+    return repo;
+  }
+
+  function cliIn(home: string) {
+    return async (...args: string[]) => {
+      const result = await captureCli([...args, '--json', '--cwd', tmpdir()], {
+        ARCHON_HOME: home,
+        DATABASE_URL: '',
+      });
+      return { status: result.status, body: JSON.parse(result.stdout || result.stderr) };
+    };
+  }
+
+  for (const store of ['database', 'files'] as const) {
+    it(`sets, refuses and clears a base branch on the ${store} store`, async () => {
+      const repo = repoWithRemote();
+      const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+      if (store === 'files') writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+      const cli = cliIn(home);
+      const added = await cli('project', 'add', repo);
+      expect(added.status, JSON.stringify(added.body)).toBe(0);
+      const id = (added.body as { project: Codebase }).project.id;
+      const stored = async () =>
+        ((await cli('project', 'list')).body as { projects: Codebase[] }).projects[0]
+          ?.default_branch;
+
+      const set = await cli('project', 'set', '--project', id, '--base-branch', 'release');
+      expect(set).toEqual({
+        status: 0,
+        body: { ok: true, project: { id, name: expect.any(String) }, baseBranch: 'release' },
+      });
+      expect(await stored()).toBe('release');
+
+      const missing = await cli('project', 'set', '--project', id, '--base-branch', 'gone');
+      expect(missing.status).toBe(2);
+      expect(missing.body).toMatchObject({ ok: false, refusal: { code: 'base_branch_not_found' } });
+      expect(await stored()).toBe('release');
+
+      const cleared = await cli('project', 'set', '--project', id, '--clear-base-branch');
+      expect(cleared.status, JSON.stringify(cleared.body)).toBe(0);
+      expect(await stored()).toBeNull();
+    });
+  }
+
+  it('removes a project on the database store, forcing only with --force', async () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+    const cli = cliIn(home);
+    const added = await cli('project', 'add', dir, '--folder');
+    expect(added.status, JSON.stringify(added.body)).toBe(0);
+    const id = (added.body as { project: Codebase }).project.id;
+
+    // The flag reaches deleteProject as `force`; a refusal exits 2 with its code.
+    const remove = spyOn(projectDelete, 'deleteProject').mockRejectedValueOnce(
+      PROJECT_REMOVAL_REFUSAL_CASES.checkouts_held()
+    );
+    try {
+      const refused = await cli('project', 'remove', '--project', id);
+      expect(refused.status).toBe(2);
+      expect(refused.body).toMatchObject({ ok: false, refusal: { code: 'checkouts_held' } });
+      // The spy calls the real deleteProject once its one refusal is spent.
+      const removed = await cli('project', 'remove', '--project', id, '--force');
+      expect(removed).toEqual({
+        status: 0,
+        body: { ok: true, removed: { id, name: expect.any(String) } },
+      });
+      expect(remove.mock.calls.map(([, options]) => options)).toEqual([
+        { force: false },
+        { force: true },
+      ]);
+    } finally {
+      remove.mockRestore();
+    }
+    expect((await cli('project', 'list')).body).toEqual({ projects: [] });
+  });
+
+  it('refuses removal on the file store, which removal cannot read, and keeps the project', async () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+    writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+    const cli = cliIn(home);
+    const added = await cli('project', 'add', dir, '--folder');
+    expect(added.status, JSON.stringify(added.body)).toBe(0);
+    const removed = await cli(
+      'project',
+      'remove',
+      '--project',
+      (added.body as { project: Codebase }).project.id
+    );
+    expect(removed.status).toBe(1);
+    expect(JSON.stringify(removed.body)).toContain('files');
+    expect(((await cli('project', 'list')).body as { projects: unknown[] }).projects).toHaveLength(
+      1
+    );
+    expect(readdirSync(dir)).toEqual([]);
   });
 });

@@ -68,13 +68,19 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 
 describe('resolveClaudeBinaryPath (binary mode)', () => {
   const originalEnv = process.env.CLAUDE_BIN_PATH;
+  const nativePath = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
   let pathKindSpy: ReturnType<typeof spyOn> | undefined;
+  /** Classifies each listed path as given and every other path as missing. */
+  const kinds = (byPath: Record<string, resolver.PathKind>): void => {
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation(
+      (path: string) => byPath[path] ?? 'missing'
+    );
+  };
 
   beforeEach(() => {
     delete process.env.CLAUDE_BIN_PATH;
     pathKindSpy?.mockRestore();
     pathKindSpy = undefined;
-    mockLogger.info.mockClear();
   });
 
   afterAll(() => {
@@ -86,253 +92,86 @@ describe('resolveClaudeBinaryPath (binary mode)', () => {
     pathKindSpy?.mockRestore();
   });
 
-  test('uses CLAUDE_BIN_PATH env var when set and file exists', async () => {
-    process.env.CLAUDE_BIN_PATH = '/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js';
+  // The source label is what doctor prints as "via <source>" (#2263).
+  test('CLAUDE_BIN_PATH wins over config, and config wins over autodetect', async () => {
     pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveClaudeBinaryPath();
-    expect(result).toBe('/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js');
-  });
-
-  test('throws when CLAUDE_BIN_PATH is set but file does not exist', async () => {
-    process.env.CLAUDE_BIN_PATH = '/nonexistent/cli.js';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('missing');
-
-    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath())).toBe(
-      'CLAUDE_BIN_PATH is set to "/nonexistent/cli.js" but the file does not exist.\n' +
-        'Please verify the path points to the Claude Code executable (native binary\n' +
-        'from the curl/PowerShell installer, or cli.js from an npm global install).'
-    );
-  });
-
-  test('names the autodetected binary when CLAUDE_BIN_PATH is stale without using it', async () => {
-    const candidate = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-    process.env.CLAUDE_BIN_PATH = '/stale/claude';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === candidate ? 'file' : 'missing'
-    );
-
-    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath())).toBe(
-      'CLAUDE_BIN_PATH is set to "/stale/claude" but the file does not exist.\n' +
-        'Please verify the path points to the Claude Code executable (native binary\n' +
-        'from the curl/PowerShell installer, or cli.js from an npm global install).\n\n' +
-        'A Claude Code binary was found at ' +
-        candidate +
-        '.\n' +
-        'Update CLAUDE_BIN_PATH to that path, or remove CLAUDE_BIN_PATH to let Archon detect it.'
-    );
-    expect(mockLogger.info).not.toHaveBeenCalledWith(
-      expect.objectContaining({ binaryPath: candidate }),
-      'claude.binary_resolved'
-    );
-  });
-
-  test('uses config claudeBinaryPath when file exists', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveClaudeBinaryPath('/custom/claude/cli.js');
-    expect(result).toBe('/custom/claude/cli.js');
-    // Mislabeling this tier as 'env' ships green but makes doctor print
-    // "via env" for a config-resolved path — the exact diagnostic #2263 added.
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: '/custom/claude/cli.js', source: 'config' },
-      'claude.binary_resolved'
-    );
-  });
-
-  test('throws when config claudeBinaryPath file does not exist', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('missing');
-
-    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath('/nonexistent/cli.js'))).toBe(
-      'assistants.claude.claudeBinaryPath is set to "/nonexistent/cli.js" but the file does not exist.\n' +
-        'Please verify the path points to the Claude Code executable (native binary\n' +
-        'from the curl/PowerShell installer, or cli.js from an npm global install).'
-    );
-  });
-
-  test('names the autodetected binary when claudeBinaryPath is stale without using it', async () => {
-    const candidate = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === candidate ? 'file' : 'missing'
-    );
-
-    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath('/stale/config/claude'))).toBe(
-      'assistants.claude.claudeBinaryPath is set to "/stale/config/claude" but the file does not exist.\n' +
-        'Please verify the path points to the Claude Code executable (native binary\n' +
-        'from the curl/PowerShell installer, or cli.js from an npm global install).\n\n' +
-        'A Claude Code binary was found at ' +
-        candidate +
-        '.\n' +
-        'Update assistants.claude.claudeBinaryPath to that path, or remove claudeBinaryPath to let Archon detect it.'
-    );
-    expect(mockLogger.info).not.toHaveBeenCalledWith(
-      expect.objectContaining({ binaryPath: candidate }),
-      'claude.binary_resolved'
-    );
-  });
-
-  test('env var takes precedence over config path', async () => {
     process.env.CLAUDE_BIN_PATH = '/env/cli.js';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveClaudeBinaryPath('/config/cli.js');
-    expect(result).toBe('/env/cli.js');
+    expect(await resolver.resolveClaudeBinaryWithSource('/config/cli.js')).toEqual({
+      path: '/env/cli.js',
+      source: 'env',
+    });
+    delete process.env.CLAUDE_BIN_PATH;
+    expect(await resolver.resolveClaudeBinaryWithSource('/config/cli.js')).toEqual({
+      path: '/config/cli.js',
+      source: 'config',
+    });
   });
 
-  test('autodetects native installer path when env and config are unset', async () => {
-    // Mirror the implementation: use os.homedir() + node:path.join so the
-    // expected path matches the platform's actual home dir and separator.
-    const expected = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === expected ? 'file' : 'missing'
-    );
+  test('autodetects the native installer path when env and config are unset', async () => {
+    kinds({ [nativePath]: 'file' });
+    expect(await resolver.resolveClaudeBinaryWithSource()).toEqual({
+      path: nativePath,
+      source: 'autodetect',
+    });
+  });
 
-    const result = await resolver.resolveClaudeBinaryPath();
-    expect(result).toBe(expected);
-    // The source label is load-bearing for debug triage.
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: expected, source: 'autodetect' },
-      'claude.binary_resolved'
+  test('a missing pin is refused, naming an autodetected binary without using it', async () => {
+    kinds({});
+    process.env.CLAUDE_BIN_PATH = '/nonexistent/cli.js';
+    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath())).toContain('CLAUDE_BIN_PATH');
+    kinds({ [nativePath]: 'file' });
+    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath())).toContain(
+      `A Claude Code binary was found at ${nativePath}.`
+    );
+    delete process.env.CLAUDE_BIN_PATH;
+    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath('/stale/claude'))).toContain(
+      'assistants.claude.claudeBinaryPath'
     );
   });
 
-  test('autodetect rejects a directory at the native installer path', async () => {
-    // A directory at ~/.local/bin/claude indicates a broken install; the
-    // resolver must NOT silently hand it to the SDK (which would ENOENT).
-    // Expansion is deliberately limited to user-configured paths.
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('directory');
-
+  test('a classified error with install instructions when nothing is configured and autodetect misses', async () => {
+    kinds({});
     const promise = resolver.resolveClaudeBinaryPath();
-    await expect(promise).rejects.toThrow('Claude Code not found');
-  });
-
-  test('env var takes precedence over autodetect when both would match', async () => {
-    process.env.CLAUDE_BIN_PATH = '/custom/env/claude';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveClaudeBinaryPath();
-    expect(result).toBe('/custom/env/claude');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: '/custom/env/claude', source: 'env' },
-      'claude.binary_resolved'
-    );
-  });
-
-  test('config takes precedence over autodetect when both would match', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveClaudeBinaryPath('/custom/config/claude');
-    expect(result).toBe('/custom/config/claude');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: '/custom/config/claude', source: 'config' },
-      'claude.binary_resolved'
-    );
-  });
-
-  test('throws with install instructions when nothing is configured and autodetect misses', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('missing');
-
-    const promise = resolver.resolveClaudeBinaryPath();
-    await expect(promise).rejects.toThrow('Claude Code not found');
     // The provider reports this as `misconfigured` from the error's class, not its words.
     await expect(promise).rejects.toBeInstanceOf(ClassifiedProviderError);
-    await expect(promise).rejects.toThrow('CLAUDE_BIN_PATH');
-    // Native curl installer is Anthropic's primary recommendation.
-    await expect(promise).rejects.toThrow('https://claude.ai/install.sh');
-    // npm path is still documented as an alternative.
-    await expect(promise).rejects.toThrow('npm install -g @anthropic-ai/claude-code');
-    await expect(promise).rejects.toThrow('claudeBinaryPath');
+    await expect(promise).rejects.toThrow('Claude Code not found');
   });
 
-  // Directory expansion: the npm-distributed Claude Code package nests the
-  // native binary inside a platform-specific directory
-  // (`@anthropic-ai/claude-code-<platform>`). Users on Windows naturally
-  // configure that directory as `claudeBinaryPath`; the resolver must
-  // transparently expand it to the contained executable so the SDK's spawn
-  // doesn't ENOENT on a directory.
+  // The npm-distributed package nests the native binary inside a platform-specific
+  // directory, which Windows users naturally configure; the resolver expands it so the
+  // SDK's spawn does not ENOENT on a directory.
+  test.each([
+    { source: 'config', set: (dir: string) => dir },
+    {
+      source: 'env',
+      set: (dir: string) => {
+        process.env.CLAUDE_BIN_PATH = dir;
+        return undefined;
+      },
+    },
+  ] as const)(
+    'expands a configured directory to the contained binary ($source)',
+    async ({ source, set }) => {
+      const dir = '/opt/claude-code-package';
+      const binary = join(dir, CLAUDE_BINARY_NAME);
+      kinds({ [dir]: 'directory', [binary]: 'file' });
+      expect(await resolver.resolveClaudeBinaryWithSource(set(dir))).toEqual({
+        path: binary,
+        source,
+      });
+    }
+  );
 
-  test('expands a configured directory to claude/claude.exe when the binary is present (config path)', async () => {
-    const dir = '/opt/claude-code-package';
-    const expectedFile = join(dir, CLAUDE_BINARY_NAME);
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((p: string) => {
-      if (p === dir) return 'directory';
-      if (p === expectedFile) return 'file';
-      return 'missing';
-    });
-
-    const result = await resolver.resolveClaudeBinaryPath(dir);
-    expect(result).toBe(expectedFile);
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: expectedFile, source: 'config' },
-      'claude.binary_resolved'
-    );
-  });
-
-  test('expands a configured directory passed via CLAUDE_BIN_PATH', async () => {
-    const dir = '/opt/claude-code-package';
-    const expectedFile = join(dir, CLAUDE_BINARY_NAME);
-    process.env.CLAUDE_BIN_PATH = dir;
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((p: string) => {
-      if (p === dir) return 'directory';
-      if (p === expectedFile) return 'file';
-      return 'missing';
-    });
-
-    const result = await resolver.resolveClaudeBinaryPath();
-    expect(result).toBe(expectedFile);
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: expectedFile, source: 'env' },
-      'claude.binary_resolved'
-    );
-  });
-
-  test('throws a directory-specific error when config path is a directory missing the expected executable', async () => {
+  test('a configured directory without the binary is refused, naming an autodetected one', async () => {
     const dir = '/some/empty/dir';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((p: string) =>
-      p === dir ? 'directory' : 'missing'
-    );
-
+    kinds({ [dir]: 'directory' });
     const promise = resolver.resolveClaudeBinaryPath(dir);
-    await expect(promise).rejects.toThrow('assistants.claude.claudeBinaryPath');
-    await expect(promise).rejects.toThrow('which is a directory');
-    await expect(promise).rejects.toThrow(`does not contain ${CLAUDE_BINARY_NAME}`);
     await expect(promise).rejects.toBeInstanceOf(ClassifiedProviderError);
-  });
-
-  test('adds the autodetected binary to a configured-directory error without using it', async () => {
-    const dir = '/some/empty/dir';
-    const candidate = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) => {
-      if (path === dir) return 'directory';
-      if (path === candidate) return 'file';
-      return 'missing';
-    });
-
-    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath(dir))).toBe(
-      `assistants.claude.claudeBinaryPath is set to "${dir}", which is a directory, but it does not contain ${CLAUDE_BINARY_NAME}.\n` +
-        'Please point this setting at the Claude Code executable itself (native binary\n' +
-        'from the curl/PowerShell installer, or cli.js from an npm global install).\n\n' +
-        'A Claude Code binary was found at ' +
-        candidate +
-        '.\n' +
-        'Update assistants.claude.claudeBinaryPath to that path, or remove claudeBinaryPath to let Archon detect it.'
-    );
-    expect(mockLogger.info).not.toHaveBeenCalledWith(
-      expect.objectContaining({ binaryPath: candidate }),
-      'claude.binary_resolved'
-    );
-  });
-
-  test('throws a directory-specific error when CLAUDE_BIN_PATH is a directory missing the expected executable', async () => {
-    const dir = '/some/empty/dir';
-    process.env.CLAUDE_BIN_PATH = dir;
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((p: string) =>
-      p === dir ? 'directory' : 'missing'
-    );
-
-    const promise = resolver.resolveClaudeBinaryPath();
-    await expect(promise).rejects.toThrow('CLAUDE_BIN_PATH');
     await expect(promise).rejects.toThrow('which is a directory');
+    kinds({ [dir]: 'directory', [nativePath]: 'file' });
+    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath(dir))).toContain(
+      `A Claude Code binary was found at ${nativePath}.`
+    );
   });
 });
 
@@ -467,32 +306,13 @@ describe('resolveClaudeBinaryWithSource PATH lookup (binary mode)', () => {
 describe('pathKind', () => {
   const trackTempRoot = trackTempRoots();
 
-  test('returns "file" for a real file', async () => {
-    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const dir = mkdtempSync(join(tmpdir(), 'archon-pathkind-'));
+  test('classifies a file, a directory and a missing path', () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-pathkind-')));
     const file = join(dir, 'a-file');
-    try {
-      writeFileSync(file, 'hello');
-      expect(resolver.pathKind(file)).toBe('file');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test('returns "directory" for a real directory', async () => {
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const dir = mkdtempSync(join(tmpdir(), 'archon-pathkind-'));
-    try {
-      expect(resolver.pathKind(dir)).toBe('directory');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test('returns "missing" for nonexistent paths', () => {
-    expect(resolver.pathKind('/definitely/does/not/exist/anywhere/12345')).toBe('missing');
+    writeFileSync(file, 'hello');
+    expect(resolver.pathKind(file)).toBe('file');
+    expect(resolver.pathKind(dir)).toBe('directory');
+    expect(resolver.pathKind(join(dir, 'nope'))).toBe('missing');
   });
 
   test.skipIf(!canSymlink)('returns "missing" for a broken symlink without throwing', () => {

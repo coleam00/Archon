@@ -1,5 +1,5 @@
 /**
- * Connect surface for per-user AI-provider credentials (Phase 2, PR-2).
+ * Connect surface for per-user AI-provider credentials.
  *
  * Persists the `api_key` credential kind: validate the provider is one the
  * delivery map actually understands (fail fast on a typo before we encrypt and

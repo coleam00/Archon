@@ -20,7 +20,7 @@ export type ModelTokens = Pick<
   'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens'
 >;
 
-// Older cost-state records may retain only output, which still supports model selection.
+// Older cost-state records may retain only output: the query's cost is known, its tokens are not.
 export type BaselineModelUsage = Pick<ModelTokens, 'outputTokens'> & Partial<ModelTokens>;
 
 /** A session's cumulative totals, as its latest result reported them. */
@@ -45,43 +45,40 @@ export type SpendBaseline =
 export interface QuerySpend {
   /** Undefined when the baseline is unknown or the totals went backwards. */
   costUsd: number | undefined;
-  /**
-   * Per-model usage of this query when the baseline is known (models with no new output
-   * omitted). With an unknown baseline, the cumulative record if it names one model, else empty.
-   */
-  modelUsage: Record<string, ModelUsage>;
   /** Unknown when the token baseline is missing, incomplete, or totals went backwards. */
   tokens: TokenUsage | undefined;
 }
 
 export function spendSince(baseline: SpendBaseline, cumulative: SessionSpend): QuerySpend {
   const tokens = tokensSince(baseline, cumulative.modelUsage);
-  if (baseline.kind === 'fresh') return { ...cumulative, tokens };
-  if (baseline.kind === 'unknown') {
-    // Without a baseline, only a session that has used a single model can name this query's.
-    const single = Object.keys(cumulative.modelUsage).length === 1;
-    return { costUsd: undefined, modelUsage: single ? cumulative.modelUsage : {}, tokens };
-  }
+  if (baseline.kind === 'fresh') return { costUsd: cumulative.costUsd, tokens };
+  if (baseline.kind === 'unknown' || cumulative.costUsd === undefined)
+    return { costUsd: undefined, tokens };
+  const costUsd = cumulative.costUsd - baseline.spend.costUsd;
+  // Totals below the baseline mean the SDK did not continue from it; the share is unknowable.
+  return { costUsd: costUsd >= 0 ? costUsd : undefined, tokens };
+}
 
-  const base = baseline.spend;
-  const costUsd = cumulative.costUsd === undefined ? undefined : cumulative.costUsd - base.costUsd;
-  const modelUsage: Record<string, ModelUsage> = {};
-  for (const [model, usage] of Object.entries(cumulative.modelUsage)) {
-    const outputTokens = usage.outputTokens - (base.modelUsage[model]?.outputTokens ?? 0);
-    if (outputTokens > 0)
-      modelUsage[model] = {
-        ...usage,
-        ...modelTokenDelta(usage, base.modelUsage[model]),
-      };
-  }
-  return {
-    // Totals below the baseline mean the SDK did not continue from it; the share is unknowable.
-    costUsd: costUsd !== undefined && costUsd >= 0 ? costUsd : undefined,
-    // Empty when no model produced output in this query (a zeroed crash or startup result):
-    // no model is named then, rather than one from the session's earlier turns.
-    modelUsage,
-    tokens,
-  };
+/**
+ * The baseline after a result that reported totals. Its token totals always become the
+ * token baseline, since this result's token share was reported. Its cost becomes the cost
+ * baseline only when valid (`costUsd` defined): an invalid total is never subtracted from,
+ * so the next valid total is measured from the last valid one.
+ */
+export function advanceBaseline(
+  baseline: SpendBaseline,
+  costUsd: number | undefined,
+  modelUsage: Record<string, ModelUsage>
+): SpendBaseline {
+  const cost =
+    costUsd ??
+    (baseline.kind === 'known'
+      ? baseline.spend.costUsd
+      : baseline.kind === 'fresh'
+        ? 0
+        : undefined);
+  // An unknown baseline with no valid cost stays unknown: its tokens are already unknown.
+  return cost === undefined ? baseline : { kind: 'known', spend: { costUsd: cost, modelUsage } };
 }
 
 function tokensSince(

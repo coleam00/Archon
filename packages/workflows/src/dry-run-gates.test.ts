@@ -519,7 +519,7 @@ for (const { name, suspension, nesting, topology } of [
         {
           loop: {
             max_iterations: 1,
-            until: 'DONE',
+            until_bash: 'exit 1',
             interactive: true,
             gate_message: 'Please decide',
             prompt: 'Work',

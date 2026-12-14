@@ -241,8 +241,9 @@ If no new commits, abort: "Nothing to release — dev is up to date with main."
 
 Read the commit messages and the actual diffs (`git diff "$LAST_RELEASE"..origin/dev`) to understand what changed.
 
-Prefer the PR title and its `## Summary` section over the raw commit subject —
-they state the user-visible problem, which is what a changelog entry needs:
+Prefer the PR title and its `## Problem and outcome` section, plus `## Behavior change`
+when the PR has one, over the raw commit subject — they state the user-visible
+problem and what changed for users, which is what a changelog entry needs:
 
 ```bash
 gh pr view <N> --repo coleam00/Archon --json number,title,body,closingIssuesReferences
@@ -594,8 +595,8 @@ class Archon < Formula
 
       Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.
 
-      After `brew upgrade archon`, run `archon provider add` again for each
-      provider you use; installed providers must match the CLI version.
+      Update with `archon update`: it upgrades archon through brew and brings
+      the providers you added to the new version.
     EOS
   end
 

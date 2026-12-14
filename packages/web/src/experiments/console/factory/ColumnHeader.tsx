@@ -8,14 +8,14 @@
  */
 import type { ReactElement } from 'react';
 import type { ItemRead } from '../skills/items';
-import { CHIP, type Chip } from '../routes/board/standing';
+import { CHIP, stateChip, type Chip } from '../routes/board/standing';
 import { useFactoryCards } from './cards-context';
 import { askedCount, type AskRead } from './lib/item-asks';
 
 /**
  * The header's chips, in `CHIP`'s order, each a count above 0 (rule 9): needs-you by the cards'
  * own rule (`askedCount`, which their Needs you buttons follow), null while the asks are not
- * known, and every other chip by the state each card's label shows (`read.standing.state`). A
+ * known, and every other chip by the state each card's label shows (`stateChip`). A
  * running item with open asks counts under both, so the chips can add up to more than the column.
  */
 export function chipsOf(
@@ -24,7 +24,7 @@ export function chipsOf(
 ): { needYou: number | null; states: { chip: Chip; count: number }[] } {
   const states = (Object.keys(CHIP) as Chip[]).flatMap(chip => {
     if (chip === 'needs_you') return [];
-    const count = items.filter(read => read.standing.state === chip).length;
+    const count = items.filter(read => stateChip(read) === chip).length;
     return count === 0 ? [] : [{ chip, count }];
   });
   return { needYou: askedCount(asks, items), states };

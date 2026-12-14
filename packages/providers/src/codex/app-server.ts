@@ -8,10 +8,12 @@
  * (`scripts/generate-codex-protocol.ts`). Users run their own Codex version, so the
  * provider reads only the fields it needs from what arrives.
  */
+import { settlesWithin } from '../shared/settles-within';
 import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
+import type { GetAuthStatusResponse } from './protocol/GetAuthStatusResponse';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { delimiter } from 'node:path';
-import { createLogger } from '@archon/paths';
+import { BUNDLED_VERSION, createLogger } from '@archon/paths';
 import type { ProviderLifecycleEvent } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -23,8 +25,10 @@ import type { ClientRequest } from './protocol/ClientRequest';
 import type { ServerNotification } from './protocol/ServerNotification';
 import type { ServerRequest } from './protocol/ServerRequest';
 import type { CodexBinary } from './binary-resolver';
+import type { CodexLogin } from './login';
 import { terminateTree } from '@archon/paths/plugin-process';
 import { envPathKey } from '@archon/paths/env-path';
+import { refuseIfNetworkBlocked } from '@archon/paths/network-guard';
 
 const TOOL_CALL_METHOD = 'item/tool/call';
 
@@ -35,6 +39,15 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 export type ProcessGroupOwner = 'connection' | 'host';
+
+/**
+ * Starts the real binary. It is native, so the test network guard cannot reach it once it
+ * runs: in a test run it refuses to start it instead. Tests inject a fake spawner.
+ */
+const spawnCodex: Spawner = (command, args, options) => {
+  refuseIfNetworkBlocked(`starting the Codex binary (${command})`);
+  return spawn(command, args, options) as ChildProcessWithoutNullStreams;
+};
 
 /** Process spawner, injectable so tests drive a fake child instead of a real process. */
 export type Spawner = (
@@ -148,23 +161,6 @@ function describeEnd(end: ConnectionEnd): string {
   }
 }
 
-/** Whether `promise` settles within `ms`. A rejection counts as settled. */
-export async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<false>(resolve => {
-    timer = setTimeout(() => {
-      resolve(false);
-    }, ms);
-  });
-  const settled = promise.then(
-    () => true as const,
-    () => true as const
-  );
-  const result = await Promise.race([settled, timeout]);
-  clearTimeout(timer);
-  return result;
-}
-
 function parseObjectFrame(line: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(line);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -269,7 +265,7 @@ export class AppServerConnection {
     binary: CodexBinary,
     args: string[],
     env: Record<string, string>,
-    spawner: Spawner = spawn as unknown as Spawner,
+    spawner: Spawner = spawnCodex,
     {
       protectedEnvKeys,
       runId,
@@ -296,6 +292,10 @@ export class AppServerConnection {
 
   /** Sends a request and resolves with its result, or rejects with a {@link JsonRpcError}. */
   request(method: 'account/read', params: ParamsOf<'account/read'>): Promise<GetAccountResponse>;
+  request(
+    method: 'getAuthStatus',
+    params: ParamsOf<'getAuthStatus'>
+  ): Promise<GetAuthStatusResponse>;
   request<M extends Method>(method: M, params: ParamsOf<M>): Promise<unknown>;
   request<M extends Method>(method: M, params: ParamsOf<M>): Promise<unknown> {
     if (this.endedWith) return Promise.reject(this.closedError(this.endedWith));
@@ -466,6 +466,8 @@ export class AppServerConnection {
     if (this.closing) return;
     this.closing = true;
     clearTimeout(this.drainTimer);
+    // This stop follows an observed exit, so the group id may already belong to an
+    // unrelated process. It stays until issue 7039 holds the group id for the stop.
     if (
       end.kind === 'exited' &&
       this.child.pid !== undefined &&
@@ -493,4 +495,70 @@ export class AppServerConnection {
     this.wakeReader();
     this.endSignal.resolve(end);
   }
+}
+
+/** What a failed app-server exchange shows: a closed process's evidence, else the message. */
+export function errorEvidence(error: unknown): string {
+  if (error instanceof ConnectionClosedError) return error.evidence;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Runs `use` on one app-server process, opened as a turn opens it: initialized, and logged
+ * in with `login` when Archon supplies one (`args` must then select Codex's ephemeral
+ * credential store). The process must then exit cleanly; a failure of either throws.
+ */
+export async function withAppServer<T>(
+  options: {
+    binary: CodexBinary;
+    args: string[];
+    env: Record<string, string>;
+    login: CodexLogin | undefined;
+    spawner: Spawner | undefined;
+    processGroupOwner: ProcessGroupOwner;
+    shutdownGraceMs: number;
+    signal: AbortSignal;
+    aborted: Promise<never>;
+  },
+  use: (connection: AppServerConnection) => Promise<T>
+): Promise<T> {
+  const { login, signal, aborted } = options;
+  signal.throwIfAborted();
+  const connection = AppServerConnection.start(
+    options.binary,
+    options.args,
+    options.env,
+    options.spawner,
+    { processGroupOwner: options.processGroupOwner }
+  );
+  let result: { value: T } | undefined;
+  const errors: string[] = [];
+  try {
+    await Promise.race([
+      aborted,
+      connection.request('initialize', {
+        clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
+        // External ChatGPT tokens require Codex's experimental API.
+        capabilities:
+          login?.type === 'chatgptAuthTokens'
+            ? { experimentalApi: true, requestAttestation: false }
+            : null,
+      }),
+    ]);
+    connection.notify('initialized');
+    // The login stays in this process's memory and never reaches the user's CODEX_HOME.
+    if (login) await Promise.race([aborted, connection.request('account/login/start', login)]);
+    result = { value: await use(connection) };
+  } catch (error) {
+    errors.push(errorEvidence(error));
+  }
+  // Cleanup keeps observing the process after cancellation; the answer must still end at
+  // the caller's deadline.
+  const end = await Promise.race([aborted, connection.shutdown(options.shutdownGraceMs)]);
+  signal.throwIfAborted();
+  if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
+    throw connection.closedError(end, errors);
+  }
+  if (!result) throw new Error(errors.join('\n'));
+  return result.value;
 }

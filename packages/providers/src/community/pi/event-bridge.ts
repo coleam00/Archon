@@ -9,9 +9,11 @@ import {
 } from '@archon/provider-contract';
 
 import type { MessageChunk, ResultChunk, TokenUsage } from '../../types';
-import { failureResult, unknownFailureResult } from '../../shared/failure';
+import { failureResult } from '../../shared/failure';
 import type { PiExtensionTurn } from './extension-error-broker';
 import { failureClassFromMessage } from './failure-class';
+import { tryParseStructuredOutput } from '../../shared/structured-output';
+import { settlesWithin } from '../../shared/settles-within';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -266,7 +268,8 @@ export function buildResultChunk(
     // rather than a silent success so orchestrators don't treat a broken
     // session as a clean completion.
     getLog().warn('pi.event-bridge.result_missing_assistant_message');
-    return unknownFailureResult(
+    return failureResult(
+      'unknown',
       'missing_assistant_message',
       'Pi ended the turn without an assistant message'
     );
@@ -297,12 +300,6 @@ export function buildResultChunk(
   }
   return chunk;
 }
-
-// Structured-output parsing is shared across providers. Import once for local
-// use and re-export so existing callers and tests keep their import path
-// stable; new providers should import from `../../shared/structured-output`.
-import { tryParseStructuredOutput } from '../../shared/structured-output';
-export { tryParseStructuredOutput };
 
 /**
  * Pure mapper from Pi's `AgentSessionEvent` → zero-or-more Archon `MessageChunk`s.
@@ -469,19 +466,6 @@ export interface BridgeNotifier {
  * resumes. Bounded because a wedged session never answers `abort()` (#1561).
  */
 const ABORT_SETTLE_MS = 2_000;
-
-/** Whether `promise` settled within `ms`. */
-async function settlesWithin(promise: Promise<void>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const settled = await Promise.race([
-    promise.then(() => true),
-    new Promise<boolean>(resolve => {
-      timer = setTimeout(() => resolve(false), ms);
-    }),
-  ]);
-  clearTimeout(timer);
-  return settled;
-}
 
 /**
  * Bridge a Pi `AgentSession` into Archon's `AsyncGenerator<MessageChunk>` contract.
@@ -691,9 +675,10 @@ export async function* bridgeSession(
   });
 
   let promptRunning = !(extensionFailed || abortSignal?.aborted);
-  const promptPromise = !promptRunning
-    ? Promise.resolve()
-    : session.prompt(prompt).then(
+  if (promptRunning) {
+    void session
+      .prompt(prompt)
+      .then(
         () => {
           promptRunning = false;
           if (sawAgentEnd) {
@@ -709,7 +694,13 @@ export async function* bridgeSession(
           promptRunning = false;
           queue.push({ kind: 'error', error: err as Error });
         }
-      );
+      )
+      // Building the result reads Pi's messages unvalidated, so the settle handler above
+      // can throw. The turn then fails with that error instead of waiting forever.
+      .catch((err: unknown) => {
+        queue.push({ kind: 'error', error: err as Error });
+      });
+  }
 
   const finishResult = (terminal: ResultChunk): ResultChunk => {
     extensionTurn?.throwIfFailed();
@@ -750,20 +741,10 @@ export async function* bridgeSession(
       // debug so SDK regressions surface without polluting normal output.
       getLog().debug({ err }, 'pi.event-bridge.dispose_failed');
     }
-    // Don't await promptPromise. The queue is closed above, and the
-    // .then() handlers attached at construction only push to that
-    // queue — closed pushes are no-ops. There's nothing the caller is waiting
-    // for; whether prompt() resolves in 1ms or never, no observable behavior
-    // changes. Awaiting it is what caused #1561: Pi's session.prompt() can
-    // hang indefinitely after dispose(), keeping generator.return() suspended,
-    // draining Bun's event loop, and exiting with code 0 mid-workflow.
-    //
-    // Attach .catch() defensively so a stray async rejection (the .then()
-    // handlers should preclude this, but belt-and-suspenders) doesn't bubble
-    // up as an unhandled-rejection process exit.
-    promptPromise.catch((err: unknown) => {
-      getLog().debug({ err }, 'pi.event-bridge.prompt_rejected_after_close');
-    });
+    // Don't await the prompt. The queue is closed above, and its handlers only push
+    // to that queue (closed pushes are no-ops), so the caller waits on nothing. Awaiting
+    // it caused #1561: Pi's session.prompt() can hang indefinitely after dispose(),
+    // keeping generator.return() suspended until Bun exits with code 0 mid-workflow.
   }
 }
 

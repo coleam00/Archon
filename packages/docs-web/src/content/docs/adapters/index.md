@@ -20,7 +20,7 @@ Archon supports a small set of platform adapters. Each adapter connects Archon t
 | [**Slack**](/adapters/slack/) | Socket Mode, as a chat plugin | Plugin + Bot and App tokens | [Setup guide](/adapters/slack/) |
 | [**GitHub**](/adapters/github/) | Webhooks | Token + webhook secret | [Setup guide](/adapters/github/) |
 
-Slack is the only supported chat platform and GitHub the only supported forge. Another chat platform or forge can be added as a community chat plugin or forge plugin. Build a replacement as a community plugin: follow [Publishing plugins](/guides/publishing-plugins/) and the [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md), using [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) as worked examples.
+Slack is the only supported chat platform and GitHub the only supported forge. Any other chat platform or forge is a community plugin. To build one, follow [Write a chat plugin](/contributing/writing-a-chat-plugin/) or [Write a forge plugin](/contributing/writing-a-forge-plugin/).
 
 ## How Adapters Work
 
@@ -41,4 +41,4 @@ You can run multiple adapters simultaneously. Any bundled adapter with the requi
 
 ## Removed adapters
 
-The bundled Telegram and Discord chat adapters and the Gitea and GitLab forge adapters were removed. If an install still sets the variables that used to start one, the server starts normally and logs a `platform.bundled_adapter_removed` warning; see [Troubleshooting](/reference/troubleshooting/#removed-adapter-warning). Build a replacement as a community plugin: follow [Publishing plugins](/guides/publishing-plugins/) and the [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md), using [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) as worked examples.
+The bundled Telegram and Discord chat adapters and the Gitea and GitLab forge adapters were removed. If an install still sets the variables that used to start one, the server starts normally and logs a `platform.bundled_adapter_removed` warning; see [Troubleshooting](/reference/troubleshooting/#removed-adapter-warning). To replace one, build a community plugin as described above.

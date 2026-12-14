@@ -14,13 +14,21 @@
  *                                            installed in a temp ARCHON_HOME, reports a stored
  *                                            xAI and a stored ChatGPT OAuth grant usable, and
  *                                            neither usable with no grant stored
+ *   pi-image <binary>                         the plugin installed with its companion files
+ *                                            sends a PNG its read tool opened to a stub model,
+ *                                            and reports it omitted once the companion is gone
+ *
+ * Modes that install the Pi plugin take each companion file from beside <binary>, under
+ * its release asset name, as build-binaries.sh writes it.
  */
 import { createHash } from 'node:crypto';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   maintainedProviderPluginId,
+  pluginCompanionAsset,
+  pluginInstalledFiles,
   providerManifestSchema,
   providerReceiptSchema,
 } from '@archon/plugin-manifest';
@@ -209,20 +217,26 @@ const PI_OAUTH_DOCTOR_MODELS = [
 /** Doctor's database line when it opened the temp home's SQLite, not an inherited PostgreSQL. */
 const DOCTOR_TEMP_SQLITE_LINE = '✓ Database: reachable (sqlite)';
 
-/** The two Pi checks doctor prints, each as its line prefix and its usable line. */
-const PI_DOCTOR_CHECKS = [
-  {
-    prefix: 'pi: Pi backend credentials: Backend credential status:',
-    usable: '✓ pi: Pi backend credentials: Backend credential status: usable',
-  },
-  { prefix: 'Assistant login: pi:', usable: '✓ Assistant login: pi: usable' },
-] as const;
+/**
+ * The two Pi checks doctor prints for `model`, each as its line prefix and its usable line.
+ * Doctor labels a diagnostics row with the model it checked.
+ */
+function piDoctorChecks(model: string): { prefix: string; usable: string }[] {
+  return [
+    {
+      prefix: `pi (${model}): Pi backend credentials: Backend credential status:`,
+      usable: `✓ pi (${model}): Pi backend credentials: Backend credential status: usable`,
+    },
+    { prefix: 'Assistant login: pi:', usable: '✓ Assistant login: pi: usable' },
+  ];
+}
 
 /**
- * Write the plugin and its receipt the way `archon provider add` lays them out, so the
- * compiled CLI loads it as an installed maintained provider.
+ * Write the plugin, its companion files and its receipt the way `archon provider add` lays
+ * them out, so the compiled CLI loads it as an installed maintained provider. Returns the
+ * installed files, executable first.
  */
-async function installPiPlugin(pluginsDir: string, binary: string): Promise<void> {
+async function installPiPlugin(pluginsDir: string, binary: string): Promise<string[]> {
   const path = resolve(binary);
   const descriptor = await inspectProviderPlugin(path);
   if (descriptor.id !== 'pi') throw new Error(`${binary} is provider '${descriptor.id}'`);
@@ -234,11 +248,19 @@ async function installPiPlugin(pluginsDir: string, binary: string): Promise<void
       )
     )
   );
-  const fileName = `${manifest.executable}${process.platform === 'win32' ? '.exe' : ''}`;
-  const bytes = await readFile(path);
+  const [executable, ...companions] = pluginInstalledFiles(manifest, process.platform);
+  const sources = [
+    path,
+    ...companions.map(file => join(dirname(path), pluginCompanionAsset(manifest.executable, file))),
+  ];
   await mkdir(pluginsDir, { recursive: true });
-  await copyFile(path, join(pluginsDir, fileName));
-  await chmod(join(pluginsDir, fileName), 0o755);
+  const files: { path: string; sha256: string }[] = [];
+  for (const [index, file] of [executable, ...companions].entries()) {
+    await copyFile(sources[index], join(pluginsDir, file));
+    const bytes = await readFile(join(pluginsDir, file));
+    files.push({ path: file, sha256: createHash('sha256').update(bytes).digest('hex') });
+  }
+  await chmod(join(pluginsDir, executable), 0o755);
   const id = maintainedProviderPluginId('pi');
   const receipt = providerReceiptSchema.parse({
     schemaVersion: 1,
@@ -248,12 +270,13 @@ async function installPiPlugin(pluginsDir: string, binary: string): Promise<void
     // Receipt metadata only; the loader never reads it, so the smoke does not need git.
     commit: '0'.repeat(40),
     installedAt: new Date().toISOString(),
-    files: [{ path: fileName, sha256: createHash('sha256').update(bytes).digest('hex') }],
+    files,
     descriptor,
   });
   const file = receiptPath(pluginsDir, id);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, `${JSON.stringify(receipt, null, 2)}\n`);
+  return files.map(installed => join(pluginsDir, installed.path));
 }
 
 interface DoctorCase {
@@ -297,7 +320,7 @@ async function checkDoctorCase(run: DoctorCase): Promise<void> {
   if (!stdout.includes(DOCTOR_TEMP_SQLITE_LINE)) {
     throw new Error(`archon doctor for ${label} did not report '${DOCTOR_TEMP_SQLITE_LINE}'`);
   }
-  for (const check of PI_DOCTOR_CHECKS) {
+  for (const check of piDoctorChecks(run.model)) {
     if (!run.stored && !stdout.includes(check.prefix)) {
       throw new Error(`archon doctor for ${label} did not report '${check.prefix}'`);
     }
@@ -329,7 +352,6 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
       ...process.env,
       XAI_API_KEY: '',
       OPENAI_API_KEY: '',
-      ARCHON_PI_AUTH_PATH: '',
       DATABASE_URL: '',
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',
@@ -338,9 +360,15 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
       DO_NOT_TRACK: '1',
     };
     for (const { model, grant } of PI_OAUTH_DOCTOR_MODELS) {
+      // The bundled workflows ask for tiers, and Pi has no built-in tier defaults. Binding
+      // them to the model lets doctor resolve what is selected, so it diagnoses Pi with that
+      // model; unresolved, doctor diagnoses every provider without one.
+      const tiers = ['small', 'medium', 'large']
+        .map(tier => `  ${tier}:\n    provider: pi\n    model: ${model}\n`)
+        .join('');
       await writeFile(
         join(archonHome, 'config.yaml'),
-        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\n`
+        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\ntiers:\n${tiers}`
       );
       for (const stored of [true, false]) {
         await checkDoctorCase({ archon, cwd, agentDir, env, model, grant, stored });
@@ -348,6 +376,119 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
     }
   } finally {
     await removeTempTree(root);
+  }
+}
+
+/** A 2x2 red PNG, small enough that Pi only has to decode and re-encode it. */
+const SMOKE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==',
+  'base64'
+);
+const IMAGE_OMITTED = '[Image omitted';
+
+/** One OpenAI chat-completions stream that answers with `delta`, then stops. */
+function completionStream(delta: Record<string, unknown>, finishReason: string): Response {
+  const chunk = (choice: Record<string, unknown>): string =>
+    `data: ${JSON.stringify({ id: 'smoke', object: 'chat.completion.chunk', created: 0, model: 'smoke', choices: [{ index: 0, ...choice }] })}\n\n`;
+  const body =
+    chunk({ delta: { role: 'assistant', ...delta }, finish_reason: null }) +
+    chunk({ delta: {}, finish_reason: finishReason }) +
+    'data: [DONE]\n\n';
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+/**
+ * What one turn sent the model after Pi's read tool opened a PNG: the stub model calls
+ * `read` on its first request and records the follow-up request that carries the result.
+ */
+async function piReadImageRequest(executable: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'archon-pi-image-smoke-'));
+  const png = join(root, 'proof.png');
+  let followUp: string | undefined;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = await request.text();
+      if (!body.includes('"tool_calls"')) {
+        return completionStream(
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call_read',
+                type: 'function',
+                function: { name: 'read', arguments: JSON.stringify({ path: png }) },
+              },
+            ],
+          },
+          'tool_calls'
+        );
+      }
+      followUp = body;
+      return completionStream({ content: 'OK' }, 'stop');
+    },
+  });
+  const output: string[] = [];
+  try {
+    await writeFile(png, SMOKE_PNG);
+    await writeFile(
+      join(root, 'models.json'),
+      JSON.stringify({
+        providers: {
+          smoke: {
+            baseUrl: `http://127.0.0.1:${server.port}/v1`,
+            api: 'openai-completions',
+            apiKey: 'archon-smoke-dummy-key',
+            models: [{ id: 'vision', input: ['text', 'image'] }],
+          },
+        },
+      })
+    );
+    const descriptor = await inspectProviderPlugin(executable);
+    const provider = processProviderRegistration(descriptor, [executable]).factory();
+    for await (const chunk of provider.sendQuery(`Read ${png}.`, root, undefined, {
+      model: 'smoke/vision',
+      env: { PI_CODING_AGENT_DIR: root },
+    })) {
+      output.push(JSON.stringify(chunk));
+    }
+  } catch (error) {
+    output.push(error instanceof Error ? error.message : String(error));
+  } finally {
+    await server.stop(true);
+    await removeTempTree(root);
+  }
+  if (followUp === undefined) {
+    throw new Error(`The stub model never received the read result:\n${output.join('\n')}`);
+  }
+  return followUp;
+}
+
+/**
+ * pi resizes every image its read tool opens with photon-node, whose code reads its wasm
+ * from its own folder. A compiled plugin has none, so Pi falls back to the file beside the
+ * executable, which `archon provider add` installs as a companion. The run without the
+ * companion must omit the image: otherwise the wasm was found elsewhere, such as at the
+ * build machine's node_modules path the binary has baked in, and the first run proved nothing.
+ */
+async function smokePiImage(binary: string): Promise<void> {
+  const pluginsDir = await mkdtemp(join(tmpdir(), 'archon-pi-image-plugins-'));
+  try {
+    const [executable, ...companions] = await installPiPlugin(pluginsDir, binary);
+    const installed = await piReadImageRequest(executable);
+    if (installed.includes(IMAGE_OMITTED) || !installed.includes('data:image/png;base64,')) {
+      throw new Error(`The installed Pi plugin did not send the image:\n${installed}`);
+    }
+    for (const companion of companions) await rm(companion);
+    if (!(await piReadImageRequest(executable)).includes(IMAGE_OMITTED)) {
+      throw new Error(
+        'The Pi plugin sent the image without its photon wasm companion, so this smoke would pass vacuously: remove the build path photon_rs_bg.wasm (bun scripts/plugin-companion-sources.ts photon_rs_bg.wasm prints it) and rerun'
+      );
+    }
+    console.log('Pi read tool sent the PNG with its companion and omitted it without');
+  } finally {
+    await removeTempTree(pluginsDir);
   }
 }
 
@@ -359,9 +500,10 @@ if (import.meta.main) {
   else if (mode === 'pi-oauth' && args.length === 1) await smokePiOAuth(args[0]);
   else if (mode === 'pi-oauth-doctor' && args.length === 2)
     await smokePiOAuthDoctor(args[0], args[1]);
+  else if (mode === 'pi-image' && args.length === 1) await smokePiImage(args[0]);
   else {
     throw new Error(
-      'Usage: provider-plugin-smoke.ts initialize <version> <binary>... | claude-code <missing|installed> <binary> | pi-bedrock <binary> | pi-oauth <binary> | pi-oauth-doctor <archon> <pi binary>'
+      'Usage: provider-plugin-smoke.ts initialize <version> <binary>... | claude-code <missing|installed> <binary> | pi-bedrock <binary> | pi-oauth <binary> | pi-oauth-doctor <archon> <pi binary> | pi-image <binary>'
     );
   }
 }

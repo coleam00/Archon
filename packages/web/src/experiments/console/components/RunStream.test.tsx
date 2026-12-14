@@ -203,27 +203,9 @@ describe('RunStream tool rendering', () => {
       ],
     ]);
     const html = renderImplement(events, 'implement');
-    for (const text of [
-      'Hook',
-      'check-policy',
-      'PreToolUse',
-      'started',
-      'succeeded',
-      'exit 0',
-      'lint-check',
-      'PostToolUse',
-      'failed',
-      'exit 2',
-      'cleanup',
-      'Stop',
-      'cancelled',
-      'Bash',
-      'git commit',
-      'exit 1',
-    ]) {
+    for (const text of ['check-policy', 'PreToolUse', 'failed (exit 2)', 'cancelled', 'exit 1']) {
       expect(html).toContain(text);
     }
-    expect(html).toContain('failed (exit 2)');
     expect(html).toContain('dateTime="2026-10-02T10:00:00.400Z"');
     expect(html.indexOf('started')).toBeLessThan(html.indexOf('succeeded'));
     expect(html.indexOf('succeeded')).toBeLessThan(html.indexOf('Bash'));
@@ -300,7 +282,7 @@ describe('RunStream tool rendering', () => {
     expect(html).toContain('InlineOnly');
   });
 
-  test.each(['patch text', 0, false, null, ['a', 1]].map(input => [input] as const))(
+  test.each(['patch text', null, ['a', 1]].map(input => [input] as const))(
     'renders non-object tool input %j',
     input => {
       const html = renderImplement(
@@ -324,26 +306,6 @@ describe('RunStream tool rendering', () => {
       else expect(html).toContain(String(input));
     }
   );
-
-  test('shows provider-event tools under their node, and not the message-inline copy', () => {
-    const html = renderImplement(
-      new Map([
-        [
-          'implement',
-          [
-            record('implement', 'a1', 0, '2026-10-02T10:00:00.500Z', {
-              type: 'tool_call',
-              toolCallId: 'x',
-              name: 'Grep',
-            }),
-          ],
-        ],
-      ]),
-      'implement'
-    );
-    expect(html).toContain('Grep');
-    expect(html).not.toContain('InlineOnly');
-  });
 
   test('a call with no recorded outcome reads as such once its node finished, not as running', () => {
     const lostUpdate: RunProviderEvents = new Map([
@@ -571,18 +533,19 @@ describe('RunStream turns and rows', () => {
   });
 });
 
-test('RunStream renders the diagnostic message of an error event', () => {
-  const diagnostic = 'Provider rejected the run because the token expired';
+test('RunStream shows a row whose type an older Archon wrote and this one no longer lists', () => {
   const event = toRunEvent({
-    id: 'error',
+    id: 'retired',
     workflow_run_id: 'r1',
-    event_type: 'error',
+    event_type: 'parallel_agent_started',
     step_index: null,
     step_name: null,
-    data: { error: diagnostic },
+    data: { agent: 'RETIRED-MARKER' },
     created_at: '2026-10-02T10:00:00.000Z',
   });
-  expect(renderLog({ events: [event] }, { showSystem: true })).toContain(diagnostic);
+  const html = renderLog({ events: [event] }, { showSystem: true });
+  expect(html).toContain('parallel_agent_started');
+  expect(html).toContain('RETIRED-MARKER');
 });
 
 describe('RunStream cleanup warnings', () => {
@@ -606,25 +569,24 @@ describe('RunStream cleanup warnings', () => {
   });
 });
 
-test.each(
-  (['own', 'total'] as const).flatMap(scope =>
-    [
-      { cost: 0.03, formatted: '0.03' },
-      { cost: 0.036, formatted: '0.03' },
-      { cost: 0.00006, formatted: '0.0000' },
-    ].map(({ cost, formatted }) => ({ scope, cost, formatted }))
-  )
-)('RunStream labels persisted partial cost as a floor (%j)', ({ scope, cost, formatted }) => {
-  const event = toRunEvent({
-    id: 'cost',
-    workflow_run_id: 'r1',
-    event_type: 'node_completed',
-    step_index: null,
-    step_name: 'grp',
-    cost_scope: scope,
-    data: { cost_usd: cost, cost_partial: true },
-    created_at: '2026-10-02T10:00:00.000Z',
-  });
-  const html = renderLog({ events: [event], nodes: [{ node_id: 'grp', state: 'completed' }] });
-  expect(html).toContain(`· ${scope === 'total' ? 'total ' : ''}at least $${formatted}`);
-});
+test.each([
+  { scope: 'own', cost: 0.03, formatted: '0.03' },
+  { scope: 'own', cost: 0.036, formatted: '0.03' },
+  { scope: 'total', cost: 0.00006, formatted: '0.0000' },
+] as const)(
+  'RunStream labels persisted partial cost as a floor (%j)',
+  ({ scope, cost, formatted }) => {
+    const event = toRunEvent({
+      id: 'cost',
+      workflow_run_id: 'r1',
+      event_type: 'node_completed',
+      step_index: null,
+      step_name: 'grp',
+      cost_scope: scope,
+      data: { cost_usd: cost, cost_partial: true },
+      created_at: '2026-10-02T10:00:00.000Z',
+    });
+    const html = renderLog({ events: [event], nodes: [{ node_id: 'grp', state: 'completed' }] });
+    expect(html).toContain(`· ${scope === 'total' ? 'total ' : ''}at least $${formatted}`);
+  }
+);

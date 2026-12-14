@@ -39,3 +39,18 @@ export function snapshotConfigSchema<P extends Record<string, z.ZodType>>(
       )
     );
 }
+
+/**
+ * The annotation that carries a config field's error message into JSON Schema, where Zod's own
+ * error customisation is lost. The host reports it for any failure at the field, so the message
+ * states everything the field accepts. A descriptor written by hand may set it directly.
+ */
+export const CONFIG_ERROR_MESSAGE_KEY = 'x-archon-error';
+
+/** Declares one message for a field, for the in-process parser and the descriptor alike. */
+export function withConfigError<T extends z.ZodType>(
+  message: string,
+  field: (message: string) => T
+): T {
+  return field(message).meta({ [CONFIG_ERROR_MESSAGE_KEY]: message });
+}

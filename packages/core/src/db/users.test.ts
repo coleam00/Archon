@@ -26,6 +26,7 @@ mock.module('./connection', () => ({
 
 import {
   findOrCreateUserByPlatformIdentity,
+  findUserByPlatformIdentity,
   getUserById,
   updateUserDisplayName,
   linkGithubIdentity,
@@ -95,6 +96,22 @@ describe('users', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
       const result = await getUserById('user-missing');
       expect(result).toBeNull();
+    });
+  });
+
+  describe('findUserByPlatformIdentity', () => {
+    test('returns the user an existing identity maps to', async () => {
+      const u = userRow();
+      mockQuery.mockResolvedValueOnce(createQueryResult([identityRow({ platform: 'cli' })]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([u]));
+      expect(await findUserByPlatformIdentity('cli', 'U123')).toEqual(u);
+    });
+
+    test('returns null for an unknown identity and writes nothing', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      expect(await findUserByPlatformIdentity('cli', 'nobody')).toBeNull();
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(mockWithTransaction).not.toHaveBeenCalled();
     });
   });
 

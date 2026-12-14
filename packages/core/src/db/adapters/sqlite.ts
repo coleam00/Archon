@@ -753,7 +753,8 @@ export class SqliteAdapter implements IDatabase {
         met_by_binding_id TEXT,
         replaced_by_run_id TEXT,
         subject_kind TEXT,
-        subject_number INTEGER
+        subject_number INTEGER,
+        about_kind TEXT NOT NULL DEFAULT 'commit'
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
@@ -788,6 +789,7 @@ export class SqliteAdapter implements IDatabase {
         reason TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
+        retries_receipt_id TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -822,7 +824,39 @@ export class SqliteAdapter implements IDatabase {
       CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
         id TEXT PRIMARY KEY,
         set_by TEXT NOT NULL,
-        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        set_id TEXT
+      );
+
+      -- A hold on one project or item, and an allow excepting one hold; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_holds (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
+        ON remote_agent_holds(project_key) WHERE scope = 'project';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
+        ON remote_agent_holds(item_id) WHERE scope = 'item';
+      CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        excepts_hold_id TEXT REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
+        excepts_install_at TEXT,
+        excepts_install_set_id TEXT,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL)),
+        CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
@@ -980,7 +1014,7 @@ export class SqliteAdapter implements IDatabase {
  * SQLite SQL dialect helpers
  */
 export const sqliteDialect: SqlDialect = {
-  messageOrderTieBreaker: 'rowid',
+  rowOrderTieBreaker: 'rowid',
   generateUuid(): string {
     return crypto.randomUUID();
   },

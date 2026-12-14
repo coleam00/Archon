@@ -1,4 +1,4 @@
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { childBlockLines } from '@archon/workflows/attention-text';
 import { recordSurfaceSchema, type RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   isApprovalContext,
@@ -19,7 +19,7 @@ import { getLog, type OperationContext } from './context';
 
 /**
  * Where an answer came from, recorded with it for audit. `via` names the surface the
- * answer arrived through: `cli`, `api`, `manage_run`, or a chat platform's id. Nothing
+ * answer arrived through: `cli`, `api`, `attention_tool`, or a chat platform's id. Nothing
  * routes, restricts or branches on it, and it never names who answered. `expectedGate`
  * refuses an answer meant for an earlier pause of the same run.
  */
@@ -29,41 +29,24 @@ export interface GateAnswerOrigin {
 }
 
 /**
- * A parent blocked on `workflow:` sub-runs has no gate of its own — the decision lives
- * on each child: one for a 1:1 node, every unfinished child for a `fan_out:` node. Typed
- * rather than a prose string because the redirect command is spelled differently on
- * every surface: `message` names the child runs but never a command, and `messageFor`
- * adds the commands the rendering surface actually accepts.
+ * A parent blocked on sub-runs has no decision of its own: each sub-run is its own
+ * attention item, answered by its ref, and the parent continues by itself once they
+ * finish. Typed so a surface can report it as a refusal; its text is `childBlockLines`,
+ * the one wording of a blocked parent.
  */
 export class ChildRunRedirectError extends Error {
   constructor(
     readonly parentRunId: string,
     readonly childRunIds: readonly string[],
-    readonly nodeId: string,
-    readonly action: 'approve' | 'reject'
+    readonly nodeId: string
   ) {
-    const one = childRunIds.length === 1;
     super(
-      (one
-        ? `Run ${parentRunId} is paused waiting on sub-run ${childRunIds[0]} ` +
-          `('workflow:' node '${nodeId}'). `
-        : `Run ${parentRunId} is paused waiting on sub-runs ${childRunIds.join(', ')} ` +
-          `('fan_out' node '${nodeId}'). `) +
-        (action === 'approve'
-          ? `Approve or reject ${one ? 'the child run' : 'each paused child run'} instead.`
-          : `Reject ${one ? 'the child run' : 'a paused child run'} instead, or abandon this run ` +
-            'to discard the whole tree.')
+      [
+        `Run ${parentRunId} has no decision of its own.`,
+        ...childBlockLines({ nodeId, childRunIds }),
+      ].join('\n')
     );
     this.name = 'ChildRunRedirectError';
-  }
-
-  /** The same refusal with the redirect commands spelled for `surface`. */
-  messageFor(surface: WorkflowCommandSurface): string {
-    const label = this.action === 'approve' ? 'Approve' : 'Reject';
-    const commands = this.childRunIds
-      .map(id => `\`${spellWorkflowCommand(surface, `${this.action} ${id}`)}\``)
-      .join(', ');
-    return `${this.message} ${label} ${this.childRunIds.length === 1 ? 'it' : 'each'} by run id: ${commands}`;
   }
 }
 
@@ -95,9 +78,10 @@ export function staleGateError(runId: string, current: WorkflowRun | null): Stal
  * The checks every answer passes before anything else judges it: the surface id is
  * well formed, and a named occurrence is the run's open one. The occurrence goes first
  * so an answer prepared for an earlier pause is reported as stale, not as an invalid
- * decision for a gate its sender never saw. Mirrors the store's own CAS predicate,
- * which still decides a race after this read. Read-only, so the CLI's detached
- * pre-flight runs it too.
+ * decision for a gate its sender never saw. For a gate it is the TypeScript form of the
+ * store's compare-and-swap predicate (`unresolvedGateClause`), which still decides a race
+ * after this read; `workflows.resume-cas.integration.test.ts` runs both on the same gates.
+ * Read-only, so the CLI's detached pre-flight runs it too.
  */
 export function assertAnswerAdmissible(run: WorkflowRun, origin: GateAnswerOrigin): void {
   recordSurfaceSchema.parse(origin.via);
@@ -181,19 +165,15 @@ export async function lostGateError(
 }
 
 /**
- * The text an approve, reject or respond answer carries, or undefined when it carries
- * none. Whitespace-only text is absent on every verb; explicit text is kept verbatim.
+ * The text a gate decision carries, or undefined when it carries none. Whitespace-only
+ * text is absent; explicit text is kept verbatim.
  */
 export function answerText(text: string | undefined): string | undefined {
   return text !== undefined && text.trim().length > 0 ? text : undefined;
 }
 
-/** Render an operation failure, including a surface-specific child-run redirect. */
-export function workflowOperationErrorMessage(
-  error: unknown,
-  surface: WorkflowCommandSurface
-): string {
-  if (error instanceof ChildRunRedirectError) return error.messageFor(surface);
+/** The text an operation failure reports on every surface. */
+export function workflowOperationErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 

@@ -6,6 +6,7 @@ import {
   type CheckoutObservation,
 } from '@archon/workflows/schemas/checkout-observation';
 import { createLogger } from '@archon/paths';
+import { getDatabaseType } from './connection';
 import { toHydratedTimestamp } from './timestamps';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
@@ -62,6 +63,30 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
+ * A stored metadata column (runs, isolation environments, messages) as the object its
+ * readers index. Every value that is not a JSON object reads as {}: a reader that finds
+ * no key behaves as for a row that never stored one, and no caller indexes into null or
+ * an array. Reading never rewrites what is stored; the one write that may replace a
+ * non-object value is a worktree removal claim (`claimMetadataSql` in the isolation store).
+ * SQLite stores the column as text, so a string there is the JSON document;
+ * PostgreSQL decodes JSONB, so a string there is a JSON string value, never an object.
+ * A null reads as {} quietly: it is SQL NULL, or on PostgreSQL also JSONB null, which the
+ * driver decodes to the same value. Anything else is logged with `row` (the row's id)
+ * only, never the value: a parse error can quote it.
+ */
+export function normalizeMetadata(
+  raw: unknown,
+  row: Record<string, string>
+): Record<string, unknown> {
+  if (raw === null || raw === undefined) return {};
+  const decoded = typeof raw === 'string' && getDatabaseType() === 'postgresql';
+  const metadata = decoded ? null : parseJsonObject(raw);
+  if (metadata !== null) return metadata;
+  getLog().warn(row, 'db.metadata_not_object');
+  return {};
+}
+
+/**
  * Normalize a workflow-run row from the database into a public `WorkflowRun`, keeping
  * any extra projected columns, without rewriting stored values. Metadata that is not a
  * JSON object (malformed text, JSON null or SQL NULL) reads as {}. Timestamp hydration
@@ -76,7 +101,7 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
   return {
     ...row,
     status,
-    metadata: readMetadata(row),
+    metadata: normalizeMetadata(row.metadata, { workflowRunId: row.id }),
     checkout_baseline: readCheckoutBaseline(row),
     started_at: toHydratedTimestamp(row.started_at),
     active_phase_started_at:
@@ -91,33 +116,6 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
     parent_conversation_id: origin?.parentConversationId ?? null,
     user_id: origin?.userId ?? null,
   };
-}
-
-function readMetadata(row: WorkflowRunRow): Record<string, unknown> {
-  let value: unknown = row.metadata;
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(value);
-    } catch (error) {
-      // SyntaxError messages can quote metadata contents; record only the class.
-      getLog().warn(
-        { workflowRunId: row.id, errorType: error instanceof Error ? error.name : typeof error },
-        'db.workflow_run_metadata_parse_failed'
-      );
-      return {};
-    }
-  }
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  // SQL NULL means nothing was stored; stored JSON that is not an object is unexpected.
-  if (row.metadata !== null) {
-    getLog().warn(
-      { workflowRunId: row.id, valueType: Array.isArray(value) ? 'array' : typeof value },
-      'db.workflow_run_metadata_not_object'
-    );
-  }
-  return {};
 }
 
 export function readWorkflowRunOrigin(

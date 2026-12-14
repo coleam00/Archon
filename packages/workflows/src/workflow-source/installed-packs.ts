@@ -9,7 +9,7 @@ import {
 } from '@archon/plugin-manifest';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { WorkflowResourceOwner } from '../packaged-workflow';
-import { installedPackKey, splitInstalledPackKey } from '../pack-key';
+import { installedPackKey, isPublishedAs, splitInstalledPackKey } from '../pack-key';
 import type { WorkflowSource } from '../schemas/workflow';
 import { loadablePackFolder } from './source-pack';
 import { INSTALLED_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
@@ -47,7 +47,7 @@ export interface InstalledPack {
   readonly record?: InstalledPluginRecord;
 }
 
-export { installedPackKey, splitInstalledPackKey };
+export { installedPackKey, isPublishedAs, splitInstalledPackKey };
 
 /** The public name of a workflow in an installed pack: `owner/plugin:<name>`. */
 export function installedWorkflowName(
@@ -175,7 +175,7 @@ async function listCapturedPacks(
 }
 
 /**
- * The directory of one packaged workflow (`<pack>/<workflow>/`) under `roots`, or null
+ * The directory of one packaged workflow (`<pack>/[<group>/]<workflow>/`) under `roots`, or null
  * when its scope has no source here. Command, script and validation lookups all map a
  * resource owner to disk through this, so a new scope is added in one place.
  */

@@ -7,6 +7,7 @@ import type { RunActor } from '../run-authorization';
 import type { OperationContext } from './context';
 import { unreachableOwner } from './run-actions';
 import { rootRunIdOf } from './teardown';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 /**
  * Why pause left a run unchanged.
@@ -90,7 +91,8 @@ function assertPausable(run: WorkflowRun): void {
  * cannot be asked from here, is refused unchanged.
  */
 async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.isRunOwnerAnswering(run.id))) return;
+  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.probeRunOwner(run.id)) === 'answers')
+    return;
   const recorded = readExecutionOwner(run.metadata);
   const where = unreachableOwner(recorded);
   if (where !== undefined) {
@@ -108,6 +110,6 @@ async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Prom
     `No live owner answered for run ${run.id} on this host (recorded owner: ${ownerName}). ` +
       `No executor would reach a node boundary, so run ${run.id} was not changed. ` +
       `If its process is gone, resume it with 'archon workflow resume ${run.id}' ` +
-      `or abandon it with 'archon workflow abandon ${run.id}'.`
+      `or abandon it with '${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}'.`
   );
 }

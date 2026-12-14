@@ -429,7 +429,7 @@ describe('expandWorkflowIncludes — composed approval gates carry their origin 
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'gate', approval: { message: 'Approve?' } }],
         },
@@ -451,7 +451,7 @@ describe('describeExecutionNode — an included node names where it was written'
         id: 'lg',
         depends_on: ['x'],
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'body', prompt: 'go', depends_on: [] }],
         },

@@ -4,6 +4,7 @@ import type {
   ChatAttentionNoticeResponse,
   ChatContext,
   ChatRunAction,
+  RunActionResult,
 } from '@archon/chat-contract';
 import type { BlockAction, ViewSubmitAction } from '@slack/bolt';
 import {
@@ -15,6 +16,7 @@ import {
   buildComposeView,
   buildNoticeTerminalBlocks,
   buildSettledNoticeBlocks,
+  buildStallNoticeBlocks,
   parseNoticeAction,
 } from './blocks';
 import { SlackAdapter, splitConversationId, type SlackMessageRef } from './adapter';
@@ -24,7 +26,7 @@ import { logFailure } from './log';
 const UNUSABLE_CONTROL =
   ':warning: This control could not be read. Answer in the Archon web console.';
 
-type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' }>;
+type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
 
 /** Where a notice control was used: the notice message, when Slack names it, and who acted. */
 interface Origin {
@@ -35,7 +37,7 @@ interface Origin {
 /**
  * Renders attention notices on configured routes and sends their answers to the host.
  * The host owns authorization and refuses answers to an occurrence that is no longer open,
- * so every control carries the run action it stands for and the notice's pause identity.
+ * so every control carries the run action it stands for and the notice's `ref`.
  */
 export class SlackAttentionNotices {
   // Notice text for the answered or closed edit; after a restart that edit shows less.
@@ -80,14 +82,18 @@ export class SlackAttentionNotices {
       return {};
     }
     const [channel, threadTs] = splitConversationId(destination);
-    const { blocks, fallbackText } = buildAttentionNoticeBlocks(notice);
+    const { blocks, fallbackText } =
+      notice.type === 'stalled'
+        ? buildStallNoticeBlocks(notice)
+        : buildAttentionNoticeBlocks(notice);
     const { ts } = await client.chat.postMessage({
       channel,
       thread_ts: threadTs,
       text: fallbackText,
       blocks,
     });
-    if (!ts) return {};
+    // A stall has no controls to close and no follow-up to thread.
+    if (notice.type === 'stalled' || !ts) return {};
     this.remember(`${channel}:${ts}`, notice);
     return { conversationId: `${channel}:${threadTs ?? ts}` };
   }
@@ -145,7 +151,7 @@ export class SlackAttentionNotices {
     }
     if (action.action_id === NOTICE_SUBMIT && runAction.action === 'answer') {
       const picked = body.state?.values[NOTICE_PICK]?.[NOTICE_PICK]?.selected_options ?? [];
-      runAction.response.choose = picked.map(option => option.value);
+      runAction.choose = picked.map(option => option.value);
     }
     await this.dispatch(runAction, origin);
   }
@@ -158,11 +164,11 @@ export class SlackAttentionNotices {
     const { value, notice } = parseComposeMetadata(metadata);
     const runAction = parseNoticeAction(value, user);
     const text = values[NOTICE_COMPOSE]?.[NOTICE_COMPOSE]?.value ?? '';
-    if (runAction?.action !== 'answer' && runAction?.action !== 'respond') {
+    if (runAction?.action !== 'answer') {
       await this.ephemeral({ user, notice }, UNUSABLE_CONTROL);
       return;
     }
-    runAction.response.text = text;
+    runAction.text = text;
     await this.dispatch(runAction, { user, notice });
   }
 
@@ -187,8 +193,8 @@ export class SlackAttentionNotices {
           const note = resolutionNote(response.result);
           await this.settle(
             origin.notice,
-            action.runId,
-            `${settledVerb(action)} by <@${origin.user}>${note ? ` (${note})` : ''}`
+            action.action === 'answer' ? undefined : action.runId,
+            `${settledVerb(action, response.result)} by <@${origin.user}>${note ? ` (${note})` : ''}`
           );
           return;
         }
@@ -202,7 +208,11 @@ export class SlackAttentionNotices {
     }
   }
 
-  private async settle(ref: SlackMessageRef, runId: string, outcome: string): Promise<void> {
+  private async settle(
+    ref: SlackMessageRef,
+    runId: string | undefined,
+    outcome: string
+  ): Promise<void> {
     const key = `${ref.channel}:${ref.ts}`;
     const notice = this.open.get(key);
     this.open.delete(key);
@@ -268,26 +278,20 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
   }
 }
 
-function settledVerb(action: ChatRunAction): string {
+function settledVerb(action: ChatRunAction, result: RunActionResult): string {
   switch (action.action) {
     case 'answer':
-      return action.response.choose.length > 0
-        ? `:white_check_mark: Chose ${action.response.choose.join(', ')}`
+      // A gate rejection that ended the run settles as rejected; its note says cancelled.
+      if (result.kind === 'answered' && result.cancelled === true) return ':x: Rejected';
+      // An answer in words (a message wait, a loop reply) is answered, not a choice.
+      return action.text === undefined && action.choose !== undefined && action.choose.length > 0
+        ? `:white_check_mark: Chose ${action.choose.join(', ')}`
         : ':white_check_mark: Answered';
-    case 'respond':
-      return action.response.decision === 'reject'
-        ? ':x: Rejected'
-        : action.response.text
-          ? ':white_check_mark: Replied'
-          : action.response.decision === 'approve'
-            ? ':white_check_mark: Approved'
-            : `:white_check_mark: Chose ${action.response.decision}`;
-    case 'approve':
-      return ':white_check_mark: Approved';
-    case 'reject':
-      return ':x: Rejected';
     case 'resume':
-      return ':arrow_forward: Resumed';
+      // A resume that did not continue says so; its note gives the reason.
+      return 'resumed' in result && !result.resumed
+        ? ':arrow_forward: Resume attempted'
+        : ':arrow_forward: Resumed';
     case 'cancel':
       return ':no_entry: Cancelled';
   }

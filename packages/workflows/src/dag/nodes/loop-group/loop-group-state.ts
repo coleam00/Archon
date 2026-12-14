@@ -22,7 +22,7 @@ import type { RunLayersContext, SequentialSessionCursor } from '../../run-contex
 
 export type LoopGroupBodyResult = NodeExecutionResult &
   (
-    | { state: 'failed'; loopIterations: number }
+    | { state: 'failed'; loopIterations: number; failureProvider?: string }
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
     suspensionPoint?: 'approval' | 'wait';

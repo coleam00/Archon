@@ -1,10 +1,14 @@
-import { describe, test, expect, beforeEach, mock, afterEach, jest } from 'bun:test';
+import { describe, test, expect, beforeEach, mock, afterEach, jest, spyOn } from 'bun:test';
+import type { Conversation } from '@archon/core';
 
 // Mock logger before importing module under test
+const mockLogError = mock(() => undefined);
+const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
+  ...paths,
   createLogger: () => ({
     fatal: mock(() => undefined),
-    error: mock(() => undefined),
+    error: mockLogError,
     warn: mock(() => undefined),
     info: mock(() => undefined),
     debug: mock(() => undefined),
@@ -20,6 +24,11 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mockAddMessage,
 }));
 
+const mockFindConversation = spyOn(
+  await import('@archon/core/db/conversations'),
+  'getConversationByPlatformId'
+).mockResolvedValue({ id: 'db-uuid-1' } as Conversation);
+
 // Import after mocks are set up
 const { MessagePersistence } = await import('./persistence');
 
@@ -34,6 +43,8 @@ describe('MessagePersistence', () => {
   beforeEach(() => {
     persistence = createPersistence();
     mockAddMessage.mockClear();
+    mockFindConversation.mockClear();
+    mockLogError.mockClear();
   });
 
   afterEach(() => {
@@ -44,7 +55,6 @@ describe('MessagePersistence', () => {
   test.each(['patch text', 0, false, null, ['a', 1]].map(input => [input] as const))(
     'persists non-object tool input %j',
     async input => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendToolCall('conv-1', { toolCallId: 'patch', name: 'apply_patch', input });
       await persistence.flush('conv-1');
       expect(mockAddMessage.mock.calls[0]?.[3]).toMatchObject({ toolCalls: [{ input }] });
@@ -53,7 +63,6 @@ describe('MessagePersistence', () => {
 
   describe('flush — sync-clear before async work (race condition fix)', () => {
     test('clears buffer before async db write so new appendText creates fresh entry', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'hello');
 
       // Trigger flush (it will atomically clear the buffer before the db write)
@@ -75,41 +84,35 @@ describe('MessagePersistence', () => {
       expect(mockAddMessage.mock.calls[1][2]).toBe('world');
     });
 
-    test('restores buffer when dbId is missing (no segments lost)', async () => {
-      // Do NOT call setConversationDbId — flush should restore
-      persistence.appendText('conv-1', 'buffered text');
+    test('saves that start while the conversation is being looked up share one read, in order', async () => {
+      persistence.appendText('conv-1', 'first');
+      const first = persistence.flush('conv-1');
+      persistence.appendText('conv-1', 'second');
+      await Promise.all([first, persistence.flush('conv-1')]);
 
-      await persistence.flush('conv-1');
-
-      // Buffer should be restored since no dbId was available
-      // Now provide the dbId and flush again
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
-      await persistence.flush('conv-1');
-
-      expect(mockAddMessage).toHaveBeenCalledTimes(1);
-      expect(mockAddMessage.mock.calls[0][2]).toBe('buffered text');
+      expect(mockFindConversation.mock.calls).toEqual([['web', 'conv-1']]);
+      expect(mockAddMessage.mock.calls.map(([id, , text]) => [id, text])).toEqual([
+        ['db-uuid-1', 'first'],
+        ['db-uuid-1', 'second'],
+      ]);
     });
 
-    test('restore preserves buffer intact after no-dbId flush', async () => {
-      // Verify that when flush() is called with no dbId, the buffer is fully
-      // restored so subsequent text is still persisted once dbId becomes available.
-      persistence.appendText('conv-1', 'segment-1 ');
-
-      await persistence.flush('conv-1'); // no dbId — restores buffer
-
-      // Text appended after restore merges into the restored buffer entry
-      persistence.appendText('conv-1', 'segment-2');
-
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
+    test('text for a conversation with no row is reported and not held', async () => {
+      const emitEvent = mock(async (_conversationId: string, _event: string) => {});
+      persistence = new MessagePersistence(emitEvent);
+      mockFindConversation.mockResolvedValueOnce(null);
+      persistence.appendText('conv-1', 'lost');
       await persistence.flush('conv-1');
+      expect(mockLogError).toHaveBeenCalledTimes(1);
+      expect(emitEvent).toHaveBeenCalledTimes(1);
 
-      // Both texts end up in one db write (same segment, no segment boundary between them)
-      expect(mockAddMessage).toHaveBeenCalledTimes(1);
-      expect(mockAddMessage.mock.calls[0][2]).toBe('segment-1 segment-2');
+      // The miss is not remembered: a row created since is found.
+      persistence.appendText('conv-1', 'kept');
+      await persistence.flush('conv-1');
+      expect(mockAddMessage.mock.calls.map(([, , text]) => text)).toEqual(['kept']);
     });
 
     test('flush on empty buffer is a no-op', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       await persistence.flush('conv-1');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
@@ -120,7 +123,6 @@ describe('MessagePersistence', () => {
     async failAt => {
       const emitEvent = mock(async (_conversationId: string, _event: string) => {});
       persistence = new MessagePersistence(emitEvent);
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'first');
       persistence.appendText('conv-1', 'second', { segment: 'new' });
       persistence.appendText('conv-1', 'third', { segment: 'new' });
@@ -150,7 +152,6 @@ describe('MessagePersistence', () => {
   test('periodic flush persists buffered text until stopped, and a second start adds no timer', async () => {
     jest.useFakeTimers();
     try {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.startPeriodicFlush();
       persistence.startPeriodicFlush();
       persistence.appendText('conv-1', 'first');
@@ -170,7 +171,6 @@ describe('MessagePersistence', () => {
 
   describe('appendText', () => {
     test('buffers text in segments', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'hello ');
       persistence.appendText('conv-1', 'world');
       await persistence.flush('conv-1');
@@ -183,14 +183,12 @@ describe('MessagePersistence', () => {
       persistence.appendText('conv-1', 'skip me', { category: 'tool_call_formatted' });
       // Buffer should be empty — nothing to flush
       // Verify by flushing and checking no db write
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       // Flush is async but we can check the buffer is empty
       void persistence.flush('conv-1');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
 
     test("keeps each node's relayed text in its own segment, apart from engine notices", async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'a1 ', { nodeText: { stepName: 'a' } });
       persistence.appendText('conv-1', 'a2', { nodeText: { stepName: 'a' } });
       persistence.appendText('conv-1', 'b1', { nodeText: { stepName: 'b' } });
@@ -206,7 +204,6 @@ describe('MessagePersistence', () => {
 
     test('skips isolation_context category', () => {
       persistence.appendText('conv-1', 'skip me', { category: 'isolation_context' });
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       void persistence.flush('conv-1');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
@@ -214,7 +211,6 @@ describe('MessagePersistence', () => {
 
   describe('retractLastSegment', () => {
     test('removes last segment', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'first segment');
       persistence.appendText('conv-1', 'second segment', { segment: 'new' });
 
@@ -226,7 +222,6 @@ describe('MessagePersistence', () => {
     });
 
     test('clears text but preserves tool calls when segment has tool calls', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'routing text');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-1',
@@ -256,7 +251,6 @@ describe('MessagePersistence', () => {
     test('retract text-only segment removes it entirely', async () => {
       persistence.appendText('conv-1', 'some text');
       persistence.retractLastSegment('conv-1');
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       await persistence.flush('conv-1');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
@@ -264,7 +258,6 @@ describe('MessagePersistence', () => {
 
   describe('appendToolCall', () => {
     test('buffers tool calls and persists them in flush metadata', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'checking file');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-2',
@@ -285,7 +278,6 @@ describe('MessagePersistence', () => {
     });
 
     test('finalizes previous tool duration when new tool arrives', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'working');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-3',
@@ -309,7 +301,6 @@ describe('MessagePersistence', () => {
     });
 
     test('text after tool call starts a new segment', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'before tool');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-5',
@@ -328,7 +319,6 @@ describe('MessagePersistence', () => {
 
   describe('appendToolResult', () => {
     test('should include tool output when flushing to DB', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'running bash');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-6',
@@ -349,7 +339,6 @@ describe('MessagePersistence', () => {
     });
 
     test('should persist empty-string output (not undefined)', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'running tool');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-7',
@@ -372,7 +361,6 @@ describe('MessagePersistence', () => {
     });
 
     test('matches the tool call by id, not by name', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'two bash calls');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-8',
@@ -397,7 +385,6 @@ describe('MessagePersistence', () => {
     });
 
     test('persists how the tool call ended', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-12',
         name: 'bash',
@@ -415,7 +402,6 @@ describe('MessagePersistence', () => {
 
   describe('flush — pre-finalization of terminal tool calls', () => {
     test('flushes segment when last tool call never received a result', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'running tool');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-10',
@@ -438,7 +424,6 @@ describe('MessagePersistence', () => {
 
   describe('finalizeRunningTools', () => {
     test('sets duration on the last running tool', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'text');
       persistence.appendToolCall('conv-1', {
         toolCallId: 'call-11',
@@ -460,7 +445,6 @@ describe('MessagePersistence', () => {
       // Console's ChatStream gates the workflow-result card on `message.category === 'workflow_result'`.
       // Before the fix the web adapter dropped `category` at flush time, so the gate was always false
       // after a reload — exactly the regression the issue reports.
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       const workflowResult = { workflowName: 'review', runId: 'run-123' };
       persistence.appendText('conv-1', 'result payload', {
         category: 'workflow_result',
@@ -479,7 +463,6 @@ describe('MessagePersistence', () => {
     });
 
     test('persists workflow_status category alongside content', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', '🚀 starting', { category: 'workflow_status' });
 
       await persistence.flush('conv-1');
@@ -490,7 +473,6 @@ describe('MessagePersistence', () => {
     });
 
     test('persists workflow_dispatch_status category', async () => {
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', '✅ done', { category: 'workflow_dispatch_status' });
 
       await persistence.flush('conv-1');
@@ -501,7 +483,6 @@ describe('MessagePersistence', () => {
 
     test('omits category key entirely when segment has no category (CLI parity)', async () => {
       // Mirrors the CLI adapter's conditional spread shape: only set the key when present.
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       persistence.appendText('conv-1', 'plain text');
 
       await persistence.flush('conv-1');
@@ -518,7 +499,6 @@ describe('MessagePersistence', () => {
       // hand-maintained per-field copy, this field would be silently dropped
       // at flush time. With the shared helper, the new field reaches the DB
       // without editing this adapter.
-      persistence.setConversationDbId('conv-1', 'db-uuid-1');
       // The assertion admits a field MessageMetadata does not declare yet.
       persistence.appendText('conv-1', 'plain text', {
         category: 'workflow_status',

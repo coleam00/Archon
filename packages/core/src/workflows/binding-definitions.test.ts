@@ -13,32 +13,12 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { Codebase } from '../schemas/codebase';
-import { captureBindingDefinitions, refuseWorktreeAfterInPlace } from './binding-definitions';
+import { captureBindingDefinitions } from './binding-definitions';
 import { DefinitionSourceError } from './definition-source';
 import type { WorkflowHost } from './host-store';
 
 const track = trackTempRoots();
-
-const workflow = (fields: Partial<ResolvedWorkflow>) =>
-  ({ name: 'stage', ...fields }) as ResolvedWorkflow;
-
-describe('a binding start whose base workflow runs in place', () => {
-  test("keeps the checkout's copy when it runs in place too", () => {
-    const inPlace = workflow({ worktree: { enabled: false } });
-    expect(refuseWorktreeAfterInPlace(inPlace)).toBe(inPlace);
-  });
-
-  test("refuses when the checkout's copy would get a worktree", () => {
-    expect(() => refuseWorktreeAfterInPlace(workflow({}))).toThrow(
-      "Workflow 'stage' runs in place"
-    );
-    expect(() => refuseWorktreeAfterInPlace(workflow({ worktree: { enabled: true } }))).toThrow(
-      'start is refused'
-    );
-  });
-});
 
 function git(cwd: string, ...args: string[]): void {
   const result = Bun.spawnSync(['git', '-C', cwd, ...args]);
@@ -128,7 +108,7 @@ describe('a binding start fired from a scrubbed node', () => {
         repository_url: null,
       } as Codebase,
       onItem
-    );
+    ).then(captured => captured.source);
 
   const scrubCaller = (): void => {
     // The node's own run is scrubbed: no token, every git credential helper reset.
@@ -161,4 +141,160 @@ describe('a binding start fired from a scrubbed node', () => {
     expect(error).toBeInstanceOf(DefinitionSourceError);
     expect(reads()).toEqual(['token=']);
   }, 30_000);
+});
+
+describe('a binding start whose workflow pins itself in place on the base', () => {
+  const host = {
+    deps: {
+      store: { getCodebase: async () => null },
+      loadConfig: async () => ({
+        assistant: 'claude' as const,
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+      }),
+      providers: providerRegistry,
+    },
+  } as unknown as WorkflowHost;
+  const stage = (description: string, pinned: boolean) =>
+    `name: stage\ndescription: ${description}\n${pinned ? 'worktree:\n  enabled: false\n' : ''}nodes:\n  - id: one\n    bash: echo one\n`;
+
+  /** A checkout whose committed `stage` the base has since replaced, unpulled. */
+  function project(checkoutPinned: boolean): string {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-binding-pinned-'))));
+    const remote = join(root, 'remote.git');
+    git(root, 'init', '-q', '--bare', '--initial-branch=dev', remote);
+    const commit = (clone: string, description: string, pinned: boolean): void => {
+      mkdirSync(join(clone, '.archon', 'workflows'), { recursive: true });
+      writeFileSync(join(clone, '.archon', 'workflows', 'stage.yaml'), stage(description, pinned));
+      git(clone, 'add', '-A');
+      git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', description);
+      git(clone, 'push', '-q', 'origin', 'dev');
+    };
+    const checkout = join(root, 'checkout');
+    git(root, 'clone', '-q', remote, checkout);
+    commit(checkout, 'checkout', checkoutPinned);
+    const other = join(root, 'other');
+    git(root, 'clone', '-q', remote, other);
+    commit(other, 'landed', true);
+    return checkout;
+  }
+
+  const capture = (checkout: string) =>
+    captureBindingDefinitions(
+      host,
+      {
+        runAsUserId: 'user',
+        launch: { cwd: checkout, workflowName: 'stage', isolation: { kind: 'default' } },
+      } as ResourceStartBindingIntent,
+      checkout,
+      {
+        kind: 'repo',
+        name: 'project',
+        default_cwd: checkout,
+        default_branch: 'dev',
+        repository_url: null,
+      } as Codebase,
+      null
+    );
+
+  test("reads the checkout as it is, as the binding's check does", async () => {
+    const checkout = project(true);
+
+    const { source, discovered } = await capture(checkout);
+    await disposeWorkflowSource({ captureRoot: source.anchor.root });
+
+    expect(source.definitions).toEqual({ from: 'checkout', checkout });
+    const started = discovered.workflows.find(entry => entry.workflow.name === 'stage');
+    expect(started?.workflow.description).toBe('checkout');
+  });
+
+  test("refuses when the checkout's copy would get a worktree", async () => {
+    const checkout = project(false);
+
+    const error = await capture(checkout).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DefinitionSourceError);
+    expect((error as Error).message).toContain("Workflow 'stage' runs in place on the base branch");
+  });
+});
+
+describe("a remote read as the run-as user in a process serving the engine's credential", () => {
+  const keys = [
+    'ARCHON_HOME',
+    'ARCHON_GIT_CREDENTIAL',
+    'ARCHON_GIT_CREDENTIAL_PORT',
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_NOSYSTEM',
+    'GIT_TERMINAL_PROMPT',
+    'GITHUB_URL',
+  ];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  afterEach(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  test("git presents the connected user's token and refuses the scrubbed user, never the App's", async () => {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-remote-read-'))));
+    Object.assign(process.env, {
+      ARCHON_HOME: join(root, 'home'),
+      // What `startGitCredentialSource` publishes for this process's own git.
+      ARCHON_GIT_CREDENTIAL: 'engine.placeholder',
+      ARCHON_GIT_CREDENTIAL_PORT: '3090',
+      GIT_CONFIG_PARAMETERS: '',
+      GIT_CONFIG_GLOBAL: join(root, 'empty.gitconfig'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GITHUB_URL: '',
+    });
+    writeFileSync(join(root, 'empty.gitconfig'), '');
+    // Archon's helper, answering as the App would through a live source.
+    const { execFileAsync } = await import('@archon/git');
+    const { archonCredentialHelperPath, credentialHelperCommand } = await import(
+      '@archon/git/credential-helper-env'
+    );
+    mkdirSync(join(root, 'home', 'bin'), { recursive: true });
+    writeFileSync(
+      archonCredentialHelperPath(),
+      '#!/bin/sh\necho username=x-access-token\necho password=ghs_app\n',
+      { mode: 0o755 }
+    );
+    // A managed clone: Archon registered its helper for the GitHub host.
+    const checkout = join(root, 'checkout');
+    git(root, 'init', '-q', checkout);
+    git(
+      checkout,
+      'config',
+      'credential.https://github.com.helper',
+      credentialHelperCommand(archonCredentialHelperPath(), 'fall-through')
+    );
+    const { remoteReadEnv } = await import('./launch-base');
+    const deps = {
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: async (userId: string) =>
+        userId === 'connected' ? 'ghu_runas' : undefined,
+      store: { getCodebase: async () => null },
+    };
+    const codebase = {
+      kind: 'repo' as const,
+      name: 'project',
+      default_cwd: checkout,
+      repository_url: 'https://github.com/acme/project',
+    };
+    const fill = async (userId: string): Promise<string> =>
+      await execFileAsync('git', ['credential', 'fill'], {
+        cwd: checkout,
+        env: await remoteReadEnv(deps, codebase, userId),
+        input: 'protocol=https\nhost=github.com\npath=acme/project.git\n\n',
+      }).then(
+        ({ stdout }) => stdout,
+        () => ''
+      );
+
+    expect(await fill('connected')).toContain('password=ghu_runas');
+    expect(await fill('unconnected')).not.toContain('password=');
+  });
 });

@@ -10,14 +10,14 @@ prompting) read `authoring-workflows.md` in this folder first.
 name: my-workflow            # unique; user workflows may shadow bundled names
 description: |
   What this does and when to use it. Shown by `archon workflow list`.
-model: large                 # tier keyword (small|medium|large) or @alias — never a literal model id
+model: large                 # tier keyword (small|medium|large) or @alias, never a literal model id
 inputs:                      # declared signature; callers pass via --input name=value
   work:
     default: ""
     description: Optional work override; prompts read $ARGUMENTS explicitly for fallback
 returns: { node: implement, outcome: green }  # result node; `outcome` names a required boolean or string enum
 worktree:
-  enabled: true              # pin worktree isolation. Bounds git files ONLY —
+  enabled: true              # pin worktree isolation. Bounds git files ONLY,
                              # not ~/.archon, env vars, database, or sessions
 mutates_checkout: false      # declare when the workflow never touches the working tree
 ```
@@ -39,11 +39,11 @@ Exactly one of these appears per node: `command`, `prompt`, `bash`, `script`,
 `loop`, `loop_group`, `approval`, `cancel`, `wait`, `workflow`, `include`.
 `approval` is deprecated; new pauses use `wait: { attention: ..., form: ... }`.
 
-### command / prompt — AI nodes
+### command / prompt: AI nodes
 
 ```yaml
 - id: plan
-  command: plan              # loads <workflow-folder>/commands/plan.md — prefer files over inline prose
+  command: plan              # loads <workflow-folder>/commands/plan.md; prefer files over inline prose
   depends_on: [investigate]
 ```
 ```yaml
@@ -58,8 +58,9 @@ Exactly one of these appears per node: `command`, `prompt`, `bash`, `script`,
 ```
 
 Key fields on AI nodes: `model`/`provider` (tiers), `output_format` (+ `output_type`
-for typed artifact sidecars), `allowed_tools`/`denied_tools`, `effort`/`thinking`,
-`retry` (default 2x on transient), `persist_session` (continues across runs only on a
+for typed artifact sidecars), `allowed_tools`/`denied_tools`, `effort` (`thinking:` no longer loads),
+`retry` (default 2 retries on transient errors; `bash:` and `script:` never retry
+without a `retry:` block), `persist_session` (continues across runs only on a
 provider that supports session forks; others start fresh each run), `idle_timeout`.
 
 Session context is explicit when it matters:
@@ -82,7 +83,7 @@ Session context is explicit when it matters:
   session of that iteration the consumer forks. The same-body form suits a follow-up that asks the agent to
   finish a step it skipped.
 
-### bash — deterministic shell, no AI
+### bash: deterministic shell, no AI
 
 ```yaml
 - id: test-gate
@@ -100,7 +101,7 @@ The same node shape verifies non-code work:
 or a script that checks every imported row has an owner. One-or-two-line glue
 only; anything with branching is a script node.
 
-### script — TypeScript (bun) or Python (uv), no AI
+### script: TypeScript (bun) or Python (uv), no AI
 
 ```yaml
 - id: verify-report
@@ -129,7 +130,7 @@ the write unless the run holds the live lease.
 
 A workflow that another run should start, such as a follow-up round, gets a binding
 file with no `schedule`. Nothing starts it on a clock; a node, a script or an operator
-starts it with `archon trigger fire --config <file>`, through the same admission,
+starts it with `archon trigger fire --binding <file>`, through the same admission,
 capacity and overlap rules as a scheduled start.
 
 A node that did something worth knowing says so with a notice:
@@ -149,7 +150,7 @@ Notices exist so whoever watches can answer three questions with one command eac
   latest notice it emitted, so a run should say what it is about when it starts the work.
 - What is waiting for me? `archon workflow attention --all`.
 
-### Result contracts — the producer owns the schema
+### Result contracts: the producer owns the schema
 
 Use the producing node's `output_format` for a JSON result. `returns:` selects
 that node; it does not declare another schema. No value-shape declaration belongs
@@ -195,7 +196,7 @@ For field-access and file-pointer rules, read `variables.md` → Node Output Det
 Artifact pointers. The docs' `reference/workflow-language.md` → Result contracts
 gives the full composition examples.
 
-### loop — iterate ONE AI job
+### loop: iterate ONE AI job
 
 ```yaml
 - id: implement
@@ -211,11 +212,11 @@ gives the full composition examples.
     required: [done]
 ```
 
-Completion channels — declare at least one, pick by tier:
+Completion channels: declare at least one, pick by tier:
 
-- `until_bash: "<exit-0 check>"` — completion externally checkable (deterministic)
-- `until_field: <bool>` — completion is the model's judgment, via `output_format`
-- `until: TOKEN` — deprecated prose sentinel; use one of the channels above
+- `until_bash: "<exit-0 check>"`: completion externally checkable (deterministic)
+- `until_field: <bool>`: completion is the model's judgment, via `output_format`
+- `until: TOKEN`: deprecated prose sentinel; use one of the channels above
 
 Also: `fresh_context: true` (each iteration starts clean) and `$LOOP_PREV_OUTPUT`
 for previous-iteration state.
@@ -224,7 +225,7 @@ last attempt. Set `on_exhausted: complete` (on `loop:` or `loop_group:`) when ru
 node then completes with the last iteration's output, and downstream tells exhaustion
 apart by the loop's own completion field.
 
-### loop_group — repeat a sub-DAG
+### loop_group: repeat a sub-DAG
 
 ```yaml
 - id: fix-cycle
@@ -247,7 +248,7 @@ Body is sealed (no external `depends_on`); outer outputs reach bodies via
 previous iteration: prompts text-substitute it, while `when:` conditions resolve it
 as a typed condition reference. A failed body node fails the group immediately.
 
-### approval — deprecated
+### approval: deprecated
 
 `approval:` still loads and runs, but the loader warns once per workflow file, naming
 each node and its replacement. Do not write new ones. Replace:
@@ -263,7 +264,7 @@ each node and its replacement. Do not write new ones. Replace:
   `when: "$<id>.output.decision == 'reject'"` that reads `$<id>.output.text`, inside a
   `loop_group` if it should repeat.
 
-### cancel — terminate deliberately
+### cancel: terminate deliberately
 
 ```yaml
 - id: refuse
@@ -271,7 +272,7 @@ each node and its replacement. Do not write new ones. Replace:
   when: "$classify.output.type != 'BUG'"
 ```
 
-### workflow / include — reuse another workflow
+### workflow / include: reuse another workflow
 
 Use `workflow:` to start a governed child run with its own artifacts, gates, cost,
 and audit trail. Use `include:` to flatten a reusable workflow block into the
@@ -330,7 +331,7 @@ concurrently, the complete included block must declare `mutates_checkout: false`
 Approval gates, durable waits, and other suspension paths are not supported
 inside composed fan-out; put them before or after the fan-out.
 
-### wait — suspend durably
+### wait: suspend durably
 
 ```yaml
 - id: pause-for-ci
@@ -400,12 +401,12 @@ pause out of `archon workflow attention --label k=v`.
 **`depends_on`** creates edges; independent nodes in one topological layer run
 concurrently.
 
-**Data flow** — declared values carry scalars, artifacts carry documents:
+**Data flow**: declared values carry scalars, artifacts carry documents:
 
-- `$nodeId.output` — whole text of an upstream node; unknown/skipped producer → `''`
-- `$nodeId.output.field` — strict JSON access: missing key **fails the consumer**
+- `$nodeId.output`: whole text of an upstream node; unknown/skipped producer → `''`
+- `$nodeId.output.field`: strict JSON access: missing key **fails the consumer**
   (never silent-empty); declared-optional field resolves to `''`
-- `with:` bindings — prompt/command files read bound values as
+- `with:` bindings: prompt/command files read bound values as
   `$INPUTS.<name>`; bash/script processes receive `INPUTS_<UPPER_SNAKE>` env vars.
   `{from, if_skipped}` discriminates skipped producers from ran ones; a failed
   producer fails the binding. On a script node, `{outputs: <output_type>}` binds the
@@ -413,13 +414,14 @@ concurrently.
   oldest first), across loop iterations and includes; every producer must be upstream,
   the type must be declared by some node, and an unreadable record fails the node unless
   the binding adds `if_unreadable: <value>`
-- `$INPUTS.<name>` — declared workflow inputs, also delivered as
+- `$INPUTS.<name>`: declared workflow inputs, also delivered as
   `INPUTS_<UPPER_SNAKE>` to bash/script
-- `$ARTIFACTS_DIR` — pre-created directory for reports/evidence humans read.
-  Throwaway checkouts and dependency installs go under `$ARTIFACTS_DIR/.archon/scratch/`
-  (create it with `mkdir -p`), which Archon deletes once the run ends and its nodes have
-  stopped (a container run's when its container is removed); the rest of
-  `$ARTIFACTS_DIR` is kept
+- `$ARTIFACTS_DIR`: pre-created directory for reports/evidence humans read.
+  Throwaway checkouts and dependency installs only the running node needs go in
+  `$NODE_SCRATCH_DIR`, which Archon removes when that node ends. Scratch several nodes
+  share goes under `$ARTIFACTS_DIR/.archon/scratch/` (create it with `mkdir -p`), which
+  Archon deletes once the run ends and its nodes have stopped (a container run's when
+  its container is removed); the rest of `$ARTIFACTS_DIR` is kept
 - In `bash:` and `script:` sources, user-controlled variables (`$ARGUMENTS`,
   `$USER_MESSAGE`, `$LOOP_USER_INPUT`, `$LOOP_PREV_OUTPUT`, `$REJECTION_REASON`,
   `$CONTEXT`) are **not** spliced as raw text (injection guard); they arrive as
@@ -430,9 +432,9 @@ concurrently.
   (uv/python).
   A `loop_group` body's `bash:` node is the exception: the loop scope splices the
   reply (`$LOOP_USER_INPUT`) into its source, shell-quoted, so the reply arrives
-  already quoted. Read the spliced reply as an already-quoted value — assign it
-  and quote the variable (`value=$LOOP_USER_INPUT; printf '%s' "$value"`) — rather
-  than as `"$LOOP_USER_INPUT"`.
+  already quoted. Read the spliced reply as an already-quoted value: assign it
+  and quote the variable (`value=$LOOP_USER_INPUT; printf '%s' "$value"`) rather
+  than reading it as `"$LOOP_USER_INPUT"`.
   `$nodeId.output` refs ARE substituted; give prose producers an `output_format`
   before assigning their output directly in a script.
 
@@ -445,19 +447,20 @@ when: "$score.output.confidence >= '0.9' && $gate.output.proceed == true"
 
 Operators: `==`, `!=`, `<`, `>`, `<=`, `>=` (numbers auto-parse, fail-closed on
 non-numeric), compound with `&&`/`||` (`&&` binds tighter, no parentheses).
-Malformed expression → node skipped + warning. Dot-access contract violation →
-node FAILS loudly. Guard optional paths with `when:` or `trigger_rule`.
+Malformed or unsupported syntax is a load error, also reported by `archon validate
+workflows`. A reference that cannot resolve at run time fails the node loudly. Guard
+optional paths with `when:` or `trigger_rule`.
 
-**`trigger_rule`** — join semantics over dependencies:
+**`trigger_rule`**: join semantics over dependencies:
 
 | Value | Behavior |
 |-------|----------|
 | `all_success` | all deps succeeded (default) |
 | `one_success` | at least one dep succeeded |
-| `none_failed_min_one_success` | none failed AND ≥1 succeeded (skips OK) |
+| `none_failed_min_one_success` | ≥1 succeeded and none failed or was skipped by an upstream failure (condition skips OK) |
 | `all_done` | all deps terminal (completed, failed, OR skipped) |
 
-## Fixtures — prove wiring without AI spend
+## Fixtures: prove wiring without AI spend
 
 Every authored workflow ships dry-run fixtures in
 `<workflow-folder>/fixtures/<name>.stubs.yaml`:
@@ -466,7 +469,7 @@ Every authored workflow ships dry-run fixtures in
 # Declared expectations + node stubs. Every non-reserved key is a node output.
 fixture:
   expect: completed          # or failed / paused / cancelled
-  fail-node: assert-changed  # required when expect: failed — must match exactly
+  fail-node: assert-changed  # required when expect: failed; must match exactly
   inputs:
     branch: task-42
 implement:
@@ -506,11 +509,11 @@ Only `exec-code: true` executes `loop:` and `loop_group:` completion probes. Fal
 Expected-red fixtures are the important ones: a guard that has never been seen
 failing proves nothing. Prove reds red before trusting them. `workflow test`
 mirrors what a real run does with its two directories: named scripts and command
-files come from one frozen capture of your working tree taken per invocation —
-uncommitted edits included, so authoring works as normal — while exec-code nodes
+files come from one frozen capture of your working tree taken per invocation
+(uncommitted edits included, so authoring works as normal), while exec-code nodes
 execute against a scratch worktree of HEAD. So a script that reaches outside
 `.archon/` with a `__file__`-relative path fails the fixture exactly as it would
 fail the run. Ordinary checkout-relative writes stay in the scratch tree, but this is
 not a security sandbox: trusted host code can affect external paths and services. Exec-code
 fixtures require a git checkout and fail explicitly outside one. Validate
-load-time errors with `archon workflow list`.
+load-time errors with `archon validate workflows <name>`.

@@ -1,17 +1,21 @@
 import { attachmentCommands } from '../attachment-commands';
 import type { HelpEntry, HelpGroup } from './types';
 
-function attachmentHelp(command: keyof typeof attachmentCommands, scopedOnly = false): HelpEntry[] {
-  return Object.entries(attachmentCommands[command])
-    .filter(([, entry]) => Object.hasOwn(entry, 'scopedOnly') === scopedOnly)
-    .map(([subcommand, entry]) => ({
-      command,
-      subcommand,
-      spec: `${command} ${subcommand} ${entry.args}`.trimEnd(),
-      description: entry.description,
-      ...('scopedFlags' in entry ? { scopedFlags: [...entry.scopedFlags] } : {}),
-    }));
+function attachmentHelp(command: keyof typeof attachmentCommands): HelpEntry[] {
+  return Object.entries(attachmentCommands[command]).map(([subcommand, entry]) => ({
+    command,
+    subcommand,
+    spec: `${command} ${subcommand} ${entry.args}`.trimEnd(),
+    description: entry.description,
+    ...('scopedFlags' in entry ? { scopedFlags: [...entry.scopedFlags] } : {}),
+  }));
 }
+
+/** What `ai default --scope user` reaches. The command prints it when it sets one. */
+export const USER_DEFAULT_COVERAGE = [
+  'A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.',
+  'A workflow node uses the install or repo default when it, its workflow and --config give no provider.',
+] as const;
 
 export const installHelp: HelpGroup = {
   entries: [
@@ -27,6 +31,40 @@ export const installHelp: HelpGroup = {
       command: 'doctor',
       spec: 'doctor',
       description: 'Verify installed provider diagnostics, DB, and adapters',
+    },
+    {
+      command: 'update',
+      spec: 'update',
+      description:
+        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and lift only the hold it set; Docker is told what to run',
+      scopedFlags: [
+        {
+          spec: '--dry-run',
+          description: 'Print the plan; change nothing installed (Homebrew still runs brew update)',
+        },
+        {
+          spec: '--ref <ref>',
+          description:
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
+        },
+        {
+          spec: '--backup-dir <dir>',
+          description:
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
+        },
+        {
+          spec: '--database-backed-up',
+          description: 'PostgreSQL: you took a backup, which the update cannot take',
+        },
+        {
+          spec: '--wait-minutes <n>',
+          description: 'How long to wait for live runs to end (default: 60)',
+        },
+        {
+          spec: '--workflow-source <path>',
+          description: 'Also validate the workflows of this pack source',
+        },
+      ],
     },
     {
       command: 'auth',
@@ -112,7 +150,7 @@ export const installHelp: HelpGroup = {
       command: 'ai',
       subcommand: 'default',
       spec: 'ai default <p> [<model>]',
-      description: 'Set the default assistant (+ chat model) [--scope user|install]',
+      description: `Set the default assistant (+ chat model) [--scope user|install]\n${USER_DEFAULT_COVERAGE.join('\n')}`,
     },
     {
       command: 'telemetry',
@@ -133,5 +171,4 @@ export const installHelp: HelpGroup = {
       description: 'Record an agent decision that no workflow fits',
     },
   ],
-  scopedOnly: [...attachmentHelp('plugin', true), ...attachmentHelp('skill', true)],
 };

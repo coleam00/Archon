@@ -52,7 +52,7 @@ test('a result given while a parallel node committed holds at no commit', async 
   expect(await landed()).toBeNull();
 });
 
-test('a run that takes no path lock holds at no commit when another process commits under it', async () => {
+test('a run that skips the checkout rule holds at no commit when another process commits under it', async () => {
   const { fixture, commit } = await makeLandFixture(track, 'unlocked');
   await commit('x.txt');
   const checking = fixture.cli(route.run, run('check'));

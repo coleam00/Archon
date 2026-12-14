@@ -22,7 +22,7 @@ Place `archon-plugin.json` in your plugin root, either the repository root or a 
 }
 ```
 
-Use lowercase words joined by hyphens for `name` and entrypoint names. Each entrypoint path is `<workflow folder>/<file>.yaml` (or `.yml`), relative to the plugin root. Other workflows are support workflows and cannot be dispatched directly. See the [pack layout and runtime identity](/guides/global-workflows/#installed-workflow-packs).
+Use lowercase words joined by hyphens for `name` and entrypoint names. Each entrypoint path is `<workflow folder>/<file>.yaml` (or `.yml`), relative to the plugin root, or `<group>/<workflow folder>/<file>.yaml` for a workflow folder in a group the pack declares [one group folder deep](/guides/global-workflows/#supported-layouts), such as `flows/review/review.yaml` with `groups: [flows]` in `.pack/pack.yaml`. Other workflows are support workflows and cannot be dispatched directly. See the [pack layout and runtime identity](/guides/global-workflows/#installed-workflow-packs).
 
 `owner` is optional. It is the GitHub owner the pack is published under, so `<owner>/<name>` is the identity it installs as. It matters only when the pack runs from its own folder: a project keeps one settings file for the installed pack, `.archon/packs/<owner>.<name>.yaml`, and a folder run of a pack that declares `owner` reads that same file, so a maintainer trying the pack from its checkout gets the policies the installed pack gets. Without it, a folder run reads `.archon/packs/<name>.yaml`. GitHub owners are case-insensitive, so when the pack is installed under another spelling of the owner, such as `Acme`, the folder run uses the installed spelling and reads the same file. An installed pack is keyed by the owner it was installed from, whatever the field says. A release from 0.15.0 that predates `owner` ignores the field; a release before 0.15.0 refuses the pack.
 
@@ -64,7 +64,7 @@ Git tags are versions. For workflow packs, an untagged install resolves the defa
 archon plugin add acme/tools/packs/review-kit@v1.0.0
 ```
 
-A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
+To build a forge plugin, start with [Write a forge plugin](/contributing/writing-a-forge-plugin/). A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
 
 ```json
 {
@@ -77,6 +77,30 @@ A forge plugin declares an executable instead of workflow entrypoints. The worke
 ```
 
 Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windows), and `checksums.txt` in `sha256sum` format covering the asset names. Supported platform names are `linux`, `darwin`, and `windows`; architectures are `x64` and `arm64`. Build assets for the platforms you support. An untagged forge install uses the latest GitHub release. A tag without the required platform asset cannot install on that platform. Checksums detect damaged downloads; they do not establish publisher trust.
+
+### Build and release an executable
+
+These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
+
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`. `archon plugin add` reads `archon-plugin.json` from the tagged commit, so build and release that same commit.
+
+Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux. This builds the Linux x64 one:
+
+```sh
+bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
+```
+
+For another platform, change both the `--target` and the end of the file name: `bun-darwin-arm64` builds `archon-forge-example-darwin-arm64`, and `bun-windows-x64` builds `archon-forge-example-windows-x64.exe`.
+
+The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
+
+Collect the executables, and a provider's [companion files](#provider-companion-files) under their asset names, in `dist/`, write the checksums and create the release from the commit you built:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
+```
 
 ## Provider plugins
 
@@ -107,7 +131,7 @@ archon plugin update owner/repo
 archon plugin remove owner/repo
 ```
 
-Install verifies the checksum, starts the staged executable, validates its descriptor,
+Install verifies the checksums, starts the staged executable, validates its descriptor,
 and records that descriptor in the receipt. An invalid handshake, id collision,
 unsupported capability, or undeliverable API-key vendor leaves the previous install
 unchanged. Hosts register receipts without starting the executables at boot; each
@@ -126,7 +150,10 @@ security sandbox. Archon withholds plugin stderr contents from its logs and erro
 they may contain credentials or user messages.
 
 Native tool specifications travel with the session; their handlers run in the host
-through `_archon/tool_call`. Calls after settlement or cancellation are rejected.
+through `_archon/tool_call`. Calls after settlement or cancellation are rejected. A provider
+never refreshes one of the request's `userCredentials` itself: it asks the host for the
+current grant through `_archon/current_credential`, and the host refreshes it and saves the
+rotation once.
 `serveProvider` passes a structured log sink to its `create(log)` factory. Await that
 sink with `{ level, msg, bindings }` to send metadata through `_archon/log`.
 The host logs `provider.plugin.log` at the supplied severity through `provider.<id>`,
@@ -149,7 +176,28 @@ See [building a community provider](/contributing/adding-a-community-provider/) 
 Provider receipts are additive, but older Archon binaries reject their unknown kind.
 Remove provider plugins before downgrading to a release without provider-plugin support.
 
+### Provider companion files
+
+A provider executable that reads a file from its own folder at run time, such as a WebAssembly module a dependency loads, declares that file in `companions`:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "example-provider",
+  "description": "Example agent provider",
+  "executable": "archon-provider-example",
+  "companions": ["image_codec.wasm"]
+}
+```
+
+Each companion is a file name with an extension, not a path, and must not start with `archon-`. Publish it once per release, not once per platform, as the asset `<executable>-<file>`, here `archon-provider-example-image_codec.wasm`, and cover it in `checksums.txt`. Install downloads and verifies every companion with the executable, writes each beside it under its own name, and records all of them in the receipt. A missing or mismatched companion installs nothing. Remove deletes them with the executable, and an update to a release that no longer declares one deletes it. Install refuses a companion file that another plugin owns or that was put in the plugins directory by hand.
+
+Companions are in place only once the install completes. Install runs the staged executable's `initialize` handshake before that, so the executable must not need a companion to start; read it when a session uses it.
+
 ## Chat plugins
+
+To build a chat plugin, start with [Write a chat plugin](/contributing/writing-a-chat-plugin/). To run one without a release, add it to [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command).
 
 Slack is the worked example: its manifest is
 [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and its source is
@@ -179,8 +227,8 @@ off, and outside Docker a set `SLACK_BOT_TOKEN` makes startup log the install co
 Docker images provision their shipped Slack release offline when `SLACK_BOT_TOKEN` is
 configured; upgrading needs no manual plugin installation.
 
-The plugin declares `attentionNotices`. A route's `destination` is a channel id the bot
-has joined, or `channel:thread_ts` to post inside an existing thread. Each notice offers
+The plugin declares `attentionNotices` and `stallNotices`. A route's `destination` is a channel id the bot
+has joined, or `channel:thread_ts` to post inside an existing thread. Each pause notice offers
 the gate's decisions or the wait's form as controls: a button per decision or option, a
 menu and Submit for a multi-select, and an answer modal for a message wait or a reply to an
 interactive loop, which needs Interactivity enabled in the Slack app. A wait without a
@@ -238,9 +286,7 @@ reply with the same request id and a descriptor as `result`:
     "id": "example-chat",
     "displayName": "Example chat integration",
     "version": "1.0.0",
-    "capabilities": {
-      "defaultWorkflowDispatch": "foreground"
-    },
+    "capabilities": {},
     "policy": {
       "workspaceRetention": "age-based"
     }
@@ -297,6 +343,16 @@ answers existed; continue it with the `resume` run action. The host refuses an a
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
 
+A plugin that also declares `stallNotices` receives a `stalled` notice for a running run whose
+open tool calls report no progress: its `nodeId`, `quietSince` and the `tools` by name. It takes
+no answer and gets no follow-up. A plugin without the capability is never sent one.
+
+A run action that records an answer or a decision reports whether the run continued
+(`resumed`). When it did not because the resume was refused, the result carries
+`refusal: {kind, message}`; show `message` to the operator. The set of `kind` values is open,
+so treat a kind the plugin does not know like any other refusal. `waitingForCapacity: true`
+means the run kept its place and continues once its resource frees.
+
 Crashes and retryable start failures restart with backoff from one to thirty seconds.
 A non-retryable start failure requires a server restart after correcting the configuration.
 Outbound requests time out after thirty seconds; two consecutive timeouts restart the
@@ -306,7 +362,7 @@ Remove chat installs before downgrading to an Archon release without chat receip
 
 ## Listing and refresh
 
-Add `archon-plugin` under your repository's About topics. The site searches public repositories with that topic during each build and refreshes daily. It reads manifests from the default branch at one commit, even when the repository also has tags. The displayed latest tag is the first tag returned by GitHub's tags endpoint; it is not a semantic-version ranking or a guarantee that a release asset exists. The install command without a tag follows the installer rules above.
+Add `archon-plugin` under your repository's About topics. The site searches public repositories with that topic during each build and refreshes daily. It reads manifests from the default branch at one commit, even when the repository also has tags. The displayed latest tag is the first tag returned by GitHub's tags endpoint; it is not a semantic-version ranking or a guarantee that a release asset exists. The install command without a tag follows the installer rules above. Each listing also shows the repository's GitHub star count and last push date as the search returned them during the build; plugins in one repository share those values, and a build that cannot read them fails. The index lists plugins by manifest name, and readers can sort it by stars or last push instead.
 
 Invalid manifests are skipped with their repository, manifest path, and validation reason in the site build log. Archived repositories remain visible with an archived flag. Listing is discovery, not endorsement or a code review. Maintainers can exclude a repository with a commit to `packages/docs-web/plugin-denylist.json`; entries are `owner/repo`, compared without case, and exclude every plugin in that repository. This affects listing only.
 

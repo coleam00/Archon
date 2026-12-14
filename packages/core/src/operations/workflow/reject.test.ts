@@ -179,6 +179,31 @@ describe('rejectWorkflow', () => {
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
+  test.each([
+    [0, false],
+    [1, false],
+    [2, true],
+  ])(
+    'on_reject with no stored limit allows 3 rejections: count %i cancels=%p',
+    async (rejectionCount, cancels) => {
+      mockGetWorkflowRun.mockResolvedValueOnce(
+        makePausedRun({
+          metadata: {
+            approval: { nodeId: 'review', message: 'Review', onRejectPrompt: 'Fix' },
+            rejection_count: rejectionCount,
+          },
+        })
+      );
+
+      const result = await rejectWorkflow('run-1', 'again', operator, { via: 'cli' });
+
+      expect(result.cancelled).toBe(cancels);
+      expect(result.maxAttemptsReached).toBe(cancels);
+      expect(mockResolveAndCancelApprovalGate).toHaveBeenCalledTimes(cancels ? 1 : 0);
+      expect(mockResolveApprovalGate).toHaveBeenCalledTimes(cancels ? 0 : 1);
+    }
+  );
+
   test('rejects without onRejectPrompt and no declared reject decision — cancels immediately (legacy default)', async () => {
     // makePausedRun()'s approval context has no `decisions` at all (predates
     // #2707) — absence, not an empty array, so this preserves the exact
@@ -523,7 +548,7 @@ describe('rejectWorkflow', () => {
     );
   });
 
-  test('refuses a child_workflow-blocked parent — redirects to the child run, cancels nothing', async () => {
+  test('refuses a child_workflow-blocked parent — redirects to the sub-run item, cancels nothing', async () => {
     const run = makePausedRun({
       metadata: {
         approval: {
@@ -537,7 +562,7 @@ describe('rejectWorkflow', () => {
     mockGetWorkflowRun.mockResolvedValueOnce(run);
 
     await expect(rejectWorkflow('run-1', undefined, operator, { via: 'cli' })).rejects.toThrow(
-      /waiting on sub-run child-run-9.*reject the child run instead/i
+      /Waiting on sub-run child-run-9 at 'implement-qa'/
     );
     // A fall-through would cancel the parent and silently orphan the paused child.
     expect(mockResolveApprovalGate).not.toHaveBeenCalled();

@@ -8,17 +8,13 @@ import { dirname, join, resolve } from 'node:path';
 import { getSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { buildDockerExecTranscriptReadArgs } from './container-spawn';
-import {
-  claudeSessionTranscriptMissing,
-  parseSessionSpend,
-  readSessionSpendBaseline,
-} from './session-spend-reader';
+import { parseSessionSpend, readSessionSpendBaseline } from './session-spend-reader';
 
 const track = trackTempRoots();
 const sessionId = 'a50a2225-43f2-4295-914f-a6f3c1c9d2e9';
 // Captured from a real SDK error_max_turns turn on this version, which writes the record
 // on an error result. An upgrade must recapture this private SDK format.
-const capturedSdkVersion = '0.3.327';
+const capturedSdkVersion = '0.3.337';
 const fixture = readFileSync(
   join(import.meta.dir, `fixtures/cost-state.sdk-${capturedSdkVersion}.jsonl`),
   'utf8'
@@ -27,13 +23,13 @@ const record = JSON.parse(fixture) as Record<string, unknown>;
 const known = {
   kind: 'known' as const,
   spend: {
-    costUsd: 0.0033717,
+    costUsd: 0.0032857000000000003,
     modelUsage: {
       'claude-haiku-5-5': {
-        inputTokens: 1180,
-        outputTokens: 111,
+        inputTokens: 1188,
+        outputTokens: 93,
         cacheReadInputTokens: 0,
-        cacheCreationInputTokens: 15991,
+        cacheCreationInputTokens: 15602,
       },
     },
   },
@@ -50,11 +46,17 @@ function read(root: string, id = sessionId) {
   return readSessionSpendBaseline(id, { cwd: tmpdir(), env: { CLAUDE_CONFIG_DIR: root } });
 }
 
-test('real cost-state fixture conforms to the installed SDK version', () => {
+test('real cost-state fixture conforms to the installed SDK version and the range floor', () => {
   const sdk = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
   expect(JSON.parse(readFileSync(join(dirname(sdk), 'package.json'), 'utf8')).version).toBe(
     capturedSdkVersion
   );
+  // The declared range's floor is the version the fixture was captured on, so a bump
+  // raises the floor with the lockfile and a lowered floor fails here.
+  const manifest = JSON.parse(
+    readFileSync(join(import.meta.dir, '../../package.json'), 'utf8')
+  ) as { dependencies: Record<string, string> };
+  expect(manifest.dependencies['@anthropic-ai/claude-agent-sdk']).toBe(`^${capturedSdkVersion}`);
   expect(parseSessionSpend(fixture, sessionId)).toEqual(known);
 });
 
@@ -151,16 +153,6 @@ test('missing, ambiguous, damaged, and invalid-id lookups remain unknown', async
   writeFileSync(join(root, 'projects', 'duplicate', sessionId + '.jsonl'), fixture);
   expect(await read(root)).toEqual({ kind: 'unknown' });
   expect(await read(join(root, 'missing'))).toEqual({ kind: 'unknown' });
-});
-
-test('transcript existence check distinguishes missing, present, and undetermined', async () => {
-  const { root } = tree();
-  const missing = (id: string, configRoot = root) =>
-    claudeSessionTranscriptMissing(id, { cwd: tmpdir(), env: { CLAUDE_CONFIG_DIR: configRoot } });
-  expect(await missing(sessionId)).toBe(false);
-  expect(await missing('20000000-0000-4000-8000-000000000001')).toBe(true);
-  expect(await missing(sessionId, join(root, 'no-config-here'))).toBe(true);
-  expect(await missing('../escape')).toBeUndefined();
 });
 
 test('container reader uses the session user/env and passes the UUID as an argument', () => {

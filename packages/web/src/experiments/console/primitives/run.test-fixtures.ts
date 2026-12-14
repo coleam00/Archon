@@ -42,6 +42,7 @@ export const detailFixture: Detail = {
       at: '2026-10-05T10:01:00Z',
     },
     operator_pause: null,
+    event_wait_ref: null,
     outcome: 'failed',
     completed_outcome: 'failed',
     user_message: '',
@@ -70,6 +71,9 @@ export const detailFixture: Detail = {
     platform_type: 'cli',
     conversation_platform_id: null,
     owner_observation: null,
+    continued_from_run_id: null,
+    adopted_by: [],
+    current_item: null,
     terminal_record: terminalRecord({
       availability: 'available',
       node_id: 'outcome',

@@ -4,12 +4,14 @@
  * attention queue lists it once this process can prove the preparer gone, and never on a
  * guess: a live preparer, one with no record, or one on another host is not listed.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, realpath } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -40,7 +42,7 @@ afterEach(async () => {
 });
 
 /** A receipt with one binding of `workflow` on item `issue-1`, claimed for preparation. */
-async function claimed(store: ReturnType<typeof createWorkflowStore>) {
+async function claimed(store: ReturnType<typeof createWorkflowStore>, itemKey = 'issue-1') {
   const receiptId = crypto.randomUUID();
   await store.acceptStartReceipt({
     receipt: {
@@ -51,7 +53,7 @@ async function claimed(store: ReturnType<typeof createWorkflowStore>) {
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: null,
-      itemKey: 'issue-1',
+      itemKey,
     },
     outcome: 'matched',
     bindings: [
@@ -133,4 +135,98 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
     [identity.receiptId]
   );
   expect(row.rows[0]?.preparation_process ?? null).toBeNull();
+});
+
+test('the item read lists a binding being prepared, and stands stopped once its preparer is gone', async () => {
+  const store = createWorkflowStore();
+  const source = attentionQueueSource(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+  });
+  const codebaseId = crypto.randomUUID();
+  await getDatabase().query(
+    `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'test', $2, 'claude')`,
+    [codebaseId, root]
+  );
+  const onItem = async (key: string) => {
+    const run = await store.createWorkflowRun({
+      workflow_name: 'plan',
+      user_message: '',
+      codebase_id: codebaseId,
+      item_key: key,
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+    return store.getItem(String(run.item_id));
+  };
+  const item = await onItem('issue-1');
+  await onItem('issue-2');
+  const reads = spyOn(store, 'listPreparingStarts');
+  const read = async () => {
+    reads.mockClear();
+    const result = await readItem(source, String(item?.projectKey), 'issue-1');
+    // One read of the preparing starts serves both `preparing` and the item's questions.
+    expect(reads).toHaveBeenCalledTimes(1);
+    return result;
+  };
+  const identity = await claimed(store);
+  // Another item's preparation is not this item's.
+  await claimed(store, 'issue-2');
+  // A claim held since a known time; a rewrite of its intent under the same owner keeps it.
+  const claimedAt = '2026-01-02T03:04:05.000Z';
+  await getDatabase().query(
+    'UPDATE remote_agent_start_receipt_bindings SET updated_at = $2 WHERE receipt_id = $1',
+    [identity.receiptId, '2026-01-02 03:04:05']
+  );
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: {
+        bindingId: 'build',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: USER_ID,
+        resource: 'pool',
+        capacity: 1,
+        overlap: 'queue',
+        launch: { cwd: root, workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+      },
+    })
+  ).toBe(true);
+  const preparing = {
+    receiptId: identity.receiptId,
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    ownerId: identity.ownerId,
+    claimedAt,
+  };
+
+  // Claimed by this live process, and then by one with no record: the preparer may be alive,
+  // so the start is on the item with its owner and claim time, and the item is queued.
+  for (const preparer of ['live', null] as const) {
+    if (preparer === null) await setPreparer(identity.receiptId, null);
+    expect(await read()).toMatchObject({
+      standing: { state: 'queued' },
+      preparing: [preparing],
+      questions: [],
+    });
+  }
+
+  // Once this process can prove the preparer gone, the item's question is attention's entry.
+  await setPreparer(identity.receiptId, {
+    host: hostname(),
+    pid: await exitedPid(),
+    instance: 'x',
+  });
+  const [lost] = (await listAttentionQueue(source)).filter(
+    entry => 'kind' in entry && entry.kind === 'preparation_lost'
+  );
+  if (lost === undefined || isAttentionDegraded(lost))
+    throw new Error('Expected a lost preparation');
+  expect(lost).toMatchObject({
+    start: { receiptId: identity.receiptId, bindingId: 'build', ownerId: identity.ownerId },
+  });
+  const after = await read();
+  expect(after).toMatchObject({ standing: { state: 'stopped' }, preparing: [preparing] });
+  expect(after?.questions).toEqual([lost]);
 });

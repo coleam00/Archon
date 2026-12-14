@@ -1,9 +1,17 @@
 import { createLogger } from '@archon/paths';
-import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
+import {
+  mergeTokenUsage,
+  modelCallUsageSchema,
+  reportedCostUsd,
+  type TokenUsage,
+} from '@archon/provider-contract';
 import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
+  decodeEventData,
   readDeferredNodeUsageEvent,
-  readNodeRecordEvent,
+  readNodeRow,
+  warnUnreadableEventData,
+  type NodeRowRead,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
 import {
@@ -18,18 +26,11 @@ import {
   type NodeInvocation,
 } from './schemas/node-execution';
 import { attemptSpend } from './run-budget';
-import { NODE_STATE_EVENT_TYPES, type DagResumeSnapshot } from './store';
+import type { DagResumeSnapshot, DagUsageEventRow } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.dag-usage-fold'));
-}
-
-/** A persisted workflow event row, as the store returns it. */
-export interface DagUsageEventRow {
-  step_name?: string | null;
-  event_type: string;
-  data?: string | Record<string, unknown>;
 }
 
 /** A row that names its node. */
@@ -66,6 +67,8 @@ export interface DagUsageFold {
   readonly opaqueChildUsagePaths: Map<string, Set<string>>;
   readonly unattributedChildUsagePaths: Set<string>;
   readonly latestNodeKindByPath: Map<string, NodeDescriptor['kind']>;
+  /** Usage rows the fold could not read, in row order. Any one marks cost partial. */
+  readonly unreadable: { path?: string }[];
 }
 
 export function newDagUsageFold(runId: string): DagUsageFold {
@@ -78,6 +81,7 @@ export function newDagUsageFold(runId: string): DagUsageFold {
     opaqueChildUsagePaths: new Map(),
     unattributedChildUsagePaths: new Set(),
     latestNodeKindByPath: new Map(),
+    unreadable: [],
   };
 }
 
@@ -148,11 +152,14 @@ function recordObservation(fold: DagUsageFold, evidence: DagUsageObservation): v
   else fold.latestNodeKindByPath.set(evidence.path, evidence.nodeKind);
 }
 
-export function foldDagUsageRecord(
+function foldDagUsageRecord(
   fold: DagUsageFold,
   row: DagUsageRow,
   record: ReadNodeRecordEvent
 ): void {
+  // A scheduled retry says neither what ran nor what it spent: its attempt's own rows did,
+  // and the kind they recorded must survive for later usage-only rows of the same node.
+  if (record.eventType === 'node_retry_scheduled') return;
   const evidence = projectUsageObservation(record);
   recordObservation(fold, evidence);
   if (
@@ -165,47 +172,60 @@ export function foldDagUsageRecord(
   foldNodeUsage(fold, row, record, evidence);
 }
 
-export function foldDagUsage(rows: readonly DagUsageEventRow[], runId: string): DagUsageFold {
-  const fold = newDagUsageFold(runId);
-  for (const row of rows) {
-    if (!row.step_name) continue;
-    const usageRow = { ...row, step_name: row.step_name };
-    if (row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE) {
-      foldDeferredUsage(fold, usageRow);
-    } else if (NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
-      // The resume snapshot skips a node row whose data is not JSON, with a warning, and
-      // keeps the rows after it. This entry point does the same.
-      if (dataIsNotJson(runId, usageRow)) continue;
-      const record = readNodeRecordEvent({
-        workflow_run_id: runId,
-        ...usageRow,
-        data: usageRow.data,
-      });
-      if (record !== undefined) foldDagUsageRecord(fold, usageRow, record);
-    }
+/**
+ * Read one usage row (a node state row or a deferred-usage row) and fold its usage. A node row
+ * is read by `readNodeRow`, which owns what an unreadable one means and warns for it; a
+ * deferred-usage row is read here, with the same warning. An unreadable row of either kind
+ * records its path on `fold.unreadable`, which marks cost partial. Any other row is ignored.
+ *
+ * Returns the node row's read, so a caller folding node state too reads each row once. A
+ * deferred-usage row, like any other row that is not node state, reads as no node record.
+ */
+export function foldUsageRow(fold: DagUsageFold, row: DagUsageRow): NodeRowRead {
+  if (row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE) {
+    foldDeferredUsageRow(fold, row);
+    return { readable: true, record: undefined };
   }
-  return fold;
+  const read = readNodeRow(fold.runId, row);
+  if (!read.readable) fold.unreadable.push({ path: row.step_name });
+  else if (read.record) foldDagUsageRecord(fold, row, read.record);
+  return read;
 }
 
-function dataIsNotJson(runId: string, row: DagUsageRow): boolean {
-  if (typeof row.data !== 'string') return false;
+/** An unreadable deferred-usage row is accounting only: it marks cost partial and is skipped. */
+function foldDeferredUsageRow(fold: DagUsageFold, row: DagUsageRow): void {
+  const decoded = decodeEventData(row.data);
+  if (!decoded.readable) return unreadableDeferredRow(fold, row, decoded.error.name);
+  // Only the record reader sits inside the catch: a throw from folding a record that read is a
+  // defect in this file, not an unreadable row.
+  let usage: ReturnType<typeof readDeferredNodeUsageEvent>;
   try {
-    JSON.parse(row.data);
-    return false;
-  } catch (parseErr) {
-    // A JSON.parse error message quotes the rejected input, which may hold user text, so the
-    // warning carries the error's name and the data's length, never the error or the data.
-    getLog().warn(
-      {
-        errorName: (parseErr as Error).name,
-        dataLength: row.data.length,
-        runId,
-        stepName: row.step_name,
-      },
-      'db.workflow_dag_node_output_parse_failed'
-    );
-    return true;
+    usage = readDeferredNodeUsageEvent({ workflow_run_id: fold.runId, ...row, data: decoded.data });
+  } catch (error) {
+    // Only the name is kept: a validation message can quote the values it rejected.
+    return unreadableDeferredRow(fold, row, error instanceof Error ? error.name : typeof error);
   }
+  foldDeferredUsage(fold, row, usage);
+}
+
+function unreadableDeferredRow(fold: DagUsageFold, row: DagUsageRow, errorName: string): void {
+  fold.unreadable.push({ path: row.step_name });
+  warnUnreadableEventData({
+    errorName,
+    runId: fold.runId,
+    stepName: row.step_name,
+    data: row.data,
+  });
+}
+
+/** Fold a run's usage rows in order. A row that names no node is unreadable, with no path. */
+export function foldUsageHistory(rows: readonly DagUsageEventRow[], runId: string): DagUsageFold {
+  const fold = newDagUsageFold(runId);
+  for (const row of rows) {
+    if (row.step_name) foldUsageRow(fold, { ...row, step_name: row.step_name });
+    else fold.unreadable.push({});
+  }
+  return fold;
 }
 
 export interface UsageContribution {
@@ -273,10 +293,10 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
 }
 
 function readCost(runId: string, stepName: string, costUsd: unknown): number | undefined {
-  // Same guard shape as tokens: a non-finite value from a provider must not
-  // silently poison the total (NaN > 0 is false, which would drop the run's
-  // cost from the persisted metadata with no trace).
-  if (typeof costUsd === 'number' && Number.isFinite(costUsd)) return costUsd;
+  // An invalid cost (negative, non-finite, not a number) is dropped with a warn, so it
+  // cannot poison the total or vanish without a trace.
+  const cost = reportedCostUsd(costUsd);
+  if (cost !== undefined) return cost;
   getLog().warn(
     { runId, stepName, costType: typeOf(costUsd) },
     'db.workflow_dag_node_cost_invalid_ignored'
@@ -331,15 +351,11 @@ function addUsage(
   }
 }
 
-export function foldDeferredUsage(fold: DagUsageFold, row: DagUsageRow): void {
-  let usage: ReturnType<typeof readDeferredNodeUsageEvent>;
-  try {
-    usage = readDeferredNodeUsageEvent({ workflow_run_id: fold.runId, ...row, data: row.data });
-  } catch (parseErr) {
-    throw new Error(`Invalid deferred usage record for '${row.step_name}' in run ${fold.runId}`, {
-      cause: parseErr,
-    });
-  }
+function foldDeferredUsage(
+  fold: DagUsageFold,
+  row: DagUsageRow,
+  usage: ReturnType<typeof readDeferredNodeUsageEvent>
+): void {
   if (!usage || nodeCostScope(usage.data) === 'total') return;
   const evidence = projectDeferredUsageObservation(fold, usage);
   recordObservation(fold, evidence);
@@ -394,11 +410,22 @@ function foldDeferredLoopBaseline(
       { spend },
       { ...evidence, measurement: projectUsageMeasurement(spend) }
     );
-    baseline.loopBaseline = { invocation: usage.data.invocation, spend: usage.data.loopBaseline };
+    baseline.loopBaseline = { invocation: usage.data.invocation, spend: baselineSpend(spend) };
     fold.usageContributions.push(baseline);
   } else {
     replaceLoopBaseline(fold, usage.path, usage.data.invocation?.id);
   }
+}
+
+/**
+ * A saved cost restored as a subtraction baseline, for loops here and for children in
+ * `foldReportedChildUsage`, follows the same rule as a counted cost: the fold never counted
+ * an invalid one, so it is no baseline. Zero is a real baseline.
+ */
+function baselineSpend(spend: NodeExecutionMetadata['spend']): NodeExecutionMetadata['spend'] {
+  return spend.costUsd.source === 'provider' && reportedCostUsd(spend.costUsd.value) === undefined
+    ? { ...spend, costUsd: { source: 'unavailable', reason: 'invalid' } }
+    : spend;
 }
 
 // Configuration failures and interrupted continuations can report carried gate spend.
@@ -456,7 +483,10 @@ function foldNodeUsage(
       replaceLoopBaseline(fold, row.step_name, metadata.invocation.id);
       const contribution = readUsage(fold, row.step_name, record.rawUsage, metadata, evidence);
       if (metadata.lifecycle.status === 'failed' && metadata.lifecycle.failureKind === 'config') {
-        contribution.loopBaseline = metadata;
+        contribution.loopBaseline = {
+          invocation: metadata.invocation,
+          spend: baselineSpend(metadata.spend),
+        };
       }
       fold.usageContributions.push(contribution);
     } else {
@@ -487,7 +517,8 @@ function foldReportedChildUsage(
     const hasTokenMeasurement = usage.tokens !== undefined || usage.tokensUnknown === true;
     fold.reportedChildUsage.set(usage.childRunId, {
       ...usage,
-      costUsd: usage.costUsd ?? prior?.costUsd,
+      // An invalid saved cost is no baseline (see `baselineSpend`); the last valid one stands.
+      costUsd: reportedCostUsd(usage.costUsd) ?? prior?.costUsd,
       tokens:
         usage.tokens !== undefined
           ? { ...prior?.tokens, ...usage.tokens }
@@ -553,6 +584,7 @@ export function countedUsage(
           )
         ),
     costUsd: sumReportedCost(counted),
-    costPartial: counted.some(contribution => contribution.costPartial),
+    costPartial:
+      fold.unreadable.length > 0 || counted.some(contribution => contribution.costPartial),
   };
 }

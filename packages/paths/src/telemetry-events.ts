@@ -4,7 +4,7 @@
  * event/property inventory.
  */
 import { createHash } from 'crypto';
-import { isDocker } from './home-paths';
+import { resolveInstallKind, type InstallKind } from './install-kind';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
 import { readSourceCommit } from './source-commit';
 import { getTelemetryId } from './telemetry-consent';
@@ -28,18 +28,16 @@ export const PRIVACY_INVARIANTS = {
   $ip: '',
 } as const;
 
-/** How this Archon was installed, from build constants and the Docker env marker. */
+/** How this Archon was installed, coarsened to what telemetry reports. */
 export type InstallChannel = 'binary' | 'docker' | 'source';
 
 /**
- * `binary` wins because a compiled build can also run inside a container;
- * `docker` means the source tree running in Archon's image (`ARCHON_DOCKER`).
- * Never derived from a filesystem path.
+ * Telemetry reports both compiled kinds as `binary`, so the wire values stay as they were
+ * before `InstallKind` told Homebrew from the quick installer.
  * @internal exported for tests
  */
-export function resolveInstallChannel(env: NodeJS.ProcessEnv = process.env): InstallChannel {
-  if (BUNDLED_IS_BINARY) return 'binary';
-  return isDocker(env) ? 'docker' : 'source';
+export function resolveInstallChannel(kind: InstallKind = resolveInstallKind()): InstallChannel {
+  return kind === 'homebrew' || kind === 'quick-installer' ? 'binary' : kind;
 }
 
 /**
@@ -190,7 +188,10 @@ export interface WorkflowAncestryProperties {
 export interface DeploymentShapeProperties {
   dbKind?: Exclude<ArchonStoreKind, 'files'>;
   webAuthEnabled?: boolean;
-  /** Per-user credentials mode (TOKEN_ENCRYPTION_KEY configured). */
+  /**
+   * Distinct users reach the install: web auth (Better Auth) is configured or
+   * `ARCHON_WEB_AUTH_HEADER` is set. The server's `installHasDistinctUsers` owns the rule.
+   */
   multiUser?: boolean;
   githubAuthMode?: 'app' | 'pat' | 'none' | 'conflict';
   /** Hosted chat plugin ids, sent only as a count and `adapter_slack`; ids never leave. */
@@ -295,19 +296,25 @@ export type WorkflowErrorClass =
   | 'config'
   | 'outcome_unknown';
 
-/** Closed set of DAG node types, mirrored from `@archon/workflows` schemas. */
-export type WorkflowNodeType =
-  | 'command'
-  | 'prompt'
-  | 'bash'
-  | 'script'
-  | 'loop'
-  | 'loop_group'
-  | 'approval'
-  | 'wait'
-  | 'workflow'
-  | 'cancel'
-  | 'compose_fan_out';
+/**
+ * The closed set of node type names. Owned here, below `@archon/workflows`, so
+ * telemetry and the dry-run trace schema read one list; `nodeTypeName` in
+ * `@archon/workflows` maps every node kind onto it.
+ */
+export const WORKFLOW_NODE_TYPES = [
+  'command',
+  'prompt',
+  'bash',
+  'script',
+  'loop',
+  'loop_group',
+  'approval',
+  'wait',
+  'workflow',
+  'cancel',
+  'compose_fan_out',
+] as const;
+export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 /**
  * One terminal workflow-run event: `workflow_completed`, `workflow_failed`, or

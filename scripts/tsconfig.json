@@ -17,7 +17,15 @@
     // Cross-package tests import web modules that resolve their own imports through
     // the web package's `@/` alias, so this project needs the same mapping to follow them.
     "paths": {
-      "@/*": ["../packages/web/src/*"]
+      "@/*": ["../packages/web/src/*"],
+      // sdk-boundary-conformance.ts compares SDK-free copies with the provider SDKs, which
+      // only @archon/providers depends on. These resolve their declarations from there.
+      "@anthropic-ai/claude-agent-sdk": [
+        "../packages/providers/node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts"
+      ],
+      "@earendil-works/pi-ai/oauth": [
+        "../packages/providers/node_modules/@earendil-works/pi-ai/dist/oauth.d.ts"
+      ]
     },
     // Tests here import SDLC pack modules, which import each other with `.ts`
     // extensions (pack scripts run under Bun with no build step).

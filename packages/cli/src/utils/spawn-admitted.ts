@@ -6,7 +6,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HandOffUncertainError, type StartedExecutor } from '@archon/core/workflows/start-executor';
 import { resolveUserGithubIdentityEnv } from '@archon/workflows/run-credential-env';
 import { cliProgramArguments } from './cli-program-arguments';
-import { DETACHED_RUN_OWNER_ENV } from './detached-run-control';
+import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
 /**
@@ -22,10 +22,14 @@ import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escap
  * start for a connected user. The handoff marker keeps Archon's env files from replacing
  * that identity when the executor loads them.
  *
- * The token rides GH_TOKEN alone, which gh and the run's git helper read. In the
- * executor's own env, GITHUB_TOKEN is install configuration: next to App credentials it
- * reads as PAT mode and the executor refuses to start. So it is emptied, which also keeps
- * a spawner's own token from reaching the run. Nodes set both keys for themselves.
+ * The token rides GH_TOKEN alone, which gh and the run's git helper read. The handoff
+ * marker also tells the auth mode selector that the token is the run's identity, so it
+ * is not read as a PAT next to App credentials. GITHUB_TOKEN is emptied so a spawner's
+ * own token cannot reach the run. Nodes set both keys for themselves.
+ *
+ * `program` is the Archon that executes the start: this process's own by default. `archon
+ * update` passes the CLI it updated, so a start it releases runs the new code even where the
+ * upgrade removed the file this process was started from (Homebrew deletes the old keg).
  */
 export async function spawnAdmitted(
   host: {
@@ -34,7 +38,8 @@ export async function spawnAdmitted(
     } & Partial<Pick<WorkflowHost['deps'], 'isPerUserGitHubEnabled' | 'getUserGithubToken'>>;
   },
   requestId: string,
-  hostId: string
+  hostId: string,
+  program: readonly [string, ...string[]] = cliProgramArguments()
 ): Promise<StartedExecutor | null> {
   const request = await host.deps.store.getResourceStartRequest(requestId);
   if (request?.status !== 'admitted') throw new Error('The admitted start request is unavailable.');
@@ -53,15 +58,10 @@ export async function spawnAdmitted(
       {
         args: ['trigger', 'execute', requestId, '--host', hostId],
         cwd: request.launch.execution.cwd,
-        env: {
-          ...process.env,
-          ...identityHandoff,
-          ARCHON_HOME: getArchonHome(),
-          [DETACHED_RUN_OWNER_ENV]: '1',
-        },
+        env: { ...detachedChildEnv(true), ...identityHandoff },
         log: join(logDirectory, `trigger-run-${requestId}.log`),
       },
-      cliProgramArguments()
+      program
     );
   } catch (error) {
     if (error instanceof TriggerExecutorRelayError)

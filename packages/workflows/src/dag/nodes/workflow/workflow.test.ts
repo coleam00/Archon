@@ -231,7 +231,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
       );
       const store = createMockStore();
       store.getWorkflowRunStatus.mockImplementation(async () =>
-        store.pauseWorkflowRun.mock.calls.length > 0 ? 'paused' : 'running'
+        store.pauseWorkflowRunForWait.mock.calls.length > 0 ? 'paused' : 'running'
       );
       store.findChildRuns.mockResolvedValue([
         makeWorkflowRun('live-child', { status, metadata: { parent_node_id: 'sub' } }),
@@ -254,7 +254,13 @@ describe('executeDagWorkflow -- workflow: node', () => {
       );
 
       expect(runChildWorkflow).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
+      // The parent pauses on a `children` wait for its live child, not on a legacy gate.
+      expect(store.pauseWorkflowRunForWait).toHaveBeenCalledTimes(1);
+      expect(store.pauseWorkflowRunForWait.mock.calls[0]?.[1]).toMatchObject({
+        kind: 'children',
+        childRunIds: ['live-child'],
+      });
+      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store).some(event => event.event_type === 'node_failed')).toBe(false);
@@ -293,6 +299,7 @@ describe('executeDagWorkflow -- workflow: node', () => {
 
       expect(runChildWorkflow).not.toHaveBeenCalled();
       expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store)).toContainEqual({
         event_type: 'node_failed',

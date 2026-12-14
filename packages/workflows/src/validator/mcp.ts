@@ -1,59 +1,59 @@
-import { mcpServerMap } from '@archon/provider-contract';
-import { mcpDeclaration } from '../schemas';
 import { readHomeMcpDirectory } from '../compiled-command';
-import { resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
+import { resolveNodeMcp } from '../dag/provider-resolution';
+import { nodeIgnoresField } from '../schemas';
 import type { NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
-type McpDeclaration = NonNullable<ReturnType<typeof mcpDeclaration>>;
-
 /**
- * An MCP config file exists and is valid JSON; whether the provider can load it is
- * `validateProviderCapabilities`'s question. An optional declaration is expected to be
- * absent for most users of a portable workflow, so only a file that exists and is broken
- * is an issue; the run records the absence instead.
+ * The node's MCP config as the run resolves it: a required file that is missing, cannot
+ * be read, or that its provider will refuse is an error. An optional declaration the
+ * run withholds is not an issue; the run records why. Whether the provider can load MCP
+ * at all is `validateProviderCapabilities`'s question.
  */
 export async function validateMcp(
   validation: ResourceValidation,
-  { node }: NodeValidation
+  { node, capabilities }: NodeValidation
 ): Promise<void> {
-  const mcp = 'mcp' in node ? mcpDeclaration(node.mcp) : undefined;
-  if (mcp === undefined) return;
-  const issue = await mcpConfigIssue(validation.cwd, node, mcp);
-  if (issue !== undefined)
+  if (!('mcp' in node) || node.mcp === undefined) return;
+  // A kind that never loads `mcp` (a loop_group, an exec node) gets the loader's
+  // ignored-field warning instead; its file is not the run's to read.
+  if (nodeIgnoresField(node, 'mcp')) return;
+  // A node whose provider did not resolve is checked as if its provider loads MCP:
+  // the file is still the author's to fix, and the provider error is reported already.
+  const resolved = await resolveNodeMcp(
+    node.mcp,
+    { mcp: capabilities?.mcp ?? true },
+    validation.cwd,
+    readHomeMcpDirectory(node)
+  );
+  const issue = mcpIssue(resolved);
+  if (issue !== undefined) {
     validation.issues.push({ level: 'error', nodeId: node.id, field: 'mcp', ...issue });
+  }
 }
 
-async function mcpConfigIssue(
-  cwd: string,
-  node: NodeValidation['node'],
-  mcp: McpDeclaration
-): Promise<Pick<ValidationIssue, 'message' | 'hint'> | undefined> {
-  const selected = await resolveMcpPath(mcp.path, cwd, readHomeMcpDirectory(node));
-  if (selected.kind === 'missing') {
-    if (mcp.optional) return undefined;
-    return {
-      message: missingMcpConfigMessage(mcp.path, selected.attemptedPaths),
-      hint: `Create the file at ${selected.attemptedPaths[0]} with MCP server definitions (JSON format). Example:\n  {"server-name": {"command": "npx", "args": ["-y", "@package/name"], "env": {}}}`,
-    };
-  }
-  if (selected.kind === 'read_error') {
-    return {
-      message: `Failed to read MCP config file '${selected.path}': ${String(selected.error)}`,
-    };
-  }
-  try {
-    const serverMap = mcpServerMap(JSON.parse(selected.content));
-    if (serverMap.ok) return undefined;
-    return {
-      message: `${serverMap.error}: '${mcp.path}'`,
-      hint: 'The file should contain a JSON object where each key is a server name, optionally wrapped as { "mcpServers": { ... } }',
-    };
-  } catch (e) {
-    const err = e as Error;
-    return {
-      message: `MCP config file '${mcp.path}' contains invalid JSON: ${err.message}`,
-      hint: 'Fix the JSON syntax in the MCP config file',
-    };
+function mcpIssue(
+  resolved: Awaited<ReturnType<typeof resolveNodeMcp>>
+): Pick<ValidationIssue, 'message' | 'hint'> | undefined {
+  switch (resolved.kind) {
+    case 'none':
+    case 'unavailable':
+      return undefined;
+    case 'missing':
+      return {
+        message: resolved.diagnostic,
+        hint: `Create the file at ${resolved.path} with MCP server definitions (JSON format). Example:\n  {"server-name": {"command": "npx", "args": ["-y", "@package/name"], "env": {}}}`,
+      };
+    case 'read_error':
+      return {
+        message: `Failed to read MCP config file '${resolved.path}': ${String(resolved.error)}`,
+      };
+    case 'load':
+      return resolved.invalid === undefined
+        ? undefined
+        : {
+            message: resolved.invalid,
+            hint: 'The file must be a JSON object where each key is a server name and each value an object, optionally wrapped as { "mcpServers": { ... } }',
+          };
   }
 }

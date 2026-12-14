@@ -159,26 +159,20 @@ function statusGlyphClass(s: WorkflowNodeStatus): string {
   }
 }
 
-function kindGlyph(k: WorkflowNodeKind): string {
-  switch (k) {
-    case 'loop':
-      return '↻';
-    case 'approval':
-      return '◈';
-    case 'wait':
-      return '◷';
-    case 'cancel':
-      return '⊘';
-    case 'bash':
-      return '$';
-    case 'command':
-      return '/';
-    case 'script':
-      return '⧉';
-    case 'prompt':
-      return '·';
-  }
-}
+/** One glyph per kind; a kind the server adds and this map lacks fails the type check. */
+const KIND_GLYPH = {
+  loop: '↻',
+  loop_group: '⟲',
+  approval: '◈',
+  wait: '◷',
+  cancel: '⊘',
+  bash: '$',
+  command: '/',
+  script: '⧉',
+  prompt: '·',
+  workflow: '↳',
+  compose_fan_out: '⋔',
+} satisfies Record<WorkflowNodeKind, string>;
 
 /**
  * Full-canvas DAG view. Uses dagre (rankdir=TB) so parallel nodes sit side
@@ -402,7 +396,7 @@ function GraphNode({
         aria-hidden
         className={`shrink-0 font-mono text-console-15 font-bold leading-none ${statusGlyphClass(node.status)}`}
       >
-        {kindGlyph(node.kind)}
+        {KIND_GLYPH[node.kind]}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span

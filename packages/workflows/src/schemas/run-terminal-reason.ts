@@ -30,6 +30,13 @@ export const runExitReasonSchema = z.enum([
 ]);
 export type RunExitReason = z.infer<typeof runExitReasonSchema>;
 
+/**
+ * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
+ * can carry setup output and local paths; the full error stays in `workflow get` and
+ * `trigger inspect`.
+ */
+export const LAUNCH_FAILED_REASON = 'launch failed before the first node';
+
 /** Why a run was cancelled, recorded by the canceller in the terminal event's `cancel_reason`. */
 export const runCancelReasonSchema = z.enum([
   // A human rejected an approval gate that cancels the run.

@@ -4,7 +4,7 @@
  * the engine names the run and node in the node's environment, as it does for `state`.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { parseAttentionLabelPairs } from '@archon/workflows/attention-queue';
+import { parseAttentionLabelPairs } from '@archon/workflows/attention-query';
 import { emitWorkflowNotice, WorkflowNoticeRefusedError } from '@archon/workflows/workflow-notice';
 import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';

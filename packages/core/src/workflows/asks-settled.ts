@@ -7,7 +7,8 @@
  * and the item.
  *
  * The files are the ones run-ended bindings live in, read the same way (`readOnBindings`),
- * fresh at every close of an ask, so removing a file turns it off.
+ * fresh at every close of an ask, so removing a file turns it off. A file that does not read
+ * starts nothing and refuses no close; `trigger check` and attention report it.
  *
  * A binding with `option` starts only when every answered ask of the set chose that option
  * (`choseOption`), so the options of one ask can each lead to a different stage, or to none.
@@ -19,10 +20,7 @@
  * run-ended hand-off, which refuses a branch that moved off the recorded commit.
  */
 import { existsSync } from 'node:fs';
-import {
-  isAttentionDegraded,
-  type AttentionRead,
-} from '@archon/workflows/schemas/attention-degraded';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
@@ -38,6 +36,8 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/wait-node';
 import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { StartsOnSettle } from '../db/item-asks';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
@@ -47,20 +47,21 @@ import {
   rebuiltStart,
   type AsksSettledBinding,
   type MappedSources,
-  type RebuildReads,
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { type RebuildReads } from './rebuild-reads';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
+import { mayBindEnd } from './trigger-files';
 import {
-  selectStartedWorkflows,
+  selectStartedWorkflow,
   startedWorkflowInputProblems,
   type StartedWorkflow,
 } from './binding-workflow';
-import { itemAnswers, settledAnswer } from './item-answers';
+import { itemAnswers, settledAnswer, type ItemAnswerRows } from './item-answers';
 
 export interface AsksSettledStartsDependencies
-  extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'listItemAsks'> {
+  extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'readItemAnswers'> {
   getItemAsk: (id: string) => Promise<StoredItemAsk | null>;
 }
 
@@ -71,74 +72,104 @@ export interface AskingRunRow {
 
 /**
  * Builds the receipts a settled set causes, inside the transaction that settles it: the
- * set's rows as they read after this close, the run that left them, and every ask on the
- * item, this close included. Synchronous, so nothing slow runs while the set is locked.
+ * set's rows as they read after this close, the run that left them, and every ask and ruling
+ * on the item, this close included. Synchronous, so nothing slow runs while the set is locked.
  * Throws when a binding could not be read, which rolls the close back.
  */
 export type AsksSettledReceipts = (
   rows: readonly StoredItemAsk[],
   run: AskingRunRow | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
+  item: ItemAnswerRows
 ) => SourceReceiptAcceptance[];
 
 /**
- * Before a close: what its settlement would start. Every close reads its bindings, not only
+ * Before a close: what its settlement would hand on. Every close reads its bindings, not only
  * the one that looks last from outside, because a concurrent close can make this one the
- * last and only the transaction can tell. A broken file or a project that does not resolve
+ * last and only the transaction can tell. A project that does not resolve
  * refuses only a close that settles its set, naming why; any other close goes ahead.
- * Undefined when nothing could be started.
+ * A file that does not read starts nothing; one that may bind the asking workflow's set is
+ * returned in `unread`, for the settling write to record on the asking run's stop.
+ * Undefined when there is nothing to hand on.
  */
 export function createAsksSettledStarts(
   dependencies: AsksSettledStartsDependencies
-): (askId: string) => Promise<AsksSettledReceipts | undefined> {
+): (askId: string) => Promise<StartsOnSettle | undefined> {
   return async askId => {
-    let candidates: AsksSettledBinding[];
-    let itemKey: string;
+    let receipts: AsksSettledReceipts | undefined;
+    let read: string[];
+    let unread: TriggerFileReport[];
     try {
       const ask = await dependencies.getItemAsk(askId);
       if (!ask) return undefined;
-      const named = (await readAsksSettledBindings(dependencies.triggersDirectory())).filter(
+      const files = await readAsksSettledBindings(dependencies.triggersDirectory());
+      read = files.bindings.map(binding => binding.file);
+      unread = files.unread
+        .filter(file => mayBindEnd(file, ask.workflowName))
+        .map(({ file, reason, fix }) => ({ file, reason, fix }));
+      const named = files.bindings.filter(
         candidate => candidate.asksSettled.workflowName === ask.workflowName
       );
-      if (named.length === 0) return undefined;
-      const item = await dependencies.getItem(ask.itemId);
-      if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
-      itemKey = item.key;
-      candidates = [];
-      // A binding that launches in another project is not about this item.
-      for (const candidate of named)
-        if ((await bindingProjectKey(candidate, dependencies)) === item.projectKey)
-          candidates.push(candidate);
+      if (named.length > 0) {
+        const item = await dependencies.getItem(ask.itemId);
+        if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
+        const candidates = await inItemProject(named, item.projectKey, dependencies);
+        if (candidates.length > 0)
+          receipts = settledReceipts(candidates, item.key, dependencies.now?.() ?? new Date());
+      }
     } catch (error) {
       return () => {
         throw error;
       };
     }
-    if (candidates.length === 0) return undefined;
-    const now = dependencies.now?.() ?? new Date();
-    return (rows, run, itemAsks) => {
-      const runId = rows[0]?.runId;
-      if (runId === undefined) return [];
-      const settledAs = settlement(rows);
-      const from = settledSources(runId, rows, run, itemAsks);
-      return candidates
-        .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
-        .map(candidate =>
-          bindingReceipt(
-            candidate,
-            {
-              deliveryId: runId,
-              sourceActor: { source: ASKS_SETTLED_SOURCE_ACTOR, id: runId, display: settledAs },
-              itemKey,
-            },
-            mappedInputs(candidate.asksSettled.inputs, from),
-            candidate.asksSettled.checkout === undefined
-              ? undefined
-              : recordedCheckout(runId, run, candidate.asksSettled.workflowName),
-            now
-          )
-        );
-    };
+    if (receipts === undefined && read.length === 0 && unread.length === 0) return undefined;
+    return (rows, run, item) => ({ receipts: receipts?.(rows, run, item) ?? [], read, unread });
+  };
+}
+
+/** The bindings of `candidates` that launch in `projectKey`; one in another project is not about its item. */
+export async function inItemProject(
+  candidates: readonly AsksSettledBinding[],
+  projectKey: string,
+  dependencies: Pick<RunEndedStartsDependencies, 'projectKeyOf'>
+): Promise<AsksSettledBinding[]> {
+  const found: AsksSettledBinding[] = [];
+  for (const candidate of candidates)
+    if ((await bindingProjectKey(candidate, dependencies)) === projectKey) found.push(candidate);
+  return found;
+}
+
+/**
+ * The receipts `candidates` write for a settled set on the item `itemKey` names: the
+ * evaluation behind a settlement, and behind a retry of an incomplete hand-off
+ * (`retry-handoff.ts`) over the files that did not read when the run completed.
+ */
+export function settledReceipts(
+  candidates: readonly AsksSettledBinding[],
+  itemKey: string,
+  now: Date
+): AsksSettledReceipts {
+  return (rows, run, item) => {
+    const runId = rows[0]?.runId;
+    if (runId === undefined) return [];
+    const settledAs = settlement(rows);
+    const from = settledSources(runId, rows, run, item);
+    return candidates
+      .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
+      .map(candidate =>
+        bindingReceipt(
+          candidate,
+          {
+            deliveryId: runId,
+            sourceActor: { source: ASKS_SETTLED_SOURCE_ACTOR, id: runId, display: settledAs },
+            itemKey,
+          },
+          mappedInputs(candidate.asksSettled.inputs, from),
+          candidate.asksSettled.checkout === undefined
+            ? undefined
+            : recordedCheckout(runId, run, candidate.asksSettled.workflowName),
+          now
+        )
+      );
   };
 }
 
@@ -167,10 +198,10 @@ function settledSources(
   runId: string,
   rows: readonly StoredItemAsk[],
   run: AskingRunRow | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
+  item: ItemAnswerRows
 ): MappedSources {
   const answers = rows.map(settledAnswer);
-  const itemAnswersRead = itemAnswers(itemAsks);
+  const itemAnswersRead = itemAnswers(item);
   return run === null
     ? {
         gone: `run '${runId}', which left the asks, no longer exists`,
@@ -202,14 +233,9 @@ export async function rebuildAsksSettledStart(
     project === null || receipt.itemKey === null
       ? null
       : await reads.store.getItemRuns(project, receipt.itemKey);
-  const itemAsks = found ? await reads.store.listItemAsks(found.item.id) : [];
-  const rows: StoredItemAsk[] = [];
-  for (const row of itemAsks) {
-    if (row.runId !== runId) continue;
-    // Thrown: this binary cannot read the set, so the start waits for one that can.
-    if (isAttentionDegraded(row)) throw new Error(`An ask run '${runId}' left cannot be read`);
-    rows.push(row);
-  }
+  const { rows, item } = found
+    ? await readSettledSet(reads.store, found.item.id, runId)
+    : { rows: [], item: { asks: [], rulings: [] } };
   if (!bindsSettlement(file.asksSettled, rows))
     return {
       refused: {
@@ -218,8 +244,31 @@ export async function rebuildAsksSettledStart(
       },
     };
   const run = await reads.store.getWorkflowRun(runId);
-  const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, itemAsks));
+  const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, item));
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
+}
+
+/**
+ * The asks run `runId` left on item `itemId`, and the item's asks and rulings the answers
+ * are read from. Throws when an ask of the set does not read: this binary cannot read the
+ * set, so whatever reads it waits for one that can.
+ */
+export async function readSettledSet(
+  store: RebuildReads['store'],
+  itemId: string,
+  runId: string
+): Promise<{ rows: StoredItemAsk[]; item: ItemAnswerRows }> {
+  const item: ItemAnswerRows = {
+    asks: await store.listItemAsks(itemId),
+    rulings: await store.listItemRulings(itemId),
+  };
+  const rows: StoredItemAsk[] = [];
+  for (const row of item.asks) {
+    if (row.runId !== runId) continue;
+    if (isAttentionDegraded(row)) throw new Error(`An ask run '${runId}' left cannot be read`);
+    rows.push(row);
+  }
+  return { rows, item };
 }
 
 /**
@@ -282,16 +331,18 @@ export function askingWorktreeGone(
  * many bindings match.
  */
 export function createAsksCheckout(
-  dependencies: Omit<RunEndedStartsDependencies, 'now' | 'listItemAsks'> & {
+  dependencies: Omit<RunEndedStartsDependencies, 'now' | 'readItemAnswers'> & {
     getRun: (id: string) => Promise<WorkflowRun | null>;
   }
 ): (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined> {
   return async (run, { waits }) => {
     if (!run.item_id) return undefined;
-    const recorded = async (): Promise<AsksCheckout> =>
-      withWorktree(run, await dependencies.endedCheckout(run), dependencies.getRun);
+    const recorded = (): Promise<AsksCheckout> =>
+      askingCheckoutNow(run, dependencies.endedCheckout, dependencies.getRun);
     if (waits) return recorded();
-    const candidates = (await readAsksSettledBindings(dependencies.triggersDirectory())).filter(
+    const candidates = (
+      await readAsksSettledBindings(dependencies.triggersDirectory())
+    ).bindings.filter(
       candidate =>
         candidate.asksSettled.workflowName === run.workflow_name &&
         candidate.asksSettled.checkout !== undefined
@@ -303,6 +354,18 @@ export function createAsksCheckout(
       if ((await bindingProjectKey(candidate, dependencies)) === item.projectKey) return recorded();
     return undefined;
   };
+}
+
+/**
+ * The checkout `run` leaves now, with the worktree that holds it, as its completion records
+ * it on `asks_checkout`; a retry of a start it refused reads it again (`retry-start.ts`).
+ */
+export async function askingCheckoutNow(
+  run: WorkflowRun,
+  endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout>,
+  getRun: (id: string) => Promise<WorkflowRun | null>
+): Promise<AsksCheckout> {
+  return withWorktree(run, await endedCheckout(run), getRun);
 }
 
 /**
@@ -337,30 +400,26 @@ async function withWorktree(
  */
 export async function asksSettledBindingCheck(
   { binding, asksSettled }: AsksSettledBinding,
-  deps: BindingDefinitionsDeps,
-  /** The run starting now whose end or asks may fire the binding; see `discoverBindingWorkflows`. */
-  launchRun?: Pick<WorkflowRun, 'metadata'>
+  deps: BindingDefinitionsDeps
 ): Promise<string[]> {
-  const read = await discoverBindingWorkflows(binding.launch, deps, launchRun);
+  const read = await discoverBindingWorkflows(binding.launch, deps);
   if ('refused' in read) return [read.refused];
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
-  const started = selectStartedWorkflows(binding, discovered);
+  const started = selectStartedWorkflow(binding.launch, discovered);
   return [
     ...askingWorkflowProblems(asksSettled, workflows),
     ...checkoutProblems(asksSettled, started, workflows),
-    ...started.flatMap(each =>
-      startedWorkflowInputProblems(each, binding.launch.inputs, {
-        mapped: Object.keys(asksSettled.inputs ?? {}),
-      })
-    ),
+    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
+      mapped: Object.keys(asksSettled.inputs ?? {}),
+    }),
   ];
 }
 
 /** With `checkout`, both runs need a worktree: one to leave it, one to take it. */
 function checkoutProblems(
   asksSettled: AsksSettledTrigger,
-  started: readonly StartedWorkflow[],
+  started: StartedWorkflow,
   workflows: readonly ResolvedWorkflow[]
 ): string[] {
   if (asksSettled.checkout === undefined) return [];
@@ -372,11 +431,11 @@ function checkoutProblems(
     problems.push(
       `workflow '${asking.name}' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: asking-run`
     );
-  for (const each of started)
-    if ('workflow' in each && each.workflow.worktree?.enabled === false)
-      problems.push(
-        `workflow '${each.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the asking run's checkout`
-      );
+  const target = 'workflow' in started ? started.workflow : undefined;
+  if (target?.worktree?.enabled === false)
+    problems.push(
+      `workflow '${target.name}' runs in place (worktree.enabled: false), so it cannot take the asking run's checkout`
+    );
   return problems;
 }
 
@@ -423,7 +482,7 @@ function undeclaredOptionProblems(
 
 /**
  * What `trigger check` prints for asks-settled bindings, one problems list per binding in
- * input order: the check a run gets before it starts, a missing `launch.cwd`, two files
+ * input order: the binding check, a missing `launch.cwd`, two files
  * that start the same stage for the same settlement, and two files that would both start
  * when one option is chosen (`optionOverlaps`). A binding that starts the workflow
  * whose asks settled is the intended use (the work runs again with the answers), so it is
@@ -513,32 +572,4 @@ function sharingFiles(
       .filter((_, other) => other !== index && stages[other].some(key => own.includes(key)))
       .map(other => other.file)
   );
-}
-
-/**
- * The check a run on an item gets before it starts, for the asks it may leave: every
- * asks-settled binding for its workflow in its project is checked in full, so a binding
- * that names a missing stage is refused before the run does any work, not when its asks
- * are answered.
- */
-export function createAsksSettledPreflight(
-  dependencies: Omit<RunEndedStartsDependencies, 'now' | 'endedCheckout' | 'listItemAsks'> &
-    BindingDefinitionsDeps
-): (run: WorkflowRun) => Promise<void> {
-  return async run => {
-    if (!run.item_id) return;
-    const candidates = (await readAsksSettledBindings(dependencies.triggersDirectory())).filter(
-      candidate => candidate.asksSettled.workflowName === run.workflow_name
-    );
-    if (candidates.length === 0) return;
-    const item = await dependencies.getItem(run.item_id);
-    if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
-    for (const candidate of candidates) {
-      if ((await bindingProjectKey(candidate, dependencies)) !== item.projectKey) continue;
-      // Checked against the definitions this run executes.
-      const problems = await asksSettledBindingCheck(candidate, dependencies, run);
-      if (problems.length > 0)
-        throw new Error(`Trigger file ${candidate.file}: ${problems.join('; ')}`);
-    }
-  };
 }

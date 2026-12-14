@@ -1,5 +1,4 @@
 import type {
-  ChatActor,
   ChatPluginDescriptor,
   ConnectedChat,
   ChatRunAction,
@@ -13,25 +12,26 @@ import {
   type ConversationLockManager,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
+import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import * as workflowDb from '@archon/core/db/workflows';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
-  ChildRunRedirectError,
   CancelRefusedError,
-  ResumeRefusedError,
-  StaleGateAnswerError,
-  assertAnswerAdmissible,
-  assertAnswerable,
-  attentionAnswerFor,
-  workflowOperationErrorMessage,
-  type GateAnswerOrigin,
+  resumeRefusalOf,
+  type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import {
   createSqlWorkflowHost,
   createSqlWorkflowOperations,
+  createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import type { RunActor } from '@archon/core/operations/run-authorization';
+import { type IWorkflowPlatform, spellRunCommand } from '@archon/workflows/deps';
 import { createLogger } from '@archon/paths';
+import type { RunTriggers } from './run-triggers';
 import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows/store';
 import {
   workflowResumeTargetForRun,
@@ -44,20 +44,22 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('server'));
 }
 
-/** Identity lookup failure preserves message delivery, with an unidentified actor. */
-export async function resolveUserId(
+/** A failed identity lookup still delivers the message; core refuses it. */
+export async function resolveChatActor(
   platform: IdentityPlatform,
-  platformUserId: string | number | undefined,
-  displayName: string | undefined
-): Promise<string | undefined> {
-  if (platformUserId === undefined || platformUserId === '') return undefined;
+  sender: { platformUserId: string; displayName?: string }
+): Promise<RunActor> {
+  if (sender.platformUserId === '') return { kind: 'unidentified' };
   try {
-    return (
-      await userDb.findOrCreateUserByPlatformIdentity(platform, String(platformUserId), displayName)
-    ).id;
+    const { id } = await userDb.findOrCreateUserByPlatformIdentity(
+      platform,
+      sender.platformUserId,
+      sender.displayName
+    );
+    return { kind: 'user', userId: id };
   } catch (err) {
     getLog().warn({ err, platform }, 'server.user_resolve_failed');
-    return undefined;
+    return { kind: 'unresolved', error: err as Error };
   }
 }
 
@@ -76,32 +78,38 @@ export function createMessageErrorHandler(
   };
 }
 
+/**
+ * A plugin's allowlist, read once when the host starts, so an allowlist that names no user
+ * is reported once per plugin whether or not the plugin ever connects. Never logs the value.
+ */
+export function readChatAllowlist(
+  descriptor: ChatPluginDescriptor,
+  log: Pick<ReturnType<typeof createLogger>, 'warn'> = getLog()
+): Allowlist {
+  const allowlist = parseAllowlist(
+    descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined
+  );
+  if (allowlist.misconfigured)
+    log.warn(
+      { plugin: descriptor.id, envVar: descriptor.allowlist?.envVar },
+      'chat.allowlist_no_valid_entry'
+    );
+  return allowlist;
+}
+
 export function registerChatInbound(
   connection: ConnectedChat,
   descriptor: ChatPluginDescriptor,
+  allowlist: Allowlist,
   platform: IPlatformAdapter,
   lockManager: ConversationLockManager,
-  platforms: ReadonlyMap<string, IWorkflowPlatform>
+  platforms: ReadonlyMap<string, IWorkflowPlatform>,
+  triggers: RunTriggers
 ): void {
-  const configured = descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined;
-  const allowed = new Set(
-    configured
-      ?.split(',')
-      .map(id => id.trim())
-      .filter(Boolean)
-  );
-  const isAllowed = (id: string): boolean => allowed.size === 0 || allowed.has(id);
-  const actorFor = async (sender: {
-    platformUserId: string;
-    displayName?: string;
-  }): Promise<ChatActor> => {
-    const userId = await resolveUserId(descriptor.id, sender.platformUserId, sender.displayName);
-    return userId ? { kind: 'user', userId } : { kind: 'unidentified' };
-  };
   connection.onInbound(async message => {
-    if (!isAllowed(message.sender.platformUserId))
+    if (!allowlist.allows(message.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
-    const actor = await actorFor(message.sender);
+    const actor = await resolveChatActor(descriptor.id, message.sender);
     void lockManager
       .acquireLock(message.conversationId, () =>
         handleMessage(platform, message.conversationId, message.text, {
@@ -109,6 +117,11 @@ export function registerChatInbound(
           parentConversationId: message.parentConversationId,
           isolationHints: { workflowType: 'thread', workflowId: message.conversationId },
           actor,
+          // A run this message starts, by a typed command or through the assistant, names it,
+          // so the plugin marks this message. A message that continues a run is not its trigger.
+          onRunDetached: ({ kind, runId }) => {
+            if (kind === 'started' && message.messageId) triggers.record(runId, message.messageId);
+          },
         }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
       )
       .catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
@@ -117,13 +130,13 @@ export function registerChatInbound(
   // Runs after the action is recorded or admitted; a failed resume must not report it refused.
   const continueRun = async (
     runId: string,
-    actor: ChatActor,
+    actor: RunActor,
     action: ChatRunAction['action'],
     cursor?: ResumeRequestCursor
-  ): Promise<ServerResumeOutcome> => {
+  ): Promise<ContinueOutcome> => {
     try {
       const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) return { kind: 'not_resumed' };
+      if (!run) return { kind: 'unavailable', reason: 'run no longer exists' };
       const target = await workflowResumeTargetForRun(run, platforms);
       return await resumeWorkflowRunFromServer(
         createSqlWorkflowHost(),
@@ -134,38 +147,59 @@ export function registerChatInbound(
       );
     } catch (err) {
       getLog().warn({ err, runId, plugin: descriptor.id, action }, 'chat.run_resume_failed');
-      return { kind: 'not_resumed' };
+      return { kind: 'failed' };
     }
   };
   type Operations = ReturnType<typeof createSqlWorkflowOperations>;
+  // A pause is decided only through the attention answer, the one every surface calls.
   const answerRun = async (
     operations: Operations,
     action: Extract<ChatRunAction, { action: 'answer' }>,
-    actor: ChatActor
+    actor: RunActor
   ): Promise<ChatRunActionResponse> => {
-    const run = await workflowDb.getWorkflowRun(action.runId);
-    if (!run) return { status: 'refused', message: 'Workflow run not found' };
-    // Authorize first, so a member who may not answer never learns the open occurrence.
-    await operations.assertRunActionAllowed(run, actor, 'respond');
-    const { nodeId, pauseId, choose, text } = action.response;
-    const origin: GateAnswerOrigin = { via: descriptor.id, expectedGate: { nodeId, pauseId } };
-    const request = text === undefined ? { choose } : { choose, text };
-    try {
-      assertAnswerAdmissible(run, origin);
-      attentionAnswerFor(run, assertAnswerable(run), request);
-    } catch (refusal) {
-      return { status: 'refused', message: workflowOperationErrorMessage(refusal, platform) };
-    }
-    await operations.answerWorkflow(action.runId, request, actor, origin);
+    const { ref, choose, recommended, text } = action;
+    const outcome = await operatorOperations.answer.run(
+      {
+        queue: attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
+        operations,
+      },
+      {
+        ref,
+        ...(choose === undefined ? {} : { choose }),
+        ...(recommended === undefined ? {} : { recommended }),
+        ...(text === undefined ? {} : { text }),
+      },
+      actor,
+      descriptor.id
+    );
+    if (!outcome.ok)
+      return outcome.refusal.code === 'not_permitted'
+        ? { status: 'forbidden', message: outcome.refusal.message }
+        : { status: 'refused', message: outcome.refusal.message };
+    const { result } = outcome;
+    if (result.answered === 'ask')
+      return { status: 'done', result: { kind: 'answered', resumed: false } };
+    if (result.cancelled)
+      return {
+        status: 'done',
+        result: {
+          kind: 'answered',
+          resumed: false,
+          cancelled: true,
+          ...(result.cleanupWarnings !== undefined
+            ? { cleanupWarnings: result.cleanupWarnings }
+            : {}),
+        },
+      };
     return {
       status: 'done',
-      result: { kind: 'answered', ...continued(await continueRun(action.runId, actor, 'answer')) },
+      result: { kind: 'answered', ...continued(await continueRun(result.runId, actor, 'answer')) },
     };
   };
   const cancelRun = async (
     operations: Operations,
-    action: ChatRunAction,
-    actor: ChatActor
+    action: Extract<ChatRunAction, { action: 'cancel' }>,
+    actor: RunActor
   ): Promise<ChatRunActionResponse> => {
     const result = await operations.cancelWorkflow(action.runId, actor);
     switch (result.kind) {
@@ -196,62 +230,18 @@ export function registerChatInbound(
         };
     }
   };
-  const respondToRun = async (
-    operations: Operations,
-    action: Exclude<ChatRunAction, { action: 'answer' | 'resume' | 'cancel' }>,
-    actor: ChatActor
-  ): Promise<ChatRunActionResponse> => {
-    const response = action.response;
-    const result = await operations.respondToWorkflow(
-      action.runId,
-      action.action === 'respond' ? action.response.decision : action.action,
-      response?.text,
-      actor,
-      {
-        via: descriptor.id,
-        ...(response?.nodeId
-          ? {
-              expectedGate: response.pauseId
-                ? { nodeId: response.nodeId, pauseId: response.pauseId }
-                : response.nodeId,
-            }
-          : {}),
-      }
-    );
-    const resume =
-      !('cancelled' in result) || !result.cancelled
-        ? continued(await continueRun(action.runId, actor, action.action))
-        : { resumed: false };
-    return {
-      status: 'done',
-      result:
-        'cancelled' in result
-          ? {
-              kind: 'rejected',
-              cancelled: result.cancelled,
-              maxAttemptsReached: result.maxAttemptsReached,
-              writeBack: result.writeBack,
-              newMode: result.newMode,
-              cleanupWarnings: result.cleanupWarnings,
-              ...resume,
-            }
-          : { kind: 'approved', type: result.type, ...resume },
-    };
-  };
   const actionFailure = (error: unknown, action: ChatRunAction): ChatRunActionResponse => {
     if (error instanceof RunActionForbiddenError)
       return { status: 'forbidden', message: error.message };
-    if (error instanceof ChildRunRedirectError)
-      return { status: 'refused', message: error.messageFor(platform) };
-    if (error instanceof StaleGateAnswerError || error instanceof ResumeRefusedError)
-      return { status: 'refused', message: error.message };
+    const refusal = resumeRefusalOf(error);
+    if (refusal) return { status: 'refused', message: refusal.message };
     if (error instanceof CancelRefusedError)
       return {
         status: 'refused',
         message: error.message,
-        ...(error.reason === 'no_owner_answered'
+        ...(error.reason === 'no_owner_answered' && action.action === 'cancel'
           ? {
-              abandonHint: `Use ${platform.formatWorkflowCommand?.(`abandon ${action.runId}`) ?? `/workflow abandon ${action.runId}`} only after confirming the owner is gone.`,
+              abandonHint: `Use ${spellRunCommand(platform, 'abandon', action.runId)} only after confirming the owner is gone.`,
             }
           : {}),
       };
@@ -259,9 +249,9 @@ export function registerChatInbound(
     return { status: 'refused', message: 'The run action failed. Check the server diagnostics.' };
   };
   connection.onRunAction(async (action): Promise<ChatRunActionResponse> => {
-    if (!isAllowed(action.sender.platformUserId))
+    if (!allowlist.allows(action.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
-    const actor = await actorFor(action.sender);
+    const actor = await resolveChatActor(descriptor.id, action.sender);
     try {
       const operations = createSqlWorkflowOperations();
       if (action.action === 'resume') {
@@ -270,23 +260,61 @@ export function registerChatInbound(
         const checked = await operations.resumeWorkflow(action.runId, actor);
         const cursor = checkedResumeCursor(checked);
         const outcome = await continueRun(action.runId, actor, 'resume', cursor);
-        // Only an explicit resume is refused for its checkout; an answer or approval stays done.
-        if (outcome.kind === 'checkout_released')
-          return { status: 'refused', message: outcome.message };
+        if (outcome.kind === 'refused' && refusesResumeAction(outcome.refusal))
+          return { status: 'refused', message: outcome.refusal.message };
         return { status: 'done', result: { kind: 'resumed', ...continued(outcome) } };
       }
       if (action.action === 'answer') return await answerRun(operations, action, actor);
-      if (action.action === 'cancel') return await cancelRun(operations, action, actor);
-      return await respondToRun(operations, action, actor);
+      return await cancelRun(operations, action, actor);
     } catch (error) {
       return actionFailure(error, action);
     }
   });
 }
 
+/** A chat action's continuation; `failed` is an unexpected error, already logged. */
+type ContinueOutcome = ServerResumeOutcome | { kind: 'failed' };
+
 /** What a chat action reports of the continuation that followed it. */
-function continued(outcome: ServerResumeOutcome): { resumed: boolean; waitingForCapacity?: true } {
-  return outcome.kind === 'waiting_for_capacity'
-    ? { resumed: false, waitingForCapacity: true }
-    : { resumed: outcome.kind === 'resumed' };
+function continued(outcome: ContinueOutcome) {
+  if (outcome.kind === 'resumed') return { resumed: true };
+  if (outcome.kind !== 'refused') return { resumed: false };
+  const { kind, message } = outcome.refusal;
+  return {
+    resumed: false,
+    ...(kind === 'resource_busy' && outcome.refusal.state === 'waiting'
+      ? { waitingForCapacity: true as const }
+      : {}),
+    refusal: { kind, message },
+  };
+}
+
+/**
+ * Whether an explicit resume answers `refused` for this refusal rather than `done` with
+ * `resumed: false`. Only a released or missing checkout refuses it; an answer is recorded
+ * either way, so its continuation never refuses the action.
+ */
+function refusesResumeAction(refusal: ResumeRefusal): boolean {
+  switch (refusal.kind) {
+    case 'checkout_released':
+    case 'checkout_missing':
+      return true;
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'live_owner':
+    case 'owner_unreachable':
+    case 'already_continuing':
+    case 'resource_busy':
+    case 'item_held':
+    case 'checkout_held':
+    case 'run_limit_full':
+    case 'held':
+    case 'run_files_retired':
+    case 'outcome_unknown':
+      return false;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`refusesResumeAction: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
+  }
 }

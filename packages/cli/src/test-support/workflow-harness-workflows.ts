@@ -1,5 +1,6 @@
 /** Fakes for the `@archon/workflows` engine: discovery, source capture, execution and dry runs. */
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
+import * as realRunSource from '@archon/workflows/run-source';
 import { afterAll, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -87,7 +88,9 @@ mock.module('@archon/workflows/run-resume', () => ({
     })
   ),
 }));
+// The rest stays real: a module the run loads late must still find every export.
 mock.module('@archon/workflows/run-source', () => ({
+  ...realRunSource,
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
     withObservableCapturedSource(capturedSourceRecorders.getStore() ?? [], body)
   ),

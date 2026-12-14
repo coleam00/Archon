@@ -51,6 +51,14 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'project', subcommand: 'config' },
   },
   {
+    text: 'archon project set --project <id|name> --clear-base-branch',
+    owner: { command: 'project', subcommand: 'set' },
+  },
+  {
+    text: 'archon project remove --project <id|name> --json',
+    owner: { command: 'project', subcommand: 'remove' },
+  },
+  {
     text: 'archon workflow logs <run-id> --follow',
     owner: { command: 'workflow', subcommand: 'logs' },
   },
@@ -62,11 +70,17 @@ export const orderedExamples: ExampleHelp[] = [
     text: 'archon workflow wait <run-id> --json',
     owner: { command: 'workflow', subcommand: 'wait' },
   },
-  { text: 'archon workflow pause <run-id>', owner: { command: 'workflow', subcommand: 'pause' } },
-  { text: 'archon workflow resume <run-id>', owner: { command: 'workflow', subcommand: 'resume' } },
-  { text: 'archon workflow cancel <run-id>', owner: { command: 'workflow', subcommand: 'cancel' } },
   {
-    text: 'archon workflow cancel --item issue-42',
+    text: 'archon workflow pause --run <run-id>',
+    owner: { command: 'workflow', subcommand: 'pause' },
+  },
+  { text: 'archon workflow resume <run-id>', owner: { command: 'workflow', subcommand: 'resume' } },
+  {
+    text: 'archon workflow cancel --run <run-id>',
+    owner: { command: 'workflow', subcommand: 'cancel' },
+  },
+  {
+    text: 'archon workflow cancel --project my-app --item issue-42',
     owner: { command: 'workflow', subcommand: 'cancel' },
   },
   { text: 'archon workflow runs --open', owner: { command: 'workflow', subcommand: 'runs' } },

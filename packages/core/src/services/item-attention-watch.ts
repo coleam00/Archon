@@ -13,7 +13,7 @@ import {
 import {
   DEFAULT_ATTENTION_POLL_INTERVAL_MS,
   waitForRunAttention,
-  type RunAttentionReadStore,
+  type RunExecutorReadStore,
   type RunAttentionWaitOptions,
   type RunWaitResult,
   type UnknownOwnerLiveness,
@@ -51,7 +51,7 @@ export interface ItemRunWait {
  * a `reread` still pending when the wait stops or reaches the deadline is dropped.
  */
 export async function waitForItemAttention(
-  store: RunAttentionReadStore,
+  store: RunExecutorReadStore,
   initial: readonly WorkflowRun[],
   reread: () => Promise<readonly WorkflowRun[]>,
   opts: ItemAttentionWaitOptions = {}
@@ -98,7 +98,7 @@ type Watched = { runId: string; result: RunWaitResult } | { error: unknown };
 
 /** Watch one run; a result other than a deadline, or a failure, stops every other watch. */
 async function watchRun(
-  store: RunAttentionReadStore,
+  store: RunExecutorReadStore,
   runId: string,
   stop: AbortController,
   opts: ItemAttentionWaitOptions & { pollIntervalMs: number },

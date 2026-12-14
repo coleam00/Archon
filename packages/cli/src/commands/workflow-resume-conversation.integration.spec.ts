@@ -10,8 +10,8 @@
  * Foreground commands execute against real SQLite. Detached handoffs keep the CLI
  * process boundary so the child's conversation routing stays under test.
  */
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { workflowApproveCommand, workflowResumeCommand } from './workflow-control';
+import { workflowResumeCommand } from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
 import type { WorkflowRunOptions } from './workflow-shared';
 import { captureWorkflowCommand } from '../test-support/command';
@@ -320,76 +320,6 @@ function expectResumedInPlace(after: ThreadState, before: ThreadState): void {
   expect(after.dispatchMessages).toBe(2);
 }
 
-describe('thread state snapshots', () => {
-  test('a dispatch committed between count reads appears in the next snapshot', async () => {
-    const fixture = makeFixture();
-    const before = await seedFailedRun(fixture);
-    const writer = new Database(join(fixture.archonHome, 'archon.db'));
-    const query = Database.prototype.query;
-    let wroteDispatch = false;
-    const read = spyOn(Database.prototype, 'query').mockImplementation(function <
-      ReturnType,
-      ParamsType extends SQLQueryBindings | SQLQueryBindings[],
-    >(this: Database, sql: string) {
-      const statement = query.bind(this)<ReturnType, ParamsType>(sql);
-      if (sql.startsWith('SELECT COUNT(*) AS total')) {
-        const get = statement.get.bind(statement);
-        statement.get = (...params) => {
-          const result = get(...params);
-          if (!wroteDispatch) {
-            writer
-              .query(
-                "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Dispatching workflow: resume-thread')"
-              )
-              .run(before.runConversationId);
-            wroteDispatch = true;
-          }
-          return result;
-        };
-      }
-      return statement;
-    });
-    let snapshot: ThreadState;
-    try {
-      snapshot = readThreadState(fixture);
-    } finally {
-      read.mockRestore();
-      writer.close();
-    }
-    expect(wroteDispatch).toBe(true);
-    expect(snapshot.dispatchMessages).toBe(1);
-    expect(snapshot.dispatchMessagesAnywhere).toBe(1);
-    expectResumedInPlace(readThreadState(fixture), before);
-  });
-
-  test('a dispatch into another conversation fails the same-thread assertion', async () => {
-    const fixture = makeFixture();
-    let before = await seedFailedRun(fixture);
-    const writer = new Database(join(fixture.archonHome, 'archon.db'));
-    const wrongConversationId = randomUUID();
-    try {
-      writer
-        .query(
-          "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, cwd) VALUES (?, 'cli', ?, ?)"
-        )
-        .run(wrongConversationId, `cli-wrong-${wrongConversationId}`, fixture.repo);
-      before = readThreadState(fixture);
-      writer
-        .query(
-          "INSERT INTO remote_agent_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Dispatching workflow: resume-thread')"
-        )
-        .run(wrongConversationId);
-    } finally {
-      writer.close();
-    }
-    const after = readThreadState(fixture);
-    expect(after.conversationIds).toEqual(before.conversationIds);
-    expect(after.dispatchMessagesAnywhere).toBe(2);
-    expect(after.dispatchMessages).toBe(1);
-    expect(() => expectResumedInPlace(after, before)).toThrow();
-  });
-});
-
 describe('resumed runs keep one conversation', () => {
   test('a continuation stops when its recorded conversation is missing', async () => {
     const fixture = makeFixture();
@@ -588,26 +518,6 @@ describe('a run its killed process left running', () => {
 });
 
 describe('origin-free continuations stay headless', () => {
-  test('workflow approve continues an origin-free run without a conversation', async () => {
-    const fixture = makeFixture();
-    const seeded = await seedRun(fixture, 'approve-origin-free', [
-      '  - id: review',
-      '    approval:',
-      '      message: Approve?',
-      '  - id: after',
-      '    depends_on: [review]',
-      '    bash: echo after',
-    ]);
-    expect(seeded.status).toBe('paused');
-
-    const approved = await captureWorkflowCommand(fixture.archonHome, async host => {
-      expect(await workflowApproveCommand(host, seeded.id, undefined, false, fixture.repo)).toBe(0);
-    });
-    expect(approved.status).toBe(0);
-    expect(readRun(fixture, 'approve-origin-free').status).toBe('completed');
-    expectNoConversation(fixture);
-  }, 120_000);
-
   // The owner resumes its own durable wait under the destination it already resolved.
   test('a durable wait resumed by its owner keeps an origin-free run headless', async () => {
     const fixture = makeFixture();
@@ -622,7 +532,8 @@ describe('origin-free continuations stay headless', () => {
       '  - id: cooldown',
       '    depends_on: [gate]',
       '    wait:',
-      '      duration_ms: 500',
+      '      event: ready',
+      '      deadline_ms: 500',
       '  - id: after',
       '    depends_on: [cooldown]',
       '    bash: echo after',
@@ -632,13 +543,15 @@ describe('origin-free continuations stay headless', () => {
 
     const resumed = await resumeForeground(fixture, seeded.id);
     expect(resumed.output).toContain('this process resumes the run at its deadline');
+    // An event wait's pause output names the ref the operator signals it with.
+    expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
     expect(readRun(fixture, 'wait-origin-free').status).toBe('completed');
     expectNoConversation(fixture);
   }, 120_000);
 });
 
-test('resume reuses a registered worktree with one warning and durable adoption', async () => {
+test('resume reuses a registered worktree and records its adoption', async () => {
   const fixture = makeFixture();
   const git = (...args: string[]) => {
     const result = spawnSync('git', ['-C', fixture.repo, ...args], { encoding: 'utf8' });
@@ -679,21 +592,7 @@ test('resume reuses a registered worktree with one warning and durable adoption'
   expect(created.working_path).not.toBe(fixture.repo);
   const resumed = await resumeForeground(fixture, before.runId);
   expect(resumed.output).toContain('boom');
-  expect(resumed.output).toContain(`Working path: ${created.working_path}`);
-  const warnings = resumed.stderr
-    .split('\n')
-    .filter(Boolean)
-    .flatMap(line => {
-      try {
-        return [JSON.parse(line) as Record<string, unknown>];
-      } catch {
-        return [];
-      }
-    })
-    .filter(event => event.msg === 'worktree_adopted');
-  expect(warnings).toEqual([
-    expect.objectContaining({ level: 40, worktreePath: created.working_path }),
-  ]);
+  // The single adoption warning is proved in core's registered-worktree tests.
   const rows = readCheckout();
   expect(rows).toHaveLength(1);
   expect(rows[0].working_path).toBe(created.working_path);

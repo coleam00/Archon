@@ -2,6 +2,7 @@
  * Whether a run that needs an owner to move has one: what the attention queue observes
  * before it lists a run as `owner_lost`. Observing never changes a run.
  */
+import { createLogger } from '@archon/paths';
 import type { AttentionRead } from './schemas/attention-degraded';
 import type { AwaitingExecution } from './schemas/start-executor';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -51,18 +52,26 @@ async function withinDeadline<T>(observation: Promise<T>): Promise<T | typeof EX
 
 /**
  * What proves `run`'s owner gone, or null when nothing does: its owner is reachable or
- * unknown, it needs no owner now, or the observation ran past its deadline.
+ * unknown, it needs no owner now, or the observation ran past its deadline or failed. One
+ * run that cannot be read must not fail the list of the others.
  */
 async function lostOwner(observer: OwnerObserver, run: WorkflowRun): Promise<LostOwner | null> {
-  if (run.status === 'pending') {
+  if (run.status === 'pending' && run.parent_run_id === null) {
     const before = await withinDeadline(observer.awaitingExecution?.(run) ?? Promise.resolve(null));
     const awaiting = before === EXPIRED ? null : before;
     return awaiting?.state === 'unowned'
       ? { start: { requestId: awaiting.requestId, hostId: awaiting.hostId } }
       : null;
   }
-  const observed = await withinDeadline(observer.observe(run));
-  return observed === 'unreachable' ? {} : null;
+  try {
+    return (await withinDeadline(observer.observe(run))) === 'unreachable' ? {} : null;
+  } catch (error) {
+    createLogger('workflow.attention_queue').warn(
+      { err: error as Error, runId: run.id },
+      'workflow.owner_observation_failed'
+    );
+    return null;
+  }
 }
 
 /**

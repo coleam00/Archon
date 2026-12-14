@@ -6,7 +6,7 @@
  */
 import type { AttentionWaitStart, WorkflowNoticeRow } from '@archon/workflows/store';
 import { getDialect, pool } from './connection';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { parseJsonObject } from './workflow-run-normalization';
 
 interface EventRow {
@@ -34,7 +34,7 @@ async function listEventRows(eventType: string, filter = ''): Promise<EventRow[]
   );
   return result.rows.map(row => ({
     runId: row.workflow_run_id,
-    at: toHydratedTimestamp(row.created_at).toISOString(),
+    at: toIsoTimestamp(row.created_at),
     data: parseJsonObject(row.data) ?? {},
   }));
 }

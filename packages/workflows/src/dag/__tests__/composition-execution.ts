@@ -153,6 +153,7 @@ export function registerAuthoredConfigTests() {
               state: 'not_checked' as const,
               source: 'native' as const,
             }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: (): string => provider,
             getCapabilities: provider === 'codex' ? mockCodexCapabilities : mockClaudeCapabilities,
           })
@@ -187,7 +188,7 @@ export function registerAuthoredConfigTests() {
           effort: nodeConfig.effort,
           sandbox: nodeConfig.sandbox,
           betas: nodeConfig.betas,
-          fallbackModel: nodeConfig.fallbackModel,
+          fallbackModel: queryOptions.fallbackModel,
         });
       }
       return result;
@@ -324,7 +325,7 @@ export function registerAuthoredConfigTests() {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'body', prompt: 'body work' }],
             },

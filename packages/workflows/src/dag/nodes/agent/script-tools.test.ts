@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -115,6 +115,20 @@ test('a declared tool runs its script on the call input and returns the output t
   });
 });
 
+test('a Python-backed tool runs with uv, which its file implies, and returns its result', async () => {
+  await unlink(join(root, '.archon', 'scripts', 'lookup.ts'));
+  await writeFile(join(root, '.archon', 'scripts', 'lookup.py'), 'print(\'{"green": true}\')\n');
+  const exec = spyOnNodeExec().mockResolvedValue({ stdout: '{"green":true}', stderr: '' });
+  try {
+    const call = await runWithCall({ pr: 7 });
+
+    expect(call.returned).toBe('{"green":true}');
+    expect(exec.mock.calls.map(([command]) => command)).toContain('uv');
+  } finally {
+    exec.mockRestore();
+  }
+});
+
 test('input that does not match the schema starts no script and returns an error to the agent', async () => {
   const exec = spyOnNodeExec().mockResolvedValue({ stdout: '{"green":true}', stderr: '' });
   try {
@@ -163,7 +177,7 @@ test('a node on a provider that cannot offer tools is refused before any model c
 });
 
 test('a tool whose script does not exist fails the node before any model call', async () => {
-  await removeTempTree(join(root, '.archon', 'scripts', 'lookup.ts'));
+  await unlink(join(root, '.archon', 'scripts', 'lookup.ts'));
 
   await runWithCall({ pr: 7 });
 

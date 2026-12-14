@@ -49,6 +49,7 @@ describe('executeDagWorkflow -- resumed and fresh node usage', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -506,6 +507,36 @@ describe('executeDagWorkflow -- resumed and fresh node usage', () => {
     expect(nodeRow?.cost_usd).toBe(completedEvent?.[0].data?.cost_usd);
     expect(runRow?.cost_usd).toBe(0.3);
     expect(runRow?.tokens).toEqual({ input: 100, output: 10 });
+  });
+
+  it('counts only the valid cost of an attempt that also reports a negative one', async () => {
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'out' };
+      yield { type: 'result', sessionId: 'neg-sid', cost: 0.75 };
+      yield { type: 'result', sessionId: 'neg-sid', cost: -0.5 };
+    });
+    const store = createMockStore();
+    const logDir = join(testDir, 'logs');
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        conversationId: 'conv-negative-cost',
+        cwd: testDir,
+        workflow: {
+          name: 'negative-cost',
+          nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'step1' } }],
+        },
+        workflowRun: makeWorkflowRun('negative-cost-run'),
+        logDir,
+      })
+    );
+
+    const transcript = await readTranscript(logDir, 'negative-cost-run');
+    expect(transcript.find(e => e.type === 'node_complete' && e.step === 'step1')?.cost_usd).toBe(
+      0.75
+    );
+    expect(transcript.find(e => e.type === 'workflow_complete')?.cost_usd).toBe(0.75);
   });
 
   it('leaves cost off the transcript when the provider reports none', async () => {

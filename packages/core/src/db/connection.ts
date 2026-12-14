@@ -16,7 +16,7 @@ import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
 import type { DbNotificationListener, IDatabase, SqlDialect, QueryResult } from './adapters/types';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
-import { DatabaseAbsentError } from './adapters/read-only';
+import { DatabaseAbsentError, DatabaseAlreadyOpenError } from './adapters/read-only';
 import { readSchemaVersion, type SchemaVersionInfo } from './schema-version';
 import { createLogger } from '@archon/paths';
 
@@ -36,9 +36,7 @@ let dialect: SqlDialect | null = null;
  *
  * Exported because a caller that needs to know whether the registry EXISTS must
  * test the same path this module opens — deriving it independently means a future
- * relocation silently answers about the wrong file. `scripts/migrate-state-dir.ts`
- * is that caller: it skips a read-only lookup when the file is absent, and a stale
- * path there would send a migration to the wrong destination without erroring.
+ * relocation silently answers about the wrong file.
  */
 export function getSqliteDbPath(): string {
   return join(getArchonHome(), 'archon.db');
@@ -81,7 +79,7 @@ function refuseCodeUnderWork(): void {
  */
 export function getDatabase({ readOnly = false }: { readOnly?: boolean } = {}): IDatabase {
   if (database) {
-    if (readOnly) throw new Error('The database is already open, so it cannot be opened read-only');
+    if (readOnly) throw new DatabaseAlreadyOpenError();
     return database;
   }
 

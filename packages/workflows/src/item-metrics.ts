@@ -2,7 +2,7 @@
  * Evaluate the item metrics packs declare (`schemas/item-metric.ts`) over the window read
  * of a project's items. The semantics are fixed here; what a figure means is the pack's.
  */
-import type { ItemRead, ItemRun } from './item-read';
+import type { WindowItem, WindowItemRun } from './item-read';
 import {
   ITEM_WINDOW_MAX_LIMIT,
   readItemWindow,
@@ -23,7 +23,7 @@ import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 
 const HOUR_MS = 3_600_000;
 
-function runMatches(run: ItemRun, filter: ItemMetricRunFilter | undefined): boolean {
+function runMatches(run: WindowItemRun, filter: ItemMetricRunFilter | undefined): boolean {
   if (filter === undefined) return true;
   return (
     (filter.workflow === undefined || filter.workflow.includes(run.workflow)) &&
@@ -32,7 +32,7 @@ function runMatches(run: ItemRun, filter: ItemMetricRunFilter | undefined): bool
   );
 }
 
-function itemMatches(read: ItemRead, condition: ItemMetricCondition | undefined): boolean {
+function itemMatches(read: WindowItem, condition: ItemMetricCondition | undefined): boolean {
   if (condition === undefined) return true;
   const last = read.runs.at(-1);
   return (
@@ -44,7 +44,7 @@ function itemMatches(read: ItemRead, condition: ItemMetricCondition | undefined)
   );
 }
 
-function timeOf(read: ItemRead, point: ItemMetricTimePoint): number | null {
+function timeOf(read: WindowItem, point: ItemMetricTimePoint): number | null {
   if (point === 'merged') return read.merged === null ? null : Date.parse(read.merged.at);
   const runs = read.runs.filter(run => runMatches(run, point.of));
   const run = point.run === 'first' ? runs[0] : runs.at(-1);
@@ -53,7 +53,7 @@ function timeOf(read: ItemRead, point: ItemMetricTimePoint): number | null {
 }
 
 function perItemCount(
-  read: ItemRead,
+  read: WindowItem,
   definition: Extract<ItemMetricDefinition, { op: 'count' }>
 ): number {
   if (definition.of === 'runs')
@@ -65,7 +65,7 @@ function perItemCount(
 
 const mean = (sum: number, n: number): number | null => (n === 0 ? null : sum / n);
 
-function figures(definition: ItemMetricDefinition, population: ItemRead[]): ItemMetricFigures {
+function figures(definition: ItemMetricDefinition, population: WindowItem[]): ItemMetricFigures {
   if (definition.op === 'share') {
     const numerator = population.filter(read => itemMatches(read, definition.where)).length;
     return {
@@ -96,7 +96,7 @@ function figures(definition: ItemMetricDefinition, population: ItemRead[]): Item
   };
 }
 
-function groupOf(read: ItemRead, groupBy: NonNullable<ItemMetricDefinition['group_by']>) {
+function groupOf(read: WindowItem, groupBy: NonNullable<ItemMetricDefinition['group_by']>) {
   if (groupBy === 'first_run.workflow') return read.runs[0]?.workflow ?? null;
   const last = read.runs.at(-1);
   return (groupBy === 'last_run.workflow' ? last?.workflow : last?.outcome) ?? null;
@@ -105,14 +105,14 @@ function groupOf(read: ItemRead, groupBy: NonNullable<ItemMetricDefinition['grou
 /** Evaluate each definition over `reads`: the population is the reads that match `items`. */
 export function evaluateItemMetrics(
   definitions: readonly ItemMetricDefinition[],
-  reads: readonly ItemRead[]
+  reads: readonly WindowItem[]
 ): ItemMetricResult[] {
   return definitions.map(definition => {
     const population = reads.filter(read => itemMatches(read, definition.items));
     const result: ItemMetricResult = { name: definition.name, ...figures(definition, population) };
     const groupBy = definition.group_by;
     if (groupBy === undefined) return result;
-    const groups = new Map<string | null, ItemRead[]>();
+    const groups = new Map<string | null, WindowItem[]>();
     for (const read of population) {
       const key = groupOf(read, groupBy);
       const group = groups.get(key);

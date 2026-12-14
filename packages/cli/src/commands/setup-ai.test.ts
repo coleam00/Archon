@@ -7,15 +7,15 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
+import { buildAiProfile, TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
 import {
   buildDefaultModelChoices,
   confirmModelTiers,
   readInstallDefaultModel,
+  readInstallTiersConfigured,
   selectSetupProviders,
   writeInstallDefaults,
 } from './setup-ai';
-import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
 
 describe('buildDefaultModelChoices (#1999)', () => {
   it('leads with "Keep SDK default" when no current model and ends with the free-text escape', () => {
@@ -30,14 +30,26 @@ describe('buildDefaultModelChoices (#1999)', () => {
     expect(choices[0].label).toBe('Keep current (opus)');
   });
 
-  it('includes the curated shortlist between keep and custom', () => {
-    const values = buildDefaultModelChoices('claude', undefined).map(c => c.value);
-    const curated = DEFAULT_CHAT_MODEL_OPTIONS.claude.map(o => o.value);
-    expect(curated.length).toBeGreaterThan(0);
-    expect(values).toEqual(['__keep__', ...curated, '__custom__']);
+  it('suggests exactly the built-in tier models between keep and custom', () => {
+    for (const provider of ['claude', 'codex']) {
+      const { aliases } = buildAiProfile(provider);
+      const suggested = buildDefaultModelChoices(provider, undefined)
+        .slice(1, -1)
+        .map(c => c.value);
+      expect(new Set(suggested)).toEqual(
+        new Set([aliases.small.model, aliases.medium.model, aliases.large.model])
+      );
+      expect(suggested).toHaveLength(3);
+    }
   });
 
-  it('falls back to keep + custom only for providers without a curated list', () => {
+  it("marks Claude's SDK-default model", () => {
+    const medium = buildAiProfile('claude').aliases.medium.model;
+    const choice = buildDefaultModelChoices('claude', undefined).find(c => c.value === medium);
+    expect(choice?.hint).toContain('SDK default');
+  });
+
+  it('offers only keep and custom for a provider without built-in tiers', () => {
     const values = buildDefaultModelChoices('some-future-provider', undefined).map(c => c.value);
     expect(values).toEqual(['__keep__', '__custom__']);
   });
@@ -147,9 +159,19 @@ describe('readInstallDefaultModel (#1999)', () => {
     ).toBeUndefined();
   });
 
-  it('returns undefined (not a throw) on malformed YAML', () => {
-    // Best-effort hint read: a hand-edited broken config must not break setup.
-    expect(readInstallDefaultModel('claude', configAt(':: not yaml ::\n\t{ nope'))).toBeUndefined();
+  it.each([
+    ':: not yaml ::\n\t{ nope',
+    'store: postgres\nassistants:\n  claude:\n    model: opus\n',
+  ])('reports a file that does not load, naming it, and shows no saved value: %j', content => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    const path = configAt(content);
+    try {
+      expect(readInstallDefaultModel('claude', path)).toBeUndefined();
+      expect(readInstallTiersConfigured(path)).toBe(false);
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining(path));
+    } finally {
+      warning.mockRestore();
+    }
   });
 });
 

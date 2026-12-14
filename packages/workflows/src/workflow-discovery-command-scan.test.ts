@@ -131,13 +131,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'inner',
                   loop_group: {
-                    until: 'DONE',
+                    until_bash: 'false',
                     max_iterations: 1,
                     nodes: [
                       {
@@ -198,12 +198,12 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'repeat',
-                  loop: { command: 'nested-command', until: 'DONE', max_iterations: 1 },
+                  loop: { command: 'nested-command', until_bash: 'false', max_iterations: 1 },
                 },
               ],
             },
@@ -432,7 +432,9 @@ describe('INTEG-8 packaged command resolution', () => {
       );
       await write(
         join(pack, 'loop', 'loop.yaml'),
-        def('loop', [{ id: 'loop', loop: { command: 'check', until: 'DONE', max_iterations: 2 } }])
+        def('loop', [
+          { id: 'loop', loop: { command: 'check', until_bash: 'false', max_iterations: 2 } },
+        ])
       );
       await write(
         join(pack, 'loop-caller', 'loop-caller.yaml'),
@@ -558,7 +560,26 @@ describe('INTEG-8 packaged command resolution', () => {
       await write(shared, 'shared prompt');
       await write(own, ' \n');
       await write(loopOwn, ' \n');
-      await check(/empty.*commands[\\/]check\.md/, 'empty_file');
+      // An empty command is refused when each workflow that reads it loads, with the
+      // message the run gives.
+      const empty = /^Command file is empty: pack[\\/](block|loop)[\\/]commands[\\/]check\.md$/;
+      const { errors } = await discover();
+      expect(errors.map(error => error.filename).sort()).toEqual([
+        'block.yaml',
+        'caller.yaml',
+        'loop-caller.yaml',
+        'loop.yaml',
+      ]);
+      for (const error of errors) {
+        expect(error.error).toContain('Command file is empty: ');
+      }
+      for (const folder of ['block', 'loop']) {
+        expect(await load(name(folder))).toMatchObject({
+          success: false,
+          reason: 'empty_file',
+          message: expect.stringMatching(empty),
+        });
+      }
 
       const read = fs.readFile;
       const blocked = spyOn(fs, 'readFile').mockImplementation((async (file, options) => {
@@ -619,6 +640,8 @@ describe('INTEG-8 packaged command resolution', () => {
       expect(await validateCommand('check', cwd)).toMatchObject({ valid: true });
       await fs.unlink(legacy);
       await check('home');
+      // With the frozen default present too, home still comes first.
+      await check('home', frozenRoots);
       await fs.unlink(home);
       await check('bundled', frozenRoots);
       await fs.unlink(bundled);

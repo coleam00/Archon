@@ -24,7 +24,7 @@ import {
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
 import { getLog } from './log';
-import { runConfiguredRetention, runRetentionPass } from './run-retention';
+import { type RetentionReport, runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -235,24 +235,44 @@ test('a run holding a link whose target is missing, through a directory relocate
   for (const link of links) expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
-test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {
+test('on PostgreSQL every run past the window, eligible or guarded, keeps its files and is reported as a shared database', async () => {
   // Only the env is read; no connection is made.
   process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
-  const paths = await writeRunFiles(projectRoot, id(1));
-  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] }, [], 3);
+  const paths = [
+    ...(await writeRunFiles(projectRoot, id(1))),
+    ...(await writeRunFiles(projectRoot, id(2))),
+  ];
+  const { store, claims } = storeOf(
+    {
+      eligible: [run(1)],
+      kept: [
+        { run: run(2), reason: 'open_asks_or_waits' },
+        { run: run(3), reason: 'live_sub_run' },
+      ],
+    },
+    [],
+    3
+  );
+  // A guard's reason would say the files go once it clears; on PostgreSQL they never do.
+  // The dry run is what `workflow cleanup --retention` without `--yes` and home status show.
+  const sortedKept = (report: RetentionReport): RetentionReport['kept'] =>
+    [...report.kept].sort((a, b) => a.runId.localeCompare(b.runId));
+  const allShared = [1, 2, 3].map(n => ({ runId: id(n), reason: 'shared_database' as const }));
+  expect(sortedKept(await runRetentionPass(store, { days: 14, apply: false }))).toEqual(allShared);
   const info = spyOn(getLog(), 'info');
   try {
     const report = await runRetentionPass(store, { days: 14, apply: true });
     expect(claims).toEqual([]);
     for (const path of paths) expect(existsSync(path)).toBe(true);
     expect(report.projects).toEqual([]);
-    expect(report.kept).toEqual([{ runId: id(1), reason: 'shared_database' }]);
+    expect(sortedKept(report)).toEqual(allShared);
     // Event rows live in the database every home reads, so they go on PostgreSQL too.
     expect(report.events).toEqual({ removed: 3 });
-    expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: id(1), reason: 'shared_database' }),
-      'run_files.retention_kept'
-    );
+    for (const n of [1, 2])
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: id(n), reason: 'shared_database' }),
+        'run_files.retention_kept'
+      );
   } finally {
     info.mockRestore();
   }

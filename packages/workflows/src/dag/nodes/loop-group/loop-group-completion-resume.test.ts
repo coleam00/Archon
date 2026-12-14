@@ -75,7 +75,7 @@ for (const rejectStatus of [false, true]) {
       let count = 0;
       mockSendQueryDag.mockImplementation(async function* () {
         count++;
-        yield { type: 'agent_message_chunk', text: 'finished\n<promise>DONE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'finished' };
         yield { type: 'result', sessionId: `session-${count}` };
       });
       const store = await createFileWorkflowStore({ root });
@@ -93,9 +93,9 @@ for (const rejectStatus of [false, true]) {
               id: 'grp',
               loop_group: {
                 max_iterations: 2,
-                until: 'DONE',
+                until_bash: 'true',
                 nodes: [
-                  { id: 'work', prompt: 'Produce a value and DONE' },
+                  { id: 'work', prompt: 'Produce a value' },
                   { id: 'check', depends_on: ['work'], wait: { attention: 'Continue?' } },
                 ],
               },
@@ -165,7 +165,7 @@ for (const pause of [false, true]) {
       mockSendQueryDag.mockImplementation(async function* () {
         yield {
           type: 'agent_message_chunk',
-          text: ++count === 1 ? 'first<promise>hint</promise>' : 'second',
+          text: ++count === 1 ? 'first' : 'second',
         };
         yield { type: 'result', sessionId: `session-${count}` };
       });
@@ -187,7 +187,7 @@ for (const pause of [false, true]) {
               id: 'grp',
               loop_group: {
                 max_iterations: 2,
-                until_bash: `test $work.output = second && test $LOOP_PREV.work.output = 'first<promise>hint</promise>' && test "$(printenv LOOP_PREV_OUTPUT)" = first`,
+                until_bash: `test $work.output = second && test $LOOP_PREV.work.output = first && test "$(printenv LOOP_PREV_OUTPUT)" = first`,
                 nodes: [
                   { id: 'work', prompt: 'Produce next value' },
                   {

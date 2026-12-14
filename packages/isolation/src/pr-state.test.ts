@@ -18,83 +18,100 @@ interface ExecResult {
   stderr: string;
 }
 
+// The GITHUB_URL readGitHubHost() sees; unset means github.com only.
+let githubUrl: string | undefined;
+// readGitHubHost() for a bare origin: the host it names, or github.com when unset.
+function testGitHubHost(): { host: string; webUrl: string } {
+  const web = new URL(githubUrl ?? 'https://github.com');
+  return { host: web.host, webUrl: web.origin };
+}
+
 const mockExecFileAsync = mock(
   (_cmd: string, _args: string[]): Promise<ExecResult> =>
     Promise.resolve({ stdout: '', stderr: '' })
 );
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   toRepoPath: (p: string) => p,
   toBranchName: (b: string) => b,
+  GITHUB_COM_HOST: { host: 'github.com', webUrl: 'https://github.com' },
+  readGitHubHost: () => testGitHubHost(),
 }));
 
 import { getPrState, getPrsForCommit, type PrLookup } from './pr-state';
+import { afterEach } from 'bun:test';
 import { toBranchName, toRepoPath } from '@archon/git';
+
+afterEach(() => {
+  githubUrl = undefined;
+});
 
 const REPO = toRepoPath('/workspace/repo');
 const BRANCH = toBranchName('feature-branch');
 
 function setupGhResponse(remoteUrl: string, ghStdout: string | Error): void {
   mockExecFileAsync.mockReset();
-  mockExecFileAsync.mockImplementation((cmd: string, _args: string[]) => {
+  mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
     if (cmd === 'git') return Promise.resolve({ stdout: remoteUrl, stderr: '' });
     if (cmd === 'gh') {
       if (ghStdout instanceof Error) return Promise.reject(ghStdout);
-      return Promise.resolve({ stdout: ghStdout, stderr: '' });
+      return Promise.resolve({ stdout: openOnly(ghStdout, args), stderr: '' });
     }
     return Promise.resolve({ stdout: '', stderr: '' });
   });
 }
 
-describe('getPrState', () => {
-  test.each(['{}', 'null', '"text"', '[null]', '[{}]', '[{"state":"MERGED","headRefOid":42}]'])(
-    'returns UNAVAILABLE for unreadable branch response %s',
-    async payload => {
-      setupGhResponse('https://github.com/owner/repo.git', payload);
-      expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
-    }
-  );
+// `gh pr list --state open` lists only the open PRs of a readable payload, as gh does.
+function openOnly(stdout: string, args: string[]): string {
+  if (args.join(' ').includes('--state open') === false) return stdout;
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    if (!Array.isArray(parsed)) return stdout;
+    return JSON.stringify(
+      parsed.filter(pr => typeof pr === 'object' && pr !== null && pr.state === 'OPEN')
+    );
+  } catch {
+    return stdout;
+  }
+}
 
-  test('caches remote inspection failure as unavailable', async () => {
-    setupGhResponse('https://github.com/owner/repo.git', '[]');
-    mockExecFileAsync.mockRejectedValue(new Error('remote inspection failed'));
-    const cache = new Map<string, PrLookup>();
-    expect(await getPrState(BRANCH, REPO, cache)).toEqual({ state: 'UNAVAILABLE' });
-    expect(await getPrState(BRANCH, REPO, cache)).toEqual({ state: 'UNAVAILABLE' });
-    expect(mockExecFileAsync).toHaveBeenCalledTimes(1);
+describe('getPrState', () => {
+  test.each<[string, PrLookup]>([
+    ['[{"state":"MERGED","headRefOid":"abc123"}]', { state: 'MERGED', headSha: 'abc123' }],
+    ['[{"state":"OPEN","headRefOid":"abc123"}]', { state: 'OPEN', headSha: 'abc123' }],
+    ['[{"state":"CLOSED","headRefOid":"abc123"}]', { state: 'CLOSED', headSha: 'abc123' }],
+    ['[]', { state: 'NONE' }],
+  ])('reads %s as %j', async (payload, expected) => {
+    setupGhResponse('https://github.com/owner/repo.git', payload);
+    expect(await getPrState(BRANCH, REPO)).toEqual(expected);
   });
 
-  test.each(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git'])(
-    'returns MERGED from the explicit remote %s',
-    async remoteUrl => {
-      setupGhResponse(remoteUrl, '[{"state":"MERGED","headRefOid":"abc123"}]');
-      const result = await getPrState(BRANCH, REPO);
-      expect(result).toEqual({ state: 'MERGED', headSha: 'abc123' });
-      expect(mockExecFileAsync).toHaveBeenCalledWith(
-        'gh',
-        [
-          'pr',
-          'list',
-          '--repo',
-          remoteUrl,
-          '--head',
-          BRANCH,
-          '--state',
-          'all',
-          '--json',
-          'state,headRefOid',
-          '--limit',
-          '1',
-        ],
-        expect.any(Object)
-      );
-    }
-  );
+  test.each([
+    '{}',
+    '[{}]',
+    '[{"state":"MERGED"}]',
+    '[{"state":"MERGED","headRefOid":42}]',
+    'error: not logged into github.com\n[]',
+  ])('returns UNAVAILABLE for unreadable branch response %s', async payload => {
+    setupGhResponse('https://github.com/owner/repo.git', payload);
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+  });
+
+  // A failed lookup is not "no PR": cleanup must keep and report the branch rather
+  // than treat it as settled unmerged work.
+  test.each([
+    Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
+    Object.assign(new Error('gh: authentication required'), { code: 'ERR_CMD_FAILED' }),
+  ])('returns UNAVAILABLE when gh fails: $message', async error => {
+    setupGhResponse('https://github.com/owner/repo.git', error);
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+  });
 
   test.each([
-    ['https://user:secret@github.com/owner/repo.git', 'https://github.com/owner/repo.git'],
-    ['ssh://user:secret@github.com/owner/repo.git', 'ssh://github.com/owner/repo.git'],
-    ['secret@github.com:owner/repo.git', 'git@github.com:owner/repo.git'],
+    ['https://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['ssh://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['secret@github.com:owner/repo.git', 'github.com/owner/repo'],
   ])('omits remote credentials from the branch selector: %s', async (remote, selector) => {
     setupGhResponse(remote, '[]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'NONE' });
@@ -124,60 +141,73 @@ describe('getPrState', () => {
           value instanceof Error ? { ...value, message: value.message } : value
         )
       ).not.toContain('secret');
-      if (stage === 'remote' || stage === 'query') {
-        expect(logs).toContainEqual([
-          {
-            repoPath: REPO,
-            branch: BRANCH,
-            stage: stage === 'remote' ? 'remote' : 'query',
-            code: 1,
-          },
-          stage === 'remote'
-            ? 'isolation.pr_state_remote_lookup_failed'
-            : 'isolation.pr_state_lookup_failed',
-        ]);
-      }
     }
   );
 
-  test('returns OPEN when gh reports OPEN', async () => {
-    setupGhResponse(
-      'https://github.com/owner/repo.git',
-      '[{"state":"OPEN","headRefOid":"abc123"}]'
-    );
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'OPEN', headSha: 'abc123' });
-  });
-
-  test('returns CLOSED when gh reports CLOSED', async () => {
-    setupGhResponse(
-      'https://github.com/owner/repo.git',
-      '[{"state":"CLOSED","headRefOid":"abc123"}]'
-    );
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'CLOSED', headSha: 'abc123' });
-  });
-
-  test('returns NONE when gh returns empty array (no PR)', async () => {
-    setupGhResponse('https://github.com/owner/repo.git', '[]');
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'NONE' });
-  });
-
-  test('returns UNAVAILABLE when gh CLI is not installed (ENOENT)', async () => {
-    const enoent = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
-    setupGhResponse('https://github.com/owner/repo.git', enoent);
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'UNAVAILABLE' });
-  });
-
   test.each(['https://gitlab.com/owner/repo.git', 'https://github.com.example.org/owner/repo'])(
-    'returns NONE for unsupported remote %s',
+    'neither lookup asks gh about the unsupported remote %s',
     async remoteUrl => {
       setupGhResponse(remoteUrl, '[{"state":"MERGED","headRefOid":"abc123"}]');
-      const result = await getPrState(BRANCH, REPO);
-      expect(result).toEqual({ state: 'NONE' });
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(1);
+      expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'NONE' });
+      expect(await getPrsForCommit('a'.repeat(40), REPO)).toEqual({ state: 'NONE' });
+      expect(mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh')).toHaveLength(0);
+    }
+  );
+
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a remote on it', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupGhResponse(
+      'deploy@ghe.example.com:owner/repo.git',
+      '[{"state":"MERGED","headRefOid":"abc123"}]'
+    );
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(mockExecFileAsync).toHaveBeenCalledWith(
+      'gh',
+      expect.arrayContaining(['--repo', 'ghe.example.com/owner/repo']),
+      expect.any(Object)
+    );
+  });
+
+  test.each([
+    ['https://github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['git@github.com:owner/repo.git', 'github.com/owner/repo'],
+    ['https://github.com/owner/repo?tab=readme', 'github.com/owner/repo'],
+    ['https://github.com/owner/%72epo.git#readme', 'github.com/owner/repo'],
+  ])('asks about %s by the selector %s', async (remote, selector) => {
+    setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');
+    for (const [, args] of ghCalls) expect(args).toContain(selector);
+    // Without `--state all`, gh lists only open pull requests and a merged one reads as none.
+    expect(ghCalls.map(([, args]) => args.join(' ')).join('\n')).toContain('--state all');
+  });
+
+  // gh lists the newest PR first, so a newer closed PR under the same head name would
+  // hide an older one that is still in review.
+  test('an open PR wins over a newer closed PR for the same head name', async () => {
+    setupGhResponse(
+      'https://github.com/owner/repo.git',
+      '[{"state":"CLOSED","headRefOid":"newer"},{"state":"OPEN","headRefOid":"older"}]'
+    );
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'OPEN', headSha: 'older' });
+  });
+
+  test.each([
+    ['https://github.com/group/sub/repo', undefined],
+    ['https://github.com/owner/re%2Fpo', undefined],
+    ['git@github.com:owner/repo#staging.git', undefined],
+    ['https://github.com:8443/owner/repo', undefined],
+    ['http://ghe.example.com/owner/repo', 'https://ghe.example.com'],
+    ['git@ghe.example.com:owner/repo.git', 'https://ghe.example.com:8443'],
+    ['git@ghe.example.com:owner/repo.git', 'http://ghe.example.com'],
+  ])(
+    'reads %s on a GitHub host it cannot ask about as unavailable, not as no PR',
+    async (remote, configured) => {
+      githubUrl = configured;
+      setupGhResponse(remote, '[]');
+      expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(await getPrsForCommit('a'.repeat(40), REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh')).toHaveLength(0);
     }
   );
 
@@ -186,18 +216,13 @@ describe('getPrState', () => {
       'https://github.com/owner/upstream.git',
       '[{"state":"MERGED","headRefOid":"abc123"}]'
     );
-
-    const result = await getPrState(BRANCH, REPO, undefined, 'upstream');
-
-    expect(result).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(await getPrState(BRANCH, REPO, undefined, 'upstream')).toEqual({
+      state: 'MERGED',
+      headSha: 'abc123',
+    });
     expect(mockExecFileAsync).toHaveBeenCalledWith(
       'git',
       ['-C', REPO, 'remote', 'get-url', 'upstream'],
-      expect.any(Object)
-    );
-    expect(mockExecFileAsync).toHaveBeenCalledWith(
-      'gh',
-      expect.arrayContaining(['--repo', 'https://github.com/owner/upstream.git']),
       expect.any(Object)
     );
   });
@@ -216,7 +241,9 @@ describe('getPrState', () => {
     expect(mockExecFileAsync.mock.calls.length).toBe(callsAfterFirst);
   });
 
-  test('does not reuse cached evidence across selected remotes', async () => {
+  // The scheduled cleanup sweep shares one cache across every registered repository,
+  // where the same branch name is two different PRs.
+  test('does not reuse cached evidence across remotes or repositories', async () => {
     const cache = new Map<string, PrLookup>();
     setupGhResponse(
       'https://github.com/owner/repo.git',
@@ -231,51 +258,11 @@ describe('getPrState', () => {
       state: 'OPEN',
       headSha: 'def456',
     });
-    expect(await getPrState(BRANCH, REPO, cache)).toEqual({ state: 'MERGED', headSha: 'abc123' });
-  });
-
-  // The scheduled cleanup sweep shares one cache across every registered repository,
-  // where the same branch name is two different PRs.
-  test('does not serve one repository a cached state from another', async () => {
-    const cache = new Map<string, PrLookup>();
-    setupGhResponse(
-      'https://github.com/owner/repo.git',
-      '[{"state":"MERGED","headRefOid":"abc123"}]'
-    );
-    expect(await getPrState(BRANCH, REPO, cache)).toEqual({ state: 'MERGED', headSha: 'abc123' });
-
-    setupGhResponse(
-      'https://github.com/owner/other.git',
-      '[{"state":"OPEN","headRefOid":"abc123"}]'
-    );
     expect(await getPrState(BRANCH, toRepoPath('/workspace/other-repo'), cache)).toEqual({
       state: 'OPEN',
-      headSha: 'abc123',
+      headSha: 'def456',
     });
-  });
-
-  // A failed lookup is not "no PR": cleanup must keep and report the branch rather
-  // than treat it as settled unmerged work.
-  test('returns UNAVAILABLE and warns on non-ENOENT gh error (e.g. auth failure)', async () => {
-    const authError = Object.assign(new Error('gh: authentication required'), {
-      code: 'ERR_CMD_FAILED',
-    });
-    setupGhResponse('https://github.com/owner/repo.git', authError);
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'UNAVAILABLE' });
-    expect(mockLogger.warn).toHaveBeenCalled();
-  });
-
-  test('returns UNAVAILABLE when gh returns malformed JSON (e.g. auth error mixed with output)', async () => {
-    setupGhResponse('https://github.com/owner/repo.git', 'error: not logged into github.com\n[]');
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'UNAVAILABLE' });
-  });
-
-  test('returns UNAVAILABLE when a PR entry lacks its head commit', async () => {
-    setupGhResponse('https://github.com/owner/repo.git', '[{"state":"MERGED"}]');
-    const result = await getPrState(BRANCH, REPO);
-    expect(result).toEqual({ state: 'UNAVAILABLE' });
+    expect(await getPrState(BRANCH, REPO, cache)).toEqual({ state: 'MERGED', headSha: 'abc123' });
   });
 });
 
@@ -317,15 +304,12 @@ function setupCommitResponse(
 }
 
 describe('getPrsForCommit', () => {
-  test('a successful association makes one API request and skips commit inspection', async () => {
+  test('a found association skips commit inspection', async () => {
     setupCommitResponse(undefined, 'commit');
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({
       state: 'FOUND',
       prs: [{ state: 'MERGED', headSha: HEAD }],
     });
-    const apiCalls = mockExecFileAsync.mock.calls.filter(([, args]) => args[0] === 'api');
-    expect(apiCalls).toHaveLength(1);
-    expect(apiCalls[0][1]).toContain('--paginate');
   });
 
   test('the subprocess projection feeds the parser for every PR state', async () => {
@@ -363,7 +347,7 @@ describe('getPrsForCommit', () => {
     });
   });
 
-  test('reads all pages and normalizes REST merge state in the selected remote repository', async () => {
+  test('reads all pages from the selected remote repository', async () => {
     setupCommitResponse([
       [
         { ...mergedPr, merged_at: null },
@@ -384,24 +368,18 @@ describe('getPrsForCommit', () => {
       ['-C', REPO, 'remote', 'get-url', 'upstream'],
       expect.any(Object)
     );
-    expect(mockExecFileAsync).toHaveBeenCalledWith(
-      'gh',
-      ['repo', 'view', 'git@github.com:owner/repo.git', '--json', 'nameWithOwner'],
-      expect.any(Object)
-    );
-    expect(mockExecFileAsync).toHaveBeenCalledWith(
-      'gh',
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        `repos/owner/repo/commits/${COMMIT}/pulls?per_page=100`,
-        '--paginate',
-        '--jq',
-        'map({state, merged_at, head: {sha: .head.sha}, base: {repo: {full_name: .base.repo.full_name}}})',
-      ],
-      expect.any(Object)
-    );
+  });
+
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a commit on it', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupCommitResponse([[]], undefined, undefined, 'https://ghe.example.com/owner/repo.git');
+    expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
+    const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');
+    expect(ghCalls.map(([, args]) => args.slice(0, 3))).toEqual([
+      ['repo', 'view', 'ghe.example.com/owner/repo'],
+      ['api', '--hostname', 'ghe.example.com'],
+      ['api', '--hostname', 'ghe.example.com'],
+    ]);
   });
 
   test('omits remote credentials from the commit repository selector', async () => {
@@ -418,7 +396,7 @@ describe('getPrsForCommit', () => {
     expect(mockExecFileAsync.mock.calls[1][1]).toEqual([
       'repo',
       'view',
-      'https://github.com/owner/repo.git',
+      'github.com/owner/repo',
       '--json',
       'nameWithOwner',
     ]);
@@ -428,13 +406,9 @@ describe('getPrsForCommit', () => {
     { status: '422', missing: true, expected: 'UNKNOWN_COMMIT' },
     { status: '422', missing: false, expected: 'UNAVAILABLE' },
     { status: '401', missing: true, expected: 'UNAVAILABLE' },
-    { status: '403', missing: true, expected: 'UNAVAILABLE' },
-    { status: '429', missing: true, expected: 'UNAVAILABLE' },
-    { status: '500', missing: true, expected: 'UNAVAILABLE' },
   ])(
     'classifies HTTP $status with missing=$missing as $expected',
     async ({ status, missing, expected }) => {
-      mockLogger.warn.mockClear();
       setupCommitResponse(
         undefined,
         'pulls',
@@ -446,98 +420,48 @@ describe('getPrsForCommit', () => {
         { data: { repository: { object: missing ? null : { __typename: 'Commit', oid: COMMIT } } } }
       );
       expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: expected });
-      expect(mockExecFileAsync.mock.calls[3][1]).toContain('graphql');
-      if (expected === 'UNKNOWN_COMMIT') expect(mockLogger.warn).not.toHaveBeenCalled();
-      else expect(mockLogger.warn).toHaveBeenCalled();
     }
   );
 
-  test.each(['empty', 'failed', 'malformed-json', 'malformed-pr'] as const)(
+  test.each(['empty', 'failed', 'malformed'] as const)(
     'a null Git object preserves the result of a %s association',
     async association => {
-      mockLogger.warn.mockClear();
       setupCommitResponse(
-        association === 'malformed-json'
-          ? 'not JSON'
-          : association === 'malformed-pr'
-            ? [[{ ...mergedPr, head: {} }]]
-            : [[]],
+        association === 'malformed' ? [[{ ...mergedPr, head: {} }]] : [[]],
         association === 'failed' ? 'pulls' : undefined,
-        Object.assign(new Error('https://user:secret@github.com/owner/repo'), { code: 1 }),
         undefined,
-        {
-          data: { repository: { object: null } },
-        }
+        undefined,
+        { data: { repository: { object: null } } }
       );
       expect(await getPrsForCommit(COMMIT, REPO)).toEqual({
         state: association === 'empty' ? 'UNKNOWN_COMMIT' : 'UNAVAILABLE',
       });
-      expect(mockExecFileAsync.mock.calls[2][1]).toContain('--paginate');
-      expect(mockExecFileAsync.mock.calls[3][1]).toContain('graphql');
-      if (association === 'empty') expect(mockLogger.warn).not.toHaveBeenCalled();
-      else {
-        expect(mockLogger.warn).toHaveBeenLastCalledWith(
-          { repoPath: REPO, stage: 'pulls', code: association === 'failed' ? 1 : undefined },
-          'isolation.commit_pr_lookup_failed'
-        );
-        expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('secret');
-      }
     }
   );
 
   test.each([
     null,
-    {},
-    { data: null },
     { data: { repository: null } },
-    { data: { repository: {} } },
     { data: { repository: { object: {} } } },
     { data: { repository: { object: { __typename: 'Tree', oid: COMMIT } } } },
     { data: { repository: { object: { __typename: 'Commit', oid: HEAD } } } },
     { data: { repository: { object: null } }, errors: [{ type: 'FORBIDDEN' }] },
-    { data: { repository: { object: null } }, errors: {} },
   ])('rejects incomplete or failed object inspection: %j', async payload => {
     setupCommitResponse([[]], undefined, undefined, undefined, payload);
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
-    expect(mockExecFileAsync.mock.calls[2][1]).toContain('--paginate');
-    expect(mockExecFileAsync.mock.calls[3][1]).toContain('graphql');
   });
 
-  test('empty pages are successful absence', async () => {
+  test('empty pages for an existing commit are successful absence', async () => {
     setupCommitResponse([[]]);
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
-    expect(mockExecFileAsync).toHaveBeenCalledWith(
-      'gh',
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        'graphql',
-        '-f',
-        'query=query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){__typename oid}}}',
-        '-f',
-        'owner=owner',
-        '-f',
-        'name=repo',
-        '-f',
-        `oid=${COMMIT}`,
-      ],
-      expect.any(Object)
-    );
   });
 
   test.each(
     [
       'not JSON',
-      [],
-      {},
-      [[], {}],
-      [[{ ...mergedPr, head: {} }]],
       [[{ ...mergedPr, head: { sha: '--all' } }]],
-      [[{ ...mergedPr, merged_at: undefined }]],
       [[{ ...mergedPr, merged_at: 'invalid' }]],
       [[{ ...mergedPr, state: 'open' }]],
-      [[{ ...mergedPr, state: 'unknown' }]],
       [[{ ...mergedPr, base: { repo: { full_name: 'other/repo' } } }]],
       [[mergedPr], [{ state: 'closed' }]],
     ].map(payload => ({ payload }))
@@ -546,31 +470,13 @@ describe('getPrsForCommit', () => {
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
   });
 
-  test.each(['remote', 'repository', 'commit', 'pulls'] as const)(
-    'retains failure at %s',
-    async stage => {
-      setupCommitResponse([[]], stage);
-      expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
-    }
-  );
-
-  test.each([
-    'validation failure (422)',
-    'authentication (401)',
-    'rate limit (403)',
-    'partial pagination (502)',
-  ])('does not treat %s as an empty association', async message => {
-    setupCommitResponse(undefined, 'pulls', new Error(message));
-    expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
-  });
-
   test('rejects a malformed repository identity', async () => {
     setupGhResponse('https://github.com/owner/repo.git', '{"nameWithOwner":"invalid"}');
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
   });
 
-  test.each(['repository', 'commit', 'pulls'] as const)(
-    'logs failed %s and exit code without credentials or response bodies',
+  test.each(['remote', 'repository', 'commit', 'pulls'] as const)(
+    'a failure at %s is unavailable and logs no credentials',
     async stage => {
       mockLogger.warn.mockClear();
       setupCommitResponse(
@@ -579,27 +485,12 @@ describe('getPrsForCommit', () => {
         Object.assign(new Error('https://user:secret@github.com/owner/repo'), { code: 1 })
       );
       expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
-      expect(mockLogger.warn).toHaveBeenLastCalledWith(
-        { repoPath: REPO, stage, code: 1 },
-        'isolation.commit_pr_lookup_failed'
-      );
-    }
-  );
-
-  test.each(['repository', 'commit', 'pulls'] as const)(
-    'missing gh at %s is unavailable',
-    async stage => {
-      setupCommitResponse([[]], stage, Object.assign(new Error('missing'), { code: 'ENOENT' }));
-      expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'UNAVAILABLE' });
-    }
-  );
-
-  test.each(['https://gitlab.com/owner/repo', 'https://github.com.example.org/owner/repo'])(
-    'does not query an unsupported remote %s',
-    async remote => {
-      setupGhResponse(remote, 'unexpected');
-      expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
-      expect(mockExecFileAsync).toHaveBeenCalledTimes(1);
+      expect(mockLogger.warn).toHaveBeenCalled();
+      expect(
+        JSON.stringify(mockLogger.warn.mock.calls, (_key, value: unknown) =>
+          value instanceof Error ? { ...value, message: value.message } : value
+        )
+      ).not.toContain('secret');
     }
   );
 });

@@ -20,9 +20,13 @@ mock.module('@archon/core/db/connection', () => ({
 
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
+  findUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mock(() =>
     Promise.resolve({ id: 'conv-123', platform_type: 'cli', platform_conversation_id: 'cli-123' })
   ),
@@ -44,7 +48,8 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
-  createIsolationStore: mock(() => ({})),
+  withCheckoutRemoval: mock(),
+  createIsolationStore: mock(() => ({ readCheckoutHolder: async () => null })),
   updateMetadata: mock(async () => undefined),
   getById: mock((): Promise<null> => Promise.resolve(null)),
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
@@ -98,10 +103,13 @@ export function statusRuns(runs: unknown[]): {
   total: number;
   counts: typeof EMPTY_STATUS_COUNTS;
 } {
-  // A stored row always carries `metadata`; hand-written fixture rows may leave it out, and
-  // the owner observation reads it.
+  // A stored row always carries `metadata`, `completed_at` and `parent_run_id`; hand-written
+  // fixture rows may leave them out, and the owner observation, the run's time line and its
+  // answer lines (a sub-run's are by ref) read them.
   const full = runs.map(run =>
-    typeof run === 'object' && run !== null && !('metadata' in run) ? { metadata: {}, ...run } : run
+    typeof run === 'object' && run !== null
+      ? { metadata: {}, completed_at: null, parent_run_id: null, ...run }
+      : run
   );
   return { runs: full, total: full.length, counts: EMPTY_STATUS_COUNTS };
 }
@@ -144,15 +152,23 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: mockListDashboardRuns,
   findOpenWorkRuns: mock(() => Promise.resolve([])),
   deleteOldWorkflowRuns: mock(() => Promise.resolve({ runs: [] })),
-  deleteWorkflowRun: mock(() => Promise.resolve()),
+}));
+
+// The engine reads the live checkout paths before a claim or resume (`resolveCheckoutPath`).
+const isolationEnvUsers = await import('@archon/core/db/isolation-env-users');
+mock.module('@archon/core/db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
+  listCheckoutPaths: mock(async () => []),
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   insertWorkflowEvent: mock(() => Promise.resolve()),
   listWorkflowEvents: mock(() => Promise.resolve([])),
   listEventsForRuns: mock(() => Promise.resolve(new Map())),
+  listUsageHistories: mock(() => Promise.resolve(new Map())),
   createWorkflowEvent: mock(() => Promise.resolve()),
   PROVIDER_EVENT_ROW_TYPES,
 }));

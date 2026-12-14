@@ -7,8 +7,7 @@ import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@arch
 import * as codebaseDb from '@archon/core/db/codebases';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES } from '@archon/workflows/model-validation';
-import { validateAliasName } from './alias-name';
+import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
 import {
   apiError,
@@ -19,7 +18,6 @@ import {
 } from './api-route-kit';
 import {
   updateAssistantConfigBodySchema,
-  updateAssistantConfigResponseSchema,
   configResponseSchema,
   projectConfigResponseSchema,
   updateTiersBodySchema,
@@ -78,7 +76,7 @@ const patchAssistantConfigRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: updateAssistantConfigResponseSchema } },
+      content: { 'application/json': { schema: configResponseSchema } },
       description: 'Updated configuration',
     },
     400: jsonError('Invalid request body, or the resulting config is invalid'),
@@ -276,7 +274,8 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
       const body = getValidatedBody(c, updateAliasesBodySchema);
       const aliases: AliasesPatch = {};
       for (const [name, entry] of Object.entries(body.aliases)) {
-        const nameErr = validateAliasName(name);
+        // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
+        const nameErr = entry === null && name === '@' ? null : aliasNameError(name);
         if (nameErr) return apiError(c, 400, nameErr);
         if (entry === null) {
           aliases[name] = null;

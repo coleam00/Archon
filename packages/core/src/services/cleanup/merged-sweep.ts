@@ -15,54 +15,41 @@ import {
   checkOnRemoteRemoval,
   checkRemoval,
   sweepRemoteTips,
-  type ReleasedFailedRun,
   type RemoteTipsReader,
 } from './run-lock';
-import {
-  incompleteRemovalReason,
-  removeEnvironment,
-  type RemoveEnvironmentResult,
-} from './remove-environment';
+import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
+import { reconcileGhosts } from './ghosts';
+import { keptGoneCheckouts, releaseGoneCheckouts } from './repository-gone';
 import { getLog } from './log';
+import type { CleanupOperationResult, MergedCleanupOutcome, ReleasedFailedRun } from './reports';
 
-/**
- * Result from cleanup operations with detailed information
- */
-export interface CleanupOperationResult {
-  errors: { branchName: string; error: string }[];
-  removed: string[];
-  warnings: { branchName: string; message: string }[];
-  skipped: { branchName: string; reason: string }[];
-  /** Removed environments that a failed run no longer locked. */
-  releasedFailedRuns: ({ branchName: string } & ReleasedFailedRun)[];
-}
-
-export function recordCleanupRemoval(
+function recordCleanupRemoval(
   result: CleanupOperationResult,
   branchName: string,
   removal: RemoveEnvironmentResult,
   released: ReleasedFailedRun | null
 ): void {
   result.warnings.push(...removal.warnings.map(message => ({ branchName, message })));
-  const error = incompleteRemovalReason(removal);
-  if (error) {
-    result.errors.push({ branchName, error });
-  } else if (removal.skippedReason) {
-    result.skipped.push({ branchName, reason: removal.skippedReason });
-  } else {
-    result.removed.push(branchName);
-    if (released) result.releasedFailedRuns.push({ branchName, ...released });
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      result.removed.push(branchName);
+      if (released) result.releasedFailedRuns.push({ branchName, ...released });
+      return;
+    case 'refused':
+    case 'held':
+      result.skipped.push({ branchName, reason: outcome.reason });
+      return;
+    case 'incomplete':
+      result.errors.push({ branchName, error: outcome.reason });
+      return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
   }
 }
-
-/** One codebase's merged cleanup: swept, or not checked because its checkout is gone. */
-export type MergedCleanupOutcome =
-  | { kind: 'swept'; result: CleanupOperationResult }
-  | {
-      kind: 'repository-gone';
-      environments: { branchName: string; workingPath: string }[];
-    };
 
 /** What every environment in one merged sweep is judged against. */
 interface MergedSweep {
@@ -81,33 +68,42 @@ interface MergedSweep {
  * merged goes too when every local tip is on a ref of the remote (checkOnRemoteRemoval);
  * its remote branch is kept. Every route into the merged sweep calls this.
  *
- * A checkout directory that does not exist is reported, not swept: every Git check
- * would fail, and whether the project was deleted or its disk is unmounted is the
- * operator's call. A checkout that exists but cannot be read still fails the sweep.
- * A repository with no merge remote (see resolveMergeRemote) keeps every environment.
+ * A checkout directory that does not exist is not swept: every Git check would fail. Its
+ * worktree records are reported, and released (releaseGoneCheckouts) only on the
+ * operator's explicit `releaseGone`, because code cannot tell a deleted repository from an
+ * unmounted disk. `releaseGone` does nothing to a checkout that exists, so no record of an
+ * existing repository is released this way. A checkout that exists but cannot be read
+ * still fails the sweep.
+ * A repository with no merge remote (see resolveMergeRemote) keeps every worktree that
+ * reaches merge judgment.
  */
 export async function cleanupMergedWorktrees(
   codebaseId: string,
   mainRepoPath: string,
-  options: { includeClosed?: boolean } = {}
+  options: { includeClosed?: boolean; releaseGone?: boolean } = {}
 ): Promise<MergedCleanupOutcome> {
   getRegisteredPlatformPolicies();
-  const environments = (await isolationEnvDb.listByCodebase(codebaseId)).filter(
+  const listed = (await isolationEnvDb.listByCodebase(codebaseId)).filter(
     env => env.provider === 'worktree'
   );
   if (!(await checkoutExists(mainRepoPath))) {
     getLog().warn(
-      { codebaseId, repoPath: mainRepoPath, environments: environments.length },
+      { codebaseId, repoPath: mainRepoPath, environments: listed.length },
       'isolation.merged_cleanup_repository_gone'
     );
-    return {
-      kind: 'repository-gone',
-      environments: environments.map(env => ({
-        branchName: env.branch_name,
-        workingPath: env.working_path,
-      })),
-    };
+    if (options.releaseGone) {
+      return {
+        kind: 'repository-gone',
+        released: true,
+        releases: await releaseGoneCheckouts(codebaseId, mainRepoPath, listed),
+      };
+    }
+    return { kind: 'repository-gone', released: false, ...keptGoneCheckouts(mainRepoPath, listed) };
   }
+  // The repository is there, so a worktree whose own directory is missing is a ghost: one
+  // nothing holds is retired through the lease here, before merge judgment could keep it.
+  const ghosts = await reconcileGhosts(listed);
+  const environments = listed.filter(env => !ghosts.has(env.id));
   const result: CleanupOperationResult = {
     errors: [],
     removed: [],
@@ -199,7 +195,7 @@ async function removeOnRemoteEnvironment(
       sweep.result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
       return true;
     }
-    const removeResult = await removeEnvironment(env, { force: false });
+    const removeResult = await removeEnvironment(env, { release: check.release });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {
     sweep.result.errors.push({ branchName: env.branch_name, error: (error as Error).message });
@@ -250,6 +246,8 @@ async function removeMergedEnvironment(
     }
     const removeResult = await removeEnvironment(env, {
       deleteRemoteBranch: true,
+      release: check.release,
+      removeUntouchedCopies: check.removeUntouchedCopies,
     });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {

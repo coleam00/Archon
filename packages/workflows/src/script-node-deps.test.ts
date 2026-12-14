@@ -22,6 +22,7 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   mkdirAsync: mock(async () => undefined),
 }));
@@ -110,7 +111,6 @@ function createMockStore(): IWorkflowStore {
     getWorkflowRunsByIds: mock(() => Promise.resolve([])),
     findChildRuns: mock(() => Promise.resolve([])),
     getRunAncestry: mock(() => Promise.resolve([])),
-    getActiveWorkflowRunByPath: mock(() => Promise.resolve(null)),
     resumeWorkflowRun: mock(() =>
       Promise.resolve({
         origin: { conversationId: 'conv-mock' },
@@ -198,6 +198,7 @@ const mockSendQuery = mock<ReturnType<WorkflowDeps['getAgentProvider']>['sendQue
 const mockGetAgentProvider = mock<WorkflowDeps['getAgentProvider']>(_provider => ({
   sendQuery: mockSendQuery,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: () => 'claude',
   getCapabilities: () => ({
     backgroundWork: 'unobserved' as const,

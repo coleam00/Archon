@@ -1,35 +1,39 @@
-import { readFile } from 'node:fs/promises';
-import { z } from 'zod';
-import { getArchonConfigPath } from '@archon/paths';
+import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import { WORKFLOW_STORE_KINDS, type WorkflowStoreKind } from '@archon/workflows/store';
+import type { WorkflowStoreKind } from '@archon/workflows/store';
+import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 
-const selectionSchema = z.looseObject({ store: z.enum(WORKFLOW_STORE_KINDS).optional() });
 function refuseDatabaseUrl(): void {
   if (process.env.DATABASE_URL)
     throw new FileStoreUnsupportedError(
       'DATABASE_URL with store: files (ambiguous storage selection)'
     );
 }
+/** The store this install uses, read with the whole config file, which must be valid. */
 export async function loadStoreSelection(): Promise<WorkflowStoreKind> {
-  let content: string;
-  try {
-    content = await readFile(getArchonConfigPath(), 'utf8');
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 'database';
-    throw error;
-  }
-  const selected = selectionSchema.parse(Bun.YAML.parse(content) ?? {}).store ?? 'database';
+  const configPath = getArchonConfigPath();
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read) logConfigWarnings(configPath, 'global', read.warnings);
+  const selected = read?.config.store ?? 'database';
+  if (selected === 'files') refuseDatabaseUrl();
+  return selected;
+}
+
+/**
+ * The store setting alone, checked by its own schema field, for CLI route preflight. The
+ * rest of the file is left to the command: `archon doctor` reports an invalid file and the
+ * settings repair commands fix one, so neither may be blocked before it runs.
+ */
+export async function loadStoreKindSetting(): Promise<WorkflowStoreKind> {
+  const selected = (await readStoreSetting(getArchonConfigPath())) ?? 'database';
   if (selected === 'files') refuseDatabaseUrl();
   return selected;
 }
 /** The store a process opens: the file store, or the database `DATABASE_URL` picks. */
-export type OpenedStoreKind = 'files' | 'sqlite' | 'postgresql';
-
-export async function loadOpenedStoreKind(): Promise<OpenedStoreKind> {
+export async function loadOpenedStoreKind(): Promise<ArchonStoreKind> {
   if ((await loadStoreSelection()) === 'files') return 'files';
   // Loaded here so a file-store install does not load the database adapters.
   return (await import('../db/connection')).getDatabaseType();

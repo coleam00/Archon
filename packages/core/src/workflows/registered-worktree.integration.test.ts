@@ -704,7 +704,7 @@ for (const persistence of ['sql', 'file'] as const) {
   test(`${persistence}: rollback preserves a resolver adoption of the stale row`, async () => {
     const store =
       persistence === 'sql'
-        ? isolation
+        ? isolation.createIsolationStore()
         : (await (await import('./file-host')).createFileWorkflowHost(join(root, 'store'))).records
             .isolation;
     const stale = await store.create({

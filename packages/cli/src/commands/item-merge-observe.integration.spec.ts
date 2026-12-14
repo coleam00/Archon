@@ -15,7 +15,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 
 const track = trackTempRoots();
-const cli = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const cli = join(import.meta.dir, '..', 'cli.ts');
 const plugin = join(import.meta.dir, 'fixtures', 'merged-pr-forge-plugin.ts');
 
 test("a run's end records the merge of its item's change, however it was merged", async () => {

@@ -1,8 +1,9 @@
 // @archon-test-isolated
 /**
  * The run list's progress read against a real SQLite database, where a stored event row
- * can hold text that is not JSON. A damaged run must cost only its own progress: the
- * other active runs on the same page are still served theirs.
+ * can hold text that is not JSON. A damaged node row is the engine reader's to judge
+ * (`readNodeRow`): its node shows as failed, its outcome unknown. A damaged message costs
+ * only that run's last message, and the other active runs are served theirs.
  */
 import { afterAll, expect, mock, test } from 'bun:test';
 import { setLogSink } from '@archon/paths';
@@ -67,13 +68,13 @@ const message = (text: string): string =>
 // Event data can hold what a person or an agent wrote; a damaged row must not copy it into logs.
 const MARKER = 'SCRATCH_PRIVATE_MARKER';
 
-test('a run with damaged event data loses only its own progress, and logs none of its text', async () => {
+test('a run with damaged event data shows what can be read, and logs none of its text', async () => {
   const logLines: string[] = [];
   setLogSink(line => logLines.push(line));
   afterAll(() => {
     setLogSink(undefined);
   });
-  // A node record that is not JSON: the run's steps cannot be read.
+  // A node record that is not JSON: its node's outcome is unknown.
   await seedRunningRun('damaged-node');
   await seedEvent('damaged-node', 'node_started', 'plan', `{"note": ${MARKER}}`);
   // A provider event that is not JSON: only the run's last message cannot be read.
@@ -87,7 +88,12 @@ test('a run with damaged event data loses only its own progress, and logs none o
   const { runs } = await listDashboardRuns();
   const progress = await readDashboardRunProgress(runs);
 
-  expect(progress.get('damaged-node')).toBeNull();
+  expect(progress.get('damaged-node')).toMatchObject({
+    steps: [
+      { node_id: 'plan', state: 'failed' },
+      { node_id: 'build', state: 'pending' },
+    ],
+  });
   const steps = [
     { node_id: 'plan', state: 'running' },
     { node_id: 'build', state: 'pending' },

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { pluginNameSchema } from '@archon/paths/plugin-command';
 import {
   checkChangedEventSchema,
   checksStateSchema,
@@ -146,11 +147,22 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   runsPending: z.boolean().nullable().optional(),
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
-/** Checks on one commit; `branch` names the default branch when that is how the commit was chosen. */
+/**
+ * Checks on one commit. `revision` is the commit read: the one asked for, or the head of
+ * the branch named by `at`. `branch` names that branch (the default branch or the named
+ * one), and is null when a revision was asked for.
+ */
 export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   repo: repoRefSchema,
   branch: z.string().min(1).nullable(),
   revision: gitObjectIdSchema,
+  /**
+   * Present only when a named branch was read: the checks that branch requires, or null
+   * when its policy could not be read. As on `checksObservationSchema`.
+   */
+  required: checkSetSchema.nullable().optional(),
+  /** As on `checksObservationSchema`. */
+  requiredUnknownReason: z.string().min(1).nullable().optional(),
   approvalPending: z.boolean().nullable().optional(),
   /** As on `checksObservationSchema`. */
   runsPending: z.boolean().nullable().optional(),
@@ -179,7 +191,7 @@ export function isForgeAccessRefusalKind(kind: string): kind is ForgeAccessRefus
   return (forgeAccessRefusalKinds as readonly string[]).includes(kind);
 }
 export const pluginIdentitySchema = z.object({
-  name: z.string().regex(/^[a-z0-9-]+$/),
+  name: pluginNameSchema,
   version: z.string().min(1),
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
@@ -260,6 +272,15 @@ export const checksCommitRequestSchema = z.object({
   at: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('revision'), revision: gitObjectIdSchema }),
     z.object({ kind: z.literal('default_branch') }),
+    /**
+     * The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. Its
+     * checks are the ones pushes to this branch ran: a check of a CI run another trigger
+     * started on the same commit, such as a hand dispatch, a schedule or a push to another
+     * branch at the same commit, is not the branch's state and is left out, as is that run's
+     * pending state. A check nothing says the trigger of (another app's check, a commit
+     * status) counts.
+     */
+    z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
   ]),
 });
 export const forgeRequestSchema = z.discriminatedUnion('op', [
@@ -275,8 +296,10 @@ export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
 /**
  * The failures that say nothing about the request itself: the forge did not answer or
  * answered that it is failing (`unavailable`), or it is limiting the caller
- * (`rate_limited`). The host repeats a read that fails with one of them. A plugin sets
- * them from a status, a documented header or an error code, never from message text.
+ * (`rate_limited`). The host repeats a read that fails `unavailable`, and waits out a
+ * `rate_limited` refusal only for a run-owned call (`dispatchForge`'s `onLimitWait`). A
+ * plugin sets them from a status, a documented header or an error code, never from
+ * message text.
  */
 export const temporaryErrorKinds = ['unavailable', 'rate_limited'] as const;
 export const forgeErrorSchema = z.object({
@@ -294,6 +317,11 @@ export const forgeErrorSchema = z.object({
   message: z.string().min(1),
   status: z.number().int().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /**
+   * When a `rate_limited` limit ends, as the forge reported it. Absent when it reported
+   * none. Readers act on it only with `kind: 'rate_limited'`.
+   */
+  retryAt: z.iso.datetime({ offset: true }).optional(),
 });
 export type ForgeError = z.infer<typeof forgeErrorSchema>;
 const responseBase = z.object({ operationId: z.string().min(1) });
@@ -580,6 +608,13 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
     },
   });
 }
+/**
+ * The host's verdict on a body write that was applied: whether the body the forge stored, by
+ * the receipt's `bodyDigest`, is the requested one, or the forge stored it differently (it
+ * rewrote the Markdown, or the item was edited since a recovered create).
+ */
+export const bodyStoredSchema = z.enum(['as_requested', 'differently']);
+export type BodyStored = z.infer<typeof bodyStoredSchema>;
 export const forgeOperationAuditSchema = z.object({
   operationId: z.string().min(1),
   operation: z.enum(forgeRequestSchema.options.map(schema => schema.shape.op.value)),
@@ -589,6 +624,11 @@ export const forgeOperationAuditSchema = z.object({
   // How many times the host repeated a read that failed temporarily before `result`.
   retries: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
+  // Set for an applied body write only; a digest comparison, never the body.
+  bodyStored: bodyStoredSchema.optional(),
+  // Set on a refused attempt the host waits out; it resends the same operation at `until`
+  // unless a signal ends the wait first, when the refusal is the call's answer.
+  limitWait: z.object({ until: z.iso.datetime({ offset: true }) }).optional(),
 });
 
 export function summarizeChecks(
@@ -603,10 +643,10 @@ export function summarizeChecks(
 }
 
 /**
- * What a pull request's checks came to, or null while they have not settled: while a check
- * is pending, a required check of the base has not reported (a pending unit in `required`),
- * or a CI run has not finished or waits for approval to run (it may have reported no check
- * yet). A plugin that did not establish the required set (`required` null or absent) or
+ * What a pull request's or a branch head's checks came to, or null while they have not
+ * settled: while a check is pending, a check the base or branch requires has not reported
+ * (a pending unit in `required`), or a CI run has not finished or waits for approval to run
+ * (it may have reported no check yet). A plugin that did not establish the required set (`required` null or absent) or
  * whether runs are pending gives no evidence of settling, so nothing settles. The pending
  * count decides, not the state: the state is red as soon as one check fails, while others
  * still run. No checks at all is not settled either: right after a push none may be

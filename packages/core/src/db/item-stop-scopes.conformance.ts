@@ -12,7 +12,15 @@ import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows
 import { itemsAffectedBy } from '@archon/workflows/work-order';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { watchSource } from '../operations/attention-queue';
-import { itemDeps, type Harness } from './item-asks.conformance';
+import { answerAttentionItem } from '../operations/attention-items';
+import {
+  ask,
+  completeWithAsks,
+  itemDeps,
+  openRefs,
+  operator,
+  type Harness,
+} from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
 
 export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<Harness>): void {
@@ -311,6 +319,32 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
       ]);
       expect(await ids({ runs: [crypto.randomUUID()], items: [crypto.randomUUID()] })).toEqual([]);
       expect(await ids({ runs: [], items: [] })).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a scoped read lists a cancelled run, and an asking run once its asks close, as the whole read does', async () => {
+    const harness = await makeHarness();
+    try {
+      const ids = async (scope?: { runs: string[]; items: string[] }): Promise<unknown[]> =>
+        (await harness.store.listStoppedItemRuns(scope)).map(run => 'id' in run && run.id);
+      const cancelled = await createOnItem(harness, 'build', 'pr-1');
+      await harness.store.cancelWorkflowRun(cancelled);
+      expect(await ids({ runs: [cancelled], items: [] })).toEqual([cancelled]);
+
+      const asked = await completeWithAsks(harness, [ask('Keep the flag?')], { item: 'pr-2' });
+      expect(await ids({ runs: [asked], items: [] })).toEqual([]);
+      const [ref] = await openRefs(harness);
+      await answerAttentionItem(
+        itemDeps(harness),
+        ref ?? '',
+        { choose: ['keep'] },
+        operator,
+        'cli'
+      );
+      expect(await ids({ runs: [asked], items: [] })).toEqual([asked]);
+      expect(await ids()).toEqual([cancelled, asked]);
     } finally {
       await harness.close();
     }

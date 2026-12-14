@@ -159,10 +159,10 @@ describe('dagNodeSchema — ExecNode', () => {
     command: { command: 'review' },
     prompt: { prompt: 'Review this.' },
     bash: { bash: 'echo hi' },
-    loop: { loop: { prompt: 'Review this.', until: 'DONE', max_iterations: 1 } },
+    loop: { loop: { prompt: 'Review this.', until_bash: 'false', max_iterations: 1 } },
     loop_group: {
       loop_group: {
-        until: 'DONE',
+        until_bash: 'false',
         max_iterations: 1,
         nodes: [{ id: 'review', prompt: 'Review this.' }],
       },
@@ -270,7 +270,7 @@ describe('dagNodeSchema — ExecNode', () => {
       dagNodeSchema.safeParse({
         id: 'outer',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 1,
           nodes: [{ id: 'check', prompt: 'check it', interactive: true }],
         },

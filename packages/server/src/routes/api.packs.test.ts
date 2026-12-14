@@ -91,11 +91,14 @@ describe('GET /api/packs/{pack}/graph', () => {
     expect(graph.discoveryErrors.map(e => e.filename)).toContain('chain-b.yaml');
   });
 
-  test('an unreadable trigger file is 422 naming the file, as the CLI names it', async () => {
+  test('an unreadable trigger file is served beside the graph with its fix, not refused', async () => {
     const app = await graphApp({ 'broken.json': '{ not json' });
     const response = await app.request('/api/packs/chain/graph?codebaseId=cb-1');
-    expect(response.status).toBe(422);
-    expect(((await response.json()) as { error: string }).error).toContain('broken.json');
+    expect(response.status).toBe(200);
+    const graph = packGraphResponseSchema.parse(await response.json());
+    expect(graph.unreadTriggerFiles).toMatchObject([
+      { file: expect.stringContaining('broken.json'), fix: expect.stringContaining('broken.json') },
+    ]);
   });
 
   test('an unknown codebase or pack returns 404', async () => {

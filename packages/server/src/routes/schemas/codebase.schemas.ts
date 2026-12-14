@@ -53,11 +53,6 @@ export const renameCodebaseBodySchema = z
   .strict()
   .openapi('RenameCodebaseBody');
 
-/** DELETE /api/codebases/:id response. */
-export const deleteCodebaseResponseSchema = z
-  .object({ success: z.boolean() })
-  .openapi('DeleteCodebaseResponse');
-
 /** Response for GET /api/codebases/:id/env — returns only keys, never values */
 export const codebaseEnvVarsResponseSchema = z
   .object({
@@ -84,8 +79,10 @@ export const envVarMutationResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('EnvVarMutationResponse');
 
-export const inspectBaseBranchBodySchema = codebaseSourceSchema.openapi('InspectBaseBranchBody');
+export const inspectBaseBranchBodySchema = codebaseSourceSchema.meta({
+  id: 'InspectBaseBranchBody',
+});
 
-export const inspectBaseBranchResponseSchema = projectBaseBranchInspectionSchema.openapi(
-  'InspectBaseBranchResponse'
-);
+export const inspectBaseBranchResponseSchema = projectBaseBranchInspectionSchema.meta({
+  id: 'InspectBaseBranchResponse',
+});

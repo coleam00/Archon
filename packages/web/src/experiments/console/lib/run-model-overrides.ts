@@ -1,4 +1,4 @@
-import { TIER_ORDER, type TierName } from './tiers';
+import { TIER_ORDER, aliasNameError, type TierName } from './tiers';
 
 export interface RunModelOverrideRow {
   id: number;
@@ -31,13 +31,10 @@ export function collectRunModelOverrides(
     const tier = TIER_ORDER.find(t => t === name);
     if (tier !== undefined) {
       tiers[tier] = spec;
-    } else if (name.startsWith('@') && name.length > 1) {
-      aliases[name] = spec;
     } else {
-      return {
-        ok: false,
-        error: `Model binding '${name}' must be ${TIER_ORDER.join(', ')}, or start with '@'.`,
-      };
+      const nameError = aliasNameError(name);
+      if (nameError !== null) return { ok: false, error: nameError };
+      aliases[name] = spec;
     }
   }
 

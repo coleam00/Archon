@@ -17,12 +17,12 @@ import {
   isHeldByRun,
   listAttentionQueue,
   readAttentionQueueItem,
-  selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
-  type ProjectRef,
   heldRunOf,
 } from '../attention-queue';
+import { selectAttentionQueue } from '../attention-query';
+import { type ProjectRef } from '../project-ref';
 import { watchAttentionQueue, type AttentionStreamLine } from '../attention-watch';
 import {
   emitWorkflowNotice,
@@ -601,7 +601,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const stored = readWorkflowWaitContext(
         (await store.getWorkflowRun(answered.runId))?.metadata.wait
       );
-      if (stored === undefined) throw new Error('Expected the answered wait');
+      if (stored?.kind !== 'attention') throw new Error('Expected the answered wait');
       expect(
         await store.clearWorkflowWaitContext(answered.runId, stored, {
           stepName: 'ask',

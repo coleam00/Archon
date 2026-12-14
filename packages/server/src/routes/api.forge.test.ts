@@ -1,17 +1,24 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, expectTypeOf, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { OpenAPIHono } from '@hono/zod-openapi';
+import { OpenAPIHono, type z } from '@hono/zod-openapi';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { ChangeLookup, ChangeMergeState } from '@archon/adapters/forge-host';
+import type { ChangeLookup, ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
 import {
   forgeSubjectsResponseSchema,
   registerForgeRoutes,
   type DeliveredRun,
   type ForgeRouteDeps,
 } from './api.forge';
-import { CHANGES_KEPT, forgeAnswerFile, keepBounded, type Kept } from './forge-answer-file';
+import {
+  CHANGES_KEPT,
+  changeEntry,
+  forgeAnswerFile,
+  issueEntry,
+  keepBounded,
+  type Kept,
+} from './forge-answer-file';
 
 const track = trackTempRoots();
 
@@ -518,6 +525,13 @@ describe('GET /api/forge/subjects with an answer file', () => {
 });
 
 describe('forgeAnswerFile', () => {
+  test('the cache schemas hold exactly the forge answers they keep', () => {
+    // The schemas restate the forge types for the cache file. Assignment checks only one way,
+    // so a field added to a forge type and missing here would be stripped on every load.
+    expectTypeOf<z.output<typeof issueEntry>>().toEqualTypeOf<Kept<WorkItemAnswer>>();
+    expectTypeOf<z.output<typeof changeEntry>>().toEqualTypeOf<Kept<ChangeMergeState>>();
+  });
+
   test('writes what it learned, failures with their time too, for the next server to load', async () => {
     const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
     const path = join(dir, 'cache', 'forge-subjects.json');

@@ -1,6 +1,6 @@
 {
   "name": "@archon/server",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
@@ -24,11 +24,9 @@
     "@archon/workflows": "workspace:*",
     "@hono/zod-openapi": "^1.4.0",
     "better-auth": "~1.6.22",
-    "dotenv": "^17.2.3",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",
-    "yaml": "^2.8.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -53,6 +51,9 @@
       "src/routes/api.conversations.test.ts"
     ],
     [
+      "src/routes/openapi-defaults.test.ts"
+    ],
+    [
       "src/routes/api.codebases.test.ts"
     ],
     [
@@ -60,6 +61,9 @@
     ],
     [
       "src/routes/api.health.test.ts"
+    ],
+    [
+      "src/routes/api.home-backups.integration.test.ts"
     ],
     [
       "src/routes/api.workflow-runs.test.ts"
@@ -74,6 +78,9 @@
       "src/routes/api.workflow-run-launch.test.ts"
     ],
     [
+      "src/routes/api.workflow-run-launch.schema-field.test.ts"
+    ],
+    [
       "src/routes/api.run-attention.test.ts"
     ],
     [
@@ -84,9 +91,6 @@
     ],
     [
       "src/routes/api.run-control.test.ts"
-    ],
-    [
-      "src/routes/api.run-gates.test.ts"
     ],
     [
       "src/routes/api.providers.test.ts"
@@ -111,6 +115,9 @@
     ],
     [
       "src/services/resource-start-hosting.integration.test.ts"
+    ],
+    [
+      "src/services/webhook-redelivery.integration.test.ts"
     ],
     [
       "src/services/setup-shutdown.integration.test.ts"
@@ -152,12 +159,7 @@
       "src/index.boot.test.ts"
     ],
     [
-      "src/boot/claude-auth-posture.test.ts",
-      "src/boot/codex-auth-posture.test.ts",
       "src/boot/cleanup-env.test.ts"
-    ],
-    [
-      "src/github-auth-bootstrap.test.ts"
     ],
     [
       "src/routes/auth-poll-status.test.ts"
@@ -196,10 +198,10 @@
       "src/routes/schemas/config.schemas.test.ts"
     ],
     [
-      "src/routes/workflow-yaml.test.ts"
+      "src/adapters/web/console-attention.integration.test.ts"
     ],
     [
-      "src/adapters/web/console-attention.integration.test.ts"
+      "src/adapters/web/dashboard-local-wake.integration.test.ts"
     ],
     [
       "src/chat-host/inbound.test.ts"
@@ -227,6 +229,9 @@
     ],
     [
       "src/routes/api.title-credentials.test.ts"
+    ],
+    [
+      "src/token-hygiene.test.ts"
     ]
   ]
 }

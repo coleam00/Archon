@@ -18,7 +18,6 @@ import {
   bindingShellContext,
   hasAuthoredStub,
   loadDryRunCommand,
-  nodeType,
   recordFailed,
   resolveText,
   stubFor,
@@ -26,6 +25,7 @@ import {
   dryRunHandle,
   type DryRunContext,
 } from '../context';
+import { nodeTypeName } from '../../node-type-name';
 import type { DryRunTraceEntry } from '../schemas';
 import { namedStart, ownsBodySessionCursor } from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
@@ -34,7 +34,7 @@ import {
   assertAuthoredOutput,
   authoredOutputReferences,
 } from '../output-provenance';
-import { executeCodeNode } from './exec';
+import { executeCodeNode, scriptRuntimeMismatch } from './exec';
 
 /** An agent or exec node: resolve its text, then hydrate a stub or, with `--exec-code`, run the code. */
 export async function simulateAgentOrExec(
@@ -48,6 +48,13 @@ export async function simulateAgentOrExec(
   const named = isAgentNode(node) ? startNamedResume(node, outputs, ctx) : undefined;
   if (named !== undefined && 'error' in named) {
     recordFailed(node, outputs, ctx, named.error, resolvedText, iteration);
+    return;
+  }
+  const mismatch = isExecNode(node)
+    ? await scriptRuntimeMismatch(node, resolvedText, ctx)
+    : undefined;
+  if (mismatch !== undefined) {
+    recordFailed(node, outputs, ctx, mismatch, resolvedText, iteration);
     return;
   }
   const stub = stubFor(node, ctx, iteration);
@@ -174,7 +181,7 @@ async function executeLocally(
   outputs.set(node.id, { state: 'completed', ...executed });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'completed',
     reason: 'executed locally',
     resolvedText,
@@ -213,7 +220,7 @@ function hydrateStub(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: nodeType(node),
+      nodeType: nodeTypeName(node),
       state: 'stubbed',
       ...(tolerated ? { reason: TOLERATED_STUB_REASON } : {}),
       resolvedText,

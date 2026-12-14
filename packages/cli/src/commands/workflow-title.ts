@@ -6,7 +6,7 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { assertItemKey, itemTitleSchema } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
-import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
+import { type ItemTarget, resolveItemTarget, itemWriteFailed } from './item-target';
 
 export type WorkflowTitleRequest = ItemTarget & { text: string };
 
@@ -26,13 +26,6 @@ export async function workflowTitleCommand(
     else console.log(`Item ${item.key} is titled: ${title.data}`);
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json)
-      await writeJsonLine({
-        ok: false,
-        error: error instanceof NoRunItemError ? 'no_item' : message,
-      });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json);
   }
 }

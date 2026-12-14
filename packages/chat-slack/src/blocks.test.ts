@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { descriptor } from './descriptor';
 
 import {
   buildApprovalBlocks,
-  parseApprovalValue,
+  parseNoticeAction,
   buildApprovalResolutionBlocks,
   buildNoticeTerminalBlocks,
   buildStatusBlocks,
@@ -43,7 +42,7 @@ describe('buildApprovalBlocks', () => {
   test('renders every declared choice and actionable fallback with exact IDs', () => {
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [
         { id: 'approve', label: 'Ship it' },
@@ -54,14 +53,40 @@ describe('buildApprovalBlocks', () => {
     const actions = blocks.find(block => block.type === 'actions');
     expect(actions).toMatchObject({
       elements: [
-        { text: { text: 'Ship it' }, action_id: 'respond:0' },
-        { text: { text: 'Try again' }, action_id: 'respond:1' },
-        { text: { text: 'cancel' }, action_id: 'respond:2' },
+        { text: { text: 'Ship it' }, action_id: 'gate:0' },
+        { text: { text: 'Try again' }, action_id: 'gate:1' },
+        { text: { text: 'cancel' }, action_id: 'gate:2' },
       ],
     });
-    expect(fallbackText).toContain('/archon-workflow respond r1 revise [text]');
+    // A host before answer lines sends none: the decisions stand alone.
     expect(fallbackText).toContain('Try again (revise)');
     expect(fallbackText).not.toContain('reject');
+  });
+
+  test('a gate with no ref has no buttons, only its answer lines', () => {
+    const { runId, message, decisions } = {
+      runId: 'r1',
+      message: 'Choose',
+      decisions: [{ id: 'approve' }],
+    };
+    const { blocks } = buildApprovalBlocks({ runId, message, decisions, answerLines: ['a line'] });
+    expect(blocks.some(block => block.type === 'actions')).toBe(false);
+    expect(JSON.stringify(blocks)).toContain('a line');
+  });
+
+  test("the fallback prints the host's answer lines verbatim", () => {
+    const answerLines = [
+      'approve: `archon workflow answer --ref r1:p1 --choose approve [--text <text>]`',
+      'reject: `archon workflow answer --ref r1:p1 --choose reject [--text <text>]`',
+    ];
+    const { fallbackText } = buildApprovalBlocks({
+      runId: 'r1',
+      ref: 'r1:p1',
+      message: 'Choose',
+      decisions: [{ id: 'approve' }, { id: 'reject' }],
+      answerLines,
+    });
+    expect(fallbackText).toBe(`Approval needed for run r1\nChoose\n${answerLines.join('\n')}`);
   });
 
   test('renders all 26 decisions across bounded action blocks', () => {
@@ -70,7 +95,7 @@ describe('buildApprovalBlocks', () => {
     }));
     const { blocks } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions,
     });
@@ -81,23 +106,30 @@ describe('buildApprovalBlocks', () => {
       actions
         .flatMap(block => block.elements)
         .map(element => ('action_id' in element ? element.action_id : undefined))
-    ).toEqual(decisions.map((_, i) => `respond:${String(i)}`));
+    ).toEqual(decisions.map((_, i) => `gate:${String(i)}`));
     expect(
       actions
         .flatMap(block => block.elements)
         .map(element =>
           'value' in element && typeof element.value === 'string'
-            ? parseApprovalValue(element.value)?.decision
+            ? parseNoticeAction(element.value, 'U1')
             : undefined
         )
-    ).toEqual(decisions.map(d => d.id));
+    ).toEqual(
+      decisions.map(d => ({
+        action: 'answer',
+        ref: 'r1:p1',
+        choose: [d.id],
+        sender: { platformUserId: 'U1' },
+      }))
+    );
   });
 
   test('a 256-character decision ID fits the Slack action transport', () => {
     const decision = 'a'.repeat(256);
     const { blocks } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [{ id: 'approve' }, { id: decision }],
     });
@@ -107,7 +139,7 @@ describe('buildApprovalBlocks', () => {
       if ('action_id' in element) expect(element.action_id?.length).toBeLessThanOrEqual(255);
     }
     expect(actions[0]?.elements[1]).toMatchObject({
-      value: JSON.stringify({ runId: 'r1', nodeId: 'review', decision }),
+      value: JSON.stringify({ action: 'answer', ref: 'r1:p1', choose: [decision] }),
     });
   });
 
@@ -115,19 +147,19 @@ describe('buildApprovalBlocks', () => {
     const decision = 'a'.repeat(2001);
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [{ id: 'approve' }, { id: decision }],
     });
     expect(blocks.some(block => block.type === 'actions')).toBe(false);
-    expect(fallbackText).toContain(`/archon-workflow respond r1 ${decision} [text]`);
+    expect(fallbackText).toContain(decision);
     expect(blocks).toEqual([]);
   });
 
   test('produces section + actions block with both buttons', () => {
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'a1b2c3d4-deadbeef',
-      nodeId: 'review-step',
+      ref: 'a1b2c3d4-deadbeef:p1',
       message: 'Approve the migration?',
       decisions: [{ id: 'approve' }, { id: 'reject' }],
     });
@@ -151,9 +183,9 @@ describe('buildApprovalBlocks', () => {
     expect(actions.type).toBe('actions');
     expect(actions.block_id).toBe('approval:0');
     expect(actions.elements).toHaveLength(2);
-    expect(actions.elements[0]?.action_id).toBe('respond:0');
+    expect(actions.elements[0]?.action_id).toBe('gate:0');
     expect(actions.elements[0]?.style).toBe('primary');
-    expect(actions.elements[1]?.action_id).toBe('respond:1');
+    expect(actions.elements[1]?.action_id).toBe('gate:1');
     expect(actions.elements[1]?.style).toBe('danger');
   });
 });
@@ -162,25 +194,24 @@ describe('buildApprovalResolutionBlocks', () => {
   test('approved variant includes actor and original message, no buttons', () => {
     const { blocks } = buildApprovalResolutionBlocks({
       runId: 'a1b2c3d4-x',
-      nodeId: 'review',
       decision: 'approve',
       actorUserId: 'U123ALICE',
       originalMessage: 'Approve the migration?',
       outcomeNote: 'workflow resumed',
     });
 
-    expect(blocks).toHaveLength(1);
-    const text = (blocks[0] as { text: { text: string } }).text.text;
-    expect(text).toContain('Approved');
-    expect(text).toContain('<@U123ALICE>');
-    expect(text).toContain('Approve the migration?');
-    expect(text).toContain('workflow resumed');
+    // The outcome note has its own section, so a long prompt cannot push it out.
+    expect(blocks).toHaveLength(2);
+    const [intro, note] = blocks.map(block => (block as { text: { text: string } }).text.text);
+    expect(intro).toContain('Approved');
+    expect(intro).toContain('<@U123ALICE>');
+    expect(intro).toContain('Approve the migration?');
+    expect(note).toContain('workflow resumed');
   });
 
   test('rejected variant uses red x and Rejected label', () => {
     const { blocks } = buildApprovalResolutionBlocks({
       runId: 'a1b2c3d4-x',
-      nodeId: 'review',
       decision: 'reject',
       actorUserId: 'U123BOB',
       originalMessage: 'Approve?',
@@ -360,36 +391,19 @@ describe('buildStatusBlocks', () => {
   });
 });
 
-test('approval and recovery hints follow the descriptor prefix', () => {
-  const original = descriptor.workflowCommand.prefix;
-  descriptor.workflowCommand.prefix = '/test-workflow ';
-  try {
-    expect(
-      buildApprovalBlocks({
-        runId: 'run',
-        nodeId: 'review',
-        message: 'Choose',
-        decisions: [{ id: 'approve' }],
-      }).fallbackText
-    ).toBe(
-      'Approval needed for run run\nChoose\napprove: /test-workflow respond run approve [text]'
-    );
-    const recovery = buildStatusBlocks(
-      {
-        runId: 'run',
-        workflowName: 'assist',
-        startedAt: 0,
-        nodes: [],
-        status: 'paused',
-        approvalDeliveryFailed: true,
-      },
-      0
-    );
-    expect(recovery.fallbackText).toContain('`/test-workflow get run`');
-    expect(recovery.fallbackText).toContain('`/test-workflow respond`');
-    expect(JSON.stringify(recovery.blocks)).toContain('`/test-workflow get run`');
-    expect(JSON.stringify(recovery.blocks)).toContain('`/test-workflow respond`');
-  } finally {
-    descriptor.workflowCommand.prefix = original;
-  }
+test('the recovery hint names the CLI command that shows how to answer', () => {
+  const recovery = buildStatusBlocks(
+    {
+      runId: 'run',
+      workflowName: 'assist',
+      startedAt: 0,
+      nodes: [],
+      status: 'paused',
+      approvalDeliveryFailed: true,
+    },
+    0
+  );
+  expect(recovery.fallbackText).toContain('`archon workflow attention run`');
+  expect(recovery.fallbackText).not.toContain('respond`');
+  expect(JSON.stringify(recovery.blocks)).toContain('`archon workflow attention run`');
 });

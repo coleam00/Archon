@@ -6,7 +6,7 @@
 import type { MetricRecordRow } from '@archon/workflows/store';
 import type { SqlDialect } from './adapters/types';
 import { pool, getDialect } from './connection';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 interface MetricCompletionRow {
   id: string;
@@ -71,7 +71,7 @@ export async function listMetricRecords(): Promise<MetricRecordRow[]> {
       codebaseId: row.codebase_id,
       nodeId: row.step_name,
       nodeType: typeof data?.type === 'string' ? data.type : null,
-      completedAt: toHydratedTimestamp(row.created_at).toISOString(),
+      completedAt: toIsoTimestamp(row.created_at),
       ...readMetrics(data),
     };
   });

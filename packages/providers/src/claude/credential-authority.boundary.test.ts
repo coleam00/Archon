@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -237,6 +237,19 @@ for (const key of ['', 'preflight-test-key']) {
   );
 }
 
+// With a key in its env, Claude Code calls the API while it starts and waits for an answer.
+// A stub on 127.0.0.1 refuses the fake key at once, so the test needs no network.
+const api = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch: () =>
+    Response.json(
+      { type: 'error', error: { type: 'authentication_error', message: 'stub' } },
+      { status: 401 }
+    ),
+});
+afterAll(() => api.stop(true));
+
 // Helpers are Bun scripts so the env assertions hold under cmd.exe, which does not expand $VAR.
 // With no env key the helper decides; an env key wins whatever the helper does, so each key
 // runs once, against a helper that fails.
@@ -286,6 +299,7 @@ for (const [credential, helpers] of [
             CLAUDE_CODE_OAUTH_TOKEN: '',
             ANTHROPIC_AUTH_TOKEN: '',
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+            ANTHROPIC_BASE_URL: api.url.toString(),
           };
           env.NODE_OPTIONS = '--no-warnings';
           env.CLAUDE_CODE_ENTRYPOINT = '';

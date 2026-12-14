@@ -19,6 +19,7 @@ import {
 } from './run-config';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
 import { decodeWorkflowRunConfigHandoff } from './run-config-handoff';
+import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 
 const TEST_KEY = 'ab'.repeat(32);
 let previousKey: string | undefined;
@@ -53,7 +54,7 @@ describe('workflow run config', () => {
         assistants: { pi: { model: 'minimax/MiniMax-M3', enableExtensions: false } },
         tiers: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
         aliases: { '@planner': { provider: 'claude', model: 'opus' } },
-        workflows: { quotaMaxAttempts: 3, toolCallAttentionMs: 60000 },
+        workflows: { toolCallAttentionMs: 60000 },
         docs: { path: 'handbook' },
         env: { BENCH_TOKEN: 'top-secret' },
       },
@@ -67,7 +68,7 @@ describe('workflow run config', () => {
         assistants: { pi: { model: 'minimax/MiniMax-M3', enableExtensions: false } },
         tiers: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
         aliases: { '@planner': { provider: 'claude', model: 'opus' } },
-        workflows: { quotaMaxAttempts: 3, toolCallAttentionMs: 60000 },
+        workflows: { toolCallAttentionMs: 60000 },
         docsPath: 'handbook',
         envVars: { BENCH_TOKEN: 'top-secret' },
       },
@@ -147,10 +148,18 @@ describe('workflow run config', () => {
     ).toThrow("both 'assistant' and 'defaultAssistant'");
     expect(() =>
       parseWorkflowRunConfig(
-        { workflows: { quotaMaxAttempts: 2, mystery: true } },
+        { workflows: { autoResumeOnQuotaReset: true, mystery: true } },
         { kind: 'http', label: 'inline' }
       )
     ).toThrow("Invalid run config at 'workflows'");
+    expect(() =>
+      parseWorkflowRunConfig(
+        { workflows: { quotaDeadlineMs: 60_000 } },
+        { kind: 'http', label: 'inline' }
+      )
+    ).toThrow(
+      "Invalid run config at 'workflows': workflows.quotaDeadlineMs has been removed. A run that hits a provider usage limit waits until the reset time the provider reports"
+    );
 
     // Install and repository config only: a sealed run layer is read by older binaries,
     // whose strict schema refuses keys they do not know.
@@ -181,12 +190,17 @@ describe('workflow run config', () => {
     expect(() =>
       parseWorkflowRunConfig({ assistant: 'not-registered' }, { kind: 'http', label: 'inline' })
     ).toThrow("Invalid run config at 'assistant': Unknown provider: 'not-registered'");
-    expect(() =>
-      parseWorkflowRunConfig(
-        { aliases: { planner: { provider: 'claude', model: 'opus' } } },
-        { kind: 'http', label: 'inline' }
-      )
-    ).toThrow("Invalid run config at 'aliases.planner'");
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+    ]) {
+      expect(() =>
+        parseWorkflowRunConfig(
+          { aliases: { [name]: { provider: 'claude', model: 'opus' } } },
+          { kind: 'http', label: 'inline' }
+        )
+      ).toThrow(`Invalid run config at 'aliases.${name}': ${error}`);
+    }
     expect(() =>
       parseWorkflowRunConfig(
         {
@@ -358,6 +372,34 @@ describe('workflow run config', () => {
     expect(() =>
       unsealWorkflowRunConfig({ ...metadata, ciphertext: `${metadata.ciphertext.slice(0, -2)}xx` })
     ).toThrow('could not be decrypted');
+  });
+
+  it('reads a run config sealed before the quota keys were removed, without them', () => {
+    // Written as an older binary sealed it: the layer carries keys this schema no longer has.
+    const metadata = {
+      version: 1 as const,
+      ciphertext: encryptToken(
+        JSON.stringify({
+          workflows: {
+            quotaFallbackDelayMs: 60_000,
+            quotaMaxAttempts: 3,
+            quotaDeadlineMs: 3_600_000,
+            autoResumeOnQuotaReset: false,
+          },
+        }),
+        getEncryptionKey()
+      ),
+      source: { kind: 'cli' as const, label: 'config.yaml' },
+      keys: [
+        'workflows.quotaFallbackDelayMs',
+        'workflows.quotaMaxAttempts',
+        'workflows.quotaDeadlineMs',
+        'workflows.autoResumeOnQuotaReset',
+      ],
+    };
+    expect(unsealWorkflowRunConfig(metadata)).toEqual({
+      workflows: { autoResumeOnQuotaReset: false },
+    });
   });
 
   it('decodes a detached handoff before provider-dependent normalization', () => {

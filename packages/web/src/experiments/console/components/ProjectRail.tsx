@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router';
-import { ChartLine, Factory, Inbox, Settings, PenTool, type LucideIcon } from 'lucide-react';
+import { ChartLine, Factory, Inbox, Settings, type LucideIcon } from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
@@ -10,6 +10,7 @@ import { waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
@@ -149,14 +150,15 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
 /**
  * The Needs you link with how many things wait: what the Needs you page lists, counted from
  * the same read by the same `waitingCount`. It is its own cache entry, outside the
- * `runs` keys every run event refetches, and only the attention stream refreshes it. So the
- * count costs one attention list request when the Console opens and one each time something
- * starts or stops waiting, whatever page is open.
+ * `runs` keys every node event refetches: the attention stream and a run's status changes
+ * refresh it. So the count costs one attention list request when the Console opens and one each
+ * time a run changes status or something starts or stops waiting, whatever page is open.
  */
-function NeedsYouLink(): ReactElement {
-  const { data: count = 0 } = useEntity<number>(K.needsYouCount, async () =>
-    waitingCount(await skill.listRunsNeedingAttention())
+export function NeedsYouLink(): ReactElement {
+  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
+    skill.listRunsNeedingAttention()
   );
+  const count = data === undefined ? 0 : waitingCount(data);
   return (
     <RailNavLink
       to="/console/needs-you"
@@ -377,7 +379,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
                   project={p}
                   selected={scope === p.id}
                   onClick={() => {
-                    navigate(`/console/p/${p.id}`);
+                    navigate(projectPath(p.id));
                   }}
                   onRemove={() => removeProject(p.id)}
                   onRename={name => renameProject(p.id, name)}
@@ -419,13 +421,6 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       <div className="flex flex-col gap-0.5 border-t border-border px-2.5 py-2">
         <NeedsYouLink />
         <RailNavLink to="/console/metrics" icon={ChartLine} label="Metrics" />
-        <RailNavLink
-          to="/console/builder"
-          icon={PenTool}
-          label="Workflow Builder"
-          title="Visual workflow builder (beta)"
-          badge="beta"
-        />
         {/* How it works of the packs projects stage: shown once a project stages one. */}
         {(projects ?? []).some(project => project.itemPacks.length > 0) ? (
           <RailNavLink to="/console/factory" icon={Factory} label="Factory" />

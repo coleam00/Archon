@@ -7,6 +7,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
+import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
 import {
   buildProviderSubprocessEnv,
   providerCredentialInputSchema,
@@ -88,7 +89,13 @@ function startProcess(
   // One logger per process, not a module cache: a logger cached by an earlier caller
   // would outlive any test that replaces createLogger to observe these diagnostics.
   const log = createLogger('core.provider-process');
-  const env = buildProviderSubprocessEnv(options.execContext?.kind === 'container' ? {} : options);
+  // `userCredentials` travel to the plugin as request data, never in its process env.
+  // A container turn's request env is for the container, not this host process, except an
+  // agent node's home handoff (agentArchonHomeEnv): the plugin is the agent's provider, so
+  // it must not see the install's ARCHON_HOME either.
+  const env = buildProviderSubprocessEnv(
+    options.execContext?.kind === 'container' ? { env: agentHomeHandoff(options.env) } : options
+  );
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
     ...collectCredentialValues(
@@ -184,6 +191,9 @@ function startProcess(
         }
       } else await kill();
       // A POSIX group can outlive its plugin leader, including after a successful call.
+      // Once the leader is reaped its PID, and so the group id, may belong to an unrelated
+      // process; this stop is kept because every provider turn's leftovers depend on it.
+      // Issue 7039 replaces it with a holder that keeps the group id ours.
       if (process.platform !== 'win32' || signal?.aborted) await kill();
       await killing;
       await closed;
@@ -384,19 +394,21 @@ export class ProcessAgentProvider implements IAgentProvider {
   }
 
   async listModels(
-    request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
-  ): ReturnType<NonNullable<IAgentProvider['listModels']>> {
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): ReturnType<IAgentProvider['listModels']> {
+    // The plugin process starts with the scope's env, as a turn's does.
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      {},
+      { env: request.env, protectedEnvKeys: request.protectedEnvKeys },
       request.signal
     );
     try {
       return await (await process.connect()).listModels(request);
     } catch (error) {
+      request.signal.throwIfAborted();
       throw await process.failure(error);
     } finally {
       await process.dispose(true);
@@ -415,4 +427,11 @@ export class ProcessAgentProvider implements IAgentProvider {
       await process.dispose(true);
     }
   }
+}
+
+/** The agent home handoff keys `env` carries, and nothing else from it. */
+function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
+  );
 }

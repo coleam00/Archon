@@ -8,7 +8,7 @@ import type { MessageChunk } from '@archon/provider-contract';
 import { getProviderCapabilities, providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
-import { attentionQueueItemForRun } from '@archon/workflows/attention-queue';
+import { attentionQueueItemsForRun } from '@archon/workflows/attention-queue';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -72,6 +72,7 @@ function harness(turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[]): {
       getType: () => 'claude',
       getCapabilities: () => getProviderCapabilities('claude'),
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       sendQuery: async function* (): AsyncGenerator<MessageChunk> {
         const turn = turns[calls++];
         if (turn === 'ok') {
@@ -166,8 +167,8 @@ test('a typed usage limit with a reset waits on the provider it hit, then the co
   });
   if (waiting === null) return;
   expect(
-    await attentionQueueItemForRun({ store, branchOf: async () => null }, waiting)
-  ).toMatchObject({ kind: 'usage_limit', run: { node: 'implement' }, provider: 'codex' });
+    await attentionQueueItemsForRun({ store, branchOf: async () => null }, waiting)
+  ).toMatchObject([{ kind: 'usage_limit', run: { node: 'implement' }, provider: 'codex' }]);
 
   // Nothing is due before the reset: one continuation, at the reset time.
   expect(await wake(engine, store, new Date(Date.parse(resetAt) - 1000), onCodex)).toEqual([]);

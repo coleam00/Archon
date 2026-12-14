@@ -195,17 +195,16 @@ export async function makeFixture(
   git('commit', '-qm', 'fixture');
   git('push', '-q', 'origin', 'main');
 
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TRIGGER_HOST: '',
     DATABASE_URL: '',
     ARCHON_HOME: home,
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
+    // A runner may have no USER to name the operator by.
+    ARCHON_USER_ID: 'checkout-handoff',
   };
   const cli = (cliRoute: CliRoute, args: string[]) => runRoute(env, repo, cliRoute, args);
   const whoami = await cli(route.trigger, ['trigger', 'whoami']);
@@ -319,7 +318,9 @@ export async function startBuild(fixture: Fixture): Promise<void> {
 /** Answer the one open ask with its recommendation; returns what the answer printed. */
 export async function answerTheAsk(fixture: Fixture): Promise<string> {
   const listed = await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json']);
-  const [ask] = (JSON.parse(listed.stdout) as { items: { ref: string }[] }).items;
+  const ask = (JSON.parse(listed.stdout) as { items: { kind: string; ref: string }[] }).items.find(
+    item => item.kind === 'attention'
+  );
   if (ask === undefined) throw new Error(`No open ask: ${listed.stdout}`);
   const answered = await fixture.cli(route.answer, [
     ...['workflow', 'answer', '--ref', ask.ref, '--recommended'],

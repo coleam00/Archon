@@ -71,14 +71,11 @@ const bindingShape = {
    * How many times this binding may start its stage on one item. `reset_on`, a workflow of
    * this pack, starts the count again when a run of it completes on the item; without it
    * the count never resets by itself. Every file the binding is written as shares one count.
-   * `at_limit`, a workflow of this pack, starts on the item in place of a start the limit
-   * refuses, with that start's inputs and uncounted under the limit.
    */
   limit: z
     .object({
       starts: startLimitSchema.shape.starts,
       reset_on: z.string().min(1).optional(),
-      at_limit: z.string().min(1).optional(),
     })
     .strict()
     .optional(),
@@ -255,6 +252,14 @@ export type KindedPackBinding =
   | { kind: 'asks_settled'; binding: PackAsksSettledBinding }
   | { kind: 'fire'; binding: PackFireBinding };
 export type PackBindingKind = KindedPackBinding['kind'];
+
+/**
+ * The outcomes a run-ended binding starts on, in declared order: one trigger file, one graph
+ * arrow and one self-start check each.
+ */
+export function runEndedOutcomes({ outcome }: PackRunEndedBinding['run_ended']): string[] {
+  return typeof outcome === 'string' ? [outcome] : outcome;
+}
 
 /** The one place a binding's kind is read off its shape. */
 export function kindedPackBinding(binding: PackBinding): KindedPackBinding {

@@ -173,17 +173,12 @@ describe('parse warnings channel (#3444)', () => {
     mockLogger.warn.mockClear();
     const yaml = `
 name: parse-warnings
-description: Deprecated interactive declaration, a legacy gate, a legacy loop, and a typo
+description: Deprecated interactive declaration, a legacy gate, and a typo
 interactive: true
 nodes:
   - id: gate
     approval:
       message: "Review?"
-  - id: legacy
-    loop:
-      prompt: p
-      until: DONE
-      max_iterations: 2
   - id: typo
     bash: echo hi
     contxt: fresh
@@ -191,7 +186,7 @@ nodes:
     for (let parse = 0; parse < 2; parse++) {
       const result = parseWorkflow(yaml, 'parse-warnings.yaml');
       expect(result.error).toBeNull();
-      expect(result.warnings).toHaveLength(4);
+      expect(result.warnings).toHaveLength(3);
     }
     expect(mockLogger.warn).not.toHaveBeenCalled();
   });
@@ -438,7 +433,7 @@ describe('unknown key warnings (#2213)', () => {
         'nodes:',
         '  - id: refine',
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "exit 0"',
         '      max_iterations: 3',
         '      interactive: true',
         '      gate_message: continue?',
@@ -458,12 +453,11 @@ describe('unknown key warnings (#2213)', () => {
         '        max_attempts: 2',
       ]);
       // Every key used here IS valid — none should trip the unknown-key check.
-      // The interactive loop, `on_reject`, `capture_response` and the prose `until:`
-      // channel are deliberately deprecated, so this fixture legitimately produces
-      // THOSE warnings too, asserted in their own describe block below.
+      // The interactive loop, `on_reject` and `capture_response` are deliberately
+      // deprecated, so this fixture legitimately produces THOSE warnings too, asserted
+      // in their own describe block below.
       expect(pw.some(w => w.includes('unknown key'))).toBe(false);
       expect(pw).toEqual([
-        expect.stringContaining("Node 'refine': the prose 'loop_group.until' completion signal"),
         expect.stringContaining("Node 'refine': 'loop_group.interactive'"),
         expect.stringContaining("Node 'gate': 'approval.on_reject'"),
         expect.stringContaining("Node 'gate': 'approval.capture_response'"),
@@ -650,34 +644,6 @@ describe('legacy pause and loop deprecation warnings', () => {
       ],
       [
         "Node 'iterate': 'loop_group.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'. It keeps running as before until rewritten.",
-      ],
-    ],
-    [
-      'loop.until',
-      [
-        '  - id: iterate',
-        '    loop:',
-        '      prompt: work',
-        '      until: DONE',
-        '      max_iterations: 3',
-      ],
-      [
-        "Node 'iterate': the prose 'loop.until' completion signal is deprecated. Declare 'loop.until_bash' (deterministic check) or 'loop.until_field' (a declared boolean in output_format) instead (#2707 step 3). While supported, emit legacy signals as '<promise>SIGNAL</promise>' or a final standalone signal line.",
-      ],
-    ],
-    [
-      'loop_group.until',
-      [
-        '  - id: iterate',
-        '    loop_group:',
-        '      until: DONE',
-        '      max_iterations: 3',
-        '      nodes:',
-        '        - id: work',
-        '          prompt: work',
-      ],
-      [
-        "Node 'iterate': the prose 'loop_group.until' completion signal is deprecated. Declare 'loop_group.until_bash' instead — it can read a body node's structured output (e.g. 'value=$body-node.output.field; test \"$value\" = \"true\"') (#2707 step 3). While supported, emit legacy signals as '<promise>SIGNAL</promise>' or a final standalone signal line.",
       ],
     ],
   ];

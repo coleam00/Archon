@@ -1,3 +1,4 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useKeymap, type Binding } from '../lib/keymap';
@@ -5,10 +6,12 @@ import { useRunDetailSelection } from '../lib/use-run-detail-selection';
 import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
 import { RunActionBar } from '../components/RunActionBar';
+import { StuckRunActions } from '../components/StuckRunActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { ApprovalContext } from '../components/ApprovalContext';
 import { ApprovalPanel } from '../components/ApprovalPanel';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
@@ -19,7 +22,7 @@ import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { runMessageConversationId } from '../primitives/run';
+import { projectPath, runMessageConversationId } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
@@ -216,6 +219,7 @@ function useRunDetailData(runId: string | undefined) {
     if (status !== 'running' && status !== 'paused') return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
+      invalidate(K.railAttention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }
@@ -234,7 +238,9 @@ function useRunDetailData(runId: string | undefined) {
       runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
   );
 
-  return { detail, detailError, projectId, project, projectError, messages, artifactFiles };
+  const stuck = useStuckRun(detail?.run);
+
+  return { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck };
 }
 
 function JumpToBottom({
@@ -258,9 +264,13 @@ function JumpToBottom({
   );
 }
 
-/** The approval gate answered in place at the bottom of a paused run's log. */
+/**
+ * The approval gate answered in place at the bottom of a paused run's log. A parent blocked on
+ * sub-runs, including one an older build paused on its gate, is `SubRunsGate`'s.
+ */
 function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
   if (run.status !== 'paused' || run.approval === null || run.approval === undefined) return null;
+  if (run.attention?.kind === 'blocked_on_children') return null;
   return (
     <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4">
       <div className="mb-2 flex items-center gap-2">
@@ -273,6 +283,26 @@ function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | nu
       <div className="mt-2">
         <ApprovalPanel run={run} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * A parent blocked on sub-runs, at the bottom of its log: it takes no answer of its own, so
+ * this links each sub-run, whose own page says what it needs.
+ */
+function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
+  const attention = run.attention;
+  if (run.status !== 'paused' || attention?.kind !== 'blocked_on_children') return null;
+  return (
+    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4 text-console-12">
+      <div className="mb-2 flex items-center gap-2">
+        <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-warning" />
+        <span className="text-console-11 font-semibold uppercase tracking-console-label text-warning">
+          Waiting on sub-runs
+        </span>
+      </div>
+      <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
     </div>
   );
 }
@@ -376,7 +406,7 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailError, projectId, project, projectError, messages, artifactFiles } =
+  const { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck } =
     useRunDetailData(runId);
 
   // Distinct nodes drive the node-filter dropdown — derived from the same fold
@@ -506,7 +536,7 @@ export function RunDetailPage(): ReactElement {
   const detailStatus = detail?.run.status ?? null;
   const isPaused = detailStatus === 'paused';
   const goBack = useCallback((): void => {
-    if (projectId !== undefined) navigate(`/console/p/${projectId}`);
+    if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
   const selectView = useCallback(
@@ -612,14 +642,21 @@ export function RunDetailPage(): ReactElement {
                   showSystem={showSystem}
                   fullPaths={showFullPaths}
                   knownPaths={detail.knownPaths}
-                  live={run.status === 'running' || run.status === 'paused'}
+                  live={
+                    stuck === undefined && (run.status === 'running' || run.status === 'paused')
+                  }
                 />
               </div>
 
               <RunFinishedLine run={run} />
 
-              <ApprovalGate run={run} />
-              <AttentionGate run={run} />
+              {stuck === undefined ? (
+                <>
+                  <ApprovalGate run={run} />
+                  <AttentionGate run={run} />
+                  <SubRunsGate run={run} />
+                </>
+              ) : null}
             </div>
           </div>
         </div>
@@ -656,13 +693,20 @@ export function RunDetailPage(): ReactElement {
       <section className="flex h-full flex-col">
         <RunDetailHeader
           run={run}
+          stuck={stuck}
           projectId={projectId}
           projectName={project?.name ?? detail.run.projectName ?? 'All runs'}
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
-        <RunActionBar run={run} />
+        {stuck === undefined ? (
+          <RunActionBar run={run} />
+        ) : (
+          <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+            <StuckRunActions stuck={stuck} />
+          </div>
+        )}
       </section>
     </StreamContextProvider>
   );

@@ -11,7 +11,7 @@ import type { OverviewLayout } from './overview-layout';
 import type { OverviewView } from './overview-nav';
 
 /**
- * One factor on every duration of the loop: a dot's travel, its rest on a card and the pause
+ * One factor on every duration of a loop, the map's included: a dot's travel, its rest on a card and the pause
  * between loops (owner change 1 of 2026-11-21 made the loop 1.5 times faster). A later change of
  * tempo is this one edit; the values below are the loop at tempo 1.
  */
@@ -25,9 +25,6 @@ const FLOW_MAX_TRAVEL = 3000;
 const FLOW_DWELL_BASE = 900;
 /** The pause after the last dot arrives, before the loop starts again. */
 const FLOW_REST_BASE = 1500;
-
-/** The beat a dot rests on a card at the loop's tempo. */
-export const FLOW_DWELL = FLOW_DWELL_BASE * FLOW_TEMPO;
 
 export interface FlowMove {
   from: string;
@@ -60,13 +57,16 @@ const travelAtTempo1 = (points: readonly Point[]): number =>
 
 /**
  * How long a dot takes along `points` at `tempo`, in ms. The factor applies after the clamps, so
- * they scale with every other duration. The map's dots (`map-flow.ts`) travel at this speed too.
+ * they scale with every other duration. The map's dots (`map-flow.ts`) use it too.
  */
 export const travelMs = (points: readonly Point[], tempo = FLOW_TEMPO): number =>
   travelAtTempo1(points) * tempo;
 
 /** The pause after the last dot arrives, before a loop starts again, at `tempo`. */
 export const flowRestMs = (tempo = FLOW_TEMPO): number => FLOW_REST_BASE * tempo;
+
+/** The beat a dot rests on a card, at `tempo`. */
+export const dwellMs = (tempo = FLOW_TEMPO): number => FLOW_DWELL_BASE * tempo;
 
 /** Points with no two in a row the same: a zero-length run has no direction to round a bend by. */
 function distinct(points: readonly Point[]): Point[] {
@@ -87,7 +87,7 @@ export function overviewFlow(
   tempo = FLOW_TEMPO
 ): OverviewFlow | undefined {
   const travel = (points: readonly Point[]): number => travelMs(points, tempo);
-  const dwell = FLOW_DWELL_BASE * tempo;
+  const dwell = dwellMs(tempo);
   const kindOf = new Map(view.cards.map(card => [card.id, card.kind]));
   const isInput = (id: string): boolean => {
     if (kindOf.has(id)) return kindOf.get(id) === 'input';

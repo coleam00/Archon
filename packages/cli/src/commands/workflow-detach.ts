@@ -1,16 +1,15 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { generatedTaskBranch } from '@archon/isolation';
 import { DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
+import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   getArchonHome,
   BUNDLED_IS_BINARY,
-  expandTilde,
-  isDocker,
   captureDetachedInstallContext,
   type DetachedInstallContext,
 } from '@archon/paths';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as archonPaths from '@archon/paths';
@@ -22,16 +21,17 @@ import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight
 import { resolveRunStartInputs } from '@archon/workflows/pack-settings';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from '../utils/workflow-exit-code';
-import { DETACHED_LAUNCH_TOKEN_ENV, DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
+import { DETACHED_LAUNCH_TOKEN_ENV, detachedChildEnv } from '../utils/detached-run-control';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
 import {
   destinationCorrelationId,
@@ -39,7 +39,6 @@ import {
   getLog,
   printJsonWriteError,
   resolveRunTranscriptPath,
-  spelledForCli,
   withItemHint,
   type RunDestination,
   type WorkflowRunOptions,
@@ -180,16 +179,13 @@ export function buildDetachedRunCmd(
 
 /** Freeze the install key context before a detached child changes cwd. */
 export function resolveDetachedRunEncryptionEnv(
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd()
+  env: NodeJS.ProcessEnv = process.env
 ): DetachedInstallContext {
   return {
     ...captureDetachedInstallContext(env),
-    ARCHON_HOME: isDocker(env)
-      ? getArchonHome(env)
-      : env.ARCHON_HOME
-        ? resolve(cwd, expandTilde(env.ARCHON_HOME))
-        : '',
+    // The home the engine resolves, so an owner launched from an agent's shell (ARCHON_HOME
+    // blank, the home in ARCHON_INSTALL_HOME) still runs with the install's ARCHON_HOME.
+    ARCHON_HOME: getArchonHome(env),
   };
 }
 
@@ -204,13 +200,17 @@ function closeDetachedRunLog(logFd: number | undefined): void {
   }
 }
 
+/** Where a detached run's owner process writes its stdout and stderr. */
+export function detachedRunLogPath(archonHome: string, conversationId: string): string {
+  return join(archonHome, 'logs', `detached-run-${conversationId}.log`);
+}
+
 function openDetachedRunLog(conversationId: string) {
   let logPath: string | null = null;
   let logFd: number | undefined;
   try {
-    const logDir = join(getArchonHome(), 'logs');
-    mkdirSync(logDir, { recursive: true });
-    logPath = join(logDir, `detached-run-${conversationId}.log`);
+    logPath = detachedRunLogPath(getArchonHome(), conversationId);
+    mkdirSync(dirname(logPath), { recursive: true });
     logFd = openSync(logPath, 'a');
     writeSync(
       logFd,
@@ -277,8 +277,7 @@ export async function spawnDetachedWorkflowRun(
     const child = spawn(cmd[0], cmd.slice(1), {
       cwd,
       env: {
-        ...process.env,
-        [DETACHED_RUN_OWNER_ENV]: '1',
+        ...detachedChildEnv(true),
         [DETACHED_LAUNCH_TOKEN_ENV]: launchToken,
         [DETACHED_RESUME_RECEIPT_ENV]: confirmResume ? '1' : '',
         ...(runConfigPayload
@@ -364,31 +363,29 @@ export async function recordDetachedChildStartupFailure(
 }
 
 /**
- * Shared `--detach` front half for `approve`/`reject`/`resume`. Validates the run
- * READ-ONLY via `precheck`, then hands the whole command to a detached child that
- * re-invokes the same argv (minus `--detach`/`--json`) and owns ALL state mutation
- * in its own process group — so killing the shell that hosted the parent cannot
- * zombie the run mid-resume. The parent must never call
- * approveWorkflow/rejectWorkflow/resumeWorkflow itself, or the decision would be
- * recorded twice (mirrors workflowRunCommand's detach shape: the parent does nothing).
+ * The `--detach` front half of `resume`. Validates the run READ-ONLY via `precheck`,
+ * then hands the whole command to a detached child that re-invokes the same argv (minus
+ * `--detach`/`--json`) and owns ALL state mutation in its own process group — so killing
+ * the shell that hosted the parent cannot zombie the run mid-resume. The parent must never
+ * call resumeWorkflow itself (mirrors workflowRunCommand's detach shape: the parent does
+ * nothing).
  *
  * Spawns with the command's `cwd` (falling back to `process.cwd()`), never the run's
  * working_path: the child re-resolves everything by run-id, and a container run's
  * working_path is a distro path the host cannot spawn into (ENOENT → the detach would
  * silently no-op). Reuses upstream's spawnDetachedWorkflowRun, which rebuilds the child
- * command from process.argv. Resume success requires engine admission; the other verbs
- * retain the startup window (#2279). Awaiting that boundary keeps a launch failure from
- * arriving after the parent has already printed `{ ok: true }`.
+ * command from process.argv. Success requires engine admission (#2279). Awaiting that
+ * boundary keeps a launch failure from arriving after the parent has already printed
+ * `{ ok: true }`.
  */
-export async function runDetachedControlCommand(
+export async function runDetachedResume(
   runId: string,
-  action: 'approve' | 'reject' | 'respond' | 'resume',
   json: boolean | undefined,
   cwd: string | undefined,
   precheck: () => Promise<WorkflowRun>
 ): Promise<number> {
   try {
-    const run = await spelledForCli(precheck);
+    const run = await precheck();
     // The caller's --cwd, already resolved by cli.ts — NOT process.cwd(). The
     // appended --cwd is last-wins on the child's argv, so discarding it here
     // strands the child in the parent's directory (possibly outside any git
@@ -400,7 +397,7 @@ export async function runDetachedControlCommand(
       runId,
       [],
       undefined,
-      action === 'resume'
+      true
     );
     if (json) {
       // Through writeJsonLine, like every other --json ack: it writes with a
@@ -409,11 +406,10 @@ export async function runDetachedControlCommand(
       await writeJsonLine({
         ok: true,
         runId,
-        action,
+        action: 'resume',
         detached: true,
         // The child is spawned WITHOUT --json (buildDetachedRunCmd strips it),
-        // so it takes the inline path and DRIVES THE RUN ONWARD — approve's
-        // auto-resume, reject's on_reject rework, resume's re-run. This is the
+        // so it takes the inline path and DRIVES THE RUN ONWARD. This is the
         // opposite of bare `--json`, which withholds continuation on purpose.
         // Surfaced so an automation knows it does not own continuation here.
         continues: true,
@@ -424,7 +420,7 @@ export async function runDetachedControlCommand(
       });
       return 0;
     }
-    console.log(`Started '${action}' for run ${runId} in the background.`);
+    console.log(`Started 'resume' for run ${runId} in the background.`);
     console.log(`Track it with: archon workflow get ${runId}`);
     if (logPath) {
       console.log(`Child output: ${logPath}`);
@@ -437,7 +433,7 @@ export async function runDetachedControlCommand(
     // Precheck failures follow each mode's error contract: --json emits the
     // standard { ok: false } line; human mode throws like the inline path.
     if (json) {
-      await printJsonWriteError(runId, action, error);
+      await printJsonWriteError(runId, 'resume', error);
       return 1;
     }
     throw error;
@@ -462,7 +458,7 @@ export interface DetachedLaunch {
   destination: RunDestination;
   declaration: Pick<ContinuationDeclaration, 'stamp' | 'runId'> | undefined;
   prepared: PreparedRunAiConfiguration;
-  resolvedInputs: Record<string, string> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   runConfig: WorkflowRunConfigInput | undefined;
 }
 
@@ -549,7 +545,7 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
   }
   // `Started` must mean a queryable run, so the row is written before the fork and
   // the child executes it rather than creating its own. Modeled on the
-  // orchestrator's pre-created row (dispatchBackgroundWorkflowOwned), including
+  // orchestrator's pre-created row (`preCreateRun` in core's dispatch/launch.ts), including
   // the stamps the executor only writes when IT creates the row. `working_path` is
   // the one field this process cannot know — the child cuts the worktree — so it
   // stays null until the child fills it in (write-once in the store).
@@ -579,10 +575,13 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
         // Declared inputs (#2554): `$INPUTS` is read off the row, so a pre-created
         // row that omits them starts a run whose inputs silently disappeared.
         ...(resolvedInputs && Object.keys(resolvedInputs).length > 0
-          ? { [SUBRUN_METADATA_KEYS.inputs]: { ...resolvedInputs } }
+          ? runInputsMetadata(resolvedInputs)
           : {}),
         ...(continuationDeclaration
           ? { [CONTINUATION_METADATA_KEY]: continuationDeclaration.stamp }
+          : {}),
+        ...(launch.options.checkoutHandoff
+          ? { [CHECKOUT_HANDOFF_METADATA_KEY]: launch.options.checkoutHandoff }
           : {}),
         ...observesItemMetadata(workflow),
       },
@@ -636,17 +635,24 @@ function buildDetachedChildArgs(
   if (options.conversationId === undefined && childDestination.kind === 'conversation') {
     extraArgs.push('--conversation-id', destinationCorrelationId(childDestination));
   }
-  // Between-run continuation (#2747) — the child re-resolves the adoption
-  // against the live filesystem/database, so pass the declaration through.
-  if (declaration) {
-    extraArgs.push(...continuationChildArgs(declaration));
-  }
-  // Re-pin the source as an ABSOLUTE path (parseArgs is last-wins, same as --cwd).
-  // The original argv may hold a relative `--workflow-source`, and the child is
-  // spawned with a different working directory, so passing it through unresolved
-  // would silently point the child at another directory — or at nothing.
-  if (options.discoveryCwd !== undefined) {
-    extraArgs.push('--workflow-source', options.discoveryCwd);
+  if (options.restartOf !== undefined) {
+    // A nameless `--supersedes` restart: the child re-enters that form, which takes the
+    // workflow, source and lane from this run's record and refuses them as flags. The full
+    // id wins over the operator's possibly-prefixed one (parseArgs is last-wins).
+    extraArgs.push('--supersedes', options.restartOf);
+  } else {
+    // Between-run continuation (#2747) — the child re-resolves the adoption
+    // against the live filesystem/database, so pass the declaration through.
+    if (declaration) {
+      extraArgs.push(...continuationChildArgs(declaration));
+    }
+    // Re-pin the source as an ABSOLUTE path (parseArgs is last-wins, same as --cwd).
+    // The original argv may hold a relative `--workflow-source`, and the child is
+    // spawned with a different working directory, so passing it through unresolved
+    // would silently point the child at another directory — or at nothing.
+    if (options.discoveryCwd !== undefined) {
+      extraArgs.push('--workflow-source', options.discoveryCwd);
+    }
   }
   // Only a row THIS process created is handed over: the child executes it and files
   // its own source capture under that id, so the row and the capture still agree. A

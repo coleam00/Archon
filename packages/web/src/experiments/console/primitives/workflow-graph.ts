@@ -4,17 +4,11 @@
  * production API; we only care about id + dependencies + kind + status.
  */
 
+import type { components } from '@/lib/api.generated';
 import type { RunNodeState } from './event';
 
-export type WorkflowNodeKind =
-  | 'prompt'
-  | 'command'
-  | 'bash'
-  | 'script'
-  | 'approval'
-  | 'wait'
-  | 'loop'
-  | 'cancel';
+/** A node's kind as the server serves it, on the pack graph and the workflow list. */
+export type WorkflowNodeKind = components['schemas']['WorkflowNodeKind'];
 
 export type WorkflowNodeStatus = RunNodeState['state'];
 

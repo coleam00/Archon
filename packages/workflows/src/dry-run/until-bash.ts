@@ -61,7 +61,7 @@ export async function evaluateLoopCompletion(
     ctx.execCode &&
     control.until_bash !== undefined &&
     ctx.generatedOutputs.has(hydrated) &&
-    (completion.kind === 'field' || completion.kind === 'signal')
+    completion.kind === 'field'
   )
     throw new DryRunProbeOperationalError(
       `Node '${node.id}' completion requires an authored or executed output, not a generated placeholder`
@@ -232,7 +232,7 @@ async function executeProbe(
       env,
       timeout,
       maxBuffer: NODE_OUTPUT_MAX_BYTES,
-      // Windows has no POSIX lifeline; retain its existing whole-tree timeout mode.
+      // Windows has no keeper to end leftovers at exit; keep its whole-tree timeout mode.
       node:
         process.platform === 'win32' ? { recorder: undefined, endTreeOnTimeout: true } : undefined,
     });
@@ -246,7 +246,8 @@ async function executeProbe(
       hostSpawnFailure({ kind: 'host' }, failure),
       'sh',
       command,
-      label
+      label,
+      ctx.execWorkspace
     );
     if (spawnMessage !== undefined) throw new Error(spawnMessage);
     if (

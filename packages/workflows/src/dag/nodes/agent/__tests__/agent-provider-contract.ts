@@ -52,6 +52,7 @@ export function registerProviderEventsTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -221,6 +222,7 @@ export function registerCostTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -264,6 +266,35 @@ export function registerCostTests() {
         node_counts: { completed: 1, failed: 0, skipped: 0, total: 1 },
         result_commit: expect.anything(),
         change_size: null,
+      });
+    });
+
+    it('never adds a negative cost and records the node cost as partial', async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'done' };
+        yield { type: 'result', sessionId: 'sid-cost', cost: 0.003 };
+        yield { type: 'result', sessionId: 'sid-cost', cost: -0.5 };
+      });
+      const store = createMockStore();
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-negative-cost',
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Do thing.' } }],
+          },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+
+      const completed = persistedEvents(store).find(
+        e => e.event_type === 'node_completed' && e.step_name === 'step'
+      );
+      expect(completed?.data).toMatchObject({
+        cost_usd: 0.003,
+        spend: { costUsd: { partial: true } },
       });
     });
 
@@ -350,7 +381,7 @@ export function registerCostTests() {
             cost: callCount < 3 ? 0.001 : 0.002,
           };
         } else {
-          yield { type: 'agent_message_chunk', text: 'All done! <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'All done!' };
           yield {
             type: 'result',
             sessionId: `loop-sid-${String(callCount)}`,
@@ -378,7 +409,8 @@ export function registerCostTests() {
                 loop: {
                   fresh_context: false,
                   prompt: 'Work.',
-                  until: 'COMPLETE',
+                  // The cwd counts iterations; the fourth completes the loop.
+                  until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 4',
                   max_iterations: 5,
                 },
               },
@@ -390,11 +422,6 @@ export function registerCostTests() {
 
       // The final NaN is omitted without erasing the first three iterations.
       expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.004 }]);
-      expect(
-        (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-          call => call[1] === 'loop_node.usage_cost_invalid_ignored'
-        )
-      ).toBe(true);
 
       // The loop's own terminal row carries the cumulative total once, and its
       // per-iteration rows carry duration only (#3508). Nothing on the path restates
@@ -487,7 +514,13 @@ export function registerSessionRecordTests() {
                   kind: 'loop',
                   depends_on: ['plan'],
                   output_type: 'work',
-                  loop: { prompt: 'work', until: 'DONE', max_iterations: 5, fresh_context: true },
+                  loop: {
+                    prompt: 'work',
+                    // The cwd counts iterations; the third completes the loop.
+                    until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
+                    max_iterations: 5,
+                    fresh_context: true,
+                  },
                 },
               ],
             },
@@ -562,7 +595,13 @@ export function registerSessionRecordTests() {
                 {
                   id: 'work',
                   kind: 'loop',
-                  loop: { prompt: 'work', until: 'DONE', max_iterations: 5, fresh_context: true },
+                  loop: {
+                    prompt: 'work',
+                    // The cwd counts iterations; the third completes the loop.
+                    until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
+                    max_iterations: 5,
+                    fresh_context: true,
+                  },
                 },
               ],
             },

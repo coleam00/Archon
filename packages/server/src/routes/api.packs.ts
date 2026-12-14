@@ -9,7 +9,6 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { isAbsolute } from 'node:path';
-import { TriggerFileError } from '@archon/core/workflows/run-ended';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { PackNotFoundError, type PackGraph } from '@archon/workflows/pack-graph';
 import type { Context } from 'hono';
@@ -40,9 +39,7 @@ const packGraphQuerySchema = z.object({
 const packReadErrors = {
   400: jsonError('workflowSource is not an absolute path'),
   404: jsonError('Codebase not found, or no workflow of the pack was found'),
-  422: jsonError(
-    'A trigger file in the install cannot be read, or the store cannot hold run-ended bindings; the error names the file'
-  ),
+  422: jsonError('The store cannot hold run-ended bindings; the error names the trigger files'),
   500: jsonError('Server error'),
 };
 
@@ -80,8 +77,8 @@ async function answerPackRead(
     return c.json(await read(cwd, pack, workflowSource));
   } catch (error) {
     if (error instanceof PackNotFoundError) return apiError(c, 404, error.message);
-    // The operator's own files: the message names the file and what to fix, as the CLI does.
-    if (error instanceof TriggerFileError || error instanceof FileStoreUnsupportedError) {
+    // The operator's own files: the message names them and what to fix, as the CLI does.
+    if (error instanceof FileStoreUnsupportedError) {
       getLog().warn({ err: error, codebaseId, pack }, 'read_pack_graph_refused');
       return apiError(c, 422, error.message);
     }

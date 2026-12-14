@@ -30,6 +30,9 @@ export const codebaseRowSchema = z.object({
 export type Codebase = z.infer<typeof codebaseRowSchema>;
 
 export const projectBaseBranchInspectionSchema = z.discriminatedUnion('kind', [
+  // A local path already registered: adding it answers with that project unchanged.
+  z.object({ kind: z.literal('registered') }),
+  // A local path in no git repository: it registers only as a chosen folder project.
   z.object({ kind: z.literal('folder') }),
   z.object({
     kind: z.literal('repo'),
