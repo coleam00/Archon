@@ -159,7 +159,7 @@ export function runOperatorConformance(
       const { createWorkflowDeps, createWorkflowStore } = await import(
         '../workflows/store-adapter'
       );
-      const { refusedStartDeps } = await import('./trigger-operations');
+      const { triggerRetryDeps } = await import('./trigger-operations');
       const { createCodebase } = await import('../db/codebases');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost } = await import('../workflows/resource-start-host');
@@ -173,7 +173,7 @@ export function runOperatorConformance(
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         // No surface starts what a retry writes here; its host's drain would.
-        ...refusedStartDeps({ deps: { ...createWorkflowDeps(), store }, records }),
+        ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {

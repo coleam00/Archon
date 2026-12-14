@@ -7,7 +7,7 @@ import {
   leasedResumeCursor,
   type RunOwnerLease,
 } from '@archon/workflows/store';
-import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { spellRunCommand } from '@archon/workflows/deps';
 import { resumeRefusalOf, type ResumeRefusal } from '../../operations/workflow/resume-refusal';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
@@ -145,7 +145,7 @@ async function noticeIgnoredOverrides(
   resumableRun: WorkflowRun
 ): Promise<void> {
   const resumeStateLabel = formatResumableRunState(resumableRun.status);
-  const abandon = spellWorkflowCommand(platform, `abandon ${resumableRun.id}`);
+  const abandon = spellRunCommand(platform, 'abandon', resumableRun.id);
   const suppliedModelBindingNames = [
     ...Object.keys(options?.modelOverrides?.tiers ?? {}),
     ...Object.keys(options?.modelOverrides?.aliases ?? {}),

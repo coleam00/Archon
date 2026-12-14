@@ -659,7 +659,7 @@ describe('workflowStatusCommand', () => {
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
     expect(printed).toContain('resume: archon workflow resume run-orphan');
-    expect(printed).toContain('abandon: archon workflow abandon run-orphan');
+    expect(printed).toContain('abandon: archon workflow abandon --run run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.
     expect((await host.deps.store.getWorkflowRun('run-orphan'))?.status).toBe('running');
@@ -1536,7 +1536,7 @@ describe('workflowGetCommand', () => {
       .map((call: unknown[]) => String(call[0]))
       .join('\n');
     expect(printed).toContain(
-      'Abandon: archon workflow abandon c9d8e7f6-1111-2222-3333-444455556666'
+      'Abandon: archon workflow abandon --run c9d8e7f6-1111-2222-3333-444455556666'
     );
     expect(printed).not.toContain('/workflow ');
   });

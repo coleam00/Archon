@@ -24,7 +24,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, signal, cancel), whose scope is their input',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, signal, cancel, pause), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -208,13 +208,12 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--as <name>',
     description:
-      "For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
+      "For 'workflow answer/rule/end/link': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked; refused at a gate)",
     owners: [
       { command: 'workflow', subcommand: 'answer' },
       { command: 'workflow', subcommand: 'rule' },
       { command: 'workflow', subcommand: 'end' },
       { command: 'workflow', subcommand: 'link' },
-      { command: 'workflow', subcommand: 'pause' },
     ],
   },
   {
@@ -254,7 +253,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
@@ -267,7 +266,6 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'priority' },
       { command: 'workflow', subcommand: 'link' },
       { command: 'workflow', subcommand: 'wait' },
-      { command: 'workflow', subcommand: 'abandon' },
       { command: 'trigger', subcommand: 'fire' },
     ],
   },

@@ -168,7 +168,10 @@ export function withNoWakerItem<
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
       ...(await noWakerItems(store, {
-        absence: now => wakerAbsence(now),
+        absence: async now => {
+          const verdict = await wakerAbsence(now);
+          return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
+        },
         // Every due run, not one pass's batch, so each reader can find their own among them.
         due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
         // Loaded only once no waker passes, so an ordinary read pays nothing for it.

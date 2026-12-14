@@ -55,7 +55,6 @@ export const WORKFLOW_PERSISTENCE_CONSUMERS = [
   'packages/cli/src/commands/workflow-query.ts',
   'packages/cli/src/commands/workflow-control.ts',
   'packages/cli/src/commands/workflow-item-runs.ts',
-  'packages/cli/src/commands/workflow-run-stop.ts',
   'packages/cli/src/commands/trigger.ts',
   'packages/cli/src/commands/trigger-receipt.ts',
   'packages/cli/src/commands/trigger-operation-text.ts',

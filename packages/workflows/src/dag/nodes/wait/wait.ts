@@ -15,7 +15,7 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from '../../../node-event-write';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '../../../deps';
+import { type WorkflowCommandSurface, spellRunCommand } from '../../../deps';
 import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
@@ -461,6 +461,6 @@ export function attentionNotification(
     `⏸️ **Workflow run \`${runId}\` needs attention**`,
     ...changed,
     wait.message,
-    [...answer, `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``].join('\n'),
+    [...answer, `Abandon: \`${spellRunCommand(surface, 'abandon', runId)}\``].join('\n'),
   ].join('\n\n');
 }

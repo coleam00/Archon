@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import type { RefusedStartRefusal } from './trigger-operations';
+import type { TriggerRetryRefusal } from './trigger-operations';
 
 /** The trigger operations' fixtures, over the install `host` opens. */
 export function triggerConformance(host: ConformanceHost): void {
@@ -92,14 +92,14 @@ export function triggerConformance(host: ConformanceHost): void {
     }
 
     // The message is prose for whoever reads it, so only its presence is compared.
-    const refused = (code: RefusedStartRefusal['code'], fields: object = {}): SurfaceOutcome => ({
+    const refused = (code: TriggerRetryRefusal['code'], fields: object = {}): SurfaceOutcome => ({
       ok: false,
-      refusal: { code, message: expect.any(String), ...fields } as RefusedStartRefusal,
+      refusal: { code, message: expect.any(String), ...fields } as TriggerRetryRefusal,
     });
 
     test('a refused webhook start starts again as recorded, once; a second retry replays it', async () => {
       const refusedId = await refusedDelivery();
-      const first = await call('retryRefusedStart', { receipt: refusedId });
+      const first = await call('triggerRetry', { receipt: refusedId });
       const start = {
         receiptId: expect.any(String),
         outcome: 'matched',
@@ -144,7 +144,7 @@ export function triggerConformance(host: ConformanceHost): void {
       // The refused receipt keeps its refusal.
       expect((await host.store.getStartReceipt(refusedId))?.bindings[0]?.status).toBe('rejected');
 
-      expect(await call('retryRefusedStart', { receipt: refusedId, binding: 'build' })).toEqual({
+      expect(await call('triggerRetry', { receipt: refusedId, binding: 'build' })).toEqual({
         ok: true,
         result: expect.objectContaining({ receiptId, replay: true, retries: refusedId }),
       });
@@ -153,8 +153,8 @@ export function triggerConformance(host: ConformanceHost): void {
     test('two retries of one start at once write one receipt, and the other is its replay', async () => {
       const refusedId = await refusedDelivery();
       const both = await Promise.all([
-        host.deps.refusedStarts.retry(refusedId, undefined),
-        host.deps.refusedStarts.retry(refusedId, undefined),
+        host.deps.triggerRetry.retry(refusedId, undefined),
+        host.deps.triggerRetry.retry(refusedId, undefined),
       ]);
       const written = both.map(result => (result.kind === 'retried' ? result : undefined));
       expect(new Set(written.map(result => result?.receiptId)).size).toBe(1);
@@ -162,30 +162,35 @@ export function triggerConformance(host: ConformanceHost): void {
     });
 
     test('names what it cannot retry', async () => {
-      expect(await call('retryRefusedStart', { receipt: crypto.randomUUID() })).toEqual(
+      expect(await call('triggerRetry', { receipt: crypto.randomUUID() })).toEqual(
         refused('unknown_receipt')
       );
       const refusedId = await refusedDelivery();
-      const retried = await call('retryRefusedStart', { receipt: refusedId });
+      const retried = await call('triggerRetry', { receipt: refusedId });
       if (!retried.ok) throw new Error('the retry was refused');
       // The retry's own start is pending, not refused.
       const { receiptId } = retried.result as { receiptId: string };
-      expect(await call('retryRefusedStart', { receipt: receiptId })).toEqual(
-        refused('not_refused')
-      );
-      expect(await call('retryRefusedStart', { receipt: refusedId, binding: 'other' })).toEqual(
+      expect(await call('triggerRetry', { receipt: receiptId })).toEqual(refused('not_refused'));
+      expect(await call('triggerRetry', { receipt: refusedId, binding: 'other' })).toEqual(
         refused('not_refused')
       );
       // Refused while mapping: no start was recorded to start again.
       const unmapped = await refusedWhileMapping(['label']);
-      expect(await call('retryRefusedStart', { receipt: unmapped })).toEqual(
-        refused('not_retryable')
-      );
+      expect(await call('triggerRetry', { receipt: unmapped })).toEqual(refused('not_retryable'));
       const several = await refusedWhileMapping(['a', 'b']);
-      expect(await call('retryRefusedStart', { receipt: several })).toEqual(
+      expect(await call('triggerRetry', { receipt: several })).toEqual(
         refused('binding_required', { refused: ['a', 'b'] })
       );
-      expect(await call('retryRefusedStart', { receipt: refusedId, extra: true })).toEqual(
+      expect(await call('triggerRetry', { receipt: refusedId, extra: true })).toEqual(
+        refused('input_invalid')
+      );
+      // By a stopped item's ref: a ref of another kind, or a run that does not exist, names none.
+      expect(await call('triggerRetry', { ref: `stopped:${crypto.randomUUID()}` })).toEqual(
+        refused('unknown_ref')
+      );
+      expect(await call('triggerRetry', { ref: 'not-a-stop' })).toEqual(refused('unknown_ref'));
+      // One target at a time.
+      expect(await call('triggerRetry', { receipt: refusedId, ref: 'stopped:x' })).toEqual(
         refused('input_invalid')
       );
     });

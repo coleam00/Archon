@@ -1,16 +1,11 @@
 import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
-import * as workflowDb from '@archon/core/db/workflows';
 import { requestEndTurn, type EndTurnRefusalReason } from '@archon/core/operations/end-turn';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
-  AbandonOwnerNotStoppedError,
-  AbandonRefusedError,
   resumeRefusalOf,
   type ResumeRefusal,
-  describeAbandonOwner,
-  describeReleasedWorktrees,
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
@@ -115,25 +110,6 @@ const requestEndTurnRoute = createRoute({
   },
 });
 
-const abandonWorkflowRunRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/runs/{runId}/abandon',
-  tags: ['Workflows'],
-  summary: 'Abandon a workflow run (mark as cancelled)',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunActionResponseSchema } },
-      description: 'Abandoned',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    409: jsonError('Abandonment or worktree release refused; inspect the reported reason'),
-    500: jsonError('Server error'),
-  },
-});
-
 const resetWorkflowNodeSessionsRoute = createRoute({
   method: 'delete',
   path: '/api/workflows/{name}/node-sessions',
@@ -164,15 +140,12 @@ export function registerRunControlRoutes(
     operations,
     webAdapter,
   }: {
-    operations: Pick<
-      WorkflowOperations,
-      'assertRunActionAllowed' | 'resumeWorkflow' | 'abandonWorkflow'
-    >;
+    operations: Pick<WorkflowOperations, 'assertRunActionAllowed' | 'resumeWorkflow'>;
     webAdapter: WebAdapter;
   }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { assertRunActionAllowed, resumeWorkflow, abandonWorkflow } = operations;
+  const { assertRunActionAllowed, resumeWorkflow } = operations;
   // Ending a turn follows the cancel rule, but the refusal names what the caller asked for.
   const assertEndTurnAllowed = async (
     run: Parameters<WorkflowOperations['assertRunActionAllowed']>[0],
@@ -257,39 +230,6 @@ export function registerRunControlRoutes(
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
       getLog().error({ err: error, runId }, 'api.workflow_run_end_turn_failed');
       return apiError(c, 500, 'Failed to record end-turn request');
-    }
-  });
-
-  // POST /api/workflows/runs/:runId/abandon - Abandon a workflow run
-  registerOpenApiRoute(abandonWorkflowRunRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const { cascadeFailures, cleanupWarnings, releasedWorktrees, blockedParentRunId, owner } =
-        await abandonWorkflow(runId, await resolveRunActor(c));
-      let message = [
-        ...describeAbandonOwner(owner),
-        `Abandoned workflow: ${run.workflow_name}`,
-        ...describeReleasedWorktrees(releasedWorktrees),
-      ].join(' ');
-      for (const warning of cleanupWarnings ?? []) message += ` — warning: ${warning}`;
-      if (cascadeFailures > 0) {
-        message += ` — warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running`;
-      }
-      if (blockedParentRunId) {
-        message += ` — parent run ${blockedParentRunId} was blocked on this sub-run and stays paused; resume it so it reads this sub-run's outcome, or abandon it too`;
-      }
-      return c.json({ success: true, message });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof AbandonOwnerNotStoppedError || error instanceof AbandonRefusedError) {
-        return apiError(c, 409, error.message);
-      }
-      getLog().error({ err: error, runId }, 'api.workflow_run_abandon_failed');
-      return apiError(c, 500, 'Failed to abandon workflow run');
     }
   });
 }

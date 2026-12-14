@@ -29,6 +29,7 @@ import {
   workflowOperationErrorMessage,
   type WorkflowOperations,
 } from '../operations/workflow-operations';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 const log = createLogger('orchestrator.attention_tool');
 
@@ -199,13 +200,13 @@ const HOW_TO_ANSWER: Record<AttentionQueueItem['kind'], string> = {
   stalled:
     'kind stalled is a running run whose open calls (calls) made no progress since quietSince. It takes no answer: tell the user what is open; they stop that one process, end the turn with archon workflow end-turn <run.id>, which discards its unfinished work, or keep waiting.',
   owner_lost:
-    'kind owner_lost is a run whose process is gone and that still holds its item and resource slot. It takes no answer: tell the user to resume or abandon it (archon workflow resume|abandon <run.id>), or, for an admitted start no process runs (start set), to run archon trigger execute <start.requestId> --host <start.hostId> once. Archon never ends it by itself.',
+    'kind owner_lost is a run whose process is gone and that still holds its item and resource slot. It takes no answer: tell the user to resume or abandon it (archon workflow resume <run.id>, or archon workflow abandon --run <run.id>), or, for an admitted start no process runs (start set), to run archon trigger execute <start.requestId> --host <start.hostId> once. Archon never ends it by itself.',
   overdue_wait:
     'kind overdue_wait is an item whose waits (waits) a completed run left are past their deadline. It takes no answer: the awaited event still meets it, a new run of waitingIn.workflow on the item replaces it, or archon workflow withdraw --ref <ref> closes it.',
   stopped:
     'kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
   run_failed:
-    "kind run_failed is a failed top-level run (failedIn, failed.error) that no stop shows: it only observes its item (item set), it ran on no item, or it failed at launch, before its first node, whatever the state of its item. It takes no answer: tell the user what failed and only the ways to clear it that the entry allows. A later run of that workflow clears it (on the same item, or for a run on no item in the same project): with restart record, archon workflow run --supersedes <failedIn.runId>; with restart binding (a run on a pull request's head, which that command refuses), a new event its binding matches. Resuming it (archon workflow resume <failedIn.runId>) clears it only when resumable is true; abandoning it (archon workflow abandon <failedIn.runId>) always does.",
+    "kind run_failed is a failed top-level run (failedIn, failed.error) that no stop shows: it only observes its item (item set), it ran on no item, or it failed at launch, before its first node, whatever the state of its item. It takes no answer: tell the user what failed and only the ways to clear it that the entry allows. A later run of that workflow clears it (on the same item, or for a run on no item in the same project): with restart record, archon workflow run --supersedes <failedIn.runId>; with restart binding (a run on a pull request's head, which that command refuses), a new event its binding matches. Resuming it (archon workflow resume <failedIn.runId>) clears it only when resumable is true; abandoning it (archon workflow abandon --run <failedIn.runId>) always does.",
   refused_start:
     'kind refused_start is a start that was refused (start.reason, start.reasonText) and that no step on its item has answered since. It takes no answer: tell the user what to fix; a step on the item, or the binding starting again, closes it; archon trigger inspect <start.receiptId> shows the refusal.',
   preparation_lost:
@@ -277,7 +278,7 @@ function failedStopText(
   const next =
     unknown === undefined
       ? `start it again with archon workflow run --supersedes ${runId}, which closes this`
-      : `${unknown.length === 0 ? 'its outcome is' : `the outcome of ${unknown.join(', ')} is`} unknown, so check what it did, then resume it with archon workflow resume ${runId} or abandon it with archon workflow abandon ${runId}`;
+      : `${unknown.length === 0 ? 'its outcome is' : `the outcome of ${unknown.join(', ')} is`} unknown, so check what it did, then resume it with archon workflow resume ${runId} or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
   return `attention: item '${ref}' stopped: run ${runId} (${workflow}) failed${failed.error === null ? '' : `: ${failed.error}`}. It takes no answer: ${next}.`;
 }
 

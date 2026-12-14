@@ -269,7 +269,11 @@ test('renderer failures do not poison subsequent events', async () => {
 for (const response of [
   { status: 'rejected', reason: 'not_allowed' },
   { status: 'forbidden', message: 'Only the starter or an admin' },
-  { status: 'refused', message: 'No owner answered', abandonHint: 'archon workflow abandon run' },
+  {
+    status: 'refused',
+    message: 'No owner answered',
+    abandonHint: 'archon workflow abandon --run run',
+  },
 ] satisfies ChatRunActionResponse[]) {
   for (const action of ['cancel:run', 'gate:0']) {
     test(`${action} renders host ${response.status} without editing controls`, async () => {
