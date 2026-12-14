@@ -261,7 +261,7 @@ describe('home-paths', () => {
   describe('getCredentialKeyPath', () => {
     test('returns credential-key inside ARCHON_HOME', () => {
       process.env.ARCHON_HOME = '/custom/archon';
-      expect(getCredentialKeyPath()).toBe(join('/custom/archon', 'credential-key'));
+      expect(getCredentialKeyPath()).toBe(join(resolve('/custom/archon'), 'credential-key'));
     });
   });
 

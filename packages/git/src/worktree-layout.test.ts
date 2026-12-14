@@ -71,11 +71,11 @@ describe('git utilities', () => {
     });
 
     test('workspace-scoped path honors ARCHON_HOME override', () => {
-      process.env.ARCHON_HOME = join('/', 'custom', 'archon');
-      const repoPath = join('/', 'custom', 'archon', 'workspaces', 'acme', 'widget', 'source');
+      process.env.ARCHON_HOME = CUSTOM_HOME;
+      const repoPath = join(CUSTOM_HOME, 'workspaces', 'acme', 'widget', 'source');
       const result = git.getWorktreeBase(repo(repoPath));
       expect(result).toEqual({
-        base: join('/', 'custom', 'archon', 'workspaces', 'acme', 'widget', 'worktrees'),
+        base: join(CUSTOM_HOME, 'workspaces', 'acme', 'widget', 'worktrees'),
         layout: 'workspace-scoped',
       });
     });
