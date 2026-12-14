@@ -48,30 +48,33 @@ function runTreeCancellationWarnings(
   ];
 }
 
-const STOP_TEXT: Record<RunCancelled['stop'], (run: RunCancelled) => string[]> = {
-  pending: run => [
-    `Cancelled pending workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    'It was cancelled before its workflow started; no process was stopped.',
-  ],
-  cooperative: run => [
-    `Cancelled workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    'Its executor stops at its next status check.',
-  ],
-  stopped: run => [
-    `Cancelled detached workflow run: ${run.runId}`,
-    `Workflow: ${run.workflowName}`,
-    `Run owner (pid ${String(run.pid)}) stopped before run state was changed.`,
-  ],
-};
-
 function cancelledLines(run: RunCancelled): string[] {
-  return [
-    ...STOP_TEXT[run.stop](run),
-    ...run.cleanupWarnings.map(warning => `Warning: ${warning}`),
-    ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, run.blockedParentRunId ?? null),
-  ];
+  const head = [`Workflow: ${run.workflowName}`];
+  const warnings = run.cleanupWarnings.map(warning => `Warning: ${warning}`);
+  switch (run.stop) {
+    case 'pending':
+      return [
+        `Cancelled pending workflow run: ${run.runId}`,
+        ...head,
+        'It was cancelled before its workflow started; no process was stopped.',
+        ...warnings,
+      ];
+    case 'cooperative':
+      return [
+        `Cancelled workflow run: ${run.runId}`,
+        ...head,
+        'Its executor stops at its next status check.',
+        ...warnings,
+      ];
+    case 'stopped':
+      return [
+        `Cancelled detached workflow run: ${run.runId}`,
+        ...head,
+        `Run owner (pid ${String(run.pid)}) stopped before run state was changed.`,
+        ...warnings,
+        ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, run.blockedParentRunId ?? null),
+      ];
+  }
 }
 
 function abandonedLines(run: RunAbandoned): string[] {
@@ -103,17 +106,31 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
 
 /**
  * A refusal that lists runs says which; a partial `all` (`some_refused`) prints `acted`, the
- * lines of each run it did act on.
+ * lines of each run it did act on, then `after`.
  */
 function refusalText(
   refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal | RunResumeRefusal,
-  acted: string[][]
+  acted: string[][],
+  after: string[] = []
 ): string {
   const lines = [`Error: ${refusal.message}`];
   if (refusal.code === 'no_run' || refusal.code === 'several_runs')
     lines.push(...refusal.runs.map(itemRunLine));
   for (const run of acted) lines.push('', ...run);
+  lines.push(...after);
   return lines.join('\n');
+}
+
+/** The abandon command for each refused cancel whose `next` is abandon, as the engine said. */
+function cancelAbandonLines(refusal: RunCancelRefusal): string[] {
+  const refused = refusal.code === 'some_refused' ? refusal.refused.map(r => r.refusal) : [refusal];
+  return refused.flatMap(one =>
+    'next' in one && one.next === 'abandon'
+      ? [
+          `Only once you have confirmed its process is gone, abandon run ${one.runId}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', one.runId)}`,
+        ]
+      : []
+  );
 }
 
 /** A resumed run continues in a detached owner; it says how to follow it. */
@@ -136,7 +153,8 @@ export const RUN_OPERATION_TEXT: {
     refusal: refusal =>
       refusalText(
         refusal,
-        refusal.code === 'some_refused' ? refusal.cancelled.map(cancelledLines) : []
+        refusal.code === 'some_refused' ? refusal.cancelled.map(cancelledLines) : [],
+        cancelAbandonLines(refusal)
       ),
   },
   run_abandon: {

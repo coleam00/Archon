@@ -15,11 +15,7 @@ import * as userDb from '@archon/core/db/users';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import * as workflowDb from '@archon/core/db/workflows';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
-import {
-  CancelRefusedError,
-  resumeRefusalOf,
-  type ResumeRefusal,
-} from '@archon/core/operations/workflow-operations';
+import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
@@ -186,36 +182,62 @@ export function registerChatInbound(
       result: { kind: 'answered', ...continued(await continueRun(result.runId, actor, 'answer')) },
     };
   };
+  // Cancel goes through the run-cancel operation every surface calls; `next` is the engine's
+  // word on whether abandon follows a refusal, and only its spelling is this platform's.
   const cancelRun = async (
     operations: Operations,
     action: Extract<ChatRunAction, { action: 'cancel' }>,
     actor: RunActor
   ): Promise<ChatRunActionResponse> => {
-    const result = await operations.cancelWorkflow(action.runId, actor);
-    switch (result.kind) {
+    const outcome = await invokeOperation(
+      operatorOperations.run_cancel,
+      {
+        runTargets: {
+          store: createWorkflowStore(),
+          codebases: createWorkflowHostStore().codebases,
+        },
+        operations,
+      },
+      { run: action.runId },
+      actor,
+      descriptor.id
+    );
+    if (!outcome.ok) {
+      const { refusal } = outcome;
+      if (refusal.code === 'not_permitted')
+        return { status: 'forbidden', message: refusal.message };
+      return {
+        status: 'refused',
+        message: refusal.message,
+        ...('next' in refusal && refusal.next === 'abandon'
+          ? {
+              abandonHint: `Use ${spellRunCommand(platform, 'abandon', action.runId)} only after confirming the owner is gone.`,
+            }
+          : {}),
+      };
+    }
+    const [run] = outcome.result.runs;
+    switch (run.stop) {
       case 'pending':
         return {
           status: 'done',
-          result: { kind: 'pending', cleanupWarnings: result.cleanupWarnings },
+          result: { kind: 'pending', cleanupWarnings: run.cleanupWarnings },
         };
       case 'cooperative':
+        // A cooperative cancel that lost the race to the run's end is a `not_running` refusal.
         return {
           status: 'done',
-          result: {
-            kind: 'cooperative',
-            cancelled: result.cancelled,
-            cleanupWarnings: result.cleanupWarnings,
-          },
+          result: { kind: 'cooperative', cancelled: true, cleanupWarnings: run.cleanupWarnings },
         };
       case 'stopped':
         return {
           status: 'done',
           result: {
             kind: 'stopped',
-            pid: result.pid,
-            cleanupWarnings: result.cleanupWarnings,
-            cascadeFailures: result.cascadeFailures,
-            blockedParentRunId: result.blockedParentRunId,
+            pid: run.pid,
+            cleanupWarnings: run.cleanupWarnings,
+            cascadeFailures: run.cascadeFailures ?? 0,
+            blockedParentRunId: run.blockedParentRunId ?? null,
           },
         };
     }
@@ -225,16 +247,6 @@ export function registerChatInbound(
       return { status: 'forbidden', message: error.message };
     const refusal = resumeRefusalOf(error);
     if (refusal) return { status: 'refused', message: refusal.message };
-    if (error instanceof CancelRefusedError)
-      return {
-        status: 'refused',
-        message: error.message,
-        ...(error.reason === 'no_owner_answered' && action.action === 'cancel'
-          ? {
-              abandonHint: `Use ${spellRunCommand(platform, 'abandon', action.runId)} only after confirming the owner is gone.`,
-            }
-          : {}),
-      };
     getLog().error({ plugin: descriptor.id, action: action.action }, 'chat.run_action_failed');
     return { status: 'refused', message: 'The run action failed. Check the server diagnostics.' };
   };

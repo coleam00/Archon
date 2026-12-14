@@ -9898,16 +9898,32 @@ export interface components {
           ref: string;
         };
     CancelRunResponse: {
-      runs: {
-        runId: string;
-        workflowName: string;
-        /** @enum {string} */
-        stop: 'pending' | 'cooperative' | 'stopped';
-        pid?: number;
-        cleanupWarnings: string[];
-        cascadeFailures?: number;
-        blockedParentRunId?: string;
-      }[];
+      runs: (
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'pending';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'cooperative';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'stopped';
+            pid: number;
+            cascadeFailures?: number;
+            blockedParentRunId?: string;
+          }
+      )[];
     };
     RunCancelRefusalError: {
       error: string;
@@ -9985,26 +10001,48 @@ export interface components {
           /** @enum {string} */
           code: 'no_owner_answered';
           message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
         }
       | {
           /** @enum {string} */
           code: 'not_stopped';
           message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
         }
       | {
           /** @enum {string} */
           code: 'some_refused';
           message: string;
-          cancelled: {
-            runId: string;
-            workflowName: string;
-            /** @enum {string} */
-            stop: 'pending' | 'cooperative' | 'stopped';
-            pid?: number;
-            cleanupWarnings: string[];
-            cascadeFailures?: number;
-            blockedParentRunId?: string;
-          }[];
+          cancelled: (
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'pending';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'cooperative';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'stopped';
+                pid: number;
+                cascadeFailures?: number;
+                blockedParentRunId?: string;
+              }
+          )[];
           refused: {
             runId: string;
             refusal:
@@ -10027,11 +10065,17 @@ export interface components {
                   /** @enum {string} */
                   code: 'no_owner_answered';
                   message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
                 }
               | {
                   /** @enum {string} */
                   code: 'not_stopped';
                   message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
                 };
           }[];
         }

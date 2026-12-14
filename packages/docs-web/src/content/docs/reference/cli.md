@@ -2802,7 +2802,7 @@ surface (this command, the Web UI's Cancel action,
   the owner's Job Object, including descendants whose parent exited.
 - **A running run whose owner does not answer, or cannot be stopped:** cancel fails and
   leaves the run unchanged. When no owner answers, it prints what the run recorded (host, pid, last
-  activity) and points you at `abandon`. A foreground `archon workflow run` or a run
+  activity) and the `abandon` command. A foreground `archon workflow run` or a run
   executing in another Archon server answers but cannot be stopped from here; interrupt
   the foreground command, or cancel the run on the server that executes it.
 
@@ -2832,11 +2832,16 @@ Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per ru
 cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
 "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
 it started (no process was stopped), `cooperative` for a run whose executor stops at its next
-status check, and `stopped` for a run whose live owner process `pid` was stopped first.
+status check, and `stopped` for a run whose live owner process `pid` was stopped first; only
+`stopped` carries `pid`, `cascadeFailures` and `blockedParentRunId`.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
-message:
+message. A `no_owner_answered` or `not_stopped` refusal names its `runId`, and carries
+`"next": "abandon"` when the engine advises abandoning the run once you have confirmed its
+process is gone; the text then prints the `abandon` command. Every surface offers abandon
+exactly when `next` says so: the Web console's Abandon button and a chat platform's abandon
+hint read the same field.
 
 | `code` | Meaning |
 | --- | --- |
@@ -2847,8 +2852,8 @@ message:
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
 | `not_running` | The run is not pending or running, or it finished before cancel. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
-| `no_owner_answered` | No owner answered; the message names the `abandon` command. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. |
+| `no_owner_answered` | No owner answered; `next` is `abandon`. |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner answered that cannot be stopped from here or may still be running, or the stop failed (try again). |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
