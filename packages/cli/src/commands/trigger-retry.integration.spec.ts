@@ -1,9 +1,10 @@
 // @archon-test-isolated
 /**
- * `archon trigger retry`: a stage the answered asks would have started, refused at the
- * hand-off because the asking run left its worktree on another branch, is started again from
- * its receipt once the branch is fixed, with the inputs its binding maps. Real git and
- * SQLite; every command and every start it hands off run in this process.
+ * `archon trigger retry`, through the CLI's operation dispatch: a stage the answered asks
+ * would have started, refused at the hand-off because the asking run left its worktree on
+ * another branch, is started again from its receipt once the branch is fixed, with the inputs
+ * its binding maps. Real git and SQLite; every command and every start it hands off run in
+ * this process.
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -88,8 +89,11 @@ const requestLimits = (fixture: Fixture, receiptId: string) =>
       WHERE receipt_id = '${receiptId}'`
   );
 
-const retry = (fixture: Fixture, ...args: string[]) =>
-  fixture.cli(route.trigger, ['trigger', 'retry', ...args]);
+const retry = (fixture: Fixture, receipt: string, binding?: string) =>
+  fixture.cli(route.retry, [
+    ...['trigger', 'retry', '--receipt', receipt],
+    ...(binding === undefined ? [] : ['--binding', binding]),
+  ]);
 
 describe('a start refused at the hand-off, retried from its receipt', () => {
   test('refuses again while the cause remains, then starts once with the binding inputs', async () => {
@@ -133,7 +137,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // current reason, which replaces the old refusal on the asking run's stop.
     inWorktree('checkout', '-q', '-b', 'astray');
     const again = await retry(fixture, refused.id);
-    expect(again.exitCode).not.toBe(0);
+    expect(again.exitCode).toBe(2);
     expect(again.stderr).toContain('The retry was refused again');
     expect(again.stderr).toContain("'astray'");
     const second = receipts(fixture)[1];
@@ -145,7 +149,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     });
     expect(second.refusal).toContain('checkout_refused');
     expect(second.preparation_error).toContain("'astray'");
-    expect(again.stderr).toContain(`archon trigger retry ${second.id}`);
+    expect(again.stderr).toContain(`archon trigger retry --receipt ${second.id}`);
     const stopped = metadata(runs(fixture)[0]).item_stopped as {
       refused: { receiptId: string }[];
     };
@@ -195,7 +199,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // One retry prepares at most one start: retrying the same receipt replays it.
     const replayed = await retry(fixture, second.id);
     expect(replayed.exitCode, replayed.stderr).toBe(0);
-    expect(replayed.stderr).toContain(`already retried as ${third?.id ?? ''}`);
+    expect(replayed.stdout).toContain(`already retried as ${third?.id ?? ''}`);
     expect((await settledRuns(fixture, 3)).length).toBe(3);
     expect(receipts(fixture).length).toBe(3);
     // The refused receipts keep what they recorded.
@@ -204,7 +208,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     // A start that was not refused is not retried.
     expect(third?.status).toBe('complete');
     const complete = await retry(fixture, third?.id ?? '');
-    expect(complete.exitCode).not.toBe(0);
+    expect(complete.exitCode).toBe(2);
     expect(complete.stderr).toContain('has no refused start');
 
     // Nor one whose binding changed since it was refused.
@@ -212,7 +216,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
       asksSettled: { workflowName: 'ask-astray', settled: 'any', checkout: 'asking-run' },
     });
     const changed = await retry(fixture, refused.id);
-    expect(changed.exitCode).not.toBe(0);
+    expect(changed.exitCode).toBe(2);
     expect(changed.stderr).toContain('changed since the start was refused');
     // Nor one whose binding was removed.
     const removal = await fixture.cli(route.trigger, [
@@ -220,7 +224,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     ]);
     expect(removal.exitCode, removal.stderr).toBe(0);
     const removed = await retry(fixture, refused.id);
-    expect(removed.exitCode).not.toBe(0);
+    expect(removed.exitCode).toBe(2);
     expect(removed.stderr).toContain('the binding was removed');
     expect(receipts(fixture).length).toBe(3);
   });
@@ -344,7 +348,7 @@ describe('a linked start refused for a missing link, retried once the link exist
 });
 
 describe('a receipt that refused several bindings', () => {
-  test('retries only a named binding, and says why a fired start has nothing to rebuild', async () => {
+  test('retries only a named binding, and refuses one that recorded no start', async () => {
     const fixture = await makeFixture(track, 'retry-select', `printf '{"outcome": "pass"}'`);
     const rejected = (bindingId: string) => ({
       bindingId,
@@ -373,15 +377,21 @@ describe('a receipt that refused several bindings', () => {
     const id = receipt?.id ?? '';
 
     const ambiguous = await retry(fixture, id);
-    expect(ambiguous.exitCode).not.toBe(0);
-    expect(ambiguous.stderr).toContain(`archon trigger retry ${id} <binding-id>`);
+    expect(ambiguous.exitCode).toBe(2);
+    expect(ambiguous.stderr).toContain(
+      `archon trigger retry --receipt ${id} --binding <binding-id>`
+    );
     const unknown = await retry(fixture, id, 'b-3');
-    expect(unknown.exitCode).not.toBe(0);
+    expect(unknown.exitCode).toBe(2);
     expect(unknown.stderr).toContain('has no such binding');
+    // Refused while its event was mapped: no start was recorded to start again.
     const named = await retry(fixture, id, 'b-2');
-    expect(named.exitCode).not.toBe(0);
-    expect(named.stderr).toContain(`Binding b-2 of receipt ${id}`);
-    expect(named.stderr).toContain('fire the binding again');
+    expect(named.exitCode).toBe(2);
+    expect(named.stderr).toContain(`Binding b-2 of receipt ${id} recorded no start`);
+    expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
+    // The receipt is a flag: a positional is refused, not read as the receipt.
+    const positional = await fixture.cli(route.retry, ['trigger', 'retry', id]);
+    expect(positional.exitCode).not.toBe(0);
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);
   });
 });

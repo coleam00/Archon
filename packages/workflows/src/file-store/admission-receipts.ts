@@ -23,6 +23,7 @@ import {
   type IResourceStartStore,
   type StartBindingInspection,
 } from '../resource-start-store';
+import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
 import { readJson } from './commit';
 import { FileStoreUnsupportedError } from './errors';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
@@ -65,7 +66,7 @@ export function createReceiptOperations(
     requestId: string | null = null
   ): Promise<StartBindingInspection> {
     // Rejoin the overrides the stored document keeps beside the intent (see `bindingSchema`).
-    const { startOverrides, ...stored } = item;
+    const { startOverrides, refusal, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
@@ -73,6 +74,7 @@ export function createReceiptOperations(
     const request = requestId ? await tx.request(requestId) : null;
     return {
       ...inspection,
+      ...(refusal === undefined ? {} : { refusal }),
       requestStatus: request?.status ?? null,
       disposition: request && request.status !== 'withdrawn' ? disposition(request) : null,
     };
@@ -153,12 +155,12 @@ export function createReceiptOperations(
     getStartReceipt: id =>
       query(async tx => {
         const row = await tx.receipt(id);
-        return row
+        const fields = row && receiptFieldsSchema.parse(row);
+        return row && fields
           ? {
-              ...receiptFieldsSchema.parse(row),
+              ...fields,
               itemKey: null,
-              // A retry names its item, which the file store refuses, so none is here.
-              retries: null,
+              retries: fields.retries ?? null,
               outcome: row.outcome,
               reason: row.reason,
               bindings: await Promise.all(
@@ -262,6 +264,7 @@ export function createReceiptOperations(
         item.status = input.retryable ? 'failed' : 'rejected';
         item.error = input.error;
         item.forgeRefusal = input.forgeRefusal ?? null;
+        item.refusal = rejectedPreparationRefusal(input);
         return true;
       }),
     resetStartBindingPreparation: input =>

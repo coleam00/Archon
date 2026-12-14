@@ -8,7 +8,8 @@ import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
 import { homeBackupInstall } from '@archon/core/operations/home-backup';
@@ -177,6 +178,9 @@ export function registerApiRoutes(
   registerRunAttentionRoutes(app, attentionItems, operations);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
+    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
+    // server's trigger host at its next continuation tick, or by another host's drain.
+    ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
     runTargets: { store: workflowStore, codebases: hostStore.codebases },
     drainQueuedStarts,
     capacity: {

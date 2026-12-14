@@ -12,6 +12,7 @@ import { capacityOperationEntries } from './capacity-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
@@ -31,6 +32,7 @@ function operatorTable<
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
   ...eventWaitOperationEntries,
+  ...triggerOperationEntries,
   ...runOperationEntries,
   ...capacityOperationEntries,
   ...homeBackupOperationEntries,
