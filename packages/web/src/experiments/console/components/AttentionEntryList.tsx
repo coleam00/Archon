@@ -219,6 +219,17 @@ function EntryCard({
   );
 }
 
+/**
+ * What keeps a card mounted across reads. A refused restart refused again is listed under its
+ * new receipt's ref, so it is keyed by the run it restarts: a new key would remount the card
+ * and drop the outcome its Restart just showed.
+ */
+function cardKey(entry: AttentionEntry): string {
+  return entry.kind === 'refused_start' && entry.restartOf !== undefined
+    ? `restart:${entry.restartOf.runId}`
+    : entry.ref;
+}
+
 export function AttentionEntryList({
   entries,
   showProject,
@@ -229,7 +240,7 @@ export function AttentionEntryList({
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={entry.ref} entry={entry} showProject={showProject} />
+        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
       ))}
     </>
   );

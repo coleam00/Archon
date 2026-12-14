@@ -628,8 +628,11 @@ const listedStop = {
   lines: { [failed.ref]: failed.lines },
 };
 
-/** Serve the restart route with `answer` and the attention read with `listedStop`. */
-function serveRestart(answer: Response): { posted: unknown[]; restore: () => void } {
+/** Serve the restart route with `answer` and the attention read with `listed`. */
+function serveRestart(
+  answer: Response,
+  listed: object = listedStop
+): { posted: unknown[]; restore: () => void } {
   const originalFetch = globalThis.fetch;
   const posted: unknown[] = [];
   globalThis.fetch = Object.assign(
@@ -639,7 +642,7 @@ function serveRestart(answer: Response): { posted: unknown[]; restore: () => voi
         posted.push(JSON.parse(String(init?.body)));
         return answer;
       }
-      if (path.startsWith('/api/runs/attention')) return Response.json(listedStop);
+      if (path.startsWith('/api/runs/attention')) return Response.json(listed);
       return Response.json({});
     },
     { preconnect: originalFetch.preconnect }
@@ -701,30 +704,44 @@ test("a refused restart shows the server's reason on the Stopped card", async ()
   }
 });
 
-test("a refused restart's card offers that restart again, and another refused start's does not", async () => {
+test("a refused restart's card offers that restart again, shows its refusal, and another refused start's offers none", async () => {
   const refusedStart = (receipt: string, restartOf: RefusedStartEntry['restartOf']) => ({
-    ref: `refused:${receipt}:b-1`,
+    ref: `refused:${receipt}:restart`,
     kind: 'refused_start' as const,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: 'id-issue-303', projectKey: 'acme/web', key: 'issue-303' },
     pausedAt: null,
-    lines: ['the start was refused'],
+    lines: ['the restart was refused'],
     restartOf,
   });
   const restart = refusedStart('receipt-8', { runId: 'run-8', workflow: 'stage-build' });
   const fired = refusedStart('receipt-9', undefined);
+  const message = 'The restart of run run-8 was refused. The cause: the workflow is gone';
+  // Refused again: the read after it lists the restart under its new receipt.
+  const again = {
+    kind: 'refused_start',
+    ref: 'refused:receipt-10:restart',
+    project: restart.project,
+    item: restart.item,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    start: {
+      receiptId: 'receipt-10',
+      bindingId: 'restart',
+      hostId: null,
+      workflow: 'stage-build',
+      itemKey: 'issue-303',
+      reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
+      restartOf: 'run-8',
+      retryable: false,
+    },
+  };
   const server = serveRestart(
-    Response.json({
-      runs: [
-        {
-          runId: 'run-8',
-          workflowName: 'stage-build',
-          receiptId: 'receipt-10',
-          newRunId: 'run-new-8',
-          start: { receiptId: 'receipt-10', outcome: 'matched', bindings: [] },
-        },
-      ],
-    })
+    Response.json({ error: message, refusal: { code: 'refused', message } }, { status: 409 }),
+    { runs: [], items: [again], answerRefusals: {}, lines: { [again.ref]: restart.lines } }
   );
   try {
     const root = await mount('/console/p/web/needs-you', [], [restart, fired]);
@@ -735,6 +752,14 @@ test("a refused restart's card offers that restart again, and another refused st
     await press(buttons(restart.ref).find(button => button.textContent === 'Restart'));
     await settle();
     expect(server.posted).toEqual([{ run: 'run-8' }]);
+    // The next read lists it under the new receipt; the card keeps the refusal in view.
+    await act(async () => {
+      invalidate(K.projectAttention('web'));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(root.querySelector(`[data-attention-entry="${again.ref}"]`)?.textContent).toContain(
+      message
+    );
   } finally {
     server.restore();
   }
