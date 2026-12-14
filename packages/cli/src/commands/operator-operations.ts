@@ -5,8 +5,11 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
+import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
@@ -214,6 +217,14 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 }
 
 /**
+ * Project removal reads and writes the SQL tables directly: on a file store it would find no
+ * registration and still delete the managed clone, so that store refuses it before anything.
+ */
+async function refuseOnFileStore(): Promise<never> {
+  throw new FileStoreUnsupportedError('project removal');
+}
+
+/**
  * Drain every host this install's trigger files name, as `hold lift` does after it opens
  * capacity, each failure as the operator reads it. Preparing a binding start reads the
  * trusted forge env, so the drain builds its own executing host, as `hold` does.
@@ -258,6 +269,11 @@ export async function operatorOperationCommand(
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    projects: {
+      codebases: host.records.codebases,
+      users: host.records.users,
+      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
+    },
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {

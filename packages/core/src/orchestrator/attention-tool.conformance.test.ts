@@ -16,8 +16,8 @@ import {
 import { operatorOperations } from '../operations/operator-operations';
 import { buildAttentionTool } from './attention-tool';
 
-runOperatorConformance('chat', ({ deps }) => {
-  const core = coreSurface(operatorOperations, deps);
+runOperatorConformance('chat', ({ deps, users }) => {
+  const core = coreSurface(operatorOperations, deps, users);
   const tool = buildAttentionTool({
     actor: { kind: 'operator' },
     operations: deps.operations,
