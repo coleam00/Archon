@@ -1,10 +1,11 @@
 import { type ReactElement } from 'react';
 import * as skill from '../skills';
-import type { PiModelInfo, ProviderKeyList } from '../skills';
+import type { ProviderKeyList, ProviderModelCatalog } from '../skills';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { HttpError } from '../lib/http';
 import { modelCountByBackend } from '../lib/agent-status';
+import { listedModels } from '../lib/model-options';
 import { SettingsSection } from './SettingsSection';
 import { AgentCredentialCard } from './AgentCredentialCard';
 
@@ -15,20 +16,22 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  * GET /api/auth/providers (#1955), shared with the tier/alias readiness hints
  * via the `K.providerConnections` cache key.
  *
- * Renders `null` on a 401 (no web identity — solo-PAT or logged out; the
- * endpoint is requireWebUser-gated, known limitation for now). With per-user
- * keys disabled (`enabled: false`, no TOKEN_ENCRYPTION_KEY) the cards still
- * render as install-level status (install env / ambient detection) — only the
- * connect affordances hide.
+ * Renders `null` on a 401 (an install that distinct users reach, and this
+ * request has no identity). When the caller cannot connect credentials
+ * (`enabled: false`: the request carries no signed-in identity, a solo request without one)
+ * the cards still render as install-level status (install env / ambient
+ * detection) — only the connect affordances hide.
  */
 export function AgentsPanel(): ReactElement | null {
   const { data, error } = useEntity<ProviderKeyList>(K.providerConnections, skill.listProviderKeys);
-  // Pi catalog for backend model counts in the picker. Best-effort: the server
-  // returns [] when the catalog can't load, and a fetch error means no counts.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
+  // Pi's models per backend for the picker's counts: the caller's own connections when
+  // they can connect credentials, else the install's. A fetch error means no counts.
+  const piScope = data?.enabled === true ? 'user' : 'install';
+  const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', piScope), () =>
+    skill.listProviderModels('pi', piScope)
+  );
 
-  // 401 = no web identity: nothing per-user to manage and the grouped matrix
-  // is unavailable (gated endpoint) → hide, matching the previous panel.
+  // 401 = an identified install and no identity: nothing to show this caller.
   if (error instanceof HttpError && error.status === 401) return null;
   if (error !== undefined) {
     return (
@@ -45,7 +48,7 @@ export function AgentsPanel(): ReactElement | null {
     );
   }
 
-  const piModelCounts = modelCountByBackend(piModels);
+  const piModelCounts = modelCountByBackend(listedModels(piCatalog));
   // Defensive: a server predating the #1958 grouped API can 200 without
   // `agents`. The skew window is narrow (web dist ships with the server) but
   // the failure mode would be an opaque crash instead of an empty panel (I2).
@@ -61,7 +64,7 @@ export function AgentsPanel(): ReactElement | null {
         </p>
         {!data.enabled ? (
           <p className="font-mono text-console-11 text-text-tertiary">
-            Per-user credentials are disabled on this install (no TOKEN_ENCRYPTION_KEY) — showing
+            This request carries no signed-in identity, so it cannot connect a credential — showing
             install-level status only.
           </p>
         ) : null}

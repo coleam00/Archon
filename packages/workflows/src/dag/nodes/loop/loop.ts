@@ -1,38 +1,20 @@
-import { observeExecutionSpend } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { finalizeLoopFromSignal } from '../../loop-completion';
-import { requireProvider, modelCallUsageSchema } from '@archon/provider-contract';
-import {
-  serializeDeferredNodeUsage,
-  serializeNodeOutput,
-  type NodeExecutionResult,
-} from '../../../node-record-serialization';
-import {
-  nodeExecutionMetadataSchema,
-  type NodeExecutionRecord,
-} from '../../../schemas/node-execution';
-import { NodeEventWriteError, persistNodeEvent, recordNodeState } from '../../../node-event-write';
-import type { SendQueryOptions, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
-import type {
-  ApprovalContext,
-  LoopNode,
-  EffortLevel,
-  LoopGateRunMetadata,
-  WorkflowRun,
-} from '../../../schemas';
-import { nodeInvocationKey, readableRequestEvidence } from '../../../node-record-reader';
-import { isApprovalContext } from '../../../schemas';
+import { exhaustLoop } from '../../loop-completion';
+import { requireProvider } from '@archon/provider-contract';
+import type { NodeExecutionResult } from '../../../node-record-serialization';
+import type { NodeExecutionRecord } from '../../../schemas/node-execution';
+import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
+import type { SendQueryOptions, ProviderCapabilities } from '@archon/provider-contract';
+import type { LoopNode, EffortLevel } from '../../../schemas';
 import { createAttemptEventSequence } from '../../../provider-events';
 import {
   COMPILED_LOOP_COMMAND,
   resolveIncludeOutputAliases,
   type LoopWithCompiledCommand,
 } from '../../../compiled-command';
-import { describeUnmetCompletion } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import { incrementalLoopUsage, sumTokenUsage } from '../../usage';
 import { loadNodeCommandPrompt } from '../../node-source';
 import {
   aiNodeEnvironment,
@@ -42,89 +24,14 @@ import {
   type SessionCheckpoint,
 } from '../../run-context';
 import { getEffectiveNodeRetryConfig } from '../../retry';
-import { attemptSpend } from '../../../run-budget';
 import {
   failLoopNode,
   loopSpend,
-  type LoopResume,
+  preserveInterruptedLoopUsage,
   type LoopRun,
   type LoopState,
 } from './loop-state';
 import { completeLoop, runLoopIteration } from './iteration';
-
-/**
- * Narrow the token usage a loop gate persisted in its approval context (#2333).
- *
- * `metadata.approval` is free-form JSON read back from the DB and `isApprovalContext`
- * only vouches for nodeId/message, so the declared type carries no runtime authority
- * here: a run paused by a build that predates the field has none, and a malformed or
- * non-finite value must be dropped rather than persisted onward as a number a
- * consumer would believe.
- */
-function readSignaledTokens(
-  raw: unknown,
-  context: { workflowRunId: string; nodeId: string }
-): TokenUsage | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  const invalid = (): undefined => {
-    getLog().warn({ ...context, tokens: raw }, 'dag_loop.signaled_tokens_invalid_ignored');
-    return undefined;
-  };
-  if (typeof raw !== 'object') return invalid();
-  const { input, output, cacheRead, cacheWrite, cachePartial, calls, callsPartial } = raw as {
-    input?: unknown;
-    output?: unknown;
-    cacheRead?: unknown;
-    cacheWrite?: unknown;
-    cachePartial?: unknown;
-    calls?: unknown;
-    callsPartial?: unknown;
-  };
-  if (
-    typeof input !== 'number' ||
-    typeof output !== 'number' ||
-    !Number.isFinite(input) ||
-    !Number.isFinite(output)
-  )
-    return invalid();
-  // Absent `calls` means no breakdown; present but unreadable marks the breakdown partial.
-  const parsedCalls =
-    calls === undefined ? undefined : modelCallUsageSchema.array().safeParse(calls);
-  if (parsedCalls?.success === false) {
-    getLog().warn(
-      { ...context, callsType: Array.isArray(calls) ? 'array' : typeof calls },
-      'dag_loop.signaled_calls_invalid_ignored'
-    );
-  }
-  return sumTokenUsage(
-    [
-      {
-        input,
-        output,
-        ...(cacheRead !== undefined ? { cacheRead: cacheRead as number } : {}),
-        ...(cacheWrite !== undefined ? { cacheWrite: cacheWrite as number } : {}),
-        // A loop that paused on incomplete usage must not resume claiming exact totals.
-        ...(cachePartial === true ? { cachePartial: true as const } : {}),
-        ...(parsedCalls?.success ? { calls: parsedCalls.data } : {}),
-        ...(callsPartial === true || parsedCalls?.success === false
-          ? { callsPartial: true as const }
-          : {}),
-      },
-    ],
-    context
-  );
-}
-
-/** Narrow the cumulative cost stored beside signaledTokens in a loop gate. */
-function readSignaledCostUsd(
-  raw: unknown,
-  context: { workflowRunId: string; nodeId: string }
-): number | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
-  getLog().warn({ ...context, costUsd: raw }, 'dag_loop.signaled_cost_invalid_ignored');
-  return undefined;
-}
 
 /**
  * Execute a loop node — runs the prompt until a declared completion channel fires or the
@@ -152,27 +59,15 @@ export async function executeLoopNode(
   // each event's data (`iteration`), so no separate iteration param is threaded here.
   const stepName = ctx.stepNamePrefix + node.id;
 
-  // A bare approval completes the captured execution without starting another attempt.
-  // Feedback continues the invocation with a new attempt and the currently resolved binding.
   getLog().info({ nodeId: node.id, type: 'loop' }, 'loop_node.started');
 
-  const newExecution = beginExecution(ctx, node, {
+  const binding = {
     provider: workflowProvider,
     model: resolvedModel,
     tier: resolvedTier,
     effort: resolvedEffort,
-  });
-  const resume = readLoopResume(workflowRun, node, newExecution);
-  const { savedExecution } = resume;
-  const state = initialLoopState(resume, newExecution);
-  const finalized = await finalizeOnBareApprove(ctx, node, {
-    stepName,
-    resume,
-    savedExecution,
-    sessionId: state.sessionId,
-    checkpointSession,
-  });
-  if (finalized !== undefined) return finalized;
+  };
+  const state = initialLoopState(beginExecution(ctx, node, binding));
 
   // Resolve AI client — fail fast with descriptive error
   let aiClient: ReturnType<typeof deps.getAgentProvider>;
@@ -193,12 +88,10 @@ export async function executeLoopNode(
     });
   }
 
-  const execution = await beginLoopAttempt(ctx, node, savedExecution, {
-    provider: workflowProvider,
-    model: resolvedModel,
-    tier: resolvedTier,
-    effort: resolvedEffort,
+  const execution = beginExecution(ctx, node, {
+    ...binding,
     capabilities,
+    checkoutStart: await observeNodeCheckout(ctx),
   });
   state.execution = execution;
   ctx.currentExecution = execution;
@@ -212,7 +105,7 @@ export async function executeLoopNode(
     }
   );
 
-  const loopPromptTemplate = await resolveLoopPromptTemplate(ctx, node, stepName, resume, state);
+  const loopPromptTemplate = await resolveLoopPromptTemplate(ctx, node, stepName, state);
   if (typeof loopPromptTemplate !== 'string') return loopPromptTemplate;
 
   const run: LoopRun = {
@@ -227,11 +120,11 @@ export async function executeLoopNode(
     iterationEnv,
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     promptTemplate: loopPromptTemplate,
-    resume,
     retryConfig: getEffectiveNodeRetryConfig(node),
     checkpointSession,
+    activity: { at: 0 },
   };
-  for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
+  for (let i = 1; i <= node.loop.max_iterations; i++) {
     const result = await runSettledLoopIteration(run, state, i);
     if (result !== undefined) return result;
   }
@@ -239,81 +132,36 @@ export async function executeLoopNode(
   return endAtIterationLimit(run, state);
 }
 
-function initialLoopState(
-  resume: LoopResume & { savedExecution: NodeExecutionRecord | undefined },
-  newExecution: NodeExecutionRecord
-): LoopState {
-  const { savedExecution } = resume;
-  const resumedExecution = savedExecution ?? newExecution;
+function initialLoopState(execution: NodeExecutionRecord): LoopState {
   return {
-    execution: resumedExecution,
-    lastStartedIteration: resume.startIteration - 1,
-    sessionId: resume.gate?.sessionId ?? undefined,
-    stopReason:
-      resumedExecution.spend.stopReason.source === 'provider'
-        ? resumedExecution.spend.stopReason.value
-        : undefined,
-    numTurns:
-      resumedExecution.spend.numTurns.source === 'provider'
-        ? resumedExecution.spend.numTurns.value
-        : undefined,
+    execution,
+    lastStartedIteration: 0,
+    providerCalled: false,
+    sessionId: undefined,
+    stopReason: undefined,
+    numTurns: undefined,
     resolvedModel: undefined,
-    costUsd: resume.costUsd,
-    costKnown: resume.priorCostKnown,
-    tokens: resume.tokens,
-    tokensUnknown:
-      savedExecution?.spend.tokens.source === 'unavailable' &&
-      savedExecution.spend.tokens.reason === 'incomplete',
-    // A resumed loop continues from the paused iteration, so its output stays the
-    // previous output for $LOOP_PREV_OUTPUT and until_bash.
-    lastOutput: resume.gate?.iterationOutput ?? '',
+    costUsd: undefined,
+    costKnown: true,
+    tokens: undefined,
+    tokensUnknown: false,
+    lastOutput: '',
     lastStructuredOutput: undefined,
     backgroundTasksIncomplete: new Set<string>(),
   };
 }
 
 /**
- * Begin the execution record the iterations run under. A continuation after an
- * interactive gate is the same invocation: it keeps the invocation (and its checkout
- * start), the start time and any incomplete token accounting the paused attempt recorded.
- */
-async function beginLoopAttempt(
-  ctx: RunLayersContext,
-  node: LoopNode,
-  savedExecution: NodeExecutionRecord | undefined,
-  binding: Omit<Parameters<typeof beginExecution>[2], 'checkoutStart'>
-): Promise<NodeExecutionRecord> {
-  if (savedExecution !== undefined) ctx.nodeInvocation = savedExecution.invocation;
-  const execution = beginExecution(ctx, node, {
-    ...binding,
-    checkoutStart: await observeNodeCheckout(ctx),
-  });
-  if (savedExecution === undefined) return execution;
-  execution.timing.startedAt = savedExecution.timing.startedAt;
-  if (
-    savedExecution.spend.tokens.source === 'unavailable' &&
-    savedExecution.spend.tokens.reason === 'incomplete'
-  ) {
-    execution.spend.tokens = savedExecution.spend.tokens;
-  }
-  return execution;
-}
-
-/**
- * Resolve the iteration prompt source once per run/node. The interactive gate
- * persists the resolved template (`commandSnapshot` in the pause context) for
- * both inline and command-backed loops, so a persisted snapshot takes precedence.
- * The schema guarantees exactly one of prompt/command is defined.
+ * Resolve the iteration prompt source once per node execution. The schema guarantees
+ * exactly one of prompt/command is defined.
  */
 async function resolveLoopPromptTemplate(
   ctx: RunLayersContext,
   node: LoopNode,
   stepName: string,
-  resume: LoopResume,
   state: LoopState
 ): Promise<string | NodeExecutionResult> {
   const loop = node.loop;
-  if (typeof resume.gate?.commandSnapshot === 'string') return resume.gate.commandSnapshot;
   if (typeof loop.command === 'string') {
     return resolveCommandPromptTemplate(ctx, node, loop.command, stepName, state);
   }
@@ -326,7 +174,7 @@ async function resolveLoopPromptTemplate(
 
 /**
  * Included loops retain their command identity plus a load-time compiled prompt/error;
- * rediscovery after a pause cannot change their running prompt. Other command loops load
+ * rediscovery cannot change their running prompt. Other command loops load
  * the command now.
  */
 async function resolveCommandPromptTemplate(
@@ -375,29 +223,19 @@ async function resolveCommandPromptTemplate(
 
 /** A loop that ran out of iterations unmet: it fails, or completes under `on_exhausted: complete`. */
 async function endAtIterationLimit(run: LoopRun, state: LoopState): Promise<NodeExecutionResult> {
-  const { ctx, node, resume } = run;
-  const { startIteration, iterationLimit } = resume;
-  // A bare approve past the cap resumes beyond iterationLimit and runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (node.loop.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      'loop_node.max_iterations_reached_completed'
-    );
-    return completeLoop(run, state, iterations, iterationLimit);
+  const verdict = await exhaustLoop(run.ctx, run.node, {
+    startIteration: 1,
+    iterationLimit: run.node.loop.max_iterations,
+  });
+  if (verdict.kind === 'complete') {
+    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
   }
-  const errorMsg = `Loop node '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(node.loop)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit, signal: node.loop.until },
-    'loop_node.max_iterations_reached'
-  );
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, run.msgContext);
-  return failLoopNode(ctx, node.id, state, errorMsg, {
+  return failLoopNode(run.ctx, run.node.id, state, verdict.message, {
     failureKind: 'max_iterations',
     output: state.lastOutput,
     ...loopSpend(state),
-    loopIterations: iterations,
-    data: { maxIterations: iterationLimit },
+    loopIterations: verdict.iterations,
+    data: { maxIterations: verdict.maxIterations },
   });
 }
 
@@ -431,192 +269,4 @@ async function runSettledLoopIteration(
     );
     return failed;
   }
-}
-
-async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
-  const { ctx } = run;
-  try {
-    const cumulative = {
-      ...state.execution,
-      spend: observeExecutionSpend(state.execution.spend, {
-        ...loopSpend(state),
-        costPartial: !state.costKnown,
-      }),
-    };
-    const baseline =
-      run.resume.gate === undefined
-        ? undefined
-        : observeExecutionSpend(state.execution.spend, {
-            tokens: run.resume.tokens,
-            costUsd: run.resume.costUsd,
-            costPartial: !run.resume.priorCostKnown,
-          });
-    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
-    await persistNodeEvent(
-      ctx.deps.store,
-      serializeDeferredNodeUsage(
-        {
-          ...state.execution,
-          spend: observeExecutionSpend(cumulative.spend, {
-            ...incremental,
-            tokensUnknown: state.tokensUnknown,
-            costPartial: !state.costKnown,
-          }),
-        },
-        baseline
-      )
-    );
-  } catch (usageError) {
-    getLog().error(
-      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
-      'loop_node.interrupted_usage_write_failed'
-    );
-  }
-}
-
-function readLoopGate(
-  workflowRun: WorkflowRun,
-  node: LoopNode,
-  execution: NodeExecutionRecord
-): {
-  gate: ApprovalContext | undefined;
-  savedExecution: NodeExecutionRecord | undefined;
-} {
-  const savedApproval = workflowRun.metadata?.approval;
-  let gate =
-    isApprovalContext(savedApproval) &&
-    savedApproval.type === 'interactive_loop' &&
-    savedApproval.nodeId === node.id
-      ? savedApproval
-      : undefined;
-  let savedExecution =
-    gate?.execution === undefined
-      ? undefined
-      : nodeExecutionMetadataSchema.parse(
-          readableRequestEvidence(
-            gate.execution,
-            { spend: ['spend'] },
-            { runId: workflowRun.id, path: node.id }
-          )
-        );
-  if (
-    savedExecution !== undefined &&
-    nodeInvocationKey(savedExecution.path, savedExecution.invocation.loopPath) !==
-      nodeInvocationKey(execution.path, execution.invocation.loopPath)
-  ) {
-    gate = undefined;
-    savedExecution = undefined;
-  }
-  if (
-    savedExecution !== undefined &&
-    (savedExecution.runId !== workflowRun.id || savedExecution.node.kind !== 'loop')
-  ) {
-    throw new Error(
-      `Loop execution identity does not match '${execution.path}' in run ${workflowRun.id}`
-    );
-  }
-  const savedSpend = attemptSpend(savedExecution);
-  if (
-    savedExecution !== undefined &&
-    savedSpend.kind === 'unavailable' &&
-    savedSpend.reason === 'invalid'
-  ) {
-    savedExecution = {
-      ...savedExecution,
-      spend: {
-        ...savedExecution.spend,
-        costUsd: { source: 'unavailable', reason: 'invalid' },
-      },
-    };
-  }
-  return { gate, savedExecution };
-}
-
-function readLoopResume(
-  workflowRun: WorkflowRun,
-  node: LoopNode,
-  execution: NodeExecutionRecord
-): LoopResume & { savedExecution: NodeExecutionRecord | undefined } {
-  const { gate, savedExecution } = readLoopGate(workflowRun, node, execution);
-  const startIteration = gate !== undefined ? (gate.iteration ?? 0) + 1 : 1;
-  const loopGateRunMeta = (workflowRun.metadata ?? {}) as LoopGateRunMetadata;
-  const feedbackGiven = gate !== undefined && loopGateRunMeta.loop_feedback_given === true;
-  const persistedUsageContext = { workflowRunId: workflowRun.id, nodeId: node.id };
-  let costUsd: number | undefined;
-  let tokens: TokenUsage | undefined;
-  if (savedExecution !== undefined) {
-    const spend = savedExecution.spend;
-    costUsd = spend.costUsd.source === 'provider' ? spend.costUsd.value : undefined;
-    tokens = spend.tokens.source === 'provider' ? spend.tokens.value : undefined;
-  } else if (gate !== undefined) {
-    costUsd = readSignaledCostUsd(gate.signaledCostUsd, persistedUsageContext);
-    tokens = readSignaledTokens(gate.signaledTokens, persistedUsageContext);
-  }
-  return {
-    savedExecution,
-    gate,
-    startIteration,
-    userInput: gate !== undefined ? (loopGateRunMeta.loop_user_input ?? '') : '',
-    feedbackGiven,
-    // Like a loop group: feedback on this node's gate authorizes one fresh iteration past the
-    // autonomous bound; a bare approve does not.
-    iterationLimit:
-      gate !== undefined && feedbackGiven
-        ? Math.max(node.loop.max_iterations, startIteration)
-        : node.loop.max_iterations,
-    costUsd,
-    priorCostKnown: gate === undefined || attemptSpend(savedExecution).kind === 'known',
-    tokens,
-  };
-}
-
-/**
- * Finalize-on-approve (#2074): a gate that paused on a completion-bearing iteration,
- * resumed WITHOUT feedback, completes the node from the persisted output instead of
- * re-running the (expensive) iteration. Feedback (loop_feedback_given) OR a
- * non-completing gate returns undefined and falls through to a normal resumed iteration.
- * Runs BEFORE prompt-source resolution: a bare approve never needs the prompt, so a
- * command file deleted while the run sat paused cannot fail the finalize.
- */
-async function finalizeOnBareApprove(
-  ctx: RunLayersContext,
-  node: LoopNode,
-  approval: {
-    stepName: string;
-    resume: LoopResume;
-    savedExecution: NodeExecutionRecord | undefined;
-    sessionId: string | undefined;
-    checkpointSession: SessionCheckpoint | undefined;
-  }
-): Promise<NodeExecutionResult | undefined> {
-  const { resume, sessionId } = approval;
-  const gate = resume.gate;
-  if (gate?.completionSignaled !== true || resume.feedbackGiven) return undefined;
-  const finalizeOutput = gate.signaledOutput ?? '';
-  // The signaled iteration's structured payload (#2637) — attached below so this
-  // route matches natural completion's NodeOutput exactly. null/absent
-  // (pre-#2637 gates) → text-only, as before.
-  const finalizeStructured = gate.signaledStructuredOutput ?? null;
-  if (sessionId !== undefined) {
-    await approval.checkpointSession?.(sessionId);
-  }
-  return finalizeLoopFromSignal(
-    ctx.deps,
-    ctx.platform,
-    ctx.conversationId,
-    ctx.workflowRun,
-    node,
-    approval.stepName,
-    'Loop node',
-    finalizeOutput,
-    {
-      ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),
-      costPartial: !resume.priorCostKnown,
-      ...(resume.tokens !== undefined ? { tokens: resume.tokens } : {}),
-    },
-    finalizeStructured ?? undefined,
-    ctx.logDir,
-    approval.savedExecution,
-    sessionId
-  );
 }

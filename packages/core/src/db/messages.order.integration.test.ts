@@ -1,6 +1,7 @@
 // @archon-test-isolated
 /**
- * SQLite timestamp ties must follow insertion order, including at a LIMIT boundary.
+ * Messages read from real SQLite: timestamp ties follow insertion order, including at a
+ * LIMIT boundary, and `created_at` comes back as ISO 8601 UTC.
  * Isolated because the connection mock uses a real in-memory adapter.
  */
 import { afterAll, describe, test, expect, mock } from 'bun:test';
@@ -26,7 +27,7 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'sqlite',
 }));
 
-const { listMessages, getRecentWorkflowResultMessages } = await import('./messages');
+const { addMessage, listMessages, getRecentWorkflowResultMessages } = await import('./messages');
 
 await db.query(
   `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
@@ -97,5 +98,35 @@ describe('getRecentWorkflowResultMessages — insertion order on shared created_
 
     const rows = await getRecentWorkflowResultMessages('conv-1', 2);
     expect(rows.map(r => r.id)).toEqual(['wf-1', 'wf-3']);
+  });
+});
+
+describe('message timestamps', () => {
+  test('the written and listed message carry created_at as ISO 8601 UTC', async () => {
+    // A host zone with an offset: reading the stored UTC text as local time would shift it.
+    const previousTimezone = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      await db.query(
+        `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
+         VALUES ('conv-iso', 'web', 'conv-iso-platform')`,
+        []
+      );
+      const written = await addMessage('conv-iso', 'user', 'hello');
+      const [stored] = (
+        await db.query<{ created_at: string }>(
+          'SELECT created_at FROM remote_agent_messages WHERE id = $1',
+          [written.id]
+        )
+      ).rows;
+      expect(stored?.created_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+      const iso = `${stored?.created_at.replace(' ', 'T')}.000Z`;
+
+      expect(written.created_at).toBe(iso);
+      expect((await listMessages('conv-iso')).map(m => m.created_at)).toEqual([iso]);
+    } finally {
+      if (previousTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimezone;
+    }
   });
 });

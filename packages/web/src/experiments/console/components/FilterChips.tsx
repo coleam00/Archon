@@ -7,7 +7,8 @@ export type Filter = 'all' | RunStatus;
 interface FilterChipsProps {
   value: Filter;
   onChange: (next: Filter) => void;
-  counts: RunCounts;
+  /** Undefined until the runs feed returns its first counts; each tab shows a dash until then. */
+  counts: RunCounts | undefined;
 }
 
 // Order reflects the typical user journey: what's happening now (running),
@@ -39,7 +40,7 @@ export function FilterChips({ value, onChange, counts }: FilterChipsProps): Reac
     <div className="flex items-center gap-1.5">
       {ORDER.map(({ filter, label }) => {
         const active = value === filter;
-        const n = filterCount(counts, filter);
+        const n = counts === undefined ? '—' : filterCount(counts, filter);
         return (
           <button
             key={filter}
@@ -51,6 +52,10 @@ export function FilterChips({ value, onChange, counts }: FilterChipsProps): Reac
               active ? 'text-text-primary' : 'text-text-tertiary hover:text-text-secondary'
             }`}
             aria-pressed={active}
+            // The focus ring is drawn inside the tab: the tabs sit in a box that
+            // scrolls sideways, which clips a ring drawn outside it. Inline because
+            // the console scope's focus rule outranks an offset utility (see theme.css).
+            style={{ outlineOffset: '-2px' }}
           >
             {label}
             <span
@@ -59,9 +64,6 @@ export function FilterChips({ value, onChange, counts }: FilterChipsProps): Reac
                   ? 'border-transparent bg-accent-bright/20 text-text-primary'
                   : 'bg-surface-elevated text-text-secondary'
               }`}
-              // Inline because the console scope's wildcard border-color rule
-              // repaints Tailwind border utilities (see theme.css).
-              style={{ borderColor: active ? 'transparent' : 'var(--border)' }}
             >
               {n}
             </span>

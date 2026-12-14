@@ -50,6 +50,7 @@ const bindingSchema = resourceStartBindingIntentSchema
     bindingRevision: true,
     eventInputs: true,
     checkoutFrom: true,
+    checkoutPr: true,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -160,6 +161,8 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
         acceptance: {
           receipt,
           evaluatedBindings,
+          // The sender resends the message under its id, which maps it again.
+          route: { kind: 'resend', messageId: request.headers['webhook-id'] },
           ...(first
             ? { outcome: 'matched', bindings: [first, ...rest] }
             : { outcome: 'unmatched', bindings: [] }),

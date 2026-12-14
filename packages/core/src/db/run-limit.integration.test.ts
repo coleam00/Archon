@@ -1,17 +1,17 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { RunLimitError, WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
+import { ResumeCheckoutHeldError, RunLimitError } from '@archon/workflows/store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
 import { drainResourceStartHost } from '../workflows/resource-start-host';
 import { ConcurrencyConfigError } from '../config/concurrency-config';
-import { deleteWorkflowRun } from './workflow-run-writes';
 
 const CODEBASE_ID = '33333333-3333-4333-8333-333333333333';
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -118,6 +118,28 @@ describe('run limit', () => {
     expect(await drainHost()).toEqual([]);
     await end(first.id);
     expect(await drainHost()).toEqual([second.id]);
+  });
+
+  test('the run-limit read does not wait on another connection holding the writer lock', async () => {
+    await setRunLimit(1);
+    await bound();
+    const second = await bound();
+    // A zero busy timeout keeps a read that wrongly waits on the lock in the adapter's async
+    // backoff, so the event loop stays free for the failsafe below.
+    await getDatabase().query('PRAGMA busy_timeout = 0');
+    const holder = new Database(join(root, 'archon.db'));
+    holder.run('BEGIN IMMEDIATE');
+    // A read that needed the lock would wait for it with no deadline. The failsafe releases
+    // it so such a read finishes, after the release, and the assertion below fails.
+    const failsafe = setTimeout(() => holder.run('ROLLBACK'), 2000);
+    try {
+      expect(await store.getRunLimit()).toEqual({ limit: 1, live: 1, waiting: [second.id] });
+      expect(holder.inTransaction).toBe(true);
+    } finally {
+      clearTimeout(failsafe);
+      if (holder.inTransaction) holder.run('ROLLBACK');
+      holder.close();
+    }
   });
 
   test('a start the resource refuses keeps its resource blocker and is not waiting for the limit', async () => {
@@ -361,7 +383,8 @@ describe('run limit', () => {
     expect(await store.getRunLimit()).toMatchObject({ live: 1 });
   });
 
-  // A finished parent's delete would null its live runs' parent link and split the tree.
+  // Deleting a finished parent would null its live runs' parent link and split the tree, so
+  // cleanup keeps it.
   const liveTrees = {
     'a pending child': async () => {
       const parent = await running();
@@ -385,12 +408,18 @@ describe('run limit', () => {
     },
   };
   for (const [shape, build] of Object.entries(liveTrees)) {
-    test(`a finished parent with ${shape} is not deleted, and its tree keeps one place`, async () => {
+    test(`a finished parent with ${shape} is not cleaned up, and its tree keeps one place`, async () => {
       await setRunLimit(1);
       const { parent, live, linkedTo, ended } = await build();
-      const refused = await refusal(deleteWorkflowRun(parent));
-      expect(refused).toBeInstanceOf(WorkflowRunDeleteRefusedError);
-      expect((refused as Error).message).toContain(live);
+      const tree = [parent, live, ...ended];
+      // The whole tree started long ago, as an old run's does.
+      for (const id of tree)
+        await getDatabase().query(
+          `UPDATE remote_agent_workflow_runs
+              SET started_at = '2020-01-01 00:00:00', active_phase_started_at = NULL WHERE id = $1`,
+          [id]
+        );
+      expect(await store.deleteOldWorkflowRuns(7)).toEqual({ runs: [] });
       expect(await status(parent)).toBe('completed');
       expect((await store.getWorkflowRun(live))?.parent_run_id).toBe(linkedTo);
       expect(await store.getRunLimit()).toMatchObject({ live: 1 });
@@ -399,11 +428,30 @@ describe('run limit', () => {
         RunLimitError
       );
       await end(live);
-      await deleteWorkflowRun(parent);
-      expect(await store.getWorkflowRun(parent)).toBe(null);
-      for (const id of ended) expect(await status(id)).toBe('completed');
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id).sort()).toEqual(
+        [...tree].sort()
+      );
     });
   }
+
+  test("a recovery its checkout and the run limit both hold reports the checkout's holder", async () => {
+    await setRunLimit(1);
+    const parent = await running();
+    const child = await hand(parent.id);
+    await store.claimPendingWorkflowRun(child.id, '/checkout/shared');
+    await getDatabase().query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = $2 WHERE id = $1`,
+      [child.id, JSON.stringify({ cancelled_reason: 'fan_out_sibling' })]
+    );
+    await setStatus(parent.id, 'cancelled');
+    // Another tree takes the one place, in the child's checkout.
+    const other = await hand();
+    await store.claimPendingWorkflowRun(other.id, '/checkout/shared');
+    const refused = await refusal(store.recoverCancelledFanOutRun(child.id));
+    expect(refused).toBeInstanceOf(ResumeCheckoutHeldError);
+    expect((refused as Error).message).toContain(other.id);
+    expect(await status(child.id)).toBe('cancelled');
+  });
 
   test('a sub-run created or recovered after its whole tree ended needs room', async () => {
     await setRunLimit(1);

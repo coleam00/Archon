@@ -1,4 +1,7 @@
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
+import { cliUserIdOf } from '../utils/cli-user';
 import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import {
   WorkflowExecutionHandoffError,
@@ -6,12 +9,8 @@ import {
   type WorkflowResumeAdmission,
   type WorkflowRunSubscription,
 } from '@archon/workflows/engine-port';
-import {
-  leasedResumeCursor,
-  RunLimitError,
-  WorkflowItemHeldError,
-  WorkflowResourceBusyError,
-} from '@archon/workflows/store';
+import { leasedResumeCursor } from '@archon/workflows/store';
+import { resumeRefusalOf } from '@archon/core/operations/workflow-operations';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { createCodebaseChildResolver } from '@archon/core/workflows/child-isolation-resolver';
@@ -19,7 +18,7 @@ import {
   registerOwnedRunTermination,
   registerResumePreparationTermination,
 } from '../utils/owned-run-termination';
-import { getLog } from './workflow-shared';
+import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
 import {
@@ -123,7 +122,7 @@ export async function executeOwnedRun(
       host,
       admission.workflow,
       workspace.workingCwd,
-      admission.cliUserId,
+      cliUserIdOf(admission.cliUser),
       options.quiet
     );
     await announceDispatch(launch);
@@ -133,7 +132,11 @@ export async function executeOwnedRun(
     if (!options.quiet) execution.progress = await subscribeProgress(launch, ownedRunId);
     // Leased before resume admission: an attempt racing a live owner stops here,
     // before the engine claims the run or the container restarts.
-    await lease.start(ownedRunId);
+    await lease.start(ownedRunId).catch((error: unknown) => {
+      // Another process owning a run being resumed is a refusal, reported as one.
+      const refusal = launch.resumable ? resumeRefusalOf(error) : undefined;
+      throw refusal ? cliResumeRefusalError(refusal, error, launch.request.workflowName) : error;
+    });
     preparationTermination?.signal.throwIfAborted();
     const prepareExecution = preparationTermination
       ? async (run: WorkflowRun) => {
@@ -285,7 +288,7 @@ function commonRunOptions(
   onExecutionClaimed: OnExecutionClaimed
 ): CommonRunOptions {
   const { request, admission, codebase, workspace, codebaseDefaultBranch } = launch;
-  // Container run context for the engine (Phase C): the write-back backend port +
+  // Container run context for the engine: the write-back backend port +
   // env id + policy. The executor drives suspend-on-pause and the write-back gate
   // through this. Absent for host/in-place runs.
   const container = ownedContainer(workspace);
@@ -305,7 +308,7 @@ function commonRunOptions(
         {
           baseBranch: codebaseDefaultBranch,
           createdByPlatform: 'cli',
-          createdByUserId: admission.cliUserId,
+          createdByUserId: cliUserIdOf(admission.cliUser),
         },
         request.host.deps
       )
@@ -321,6 +324,7 @@ function commonRunOptions(
     resolveChildIsolation,
     onExecutionClaimed,
     noWait: request.options.noWait,
+    ...foregroundCaller(request.detachedProcessOwner),
   };
 }
 
@@ -356,16 +360,9 @@ async function resumeRun(
       ...(prepareAdmitted ? { prepareExecution: prepareAdmitted } : {}),
     });
   } catch (error) {
-    // The run is intact; only its resource, its item or the run limit is busy, so say that
-    // and nothing else.
-    if (
-      error instanceof WorkflowResourceBusyError ||
-      error instanceof WorkflowItemHeldError ||
-      error instanceof RunLimitError
-    )
-      throw new Error(`Cannot resume workflow '${workflowName}' now: ${error.message}`, {
-        cause: error,
-      });
+    // A refusal leaves the run unchanged, so it is no load or preparation failure.
+    const refusal = resumeRefusalOf(error);
+    if (refusal) throw cliResumeRefusalError(refusal, error, workflowName);
     const err = error as Error;
     if (admitted) {
       getLog().error(
@@ -401,7 +398,7 @@ function preparationFailedError(workflowName: string, runId: string, err: Error)
   }
   return new Error(
     `Workflow '${workflowName}' failed while preparing its resumed run — ${err.message}\n` +
-      `The run is marked failed; resume it with: archon workflow resume ${runId}`,
+      `The run is marked failed; resume it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
     { cause: err }
   );
 }
@@ -436,6 +433,8 @@ function submitRun(
     cutFromCommit: workspace.cut.cutFromCommit,
     resolvedBaseBranch: workspace.cut.resolvedBaseBranch,
     ownedWorktree: workspace.ownedWorktree,
+    // A container's env id names a container, not a worktree at `workingCwd`.
+    ...(workspace.container ? {} : { worktreeEnvId: workspace.isolationEnvId }),
   };
   lease.executionSubmitted = true;
   return request.host.engine.submit({
@@ -446,7 +445,7 @@ function submitRun(
     userMessage: request.userMessage,
     origin: {
       ...(conversation ? { conversationId: conversation.id } : {}),
-      userId: admission.cliUserId,
+      userId: cliUserIdOf(admission.cliUser),
     },
     options: opts,
   });
@@ -478,7 +477,7 @@ async function settleRun(
   // TERMINAL run whose write-back never resolved (e.g. a partial applyChanges threw
   // → run failed with pending_writeback still un-applied). Destroying then would
   // silently discard the changes despite the "reconcile manually" message. A failed
-  // run stays resumable, so `archon workflow resume <id>` re-runs the apply.
+  // run stays resumable, so `archon workflow resume --run <id>` re-runs the apply.
   let unresolvedWriteback = false;
   // Kept until the lookup below proves it may go: a signal mid-lookup must not
   // destroy an overlay that may be the only copy of the changes.

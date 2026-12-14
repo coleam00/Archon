@@ -13,6 +13,9 @@ import { discoverWorkflows } from './workflow-discovery';
 import { createFileWorkflowStore } from './file-store';
 import { heldRunOf, isHeldByRun, listAttentionQueue } from './attention-queue';
 import { runAttention } from './schemas/workflow-run';
+import { skipFsyncInThisFile } from './file-store/test-utils';
+
+skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const originalHome = process.env.ARCHON_HOME;
@@ -110,6 +113,10 @@ test('all questions open together and apply independently, second first, across 
   expect(started.success && 'paused' in started && started.paused).toBe(true);
   if (!started.workflowRunId) throw new Error('Expected parent run');
   const parentId = started.workflowRunId;
+  // The parent waits on its children; it records no gate of its own.
+  const paused = await store.getWorkflowRun(parentId);
+  expect(paused?.metadata.approval).toBeUndefined();
+  expect(paused?.metadata.wait).toMatchObject({ kind: 'children', nodeId: 'answers' });
   const queue = async () => {
     const result = splitAttentionRead(
       await listAttentionQueue({ store, branchOf: async () => null })

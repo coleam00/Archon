@@ -1,6 +1,8 @@
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { runChildWorkflow } from './child-runs';
 import { layerRunCredentials } from './run-credential-env';
+import { runRepositorySource } from './run-forge-access';
+import { observeRunItemMerge } from './item-merge-observe';
 import { admitWorkflowRun, recordRunCheckoutBaseline } from './run-admission';
 import { resolveRunDispatch, type RunDispatch } from './run-dispatch';
 import { prepareRunPaths, type PreparedRunPaths } from './run-paths';
@@ -33,7 +35,7 @@ import {
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
-import { runWithAdoptedRunDir } from './workflow-variables';
+import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
@@ -52,9 +54,15 @@ import {
   readSubrunMetadata,
   type ContinuationMode,
 } from './schemas';
+import type { JsonValue } from './output-ref';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from './schemas/terminal-record';
-import { executionClaim, type PersistedNodeOutput, type PriorFailedNode } from './store';
+import {
+  executionClaim,
+  type CheckoutClaimedRun,
+  type PersistedNodeOutput,
+  type PriorFailedNode,
+} from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { PackSettingsError } from './pack-settings';
@@ -72,12 +80,12 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. Lock-token rows (used by `dispatchBackgroundWorkflow`)
- * supply `preCreatedRun` alone.
+ * freshly-created run. A fresh run a dispatch pre-created
+ * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {
-      preCreatedRun: WorkflowRun;
+      preCreatedRun: CheckoutClaimedRun;
       priorCompletedNodes?: Map<string, PersistedNodeOutput>;
       /** The prior pass's failures; replayed only when `resumeCause` is `continue_after_wait`. */
       priorFailedNodes?: Map<string, PriorFailedNode>;
@@ -110,13 +118,21 @@ type ResumePayload =
  * its own; that decision belongs at the call site.
  */
 export type ExecuteWorkflowOptions = ResumePayload & {
-  /** Refuse a fresh run whose workflow's `resource:` is full instead of waiting for a slot. */
+  /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
   onExecutionClaimed?: (claim: string | null) => void;
   /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
   deferScratchCleanup?: (cleanup: () => Promise<void>) => void;
   ownedWorktree?: OwnedWorktree;
+  /**
+   * The registered isolation environment whose worktree is `cwd`, created for this run
+   * or handed on to it. Absent for an in-place or container run, and for a resume whose
+   * host does not know it: such a run never moves a guarded node's scratch (#6750).
+   */
+  worktreeEnvId?: string;
   preparedAiConfiguration?: PreparedRunAiConfiguration;
   /** Codebase ID for env vars + isolation context. */
   codebaseId?: string;
@@ -150,9 +166,6 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Worktree / branch metadata for isolation-aware nodes. */
   isolationContext?: {
     branchName?: string;
-    isPrReview?: boolean;
-    prSha?: string;
-    prBranch?: string;
   };
   /**
    * Discovery source of the workflow (bundled / global / project). Used only
@@ -205,6 +218,10 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
    * bash/script) reads it and the values survive a cold resume.
    *
+   * Logical values: a restart or detached child passes the map its row recorded
+   * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
+   * `--input`, the run route or chat arrives as strings.
+   *
    * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
    * against the workflow's declared `inputs:` and its pack's settings before any
    * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
@@ -213,7 +230,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    *
    * Ignored on a resume: the row already carries the inputs fixed at its start.
    */
-  inputs?: Readonly<Record<string, string>>;
+  inputs?: Readonly<Record<string, JsonValue>>;
   /**
    * Between-run continuation (#2747): the terminal run whose estate this run
    * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
@@ -252,10 +269,8 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
    * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
    * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
-   * it. Optional: omitting it preserves the legacy behavior where callers own adoption
-   * (used by `executeWorkflow` paths that move the staged capture themselves, and by
-   * tests that mock `executeWorkflow`). Never set by callers that did not wrap
-   * themselves in `withCapturedSource`.
+   * it. When omitted, the caller owns adoption, as one that moves the staged capture
+   * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
    */
   capturedSourceOwner?: CapturedSourceOwner;
 };
@@ -316,7 +331,7 @@ export async function executeWorkflow(
     throw error;
   });
   if (started.stopped) return started.result;
-  const { dispatch, workflowRun, paths, withArtifactWrites } = started.value;
+  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
   //
@@ -327,6 +342,9 @@ export async function executeWorkflow(
   keepAwake.acquire();
   const leaveRunExecution = enterRunExecution(workflowRun.id);
   const exit: RunExitState = { executionStopped: false, terminalStatusWriteFailed: false };
+  // Built once the run's GitHub credential is layered: an end before then reads nothing,
+  // rather than reading the forge as whoever the host's ambient credential names.
+  let observeMerge: (() => Promise<void>) | undefined;
   try {
     const sourced = await establishAdoptedRunSource(
       deps,
@@ -351,7 +369,15 @@ export async function executeWorkflow(
       { runId: workflowRun.id, cwd, codebaseId: opts.codebaseId, artifactsDir: paths.artifactsDir },
       withArtifactWrites
     );
+    if (workflowRun.item_id !== null)
+      observeMerge = onceObservedMerge(deps, workflowRun, dispatch.prepared.config);
     await recordRunGraph(deps, workflow, workflowRun);
+    const runRepository = await runRepositoryValue(
+      deps,
+      workflow,
+      workflowRun,
+      dispatch.execution.execContext
+    );
     await announceRunStart(
       deps,
       platform,
@@ -369,13 +395,17 @@ export async function executeWorkflow(
     // from a node re-enters
     // `executeWorkflow` and scopes its own (absent) adoption.
     const dagResult = await runWithAdoptedRunDir(adoptedRunDir, () =>
-      withArtifactWrites(() =>
-        executeDagWorkflow(
-          dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
-            dispatch,
-            paths,
-            workflowSourceRoots,
-          })
+      runWithRunRepository(runRepository, () =>
+        withArtifactWrites(() =>
+          executeDagWorkflow(
+            dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
+              dispatch,
+              paths,
+              workflowSourceRoots,
+              observeItemMerge: observeMerge,
+              guardedScratchCleanup,
+            })
+          )
         )
       )
     );
@@ -409,6 +439,8 @@ export async function executeWorkflow(
     leaveRunExecution();
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
+      if (!exit.executionStopped && observeMerge)
+        await observeMergeAfterEnd(deps, workflowRun.id, observeMerge);
       await releaseScratchOnExit(deps, workflowRun, opts.deferScratchCleanup);
       await releaseResourcesOnExit(
         deps,
@@ -429,6 +461,8 @@ interface StartedRun {
    * child run never inherits its parent's root.
    */
   withArtifactWrites: <T>(operation: () => T) => T;
+  /** See `RunInputs.guardedScratchCleanup`: admission's exclusivity on a host worktree. */
+  guardedScratchCleanup: boolean;
 }
 
 /**
@@ -469,7 +503,7 @@ async function startRun(
     dispatch
   );
   if (admitted.stopped) return admitted;
-  const { workflowRun, checkoutBaselineSample } = admitted.value;
+  const { workflowRun, checkoutBaselineSample, checkoutExclusive } = admitted.value;
 
   const paths = await prepareRunPaths(
     deps,
@@ -502,7 +536,16 @@ async function startRun(
   }
   return {
     stopped: false,
-    value: { dispatch, workflowRun, paths: paths.value, withArtifactWrites },
+    value: {
+      dispatch,
+      workflowRun,
+      paths: paths.value,
+      withArtifactWrites,
+      guardedScratchCleanup:
+        checkoutExclusive &&
+        opts.worktreeEnvId !== undefined &&
+        dispatch.execution.execContext.kind === 'host',
+    },
   };
 }
 
@@ -552,6 +595,29 @@ function withDeclaredInputDefaults(
   };
 }
 
+/**
+ * The run's `ARCHON_RUN_REPOSITORY`, read once from the inputs the run executes with and
+ * the project's registered repository URL; `''` for a container run, which cannot reach
+ * the host's forge. Fresh runs, continuations and `workflow:` children all pass here.
+ */
+async function runRepositoryValue(
+  deps: WorkflowDeps,
+  workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
+  execContext: ExecutionContext
+): Promise<string> {
+  if (execContext.kind !== 'host') return '';
+  const executingRun = withDeclaredInputDefaults(workflow, workflowRun);
+  const codebase =
+    executingRun.codebase_id === null
+      ? null
+      : await deps.store.getCodebase(executingRun.codebase_id);
+  const inputs = readSubrunMetadata(
+    executingRun.metadata as Record<string, unknown> | undefined
+  ).inputs;
+  return JSON.stringify(runRepositorySource(workflow, inputs, codebase?.repository_url ?? null));
+}
+
 function dagArgs(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
@@ -564,6 +630,8 @@ function dagArgs(
     dispatch: RunDispatch;
     paths: PreparedRunPaths;
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
+    observeItemMerge: ExecuteDagWorkflowOptions['observeItemMerge'];
+    guardedScratchCleanup: boolean;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -579,6 +647,7 @@ function dagArgs(
     workflowProvider: scope.provider,
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
+    guardedScratchCleanup: run.guardedScratchCleanup,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,
@@ -616,7 +685,38 @@ function dagArgs(
     // read-only at the SAME absolute path inside the container, so one source-roots
     // value means the same thing on both sides of the boundary.
     workflowSourceRoots: run.workflowSourceRoots,
+    observeItemMerge: run.observeItemMerge,
   };
+}
+
+/**
+ * The run's end observes its item's merge at most once per execution: a completing run
+ * before its completion write, so every start that write creates sees the merge, and any
+ * other end once its terminal status is written.
+ */
+function onceObservedMerge(
+  deps: WorkflowDeps,
+  workflowRun: WorkflowRun,
+  config: RunDispatch['prepared']['config']
+): () => Promise<void> {
+  let observed: Promise<void> | undefined;
+  // The env the run's own script nodes reach the forge with: the host's, under the run's
+  // prepared env (project config, stored project env, run config and GitHub credential).
+  const runEnv = async () => ({ ...process.env, ...config.envVars });
+  return () => (observed ??= observeRunItemMerge(deps.store, workflowRun, runEnv));
+}
+
+/** A run that ended is observed; one still running or paused is not. */
+async function observeMergeAfterEnd(
+  deps: WorkflowDeps,
+  runId: string,
+  observeMerge: () => Promise<void>
+): Promise<void> {
+  const status = await deps.store.getWorkflowRunStatus(runId).catch((err: unknown) => {
+    getLog().warn({ workflowRunId: runId, err }, 'executor.merge_observe_status_read_failed');
+    return null;
+  });
+  if (status !== null && isTerminalRunStatus(status)) await observeMerge();
 }
 
 // Only an execution that still owns running work may invoke this backstop.
@@ -632,7 +732,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
         recovery:
           'The finalization check could not run. Restore store access and inspect the run ' +
           'with archon workflow get <run-id>. After checking ownership, use ' +
-          'archon workflow abandon <run-id> only if the run should be stopped or discarded.',
+          'archon workflow abandon --run <run-id> only if the run should be stopped or discarded.',
       },
       'executor.backstop_status_read_failed'
     );

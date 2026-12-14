@@ -8,12 +8,16 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import * as processTools from '@archon/paths/plugin-process';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
+  execOwnedProcessGroup,
   containerCommandName,
   isSubprocessTimeout,
+  NODE_OUTPUT_MAX_BYTES,
   recordNodeProcessTrees,
   runSubprocess,
   type RawSubprocessRejection,
@@ -21,6 +25,44 @@ import {
 
 const trackTempRoot = trackTempRoots();
 const posixOnly = process.platform === 'win32' ? test.skip : test;
+/** A small output limit, so proving the limit never takes a 64 MiB write. */
+const TEST_OUTPUT_LIMIT = 64 * 1024;
+
+test('a node may write 64 MiB to each stream by default', () => {
+  expect(NODE_OUTPUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+});
+
+posixOnly('an owned probe group reports a surviving tree even after root success', async () => {
+  const child = Object.defineProperties(new childProcess.ChildProcess(), {
+    pid: { value: 424242 },
+    stdin: { value: null },
+    stdout: { value: null },
+    stderr: { value: null },
+    stdio: { value: [] },
+  });
+  const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+  const kill = spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('cannot confirm process group stopped'), { code: 'EIO' });
+  });
+  try {
+    const pending = execOwnedProcessGroup('mock-probe', [], {
+      cwd: import.meta.dir,
+      env: {},
+      maxBuffer: NODE_OUTPUT_MAX_BYTES,
+    }).then(
+      () => undefined,
+      (error: unknown) => error as RawSubprocessRejection
+    );
+    child.emit('exit', 0, null);
+    child.emit('close', 0, null);
+    const failure = await pending;
+    expect(failure?.treeSurvived).toBe(true);
+    expect(failure && isSubprocessTimeout(failure)).toBe(false);
+  } finally {
+    kill.mockRestore();
+    spawn.mockRestore();
+  }
+});
 
 test.each([
   { exit: 'running', terminationFails: false },
@@ -39,7 +81,7 @@ test.each([
     stderr: { value: null },
   });
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
-  const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
+  const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -76,7 +118,11 @@ test.each([
       await pending;
       await trees.end();
       expect(terminate).not.toHaveBeenCalled();
-    } else expect(terminate).toHaveBeenCalledWith(424242);
+    } else
+      expect(terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ pid: 424242 }),
+        expect.any(Number)
+      );
 
     await expect(run()).rejects.toThrow(
       'The run owner is terminating; node subprocess not started'
@@ -106,7 +152,7 @@ test.each([false, true])(
     );
     const [older, live] = children;
     const spawn = spyOn(childProcess, 'spawn').mockReturnValueOnce(older).mockReturnValueOnce(live);
-    const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
+    const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -135,7 +181,10 @@ test.each([false, true])(
         await trees.end();
       }
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(424242);
+      expect(terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ pid: 424242 }),
+        expect.any(Number)
+      );
     } finally {
       for (const child of children) child.emit('close', 0, null);
       await Promise.all(pending);
@@ -223,15 +272,19 @@ posixOnly('a node whose root exited stays endable while its job holds the output
   }
 });
 
-function lifelineWatches(pgid: number): boolean {
-  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'args=']);
+/** Whether a keeper still holds the group `pgid`: its argv0 and the group it holds. */
+function keeperHolds(pgid: number): boolean {
+  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'pgid=,args=']);
   return ps.stdout
     .toString()
     .split('\n')
-    .some(args => args.trim().endsWith(`archon-node-lifeline ${String(pgid)}`));
+    .some(line => {
+      const [group] = line.trim().split(/\s+/);
+      return Number(group) === pgid && line.includes('archon-keeper');
+    });
 }
 
-posixOnly('a node that completes disarms its owner-death watcher', async () => {
+posixOnly('a node that completes releases its tree and leaves its job running', async () => {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-')));
   const pidFile = join(dir, 'pid');
   const jobFile = join(dir, 'job');
@@ -250,12 +303,12 @@ posixOnly('a node that completes disarms its owner-death watcher', async () => {
     );
     const root = Number(readFileSync(pidFile, 'utf8'));
     job = Number(readFileSync(jobFile, 'utf8'));
-    expect(lifelineWatches(root)).toBe(true);
+    expect(keeperHolds(root)).toBe(true);
 
     writeFileSync(release, '');
     await node;
 
-    await waitUntil('the watcher to exit', () => !lifelineWatches(root));
+    await waitUntil('the keeper to exit', () => !keeperHolds(root));
     expect(processExists(job)).toBe(true);
   } finally {
     trees.release();
@@ -364,7 +417,7 @@ test('owned process groups are rejected before container execution', async () =>
 });
 
 test.skipIf(process.platform === 'win32')(
-  'the setup lifeline works when project PATH contains no external utilities',
+  'an owned setup command works when project PATH contains no external utilities',
   async () => {
     const result = await runSubprocess(
       { kind: 'host' },
@@ -383,19 +436,86 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-posixOnly('an owned group that overflows its output buffer is ended and rejected', async () => {
-  const started = Date.now();
-  const failure = (await runSubprocess(
+posixOnly.each(['stdout', 'stderr'] as const)(
+  'an owned group whose %s overflows the node output limit is ended and rejected',
+  async stream => {
+    const started = Date.now();
+    const redirect = stream === 'stderr' ? ' >&2' : '';
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `head -c ${TEST_OUTPUT_LIMIT * 4} /dev/zero | tr '\\0' x${redirect}; /bin/sleep 30`],
+      {
+        cwd: import.meta.dir,
+        env: {},
+        ownProcessGroup: true,
+        outputLimitBytes: TEST_OUTPUT_LIMIT,
+        retention: { standalone: true },
+      }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+
+    expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+    expect(failure[stream]).toHaveLength(TEST_OUTPUT_LIMIT);
+    const receivedBytes = failure.outputLimit?.receivedBytes ?? 0;
+    expect(failure.outputLimit).toEqual({
+      limitBytes: TEST_OUTPUT_LIMIT,
+      stream,
+      receivedBytes,
+    });
+    expect(receivedBytes).toBeGreaterThan(TEST_OUTPUT_LIMIT);
+    expect(failure.message).toContain(stream);
+    expect(failure.message).toContain(String(TEST_OUTPUT_LIMIT));
+    expect(failure.message).toContain(String(receivedBytes));
+    expect(failure.message).not.toContain('xxxx');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }
+);
+
+posixOnly('an owned group keeps output of exactly the limit whole', async () => {
+  const result = await runSubprocess(
     { kind: 'host' },
     '/bin/bash',
-    ['-c', 'head -c 2097152 /dev/zero; /bin/sleep 30'],
-    { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
-  ).catch((error: unknown) => error)) as RawSubprocessRejection;
-
-  expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
-  expect(failure.stdout).toHaveLength(1024 * 1024);
-  expect(Date.now() - started).toBeLessThan(10_000);
+    ['-c', `head -c ${TEST_OUTPUT_LIMIT} /dev/zero | tr '\\0' x`],
+    {
+      cwd: import.meta.dir,
+      env: {},
+      ownProcessGroup: true,
+      outputLimitBytes: TEST_OUTPUT_LIMIT,
+      retention: { standalone: true },
+    }
+  );
+  expect(result.stdout).toBe('x'.repeat(TEST_OUTPUT_LIMIT));
 });
+
+posixOnly(
+  'evidence masks a token Archon registered, with no per-run credential values',
+  async () => {
+    // No `ghs_` prefix and an empty env: only the process-wide registration can mask it.
+    const token = 'registered-installation-token-4711';
+    registerSecret(token);
+    const logDir = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-registered-'))), 'logs');
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `printf 'auth failed with %s' '${token}' >&2; exit 1`],
+      {
+        cwd: import.meta.dir,
+        timeout: 5000,
+        env: {},
+        retention: { logDir, workflowRunId: 'run-1', nodeId: 'node-1', label: 'bash' },
+      }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+
+    expect(failure.stderr).toBe('auth failed with [REDACTED]');
+    expect(failure.message.includes(token)).toBe(false);
+    const retained = readdirSync(logDir, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+      .join('\n');
+    expect(retained).toContain('auth failed with [REDACTED]');
+    expect(retained.includes(token)).toBe(false);
+  }
+);
 
 posixOnly('evidence keeps no GitHub App token a command obtained after it started', async () => {
   // Stands in for the App-mode gh shim: the token is minted inside the child, so it is
@@ -557,24 +677,49 @@ describe('subprocess input delivery', () => {
           'docker',
           [
             'exec',
-            '-w',
-            '/workspace',
             ...(input !== undefined ? ['-i'] : []),
             '-u',
             '1000',
+            '-w',
+            '/workspace',
             '-e',
             'KEEP=yes',
             'payload-container',
             'bash',
             ...invocation.args,
           ],
-          { input, timeout: undefined }
+          expect.objectContaining({ input, timeout: undefined })
         );
       } finally {
         execSpy.mockRestore();
       }
     }
   );
+});
+
+test('a container node that passes the output limit fails naming the limit', async () => {
+  const execSpy = spyOn(git, 'execFileAsync').mockRejectedValue(
+    Object.assign(new Error('stdout maxBuffer length exceeded'), {
+      code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+      stdout: 'partial',
+      stderr: '',
+    })
+  );
+  try {
+    const failure = (await runSubprocess(
+      { kind: 'container', containerId: 'limit-container' },
+      'bash',
+      ['-c', 'yes'],
+      { cwd: '/workspace', env: {}, retention: { standalone: true } }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+    expect(execSpy.mock.calls[0]?.[2]?.maxBuffer).toBe(NODE_OUTPUT_MAX_BYTES);
+    expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+    expect(failure.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
+    expect(failure.message).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(failure.message).not.toContain('maxBuffer length exceeded');
+  } finally {
+    execSpy.mockRestore();
+  }
 });
 
 describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
@@ -585,8 +730,9 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
       cwd: '/tmp/ops-client',
       env: { ARTIFACTS_DIR: '/a', ANTHROPIC_API_KEY: 'sk', BASE_BRANCH: 'main' },
     });
-    expect(args.slice(0, 2)).toEqual(['exec', '-w']);
-    expect(args[2]).toBe('/tmp/ops-client');
+    const wIdx = args.indexOf('-w');
+    expect(wIdx).toBeGreaterThan(-1);
+    expect(args[wIdx + 1]).toBe('/tmp/ops-client');
     // Every managed var is delivered as an explicit -e flag.
     expect(args).toContain('-e');
     expect(args).toContain('ARTIFACTS_DIR=/a');
@@ -634,5 +780,53 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
     expect(joined).not.toContain('HOME=/evil');
     expect(joined).not.toContain('PWD=/x');
     expect(joined).toContain('KEEP=1'); // non-denylisted keys still forwarded
+  });
+
+  it('emits exec, -i for stdin, -u and -w, then the container env args, then the command', () => {
+    const args = buildSubprocessDockerArgs({ ...CTX, execUser: 'runner' }, 'bash', ['-c', 'true'], {
+      cwd: '/w',
+      env: { KEEP: '1' },
+      input: '',
+    });
+    expect(args).toEqual([
+      'exec',
+      '-i',
+      '-u',
+      'runner',
+      '-w',
+      '/w',
+      '-e',
+      'KEEP=1',
+      'cid-9',
+      'bash',
+      '-c',
+      'true',
+    ]);
+    // Without stdin, no -i.
+    expect(buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env: {} }).slice(0, 4)).toEqual([
+      'exec',
+      '-w',
+      '/w',
+      'cid-9',
+    ]);
+  });
+
+  it('forwards exactly the env args of the shared docker exec prefix', () => {
+    // Every way the env filter treats a key: kept, denylisted, undefined, empty, `=` in a value.
+    const env = {
+      KEEP: '1',
+      PATH: '/host/bin',
+      HOME: '/Users/x',
+      PWD: '/p',
+      OLDPWD: '/o',
+      SHLVL: '8',
+      UNSET: undefined,
+      EMPTY: '',
+      EQ: 'a=b',
+    };
+    const args = buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env });
+    const shared = dockerExecPrefix(CTX, { interactive: false, env });
+    expect(shared).toContain('KEEP=1');
+    expect(args.slice(args.indexOf('-e'), args.indexOf('cid-9'))).toEqual(shared.slice(1, -1));
   });
 });

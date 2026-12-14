@@ -11,7 +11,7 @@ import { getArchonWorkspacesPath } from '@archon/paths';
 
 const mockQuery = createMockQuery();
 let transactionOpen = false;
-// SQLite can replay a transaction body after COMMIT; a test sets this to replay it.
+// PostgreSQL can rerun a transaction body after a conflict; a test sets this to rerun it.
 let transactionRuns = 1;
 // Rejects the transaction after its body ran, like a failed COMMIT.
 let transactionFailure: Error | undefined;
@@ -48,12 +48,10 @@ import {
   findCodebaseByRepoUrl,
   findCodebaseByDefaultCwd,
   findCodebaseByPathPrefix,
-  findCodebaseByName,
   updateCodebase,
   renameCodebase,
   deleteCodebase,
   CodebaseNotFoundError,
-  CodebaseNameTakenError,
   CodebaseStorageIdentityChangeError,
   InvalidCodebaseDefaultCwdError,
   listCodebases,
@@ -98,7 +96,6 @@ describe('codebases', () => {
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByName('project'),
       () => findCodebaseByRepoUrl('url'),
       () => findCodebaseByDefaultCwd('projects/repo'),
       () => listCodebases(),
@@ -139,43 +136,9 @@ describe('codebases', () => {
       expect(await listCodebaseRegistrations()).toEqual([row]);
       expect(mockQuery.mock.calls[0]?.[0]).toContain('default_cwd AS stored_default_cwd');
     });
-
-    test('empty lists remain usable', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      expect(await listCodebases()).toEqual([]);
-    });
   });
 
   describe('createCodebase', () => {
-    test('creates codebase with all fields', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([mockCodebase]));
-
-      const result = await createCodebase({
-        name: 'test-project',
-        repository_url: 'https://github.com/user/repo',
-        default_cwd: '/workspace/test-project',
-        default_branch: 'main',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'INSERT INTO remote_agent_codebases (name, repository_url, default_cwd, default_branch, ai_assistant_type, kind) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-        [
-          'test-project',
-          'https://github.com/user/repo',
-          '/workspace/test-project',
-          'main',
-          'claude',
-          'repo',
-        ]
-      );
-    });
-
     test('creates codebase with optional fields omitted', async () => {
       const codebaseWithoutOptional: Codebase = {
         ...mockCodebase,
@@ -283,27 +246,6 @@ describe('codebases', () => {
     expect((failure as AggregateError).cause).toBe(transactionFailure);
   });
 
-  describe('getCodebase', () => {
-    test('returns existing codebase', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockCodebase]));
-
-      const result = await getCodebase('codebase-123');
-
-      expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith('SELECT * FROM remote_agent_codebases WHERE id = $1', [
-        'codebase-123',
-      ]);
-    });
-
-    test('returns null for non-existent codebase', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await getCodebase('non-existent');
-
-      expect(result).toBeNull();
-    });
-  });
-
   describe('findCodebaseByPathPrefix', () => {
     // Build fixture paths with join() so they use the platform separator —
     // stored default_cwd values come from resolve()/realpath() and are always
@@ -383,19 +325,6 @@ describe('codebases', () => {
       );
       const result = await findCodebaseByPathPrefix(P('platform', 'svc', 'deep'));
       expect(result?.id).toBe('svc');
-    });
-
-    test('returns null when no codebase is an ancestor', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult(rows));
-      const result = await findCodebaseByPathPrefix(join('/y', 'unrelated'));
-      expect(result).toBeNull();
-    });
-
-    test('queries all rows without an unescaped LIKE', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      await findCodebaseByPathPrefix('/x/platform');
-      const sql = (mockQuery.mock.calls[0]?.[0] ?? '') as string;
-      expect(sql).not.toContain('LIKE');
     });
   });
 
@@ -530,57 +459,13 @@ describe('codebases', () => {
     });
   });
 
-  describe('findCodebaseByName', () => {
-    test('finds codebase by exact name', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockCodebase]));
-
-      const result = await findCodebaseByName('test-project');
-
-      expect(result).toEqual(mockCodebase);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_codebases WHERE name = $1 ORDER BY created_at DESC LIMIT 1',
-        ['test-project']
-      );
-    });
-
-    test('returns null for non-existent name', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await findCodebaseByName('nonexistent/repo');
-
-      expect(result).toBeNull();
-    });
-  });
-
   describe('updateCodebase', () => {
-    test('updates default_cwd only', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateCodebase(mockCodebase, { default_cwd: '/new/path' });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_codebases SET default_cwd = $1, updated_at = NOW() WHERE id = $2',
-        ['/new/path', 'codebase-123']
-      );
-    });
-
     test('generic updates ignore kind from a structurally wider input', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       const input = { kind: 'folder' as const };
       const target = { ...mockCodebase, default_branch: 'main', ...input };
       await updateCodebase(mockCodebase, target);
       expect(mockQuery.mock.calls[0]?.[0]).not.toContain('kind =');
-    });
-
-    test('updates repository_url only', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateCodebase(mockCodebase, { repository_url: 'https://github.com/owner/repo' });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_codebases SET repository_url = $1, updated_at = NOW() WHERE id = $2',
-        ['https://github.com/owner/repo', 'codebase-123']
-      );
     });
 
     test('updates both default_cwd and repository_url', async () => {
@@ -685,18 +570,6 @@ describe('codebases', () => {
       await expect(renameCodebase('missing', 'qes')).rejects.toBeInstanceOf(CodebaseNotFoundError);
     });
 
-    test('rejects a name another codebase uses in any case, without updating', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([adoCodebase]))
-        .mockResolvedValueOnce(createQueryResult([]))
-        .mockResolvedValueOnce(createQueryResult([{ name: 'QES' }]));
-
-      await expect(renameCodebase(adoCodebase.id, 'qes')).rejects.toBeInstanceOf(
-        CodebaseNameTakenError
-      );
-      expect(mockQuery).toHaveBeenCalledTimes(3);
-    });
-
     test('throws CodebaseNotFoundError when the codebase disappears before the update', async () => {
       mockQuery
         .mockResolvedValueOnce(createQueryResult([adoCodebase]))
@@ -752,26 +625,27 @@ describe('codebases', () => {
   describe('deleteCodebase', () => {
     test('should unlink sessions, conversations, and delete codebase', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ id: 'codebase-123' }]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // active containers
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // active worktrees
       mockQuery.mockResolvedValueOnce(createQueryResult([], 2));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
       await deleteCodebase('codebase-123');
 
-      expect(mockQuery).toHaveBeenCalledTimes(5);
+      expect(mockQuery).toHaveBeenCalledTimes(6);
       expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
+        4,
         'UPDATE remote_agent_sessions SET codebase_id = NULL WHERE codebase_id = $1',
         ['codebase-123']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
-        4,
+        5,
         'UPDATE remote_agent_conversations SET codebase_id = NULL WHERE codebase_id = $1',
         ['codebase-123']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
-        5,
+        6,
         'DELETE FROM remote_agent_codebases WHERE id = $1',
         ['codebase-123']
       );

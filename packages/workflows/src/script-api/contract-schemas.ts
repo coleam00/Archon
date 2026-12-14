@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import { itemReadSchema } from '../item-read';
 import { itemWindowSchema } from '../item-window';
+import { runResultSchema } from '../run-result-document';
+import { itemChangeSchema } from '../schemas/item-change';
 import { itemLandingSchema } from '../schemas/item-landing';
 import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
 import { resourceStartDispositionSchema } from '../schemas/resource-start';
+import { runRepositorySourceSchema } from '../schemas/run-repository';
 import {
   stateClaimResultSchema,
   stateConflictSchema,
@@ -68,8 +71,14 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
   ],
   [
     'ItemWindow',
-    "A page of the project's items with a run started in a window, each read whole.",
+    "A page of the project's items with a run started in a window, each as `ItemRead` but for usage coverage and the item's spend.",
     itemWindowSchema,
+    'output',
+  ],
+  [
+    'RunResult',
+    'A run of this project as `runResult()` reads it: its status, outcome, and returned value or why it has none.',
+    runResultSchema,
     'output',
   ],
   [
@@ -86,9 +95,21 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
   ],
   ['ItemLanding', "The branch an item's change lands on.", itemLandingSchema, 'output'],
   [
+    'ItemChange',
+    'The change proposed for an item, such as its pull request URL.',
+    itemChangeSchema,
+    'output',
+  ],
+  [
     'StartDisposition',
     'The admission a fired trigger binding got.',
     resourceStartDispositionSchema,
+    'output',
+  ],
+  [
+    'RunRepositorySource',
+    "Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`.",
+    runRepositorySourceSchema,
     'output',
   ],
 ];
@@ -97,11 +118,15 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
  * The engine-owned shapes a script reads and writes through `archon:script`, as JSON
  * Schema for the generator of its declaration file. The zod schemas stay the owner. A
  * value zod cannot state (any JSON) is left open.
+ *
+ * Each contract type is stated whole. The schemas' metadata is left out (an empty registry):
+ * an `id` there names an OpenAPI component, which JSON Schema would extract into `$defs`,
+ * and the declaration file has one type per contract name, no components to refer to.
  */
 export function scriptContractTypes(): ScriptContractType[] {
   return types.map(([name, doc, schema, io]) => ({
     name,
     doc,
-    schema: z.toJSONSchema(schema, { io, unrepresentable: 'any' }),
+    schema: z.toJSONSchema(schema, { io, unrepresentable: 'any', metadata: z.registry() }),
   }));
 }

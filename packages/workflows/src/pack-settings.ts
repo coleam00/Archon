@@ -4,14 +4,18 @@
  *  - The DECLARATION is `<pack>/.pack/pack.yaml`, a top-level `inputs:` block in the
  *    workflow input-spec shape plus a `type`, and optionally a `section` and `file: true`. (The same file's `bindings:` block holds the
  *    trigger bindings the pack recommends; see `schemas/pack-bindings.ts`. Its `forge:` block
- *    names the forge capabilities the pack calls; see `run-forge-access.ts`.) It lives in a dot folder because neither
+ *    names the forge capabilities the pack calls; see `run-forge-access.ts`. Its `groups:` list
+ *    names the folders that hold workflow folders one level down; see `workflow-discovery/pack-layout.ts`.) It lives in a dot folder because neither
  *    workflow loader reads one at a pack root: the flat loader would parse a `.yaml` beside
  *    the workflow folders as a workflow of its own, and the packaged loader skips dot
  *    folders as it does `.shared/`. A source capture copies the pack tree whole, so a
  *    resumed run or a child run reads the declaration its source was captured with.
- *  - The PROJECT VALUES are `.archon/packs/<pack key>.yaml`, a top-level `settings:` map,
- *    read from the run's working directory. (`config.<name>.yaml` already names a
- *    `--config` run layer, so that spelling is not reused.)
+ *  - The PROJECT VALUES are `.archon/packs/<settings key>.yaml`, a top-level `settings:`
+ *    map, read from the run's working directory. The settings key is the pack's published
+ *    `<owner>.<name>` when discovery knows it and its discovery key otherwise
+ *    (`packSettingsKey`), so a pack run from its own folder reads the installed pack's
+ *    file. (`config.<name>.yaml` already names a `--config` run layer, so that spelling is
+ *    not reused.)
  *  - A run RESOLVES them once, when it starts, and stores the result on its row: the
  *    declaration default, then the workflow's own input default, then the project file,
  *    then the run's supplied inputs. Both defaults are the author's; the project file is
@@ -25,12 +29,13 @@
  * from another pack takes nothing from its pack, and its includer passes what it needs
  * through `with:` (`include/inline.ts`).
  */
-import { readFile, stat } from 'fs/promises';
+import { readdir, readFile, stat } from 'fs/promises';
 import type { z } from 'zod';
-import { isAbsolute, join, sep } from 'path';
+import { isAbsolute, join, relative, sep } from 'path';
 import { inputEnvKeyCollision } from './loader/workflow-fields';
 import { parsePackBindings } from './pack-bindings';
-import { PACK_DECLARATION_PATH } from './packaged-workflow';
+import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
+import { FIXTURES_DIR } from './fixture-layout';
 import type { JsonValue } from './output-ref';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
 import type { ResolvedWorkflow } from './schemas';
@@ -47,6 +52,16 @@ import {
   type WorkflowPackMember,
 } from './schemas/pack-settings';
 import { defaultRunInputs } from './workflow-inputs';
+import { workflowNoticeDataSchema } from './workflow-notice';
+import { packSettingsKey, splitInstalledPackKey } from './pack-key';
+import { createLogger } from '@archon/paths';
+
+/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('workflow.pack-settings');
+  return cachedLog;
+}
 
 /** Every pack-settings failure a caller reports: it names the file and the key. */
 export class PackSettingsError extends Error {
@@ -66,11 +81,11 @@ export class FileSettingError extends PackSettingsError {
 
   constructor(
     cwd: string,
-    packKey: string,
+    pack: SettingsKeyed,
     first: FileSettingFinding,
     rest: readonly FileSettingFinding[]
   ) {
-    super([first, ...rest].map(finding => fileSettingMessage(cwd, packKey, finding)).join('; '));
+    super([first, ...rest].map(finding => fileSettingMessage(cwd, pack, finding)).join('; '));
     this.name = 'FileSettingError';
     this.fileSetting = { setting: first.setting, path: first.path, origin: first.origin };
   }
@@ -129,13 +144,15 @@ function failIn(label: string): Fail {
 /**
  * The mapping under each of a file's allowed top-level keys; a key that is absent or empty
  * is left out. Any other top-level key fails: an unknown key is a typo, not a no-op.
+ * A key in `scalars` is allowed too and returned as written, for its caller to check.
  */
-function topLevelMappings<K extends string>(
+function topLevelMappings<K extends string, S extends string = never>(
   text: string,
   keys: readonly K[],
-  fail: Fail
-): Partial<Record<K, Record<string, unknown>>> {
-  const allowed = keys.map(key => `'${key}:'`).join(', ');
+  fail: Fail,
+  scalars: readonly S[] = []
+): Partial<Record<K, Record<string, unknown>>> & Partial<Record<S, unknown>> {
+  const allowed = [...keys, ...scalars].map(key => `'${key}:'`).join(', ');
   let raw: unknown;
   try {
     raw = parseYamlText(text);
@@ -144,7 +161,7 @@ function topLevelMappings<K extends string>(
   }
   if (raw === null || raw === undefined) return {};
   if (!isPlainObject(raw)) return fail(`must be a mapping with ${allowed}`);
-  const unknown = Object.keys(raw).find(k => !keys.some(key => key === k));
+  const unknown = Object.keys(raw).find(k => ![...keys, ...scalars].some(key => key === k));
   if (unknown !== undefined)
     return fail(`unknown key '${unknown}'; this file holds only ${allowed}`);
   const mappings: Partial<Record<K, Record<string, unknown>>> = {};
@@ -154,7 +171,11 @@ function topLevelMappings<K extends string>(
     if (!isPlainObject(inner)) return fail(`'${key}' must be a mapping`);
     mappings[key] = inner;
   }
-  return mappings;
+  const values: Partial<Record<S, unknown>> = {};
+  for (const key of scalars) {
+    if (raw[key] !== undefined && raw[key] !== null) values[key] = raw[key];
+  }
+  return { ...mappings, ...values };
 }
 
 /** One validated setting declaration; its default already checked against its type. */
@@ -217,6 +238,13 @@ export interface PackDeclaration {
   readonly settings?: Record<string, PackSettingSpec>;
   readonly bindings?: Record<string, PackBinding>;
   readonly forge?: PackForgeNeeds;
+  readonly deprecated?: string;
+  /**
+   * The pack's group folders: each holds workflow folders one level down
+   * (`flows/<workflow>/`). The pack layout (`pack-layout.ts`) reads them; like `warnings`,
+   * they stay off `WorkflowPack`, which runs carry.
+   */
+  readonly groups?: readonly string[];
   /**
    * Keys of a setting this Archon ignored, one message each. Discovery adds them to each
    * pack workflow's parse warnings; they stay off `WorkflowPack`, which runs carry.
@@ -227,7 +255,9 @@ export interface PackDeclaration {
 /**
  * Parse a pack declaration: a top-level `inputs:` map of settings, a top-level
  * `bindings:` map of the trigger bindings the pack recommends, and a top-level `forge:`
- * block of the forge capabilities its workflows call. Each setting name follows
+ * block of the forge capabilities its workflows call, a top-level `deprecated:` message
+ * that every top-level run of the pack gives as a notice, and a top-level `groups:` list of
+ * the folders that hold workflow folders one level down. Each setting name follows
  * the input-name grammar, each spec the setting schema, and each default its own type.
  * Two names folding to one `INPUTS_*` key are refused here, where all are visible.
  *
@@ -236,7 +266,10 @@ export interface PackDeclaration {
  */
 export function parsePackDeclaration(text: string, label: string): PackDeclaration {
   const fail = failIn(label);
-  const declared = topLevelMappings(text, ['inputs', 'bindings', 'forge'], fail);
+  const declared = topLevelMappings(text, ['inputs', 'bindings', 'forge'], fail, [
+    'deprecated',
+    'groups',
+  ]);
   const settings: Record<string, PackSettingSpec> = {};
   const warnings: string[] = [];
   for (const [name, rawSpec] of Object.entries(declared.inputs ?? {})) {
@@ -249,12 +282,40 @@ export function parsePackDeclaration(text: string, label: string): PackDeclarati
   if (collision !== null) fail(collision);
   const bindings = parsePackBindings(declared.bindings ?? {}, fail);
   const forge = declared.forge === undefined ? undefined : parseForgeNeeds(declared.forge, fail);
+  const deprecated =
+    declared.deprecated === undefined ? undefined : parseDeprecated(declared.deprecated, fail);
+  const groups = declared.groups === undefined ? undefined : parseGroups(declared.groups, fail);
   return {
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
     ...(Object.keys(bindings).length > 0 ? { bindings } : {}),
     ...(forge ? { forge } : {}),
+    ...(deprecated !== undefined ? { deprecated } : {}),
+    ...(groups !== undefined ? { groups } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/**
+ * A group is a folder at the pack root, named as a workflow folder is. `fixtures` holds
+ * dry-run stub data and is never read for workflows, so it cannot be a group.
+ */
+function parseGroups(raw: unknown, fail: Fail): readonly string[] {
+  if (!Array.isArray(raw)) return fail(`'groups' must be a list of folder names`);
+  const groups: string[] = [];
+  for (const group of raw) {
+    if (typeof group !== 'string' || !isValidWorkflowFolderSegment(group) || group === FIXTURES_DIR)
+      return fail(`'groups' entry ${JSON.stringify(group)} is not a folder at the pack root`);
+    if (groups.includes(group)) return fail(`'groups' lists '${group}' twice`);
+    groups.push(group);
+  }
+  return groups;
+}
+
+/** A run gives the pack's deprecation message as a notice, so it is held to a notice's text. */
+function parseDeprecated(raw: unknown, fail: Fail): string {
+  const parsed = workflowNoticeDataSchema.shape.text.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  return fail(`'deprecated' is invalid: ${parsed.error.issues[0]?.message ?? 'unknown error'}`);
 }
 
 function parseForgeNeeds(raw: Record<string, unknown>, fail: Fail): PackForgeNeeds {
@@ -293,14 +354,73 @@ async function readOptionalFile(path: string, fail: Fail): Promise<string | unde
   }
 }
 
+/** What names a pack's project settings file. */
+type SettingsKeyed = Pick<WorkflowPack, 'key' | 'published'>;
+
 /** Where a project sets a pack's values. */
-export function projectPackSettingsPath(cwd: string, packKey: string): string {
-  return join(cwd, '.archon', 'packs', `${packKey}.yaml`);
+export function projectPackSettingsPath(cwd: string, pack: SettingsKeyed): string {
+  return join(cwd, '.archon', 'packs', `${packSettingsKey(pack)}.yaml`);
+}
+
+/** A pack's settings file is absent, and files for a pack of the same name are not read. */
+export interface MisnamedPackSettings {
+  /** The absolute path the pack's settings are read from, which does not exist. */
+  readonly read: string;
+  /** The absolute paths of the files under another key for the same pack name, sorted. */
+  readonly found: readonly string[];
 }
 
 /**
- * The values this project sets for a pack in `.archon/packs/<key>.yaml`. A missing file
- * sets nothing; an unknown key, a value of the wrong type, or any top-level key other than
+ * The settings files a run of `pack` would silently not read: when the pack declares
+ * settings and its own file is missing, the other `.archon/packs/` files named for a pack
+ * of the same name, `<name>.yaml` or `<owner>.<name>.yaml` for any owner. Undefined when
+ * there is nothing to report.
+ *
+ * This is a diagnostic beside the lookup, never a gate: a project may allow its settings
+ * file to be opened by name but not `.archon/packs/` to be listed, and a run there starts as
+ * it did before this check existed. Such a scan is skipped with a warning naming the folder.
+ */
+export async function misnamedPackSettingsFiles(
+  cwd: string,
+  pack: Pick<WorkflowPack, 'key' | 'published' | 'settings'>
+): Promise<MisnamedPackSettings | undefined> {
+  if (Object.keys(pack.settings ?? {}).length === 0) return undefined;
+  const read = projectPackSettingsPath(cwd, pack);
+  if ((await fileProblem(read)) !== 'does not exist') return undefined;
+  const folder = join(cwd, '.archon', 'packs');
+  let entries: string[];
+  try {
+    entries = await readdir(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      getLog().warn({ err: error, folder }, 'pack_settings_misnamed_scan_failed');
+    return undefined;
+  }
+  const name = pack.published?.name ?? pack.key;
+  const found = entries
+    .filter(entry => entry.endsWith('.yaml'))
+    .map(entry => entry.slice(0, -'.yaml'.length))
+    .filter(stem => stem === name || splitInstalledPackKey(stem)?.name === name)
+    .map(stem => join(folder, `${stem}.yaml`))
+    .filter(path => path !== read)
+    .sort();
+  return found.length > 0 ? { read, found } : undefined;
+}
+
+/** One line naming the file a pack's settings are read from and the files that are not read. */
+export function misnamedPackSettingsMessage(
+  cwd: string,
+  pack: Pick<WorkflowPack, 'key'>,
+  mismatch: MisnamedPackSettings
+): string {
+  const found = mismatch.found.map(path => relative(cwd, path)).join(', ');
+  const verb = mismatch.found.length === 1 ? 'is' : 'are';
+  return `${relative(cwd, mismatch.read)} does not exist, so pack '${pack.key}' takes no project settings; ${found} ${verb} not read. Rename the file, or set "owner" in the pack's archon-plugin.json to match.`;
+}
+
+/**
+ * The values this project sets for a pack in its settings file (`projectPackSettingsPath`).
+ * A missing file sets nothing; an unknown key, a value of the wrong type, or any top-level key other than
  * `settings:` fails.
  *
  * @throws PackSettingsError naming the file and the key.
@@ -309,32 +429,7 @@ export async function readProjectPackSettings(
   cwd: string,
   pack: WorkflowPack
 ): Promise<Record<string, string>> {
-  return readProjectValues(cwd, pack.key, pack.settings ?? {});
-}
-
-/** One declared setting, with the value the project sets for it when it sets one. */
-export interface PackSettingEntry {
-  readonly name: string;
-  readonly spec: PackSettingSpec;
-  /** The project's value; absent when the project leaves the setting to its default. */
-  readonly value?: string;
-}
-
-/**
- * A pack's settings in the order the pack declares them, each with its declaration
- * (description, default, section, file marker) and the project's value. This is the read
- * a host lists settings from.
- *
- * @throws PackSettingsError on an invalid project file, as {@link readProjectPackSettings}.
- */
-export async function readPackSettingEntries(
-  cwd: string,
-  pack: WorkflowPack
-): Promise<PackSettingEntry[]> {
-  const values = await readProjectPackSettings(cwd, pack);
-  return Object.entries(pack.settings ?? {}).map(([name, spec]) =>
-    Object.hasOwn(values, name) ? { name, spec, value: values[name] } : { name, spec }
-  );
+  return readProjectValues(cwd, pack, pack.settings ?? {});
 }
 
 /**
@@ -350,11 +445,11 @@ export async function validateProjectPackSettings(
   const pack = workflow.pack;
   if (pack === undefined) return [];
   const errors: string[] = [];
-  const path = projectPackSettingsPath(cwd, pack.key);
+  const path = projectPackSettingsPath(cwd, pack);
   const refused = new Set<string>();
   let values: Record<string, string>;
   try {
-    values = await readProjectValues(cwd, pack.key, pack.settings ?? {}, (detail, name) => {
+    values = await readProjectValues(cwd, pack, pack.settings ?? {}, (detail, name) => {
       errors.push(`${path}: ${detail}`);
       refused.add(name);
     });
@@ -365,7 +460,7 @@ export async function validateProjectPackSettings(
   }
   const layers = startValueLayers(workflow, values, undefined);
   for (const finding of await fileSettingFindings(cwd, pack, layers)) {
-    if (!refused.has(finding.setting)) errors.push(fileSettingMessage(cwd, pack.key, finding));
+    if (!refused.has(finding.setting)) errors.push(fileSettingMessage(cwd, pack, finding));
   }
   return errors;
 }
@@ -389,8 +484,8 @@ export const PACK_SETTING_ORIGIN_TEXT: Record<PackSettingOrigin, string> = {
 };
 
 /** Names the setting, the value, the checked path and where the value came from. */
-function fileSettingMessage(cwd: string, packKey: string, finding: FileSettingFinding): string {
-  return `${projectPackSettingsPath(cwd, packKey)}: setting '${finding.setting}' names file '${finding.value}', which ${finding.problem} (${finding.path}); the value comes from ${PACK_SETTING_ORIGIN_TEXT[finding.origin]}`;
+function fileSettingMessage(cwd: string, pack: SettingsKeyed, finding: FileSettingFinding): string {
+  return `${projectPackSettingsPath(cwd, pack)}: setting '${finding.setting}' names file '${finding.value}', which ${finding.problem} (${finding.path}); the value comes from ${PACK_SETTING_ORIGIN_TEXT[finding.origin]}`;
 }
 
 /** Where a fresh run's values come from, highest first: the order start resolves a setting in. */
@@ -466,7 +561,7 @@ export async function assertReadFileSettings(
   }
   const layers = startValueLayers(workflow, projectValues, supplied);
   const [first, ...rest] = await fileSettingFindings(cwd, pack, layers);
-  if (first !== undefined) throw new FileSettingError(cwd, pack.key, first, rest);
+  if (first !== undefined) throw new FileSettingError(cwd, pack, first, rest);
 }
 
 /** Why a file setting's value does not name a file; undefined when it does or is empty. */
@@ -506,11 +601,11 @@ function packSettingDefaults(pack: WorkflowPack | undefined): Record<string, str
 
 async function readProjectValues(
   cwd: string,
-  packKey: string,
+  pack: SettingsKeyed,
   declared: Readonly<Record<string, PackSettingSpec>>,
   reportSettingError?: (detail: string, name: string) => void
 ): Promise<Record<string, string>> {
-  const path = projectPackSettingsPath(cwd, packKey);
+  const path = projectPackSettingsPath(cwd, pack);
   const fail = failIn(path);
   const report: (detail: string, name: string) => void = reportSettingError ?? fail;
   const text = await readOptionalFile(path, fail);
@@ -522,7 +617,7 @@ async function readProjectValues(
   for (const [name, rawValue] of Object.entries(settings ?? {})) {
     const spec = Object.hasOwn(declared, name) ? declared[name] : undefined;
     if (spec === undefined) {
-      report(`unknown setting '${name}'; pack '${packKey}' declares ${declaredList}`, name);
+      report(`unknown setting '${name}'; pack '${pack.key}' declares ${declaredList}`, name);
       continue;
     }
     const checked = packSettingValue(spec, rawValue);
@@ -539,6 +634,12 @@ async function readProjectValues(
 export interface RunStartInputs {
   /** The run's `$INPUTS`; undefined when it has none. */
   inputs: Record<string, JsonValue> | undefined;
+  /**
+   * The pack's settings file is missing while one under another key for the same pack
+   * exists ({@link misnamedPackSettingsFiles}): the run starts without project values, and
+   * its start says which file it did not read.
+   */
+  settingsMismatch?: MisnamedPackSettings;
 }
 
 /**
@@ -554,13 +655,13 @@ export async function resolveRunStartInputs(
   workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>,
   supplied: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<RunStartInputs> {
-  const { inputs, layers } = await resolveStartValues(cwd, workflow, supplied);
+  const { layers, ...start } = await resolveStartValues(cwd, workflow, supplied);
   const pack = workflow.pack;
   if (pack !== undefined) {
     const [first, ...rest] = await fileSettingFindings(cwd, pack, layers);
-    if (first !== undefined) throw new FileSettingError(cwd, pack.key, first, rest);
+    if (first !== undefined) throw new FileSettingError(cwd, pack, first, rest);
   }
-  return { inputs };
+  return start;
 }
 
 /**
@@ -573,7 +674,8 @@ export async function resolveRunStartValues(
   workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>,
   supplied: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<RunStartInputs> {
-  return { inputs: (await resolveStartValues(cwd, workflow, supplied)).inputs };
+  const { layers: _layers, ...start } = await resolveStartValues(cwd, workflow, supplied);
+  return start;
 }
 
 async function resolveStartValues(
@@ -583,23 +685,31 @@ async function resolveStartValues(
 ): Promise<RunStartInputs & { layers: StartValueLayers }> {
   const pack = workflow.pack;
   const projectValues = pack === undefined ? {} : await readProjectPackSettings(cwd, pack);
+  const settingsMismatch = pack && (await misnamedPackSettingsFiles(cwd, pack));
   const layers = startValueLayers(workflow, projectValues, supplied);
   const merged = layers.reduceRight<Record<string, JsonValue>>(
     (values, [, layer]) => ({ ...values, ...layer }),
     {}
   );
-  if (pack !== undefined) assertRequiredSettings(cwd, pack, merged);
-  return { inputs: Object.keys(merged).length > 0 ? merged : undefined, layers };
+  if (pack !== undefined) assertRequiredSettings(cwd, pack, merged, settingsMismatch);
+  return {
+    inputs: Object.keys(merged).length > 0 ? merged : undefined,
+    ...(settingsMismatch ? { settingsMismatch } : {}),
+    layers,
+  };
 }
 
 /**
  * A `required` setting has no default of its own: the project file, a same-named workflow
- * input default, or a value supplied to the run must set it.
+ * input default, or a value supplied to the run must set it. When the project's values sit
+ * in a file under another key, the refusal names that file too, so the fix is a rename
+ * rather than a second file.
  */
 function assertRequiredSettings(
   cwd: string,
   pack: WorkflowPack,
-  values: Readonly<Record<string, unknown>>
+  values: Readonly<Record<string, unknown>>,
+  mismatch: MisnamedPackSettings | undefined
 ): void {
   const missing = Object.entries(pack.settings ?? {})
     .filter(([name, spec]) => spec.required === true && !Object.hasOwn(values, name))
@@ -607,6 +717,6 @@ function assertRequiredSettings(
   if (missing.length === 0) return;
   const plural = missing.length === 1 ? '' : 's';
   throw new PackSettingsError(
-    `${projectPackSettingsPath(cwd, pack.key)}: pack '${pack.key}' requires setting${plural} ${missing.join(', ')}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.`
+    `${projectPackSettingsPath(cwd, pack)}: pack '${pack.key}' requires setting${plural} ${missing.join(', ')}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.${mismatch ? ` ${misnamedPackSettingsMessage(cwd, pack, mismatch)}` : ''}`
   );
 }

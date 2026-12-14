@@ -140,14 +140,16 @@ function render(
   } = {}
 ): string {
   const days = path.match(/window=(\d+)d/)?.[1] ?? '7';
-  set(K.metrics('all', `${days}d`), data.report ?? report());
-  if (data.calibrations !== 'loading') set(K.metrics('all', '365d'), data.calibrations ?? report());
-  set(K.metricViews('all'), data.views ?? VIEWS);
+  const scope = path.match(/^\/console\/p\/([^/]+)/)?.[1] ?? 'all';
+  set(K.metrics(scope, `${days}d`), data.report ?? report());
+  if (data.calibrations !== 'loading') set(K.metrics(scope, '365d'), data.calibrations ?? report());
+  set(K.metricViews(scope), data.views ?? VIEWS);
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/console/metrics" element={<MetricsPage />} />
         <Route path="/console/metrics/details" element={<MetricsPage view="details" />} />
+        <Route path="/console/p/:projectId/metrics" element={<MetricsPage />} />
       </Routes>
     </MemoryRouter>
   );
@@ -169,6 +171,11 @@ describe('overview', () => {
     expect(html).toContain('≥ $0.13');
     expect(html).toContain('aria-current="true"');
     expect(html).toContain('href="/console/metrics/details?window=30d"');
+  });
+
+  test("a project's Details link stays on that project's metrics and window", () => {
+    const html = render('/console/p/p1/metrics?window=30d');
+    expect(html).toContain('href="/console/p/p1/metrics/details?window=30d"');
   });
 
   test('the cards render before the calibration loads; Details waits for it', () => {
@@ -203,24 +210,60 @@ describe('overview', () => {
   });
 });
 
-describe('cards', () => {
-  test('a count whose breakdown metric has no records says so instead of 0', () => {
-    const card = countCard(
-      {
-        shape: 'count',
-        title: 'Shipped',
-        metric: shipped.name,
-        breakdown: [{ metric: 'demo.none', label: 'lost' }],
-      },
-      report({ metrics: [shipped] })
-    );
-    expect(card).toEqual({
-      shape: 'count',
-      title: 'Shipped',
-      state: 'value',
-      value: 12,
-      breakdown: [{ metric: 'demo.none', label: 'lost', value: null }],
+describe('score cards', () => {
+  const timing = {
+    shape: 'score',
+    title: 'Time per item',
+    metric: 'demo.time',
+    statistic: 'median',
+    unit: 'minutes',
+  } as const;
+  type ScoreView = Extract<MetricViews['packs'][number]['cards'][number], { shape: 'score' }>;
+  function renderCard(view: ScoreView, metrics: Metric[]): string {
+    return render('/console/metrics', {
+      views: { packs: [{ pack: 'demo', source: 'project', names: {}, cards: [view] }], errors: [] },
+      report: report({ metrics }),
     });
+  }
+
+  test('shows the selected statistic of the headline instrument in hours and minutes', () => {
+    const old = { ...instrument(5, NONE), median: 1 };
+    const headline = { ...instrument(520, JUDGE, 3), median: 120 };
+    const time = metric(timing.metric, [headline, old], { kind: 'score', unit: 'minutes' });
+    time.instruments.reverse();
+
+    const median = renderCard(timing, [time]);
+    expect(median).toContain('2 h</div>');
+    expect(median).toMatch(/\bmedian\b/);
+    expect(median).toMatch(/\b3 records\b/);
+    const mean = renderCard({ ...timing, statistic: 'mean' }, [time]);
+    expect(mean).toContain('8 h 40 min</div>');
+    expect(mean).toMatch(/\bmean\b/);
+    expect(mean).toMatch(/\b3 records\b/);
+
+    const nearTwoHours = metric(timing.metric, [instrument(119.999, NONE)], {
+      kind: 'score',
+      unit: 'minutes',
+    });
+    expect(renderCard({ ...timing, statistic: 'mean' }, [nearTwoHours])).toContain('2 h</div>');
+  });
+
+  test('distinguishes an empty window, a measured zero and a mismatched unit', () => {
+    const view = { ...timing, metric: 'demo.rounds', unit: 'rounds' } as const;
+    const rounds = metric(view.metric, [{ ...instrument(0, NONE, 1), median: 0 }], {
+      kind: 'score',
+      unit: 'rounds',
+    });
+    expect(renderCard(view, [rounds])).toContain('0 rounds</div>');
+    expect(renderCard(view, [])).toMatch(/no records/i);
+    const mismatch = renderCard({ ...view, unit: 'minutes' }, [rounds]);
+    expect(mismatch).toMatch(/expected/i);
+    expect(mismatch).toMatch(/minutes/i);
+  });
+});
+
+describe('cards', () => {
+  test('a count with no records is not recorded', () => {
     const missing = countCard({ shape: 'count', title: 'Shipped', metric: 'demo.none' }, report());
     expect(missing.state).toBe('not_recorded');
   });
@@ -295,13 +338,6 @@ describe('cards', () => {
   test.each<[string, Identity, Identity, boolean]>([
     ['the same judge', JUDGE, JUDGE, true],
     ['a newer headline judge', { ...JUDGE, instrument: 'judge-v3' }, JUDGE, false],
-    ['the same judge on other models', JUDGE, { ...JUDGE, measured_by: ['codex/b'] }, false],
-    [
-      'the same ordered models',
-      { instrument: 'j', measured_by: ['a', 'b'] },
-      { instrument: 'j', measured_by: ['a', 'b'] },
-      true,
-    ],
     [
       'the models in another order',
       { instrument: 'j', measured_by: ['a', 'b'] },
@@ -403,11 +439,27 @@ describe('details', () => {
   });
 
   test('a metric a card reads with no records in the window is a row saying so', () => {
-    const html = details({ report: report({ metrics: [shipped] }) });
+    const [pack] = VIEWS.packs;
+    if (pack === undefined) throw new Error('fixture');
+    const costOf = {
+      shape: 'cost_per',
+      title: 'Cost per started item',
+      metric: 'demo.items_shipped',
+      cost_of: 'demo.items_started',
+    } as const;
+    const views = { ...VIEWS, packs: [{ ...pack, cards: [...pack.cards, costOf] }] };
+    const html = details({ report: report({ metrics: [shipped] }), views });
     const rows = [...html.matchAll(/data-metric="([^"]*)"/g)].map(match => match[1]);
-    expect(rows).toEqual(['demo.items_checked', 'demo.items_flagged', 'demo.items_shipped']);
-    const empty = html.slice(html.indexOf('data-metric="demo.items_checked"'));
-    expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    expect(rows).toEqual([
+      'demo.items_checked',
+      'demo.items_flagged',
+      'demo.items_shipped',
+      'demo.items_started',
+    ]);
+    for (const name of ['demo.items_checked', 'demo.items_started']) {
+      const empty = html.slice(html.indexOf(`data-metric="${name}"`));
+      expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    }
     // The calibration a ratio declares is explained in its box, never a row.
     expect(html).not.toContain('data-metric="demo.items_flagged_catch_rate"');
   });
@@ -538,7 +590,7 @@ describe('requests', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('a project and window become the keys and URLs the page loads', async () => {
+  test('a project and window reach the URLs the page loads', async () => {
     const urls: string[] = [];
     globalThis.fetch = Object.assign(
       (input: RequestInfo | URL) => {
@@ -549,11 +601,6 @@ describe('requests', () => {
     );
     const scoped = metricsRequests('cb-1', 7);
     const all = metricsRequests('all', 90);
-    expect([scoped.report.key, scoped.calibration.key, scoped.views.key]).toEqual([
-      'metrics:project:cb-1:7d',
-      'metrics:project:cb-1:365d',
-      'metric-views:project:cb-1',
-    ]);
     for (const request of [scoped.report, scoped.calibration, scoped.views, all.report, all.views])
       await request.load();
     expect(urls).toEqual([

@@ -20,13 +20,13 @@ export const validationSourceConfigSchema = z.object({
 
 export function workflowValidationConfig(
   config: z.infer<typeof validationSourceConfigSchema>,
-  commands: Pick<ValidationConfig, 'loadDefaultCommands' | 'commandFolder'> = {
+  caller: Pick<ValidationConfig, 'loadDefaultCommands' | 'commandFolder' | 'userAiPrefs'> = {
     loadDefaultCommands: config.defaults?.loadDefaultCommands,
     commandFolder: config.commands?.folder,
   }
 ): ValidationConfig {
   return {
-    ...commands,
+    ...caller,
     assistant: config.assistant,
     aliases: config.aliases,
     tiers: config.tiers,

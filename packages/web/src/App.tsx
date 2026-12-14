@@ -1,12 +1,11 @@
 import { Component } from 'react';
 import type { ReactNode, ErrorInfo } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { queryClient } from '@/lib/query-client';
 import { LegacyRedirect, PUSH_RUN_PATH } from '@/routes/LegacyRedirect';
 import { LoginPage } from '@/routes/LoginPage';
 import { ConsoleApp } from '@/experiments/console/ConsoleApp';
 import { SessionGate } from '@/components/auth/SessionGate';
+import { BASE_PATH } from '@/lib/base-path';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -59,27 +58,25 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 export function App(): React.ReactElement {
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/" element={<Navigate to="/console" replace />} />
-            <Route
-              path="/console/*"
-              element={
-                <SessionGate>
-                  <ConsoleApp />
-                </SessionGate>
-              }
-            />
-            <Route path={PUSH_RUN_PATH} element={<LegacyRedirect />} />
-            <Route path="/legacy/*" element={<LegacyRedirect />} />
-            <Route path="/workflows/*" element={<LegacyRedirect />} />
-            <Route path="/settings" element={<Navigate to="/console/settings" replace />} />
-            <Route path="*" element={<Navigate to="/console" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </QueryClientProvider>
+      <BrowserRouter basename={BASE_PATH || undefined}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/" element={<Navigate to="/console" replace />} />
+          <Route
+            path="/console/*"
+            element={
+              <SessionGate>
+                <ConsoleApp />
+              </SessionGate>
+            }
+          />
+          <Route path={PUSH_RUN_PATH} element={<LegacyRedirect />} />
+          <Route path="/legacy/*" element={<LegacyRedirect />} />
+          <Route path="/workflows/*" element={<LegacyRedirect />} />
+          <Route path="/settings" element={<Navigate to="/console/settings" replace />} />
+          <Route path="*" element={<Navigate to="/console" replace />} />
+        </Routes>
+      </BrowserRouter>
     </ErrorBoundary>
   );
 }

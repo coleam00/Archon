@@ -2,6 +2,7 @@ import { makeContinuationRun } from '../test-support/workflow-continuation-fixtu
 import { createTestWorkflowHost } from '../test-support/workflow-command-harness';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { tmpdir } from 'node:os';
 
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowRunCommand } from './workflow-run-owned';
@@ -209,7 +210,7 @@ describe('workflowRunCommand — --input declared inputs (#2554)', () => {
       resume: true,
       continuationRun: makeContinuationRun({
         id: 'run-prior',
-        working_path: null,
+        working_path: tmpdir(),
         workflow_name: 'review-block',
         codebase_id: null,
       }),

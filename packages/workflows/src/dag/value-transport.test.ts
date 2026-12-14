@@ -65,6 +65,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -613,43 +614,6 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     expect(resumedPrompt).toBe('g=[true] items=[["a","b"]]');
   });
 
-  it('implement pattern (PR #2627): a boolean travels producer → script binding with no artifact file', async () => {
-    // Deliberately overlaps the AC4 script-env test's code path: this one exists as
-    // the issue's named acceptance bar (#2627's `.green` bridge, replicated as a
-    // fixture), so the acceptance claim stays pinned even if the AC4 test evolves.
-    let checkPrompt: string | undefined;
-    mockStructuredProducer(p => {
-      checkPrompt = p;
-    });
-
-    const workflow: WorkflowDefinition = {
-      name: 'transport-implement-pattern',
-      description: 'the .green file bridge, replaced by a binding',
-      nodes: [
-        dagNodeSchema.parse({
-          id: 'impl',
-          prompt: 'PRODUCE the validation verdict',
-          output_format: PRODUCER_SCHEMA,
-        }),
-        dagNodeSchema.parse({
-          id: 'record',
-          script: 'console.log(`green=${process.env.INPUTS_GREEN}`);',
-          runtime: 'bun',
-          depends_on: ['impl'],
-          with: { green: '$impl.output.green' },
-        }),
-        dagNodeSchema.parse({
-          id: 'check',
-          prompt: 'recorded [$record.output]',
-          depends_on: ['record'],
-        }),
-      ],
-    };
-
-    await runDag(workflow, 'transport-implement');
-    expect(checkPrompt).toBe('recorded [green=true]');
-  });
-
   it('deliver pattern (PR #2627): an all_done join binds two mutually exclusive producers via if_skipped, on both branches', async () => {
     const deliverWorkflow = (seed: 'initial' | 'iteration'): WorkflowDefinition => ({
       name: 'transport-deliver-pattern',
@@ -1044,52 +1008,6 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     expect(failure).toContain("Did you mean: 'gate'?");
   });
 
-  it('sends a rejection reason exactly as written to the rework prompt', async () => {
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-reject',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'gate',
-              message: 'Approve this plan?',
-              decisions: [
-                { id: 'approve' },
-                {
-                  id: 'reject',
-                  rework: { prompt: 'Fix based on: $REJECTION_REASON', maxAttempts: 3 },
-                },
-              ],
-              captureResponse: true,
-              decisionsAuthored: false,
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-reject-run', {
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review',
-              message: 'Approve this plan?',
-              onRejectPrompt: 'Fix based on: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_reason: quoted,
-            rejection_count: 1,
-          },
-        }),
-      })
-    );
-
-    expect(prompts()).toEqual([`Fix based on: ${quoted}`]);
-    // The rework succeeded, so the gate re-pauses for another review.
-    expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
   it("sends a loop node's previous output exactly as written", async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1110,7 +1028,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               kind: 'loop',
               loop: {
                 prompt: 'Previous: [$LOOP_PREV_OUTPUT]',
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
               },
@@ -1122,60 +1040,6 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     );
 
     expect(prompts()[1]).toBe(`Previous: [${quoted}]`);
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it('sends an interactive loop_group reply exactly as written to a body prompt', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'DONE' };
-      yield { type: 'result', sessionId: 'verbatim-reply' };
-    });
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-reply',
-          nodes: [
-            {
-              id: 'grp',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 3,
-                fresh_context: true,
-                interactive: true,
-                gate_message: 'Review and reply.',
-                nodes: [
-                  {
-                    id: 'revise',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'Reply: [$LOOP_USER_INPUT]' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-reply-run', {
-          metadata: {
-            approval: {
-              type: 'interactive_loop',
-              nodeId: 'grp',
-              iteration: 0,
-              message: 'Review and reply.',
-            },
-            loop_user_input: quoted,
-            loop_feedback_given: true,
-          },
-        }),
-      })
-    );
-
-    expect(prompts()).toEqual([`Reply: [${quoted}]`]);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -1198,7 +1062,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
               id: 'grp',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,
                 nodes: [

@@ -23,7 +23,7 @@ This policy covers the Archon codebase, including:
 
 - CLI binary
 - Server and Web UI
-- Platform adapters (Slack, Telegram, GitHub, Discord)
+- Platform adapters (the Slack chat plugin, GitHub, Web UI)
 - Docker images published to GHCR
 
 ## Best Practices for Users

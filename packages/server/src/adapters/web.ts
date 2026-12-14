@@ -22,7 +22,6 @@ export class WebAdapter implements IPlatformAdapter {
   readonly capabilities = {
     canDetachProject: true as const,
     messagePersistence: 'adapter',
-    defaultWorkflowDispatch: 'background',
   } as const;
   /**
    * Per-conversation running tool stack for SSE duration tracking.
@@ -53,20 +52,13 @@ export class WebAdapter implements IPlatformAdapter {
     this.transport.registerStream(conversationId, stream);
   }
 
-  removeStream(conversationId: string, expectedStream?: SSEWriter): void {
+  removeStream(conversationId: string, expectedStream: SSEWriter): void {
     // Clean up stale tool tracking state once the last writer is gone to prevent
     // spurious tool_result events on the next message to this conversation. A
     // stale writer leaving while another is live must not wipe live tool state.
     if (this.transport.removeStream(conversationId, expectedStream)) {
       this.runningTools.delete(conversationId);
     }
-  }
-
-  /**
-   * Map a platform conversation ID to its database UUID for message persistence.
-   */
-  setConversationDbId(platformConversationId: string, dbId: string): void {
-    this.persistence.setConversationDbId(platformConversationId, dbId);
   }
 
   async sendMessage(
@@ -98,13 +90,22 @@ export class WebAdapter implements IPlatformAdapter {
 
     await this.transport.emit(conversationId, event);
 
-    // Workflow result arrives after the parent lock is released (background dispatch),
+    // A workflow result arrives after the parent lock is released (the run is detached),
     // so it would never be flushed. Force persistence flush for these messages.
     if (metadata?.category === 'workflow_result') {
       this.persistence.flush(conversationId).catch((e: unknown) => {
         getLog().error({ conversationId, err: e }, 'workflow_result_flush_failed');
       });
     }
+  }
+
+  /**
+   * Send a message that belongs to no chat turn, so no lock release saves it: save it now, and
+   * keep it apart from the text of a turn that is running.
+   */
+  async sendNotice(conversationId: string, message: string): Promise<void> {
+    await this.sendMessage(conversationId, message, { segment: 'new' });
+    await this.persistence.flush(conversationId);
   }
 
   async sendStructuredEvent(conversationId: string, chunk: PlatformStructuredEvent): Promise<void> {
@@ -325,8 +326,7 @@ export class WebAdapter implements IPlatformAdapter {
   async prepareBackgroundConversation(
     context: Parameters<NonNullable<IPlatformAdapter['prepareBackgroundConversation']>>[0]
   ): Promise<() => Promise<void>> {
-    const { workerConversationId, parentConversationId, conversationDbId } = context;
-    this.setConversationDbId(workerConversationId, conversationDbId);
+    const { workerConversationId, parentConversationId } = context;
     // Worker workflow events are forwarded to the parent conversation's stream.
     const unsubscribe = this.workflowBridge.bridgeWorkerEvents(
       workerConversationId,

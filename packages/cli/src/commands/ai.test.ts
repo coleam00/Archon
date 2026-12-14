@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:te
 
 // ---------------------------------------------------------------------------
 // Mocks must precede the import of ./ai. The CLI handles secret input, so the
-// surface is worth testing: gate, validation (before any DB / key read), the
+// surface is worth testing: validation (before any DB / key read), the
 // I1 logout-typo guard, I2 DB-error handling, and the I4 piped-stdin contract.
 // Runs in its own `bun test` batch — it mock.module()s @archon/core (which other
 // cli tests also mock with a different shape).
@@ -23,7 +23,6 @@ const noopLogger = () => ({
   level: 'info',
 });
 
-let enabled = true;
 // Vendor-canonical ids (#1955); legacy claude/codex/copilot normalize onto them.
 const KNOWN = new Set<string>(['anthropic', 'openai', 'github-copilot', 'openrouter']);
 const LEGACY_ALIASES: Record<string, string> = {
@@ -83,14 +82,18 @@ const mockLoadConfig = mock(async () => loadConfigResult);
 // Per-user prefs store (Phase 3 --scope user surface)
 let userPrefsResult: Record<string, unknown> = {};
 const mockGetUserAiPrefs = mock(async (_userId: string) => userPrefsResult);
-const mockSetUserTiers = mock(async (_userId: string, _patch: unknown) => {});
-const mockSetUserAliases = mock(async (_userId: string, _patch: unknown) => {});
+type Dropped = { kind: 'entries'; names: string[] } | undefined;
+const mockSetUserTiers = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
+const mockSetUserAliases = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
 const mockSetUserDefault = mock(
   async (_userId: string, _provider: string | null, _model: string | null) => {}
 );
 
 mock.module('@archon/core', () => ({
-  isPerUserProviderKeysEnabled: () => enabled,
   persistProviderApiKey: mockPersist,
   listUserProviderKeys: mockList,
   deleteUserProviderKey: mockDelete,
@@ -109,16 +112,28 @@ mock.module('@archon/core', () => ({
   setUserDefault: mockSetUserDefault,
 }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mock(async () => ({ id: 'u1' })),
 }));
-mock.module('./auth', () => ({ resolveCliUserId: () => 'cli-alice' }));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
 // @archon/providers is NOT mocked — register the providers exercised by the
 // tier/default commands so isRegisteredProvider() resolves them.
-import { registerBuiltinProviders, registerOpencodeProvider } from '@archon/providers/in-process';
+import { registerBuiltinProviders, registerProvider } from '@archon/providers/in-process';
+import { getProviderCapabilities } from '@archon/providers';
 registerBuiltinProviders();
-registerOpencodeProvider();
+// A provider with no reasoning control, as a community plugin may declare.
+registerProvider({
+  id: 'no-effort',
+  displayName: 'no-effort',
+  builtIn: false,
+  capabilities: { ...getProviderCapabilities('claude'), effortControl: false },
+  credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+  parseConfig: raw => raw,
+  factory: () => {
+    throw new Error('the ai command tests never run a provider');
+  },
+});
 
 import {
   aiKeySetCommand,
@@ -151,8 +166,9 @@ function jsonOut(): string {
   return ((stdoutSpy.mock.calls[0]?.[0] as string) ?? '').trimEnd();
 }
 
+const savedUserId = process.env.ARCHON_USER_ID;
 beforeEach(() => {
-  enabled = true;
+  process.env.ARCHON_USER_ID = 'cli-alice';
   mockPersist.mockClear();
   mockList.mockClear();
   mockDelete.mockClear();
@@ -173,24 +189,11 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  if (savedUserId === undefined) delete process.env.ARCHON_USER_ID;
+  else process.env.ARCHON_USER_ID = savedUserId;
   logSpy.mockRestore();
   errSpy.mockRestore();
   stdoutSpy.mockRestore();
-});
-
-describe('gate (vault unavailable — defensive guard)', () => {
-  it('every command exits 1 with guidance and never touches the store', async () => {
-    // The vault is enabled by default now (auto-key), so this branch is only
-    // reachable as a defensive guard; assert it still fails closed.
-    enabled = false;
-    expect(await aiKeySetCommand('openrouter')).toBe(1);
-    expect(await aiListCommand()).toBe(1);
-    expect(await aiLogoutCommand('openrouter')).toBe(1);
-    expect(out()).toContain('Credential vault unavailable');
-    expect(mockPersist).not.toHaveBeenCalled();
-    expect(mockList).not.toHaveBeenCalled();
-    expect(mockDelete).not.toHaveBeenCalled();
-  });
 });
 
 describe('aiKeySetCommand — validation before reading the key', () => {
@@ -244,6 +247,8 @@ describe('aiListCommand', () => {
   it('lists connections and returns 0', async () => {
     mockList.mockResolvedValueOnce([{ provider: 'openrouter', kind: 'api_key', label: 'mine' }]);
     expect(await aiListCommand()).toBe(0);
+    // The vault is read as the resolved Archon user, never the raw CLI identity.
+    expect(mockList).toHaveBeenCalledWith('u1');
     expect(out()).toContain('openrouter');
     expect(out()).toContain('mine');
   });
@@ -278,12 +283,6 @@ describe('aiLoginCommand', () => {
   beforeEach(() => {
     mockStartOAuth.mockClear();
     mockPollOAuth.mockClear();
-  });
-
-  it('gate off → 1, no bridge call', async () => {
-    enabled = false;
-    expect(await aiLoginCommand('claude')).toBe(1);
-    expect(mockStartOAuth).not.toHaveBeenCalled();
   });
 
   it('missing provider → 1', async () => {
@@ -352,10 +351,8 @@ describe('aiTierSetCommand', () => {
   });
 
   it('effort for a provider without reasoning control → 1, no write', async () => {
-    expect(await aiTierSetCommand('large', 'opencode', 'anthropic/claude-sonnet-4-6', 'high')).toBe(
-      1
-    );
-    expect(out()).toContain("Provider 'opencode' does not support effort");
+    expect(await aiTierSetCommand('large', 'no-effort', 'some-model', 'high')).toBe(1);
+    expect(out()).toContain("Provider 'no-effort' does not support effort");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
@@ -445,13 +442,6 @@ describe('aiDefaultCommand', () => {
     });
   });
 
-  it('a deprecated provider prints its notice; a supported one does not', async () => {
-    expect(await aiDefaultCommand('opencode', undefined)).toBe(0);
-    expect(out()).toContain('OpenCode is deprecated');
-    expect(await aiDefaultCommand('codex', undefined)).toBe(0);
-    expect(out().match(/is deprecated/g)).toHaveLength(1);
-  });
-
   it('unknown provider → 1, no write', async () => {
     expect(await aiDefaultCommand('nope', undefined)).toBe(1);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
@@ -484,6 +474,15 @@ describe('--scope user (per-user prefs, Phase 3)', () => {
     expect(await aiTierUnsetCommand('medium', 'user')).toBe(0);
     expect(mockSetUserTiers).toHaveBeenCalledWith('u1', { medium: null });
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('a tier or alias set names the invalid stored entries it removed', async () => {
+    mockSetUserTiers.mockResolvedValueOnce({ kind: 'entries', names: ['medium'] });
+    expect(await aiTierSetCommand('small', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('medium');
+    mockSetUserAliases.mockResolvedValueOnce({ kind: 'entries', names: ['@broken'] });
+    expect(await aiAliasSetCommand('@other', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('@broken');
   });
 
   it('default --scope user → per-user default provider (model pin cleared)', async () => {
@@ -535,7 +534,13 @@ describe('aiAliasSetCommand', () => {
 
   it('missing @ prefix → 1, no write', async () => {
     expect(await aiAliasSetCommand('fast', 'claude', 'haiku', undefined, undefined)).toBe(1);
-    expect(out()).toContain("must start with '@'");
+    expect(out()).toContain("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('@ alone → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@', 'claude', 'haiku', undefined, undefined)).toBe(1);
+    expect(out()).toContain("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 

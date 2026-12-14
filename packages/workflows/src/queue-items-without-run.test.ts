@@ -1,6 +1,19 @@
-import { describe, expect, test } from 'bun:test';
-import { askQueueItem } from './queue-items-without-run';
+import { describe, expect, mock, test } from 'bun:test';
+import { join } from 'node:path';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
+import {
+  askQueueItem,
+  noWakerItems,
+  refusedStartItems,
+  stoppedQueueItem,
+  unreadTriggerFilesItems,
+} from './queue-items-without-run';
+import { inQuery } from './attention-query';
+import { attentionItemWithoutRunLines } from './attention-text';
+import { projectRef } from './project-ref';
+import { itemStoppedMetadata } from './schemas/run-metadata';
 import type { StoredItemAsk } from './schemas/item-ask';
+import type { WorkflowRun } from './schemas/workflow-run';
 
 describe('an ask as a queue item', () => {
   test("carries each declared option's label, so Needs you shows the option's words", async () => {
@@ -37,5 +50,178 @@ describe('an ask as a queue item', () => {
       ['drop', undefined],
       ['other', 'Other'],
     ]);
+  });
+});
+
+describe('due continuations no waker resumes', () => {
+  const now = new Date('2026-12-02T12:00:00.000Z');
+  const dueRun = (id: string, project: string | null): WorkflowRun => ({
+    origin: null,
+    id,
+    workflow_name: `wf-${id}`,
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'paused',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {},
+    active_phase_started_at: null,
+    started_at: now,
+    completed_at: null,
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: project === null ? null : join(getArchonWorkspacesPath(), '_cwd', project),
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: null,
+  });
+  const store = { getCodebase: async () => null };
+  const sourceOf = (
+    runs: WorkflowRun[],
+    lastPass: string | null | undefined,
+    kind: 'database' | 'files' = 'database'
+  ) => ({
+    absence: async () => (lastPass === undefined ? undefined : { lastPass }),
+    due: mock(async (_now: Date) => runs),
+    storeKind: async () => kind,
+  });
+
+  test("are one item for the install, naming each run with its project, the last pass and a waker's commands", async () => {
+    const source = sourceOf(
+      [dueRun('a', 'web'), dueRun('b', 'api'), dueRun('c', 'web'), dueRun('d', null)],
+      '2026-12-01T00:00:00.000Z'
+    );
+    const items = await noWakerItems(store, source, now);
+    expect(source.due).toHaveBeenCalledWith(now);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: 'no_waker',
+      ref: 'no-waker',
+      project: null,
+      lastPass: '2026-12-01T00:00:00.000Z',
+      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+    });
+    expect(
+      items[0]?.continuations.map(due => [due.runId, due.workflow, due.project?.key ?? null])
+    ).toEqual([
+      ['a', 'wf-a', '_cwd/web'],
+      ['b', 'wf-b', '_cwd/api'],
+      ['c', 'wf-c', '_cwd/web'],
+      ['d', 'wf-d', null],
+    ]);
+  });
+
+  test('offer only the wake job on the file store, which no server serves', async () => {
+    const [item] = await noWakerItems(store, sourceOf([dueRun('a', 'web')], null, 'files'), now);
+    expect(item?.wakeWith).toEqual(['archon workflow wake schedule install']);
+  });
+
+  test('are none while a waker may pass, without reading what is due, or when nothing is due', async () => {
+    const passing = sourceOf([dueRun('a', 'web')], undefined);
+    expect(await noWakerItems(store, passing, now)).toEqual([]);
+    expect(passing.due).not.toHaveBeenCalled();
+    expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
+  });
+});
+
+describe('trigger files that do not read', () => {
+  const file = {
+    file: '/home/triggers/b.json',
+    reason: 'Trigger file /home/triggers/b.json is not readable JSON',
+    fix: 'fix the JSON in /home/triggers/b.json or delete it',
+  };
+
+  test('are one item for the install, listed in every project scope, naming each file, why and its fix', () => {
+    expect(unreadTriggerFilesItems([])).toEqual([]);
+    const [item, ...rest] = unreadTriggerFilesItems([file]);
+    expect(rest).toEqual([]);
+    expect(item).toMatchObject({ kind: 'unread_trigger_files', project: null, files: [file] });
+    if (!item) throw new Error('no item');
+    const project = projectRef('acme/widgets', null);
+    expect(inQuery(item, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+    expect(attentionItemWithoutRunLines(item).join('\n')).toContain(`fix: ${file.fix}`);
+  });
+
+  test("on a completed run's stop, say its hand-off may be incomplete, naming each file and its fix", async () => {
+    const run: WorkflowRun = {
+      origin: null,
+      id: 'ended',
+      workflow_name: 'plan',
+      conversation_id: null,
+      parent_conversation_id: null,
+      codebase_id: null,
+      status: 'completed',
+      outcome: null,
+      completed_outcome: 'planned',
+      user_message: '',
+      metadata: itemStoppedMetadata(null, { handOffIncomplete: [file] }),
+      active_phase_started_at: null,
+      started_at: new Date('2026-12-09T10:00:00.000Z'),
+      completed_at: new Date('2026-12-09T11:00:00.000Z'),
+      last_activity_at: null,
+      working_path: null,
+      user_id: null,
+      parent_run_id: null,
+      adopted_from_run_id: null,
+      output_root: null,
+      checkout_baseline: null,
+      files_retired_at: null,
+      item_id: 'item-1',
+    };
+    const item = await stoppedQueueItem(
+      {
+        getItem: async () => null,
+        getItemPriority: async () => null,
+        getCodebase: async () => null,
+      },
+      run
+    );
+    expect(item?.handOffIncomplete).toEqual([file]);
+    expect(item?.cause).toBe(
+      'its hand-off may be incomplete: a trigger file that may bind its end does not read'
+    );
+    if (!item) throw new Error('no item');
+    const lines = attentionItemWithoutRunLines(item).join('\n');
+    expect(lines).toContain('hand-off may be incomplete');
+    expect(lines).toContain(`fix: ${file.fix}`);
+  });
+});
+
+describe('a refused restart', () => {
+  test('is worded as the restart of its run, with what failed, and offers the restart, not a trigger', async () => {
+    const problem = "The binding starts nothing: workflow 'flaky' is not in this project.";
+    const [item] = await refusedStartItems({
+      listRefusedStarts: async () => [
+        {
+          receiptId: 'receipt-1',
+          bindingId: 'restart',
+          hostId: 'host',
+          workflow: 'flaky',
+          itemKey: 'ITEM-1',
+          refusal: { reason: 'launch_preparation_failed', problem },
+          refusedAt: '2026-12-14T10:00:00.000Z',
+          causedBy: null,
+          restartOf: 'run-1',
+          retryable: true,
+          codebase: null,
+          item: null,
+        },
+      ],
+      getItemPriority: async () => null,
+    });
+    if (item === undefined) throw new Error('The refused restart is not listed.');
+    expect(item.start.reasonText).toBe(`preparing its launch failed: ${problem}`);
+    const lines = attentionItemWithoutRunLines(item).join('\n');
+    expect(lines).toContain(
+      `the restart of run run-1 (flaky) on item ITEM-1 was refused: preparing its launch failed: ${problem}`
+    );
+    expect(lines).toContain('restart it again: archon workflow restart --run run-1');
+    for (const trigger of ['trigger retry', 'binding restart', 'trigger file', 'fires again'])
+      expect(lines).not.toContain(trigger);
   });
 });

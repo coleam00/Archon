@@ -14,13 +14,25 @@ import {
   makePausedRun,
   createWorkflowOperations,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from './workflow/test-harness';
 
 describe('supplied stores', () => {
   test('two operation instances keep their run stores separate', async () => {
-    const firstRun = makePausedRun({ id: 'first' });
-    const secondRun = makePausedRun({ id: 'second' });
+    // A message wait: a bare resume continues it, so each resume returns its run.
+    const metadata = {
+      wait: {
+        owner: 'node' as const,
+        nodeId: 'note',
+        kind: 'attention' as const,
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        message: 'Anything?',
+        pauseId: 'pause-1',
+        form: 'message' as const,
+      },
+    };
+    const firstRun = makePausedRun({ id: 'first', metadata });
+    const secondRun = makePausedRun({ id: 'second', metadata });
     const makeOperations = (run: WorkflowRun): WorkflowOperations =>
       createWorkflowOperations({
         getUserRole: async () => undefined,
@@ -38,7 +50,7 @@ describe('supplied stores', () => {
         hostStore: { isolation: isolationStore },
         requestDetachedRunStop: mockRequestDetachedRunStop,
         isRunOwnedByThisProcess,
-        isRunOwnerAnswering,
+        probeRunOwner,
         reclaimRunWorktree: async () => ({ warnings: [] }),
         reclaimContainerEnv: mockReclaimContainerEnv,
       });
@@ -87,7 +99,7 @@ describe('supplied stores', () => {
       hostStore: { isolation },
       requestDetachedRunStop: async () => ({ pid: 42, stop, release: () => {} }),
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: cleanup,
     });

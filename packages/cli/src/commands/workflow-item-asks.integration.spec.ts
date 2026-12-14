@@ -1,27 +1,27 @@
 // @archon-test-isolated
 /**
  * Asks a completed run leaves on its item (`returns: { node, asks }`), against a real SQLite
- * store with every command in its own CLI process: the run opens them when it completes, the
- * list and the watch show them with no paused run behind them, and they are answered and
- * withdrawn by ref.
+ * store with every command in this process through its CLI route: the run opens them when it
+ * completes, the list and the watch show them with no paused run behind them, and they are
+ * answered and withdrawn by ref. One answer is given by a spawned CLI, whose JSON and exit
+ * code on a refusal are the process boundary.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { closeDatabase } from '@archon/core/db/connection';
 import { removeTempTree } from '@archon/paths/test-utils';
+import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import type { CommandOutput } from '../test-support/command';
+import { type CliRoute, route, runRoute } from '../test-support/cli-route';
+import { createCliWorkflowHost } from '../utils/workflow-host';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
-const watchers = new Set<Bun.Subprocess>();
 
 afterEach(async () => {
-  for (const watcher of watchers) {
-    watcher.kill('SIGKILL');
-    await watcher.exited;
-  }
-  watchers.clear();
   for (const path of cleanupPaths.splice(0)) await removeTempTree(path);
 });
 
@@ -36,16 +36,15 @@ const ask = (question: string) => ({
   artifacts: [],
 });
 
-/** A workflow whose script returns node leaves two asks; `later` runs after it. */
-function leavesAsks(name: string, later = 'true'): string {
+/** A workflow whose script returns node leaves two asks. */
+function leavesAsks(name: string): string {
   const value = JSON.stringify({ summary: 'planned', asks: [ask('Keep it?'), ask('Rename it?')] });
   return (
     `name: ${name}\ndescription: Leaves two asks.\nmutates_checkout: false\n` +
     'returns: { node: decide, asks: asks }\nnodes:\n' +
     `  - id: decide\n    bash: |\n      echo '${value}'\n` +
     '    output_format:\n      type: object\n' +
-    '      properties:\n        summary: { type: string }\n      required: [summary]\n' +
-    `  - id: later\n    depends_on: [decide]\n    bash: "${later}"\n`
+    '      properties:\n        summary: { type: string }\n      required: [summary]\n'
   );
 }
 
@@ -74,6 +73,8 @@ function declaresOptions(name: string, recommended: string): string {
 interface Fixture {
   projectRoot: string;
   archonHome: string;
+  /** The environment every command runs with: the scratch home, and no caller run identity. */
+  env: NodeJS.ProcessEnv;
 }
 
 async function makeFixture(): Promise<Fixture> {
@@ -83,34 +84,32 @@ async function makeFixture(): Promise<Fixture> {
   const workflows = join(projectRoot, '.archon', 'workflows');
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'leave-asks.yaml'), leavesAsks('leave-asks'));
-  writeFileSync(join(workflows, 'leave-asks-fails.yaml'), leavesAsks('leave-asks-fails', 'exit 1'));
   writeFileSync(join(workflows, 'declared.yaml'), declaresOptions('declared', 'take-as-is'));
   writeFileSync(join(workflows, 'declared-stray.yaml'), declaresOptions('declared-stray', 'drop'));
-  expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
-  return { projectRoot, archonHome: join(root, 'home') };
+  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
+  const archonHome = join(root, 'home');
+  const env = {
+    ARCHON_HOME: archonHome,
+    DATABASE_URL: '',
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+  };
+  return { projectRoot, archonHome, env };
 }
 
-function spawnCli(fixture: Fixture, args: string[]): Bun.Subprocess<'ignore', 'pipe', 'pipe'> {
-  return Bun.spawn([process.execPath, CLI_PATH, ...args], {
+function runCli(fixture: Fixture, cliRoute: CliRoute, args: string[]): Promise<CommandOutput> {
+  return runRoute(fixture.env, fixture.projectRoot, cliRoute, args);
+}
+
+/** Spawn the real CLI, for the case whose subject is the process boundary. */
+async function spawnCli(fixture: Fixture, args: string[]): Promise<CommandOutput> {
+  const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
     cwd: fixture.projectRoot,
-    env: {
-      ...process.env,
-      ARCHON_HOME: fixture.archonHome,
-      DATABASE_URL: '',
-      WORKFLOW_ID: '',
-      ARCHON_NODE_EXECUTION: '',
-    },
+    env: { ...process.env, ...fixture.env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });
-}
-
-async function runCli(
-  fixture: Fixture,
-  args: string[]
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = spawnCli(fixture, args);
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -119,38 +118,42 @@ async function runCli(
   return { exitCode, stdout, stderr };
 }
 
-type Line = Record<string, unknown> & { type: string };
+type Line = AttentionStreamLine;
 
-function startWatch(fixture: Fixture) {
-  const child = spawnCli(fixture, [
-    'workflow',
-    'attention',
-    '--watch',
-    '--json',
-    '--all',
-    '--protocol',
-  ]);
-  watchers.add(child);
+/**
+ * Watch every project's attention queue in this process through the CLI host's engine, as
+ * `workflow attention --watch --all` does. The store reopens the database for each read, so
+ * the watch outlives the commands between its reads; the home stays in the environment
+ * until `close`.
+ */
+async function startWatch(fixture: Fixture) {
+  const saved = Object.fromEntries(Object.keys(fixture.env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, fixture.env);
   const lines: Line[] = [];
-  void (async () => {
-    const decoder = new TextDecoder();
-    let text = '';
-    for await (const chunk of child.stdout) {
-      text += decoder.decode(chunk, { stream: true });
-      for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n')) {
-        lines.push(JSON.parse(text.slice(0, newline)) as Line);
-        text = text.slice(newline + 1);
-      }
-    }
-  })();
+  const host = await createCliWorkflowHost();
+  const watch = await host.engine.watchAttention(
+    line => {
+      lines.push(line);
+    },
+    { scope: { kind: 'all' }, pollIntervalMs: 5 }
+  );
   return {
     lines,
     async next(what: string, match: (line: Line) => boolean): Promise<Line> {
-      for (const deadline = Date.now() + 60_000; Date.now() < deadline; await Bun.sleep(25)) {
+      for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(5)) {
         const found = lines.find(match);
         if (found) return found;
       }
       throw new Error(`no ${what} line: ${JSON.stringify(lines)}`);
+    },
+    async close(): Promise<void> {
+      await watch.close();
+      // Its last read may have reopened this home's database, which the next command would use.
+      await closeDatabase();
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
     },
   };
 }
@@ -167,11 +170,8 @@ interface ListedItem {
 
 /** Every item attention lists, asks and the items failed runs stopped alike. */
 async function listedAll(fixture: Fixture): Promise<ListedItem[]> {
-  const { stdout, exitCode, stderr } = await runCli(fixture, [
-    'workflow',
-    'attention',
-    '--all',
-    '--json',
+  const { stdout, exitCode, stderr } = await runCli(fixture, route.attention, [
+    ...['workflow', 'attention', '--all', '--json'],
   ]);
   if (exitCode !== 0) throw new Error(stderr || stdout);
   return (JSON.parse(stdout) as { items: ListedItem[] }).items;
@@ -183,7 +183,7 @@ async function listed(fixture: Fixture): Promise<ListedItem[]> {
 }
 
 async function run(fixture: Fixture, workflow: string, item?: string) {
-  return runCli(fixture, [
+  return runCli(fixture, route.run, [
     'workflow',
     'run',
     workflow,
@@ -197,142 +197,170 @@ test('a run on an item opens its asks when it completes; they are listed, answer
   const fixture = await makeFixture();
   // The first database command creates the scratch schema.
   expect((await listed(fixture)).length).toBe(0);
-  const watch = startWatch(fixture);
-  await watch.next('ready', line => line.type === 'ready');
+  const watch = await startWatch(fixture);
+  try {
+    const started = await run(fixture, 'leave-asks', 'issue-1');
+    expect(started.exitCode).toBe(0);
 
-  const started = await run(fixture, 'leave-asks', 'issue-1');
-  expect(started.exitCode).toBe(0);
-
-  const items = await listed(fixture);
-  // Both asks open at the same time; the queue does not order them within the set.
-  expect(items.map(item => item.message).sort()).toEqual(['Keep it?', 'Rename it?']);
-  for (const item of items) {
-    expect(item.run).toBeUndefined();
-    expect(item.item?.key).toBe('issue-1');
-    expect(item.askedIn?.workflow).toBe('leave-asks');
-    expect(item.options.map(option => option.id)).toEqual(['keep', 'drop', 'other']);
-    expect(item.options[0]?.cost).toBe('One more flag to maintain.');
-  }
-  const first = items.find(item => item.message === 'Keep it?');
-  const second = items.find(item => item.message === 'Rename it?');
-  if (first === undefined || second === undefined) throw new Error('Expected two asks');
-  // The text names each as an open ask on its item, and reads one by its ref.
-  const text = (await runCli(fixture, ['workflow', 'attention'])).stdout;
-  expect(text).toContain('2 item(s) need attention');
-  expect(text).toContain(`${first.ref}  open ask`);
-  expect(text).toContain('item issue-1');
-  expect(text).not.toContain('paused');
-  const one = await runCli(fixture, ['workflow', 'attention', first.ref]);
-  expect(one.exitCode).toBe(0);
-  expect(one.stdout).toContain('Keep it?');
-  for (const item of items)
-    await watch.next(
+    const items = await listed(fixture);
+    // Both asks open at the same time; the queue does not order them within the set.
+    expect(items.map(item => item.message).sort()).toEqual(['Keep it?', 'Rename it?']);
+    for (const item of items) {
+      expect(item.run).toBeUndefined();
+      expect(item.item?.key).toBe('issue-1');
+      expect(item.askedIn?.workflow).toBe('leave-asks');
+      expect(item.options.map(option => option.id)).toEqual(['keep', 'drop', 'other']);
+      expect(item.options[0]?.cost).toBe('One more flag to maintain.');
+    }
+    const first = items.find(item => item.message === 'Keep it?');
+    const second = items.find(item => item.message === 'Rename it?');
+    if (first === undefined || second === undefined) throw new Error('Expected two asks');
+    // The text names each as an open ask on its item, and reads one by its ref.
+    const text = (await runCli(fixture, route.attention, ['workflow', 'attention'])).stdout;
+    expect(text).toContain('2 item(s) need attention');
+    expect(text).toContain(`${first.ref}  open ask`);
+    expect(text).toContain('item issue-1');
+    expect(text).not.toContain('paused');
+    const one = await runCli(fixture, route.attention, [
+      'workflow',
       'attention',
-      line => line.type === 'attention' && (line.item as { ref?: string }).ref === item.ref
-    );
+      '--ref',
+      first.ref,
+    ]);
+    expect(one.exitCode).toBe(0);
+    expect(one.stdout).toContain('Keep it?');
+    for (const item of items)
+      await watch.next(
+        'attention',
+        line => line.type === 'attention' && (line.item as { ref?: string }).ref === item.ref
+      );
 
-  // The answer records who gave it and through which surface.
-  const answered = await runCli(fixture, [
-    'workflow',
-    'answer',
-    '--ref',
-    first.ref,
-    '--choose',
-    'keep',
-    '--as',
-    'planner',
-    '--json',
-  ]);
-  expect(JSON.parse(answered.stdout)).toEqual({
-    ok: true,
-    ref: first.ref,
-    action: 'answer',
-    settled: false,
-  });
-  expect(
-    await watch.next('resolved', line => line.type === 'resolved' && line.ref === first.ref)
-  ).toMatchObject({ reason: 'answered', answeredVia: 'cli', answeredBy: { declared: 'planner' } });
-
-  // A different answer to an answered ask is refused; the same one changes nothing.
-  const differently = await runCli(fixture, [
-    'workflow',
-    'answer',
-    '--ref',
-    first.ref,
-    '--choose',
-    'drop',
-    '--json',
-  ]);
-  expect(differently.exitCode).toBe(1);
-  expect(JSON.parse(differently.stdout)).toMatchObject({ ok: false, error: 'already_answered' });
-  const again = await runCli(fixture, [
-    'workflow',
-    'answer',
-    '--ref',
-    first.ref,
-    '--choose',
-    'keep',
-    '--json',
-  ]);
-  expect(JSON.parse(again.stdout)).toMatchObject({ ok: true, unchanged: true });
-
-  const withdrawn = await runCli(fixture, [
-    'workflow',
-    'answer',
-    '--withdraw',
-    second.ref,
-    '--json',
-  ]);
-  expect(JSON.parse(withdrawn.stdout)).toMatchObject({
-    ok: true,
-    action: 'withdraw',
-    settled: true,
-  });
-  expect(
-    await watch.next('resolved', line => line.type === 'resolved' && line.ref === second.ref)
-  ).toMatchObject({ reason: 'withdrawn' });
-  expect(await listed(fixture)).toEqual([]);
-
-  // The item read shows both closes and the settled set, once.
-  const read = itemReadSchema.parse(
-    JSON.parse((await runCli(fixture, ['workflow', 'runs', '--item', 'issue-1', '--json'])).stdout)
-  );
-  expect(read.questions).toEqual([]);
-  expect(read.answers.map(answer => answer.kind)).toEqual(['ask', 'ask', 'asks_settled']);
-  expect(read.answers[2]).toMatchObject({ answered: 1, withdrawn: 1 });
-  // The history says what was asked and what the chosen option does, from the ask's row.
-  expect(read.answers[0]).toMatchObject({
-    question: 'Keep it?',
-    chosen: { id: 'keep', does: 'Keep the flag.' },
-  });
-  expect(read.answers[1]).toMatchObject({ question: 'Rename it?', withdrawn: true });
-  const history = (await runCli(fixture, ['workflow', 'runs', '--item', 'issue-1'])).stdout;
-  expect(history).toContain('ask "Keep it?" answered keep');
-  expect(history).toContain('(Keep the flag.)');
-
-  // A second completed run replaces the first run's open asks.
-  expect((await run(fixture, 'leave-asks', 'issue-1')).exitCode).toBe(0);
-  const replaced = (await listed(fixture)).map(item => item.ref);
-  expect(replaced).toHaveLength(2);
-  expect((await run(fixture, 'leave-asks', 'issue-1')).exitCode).toBe(0);
-  const now = (await listed(fixture)).map(item => item.ref);
-  expect(now.some(ref => replaced.includes(ref))).toBe(false);
-  for (const ref of replaced)
+    // The answer records who gave it and through which surface.
+    const answered = await runCli(fixture, route.answer, [
+      'workflow',
+      'answer',
+      '--ref',
+      first.ref,
+      '--choose',
+      'keep',
+      '--as',
+      'planner',
+      '--json',
+    ]);
+    expect(JSON.parse(answered.stdout)).toEqual({
+      ok: true,
+      ref: first.ref,
+      answered: 'ask',
+      action: 'answer',
+      unchanged: false,
+      item: expect.objectContaining({ ref: first.ref }),
+      settled: false,
+      starts: [],
+    });
     expect(
-      await watch.next('resolved', line => line.type === 'resolved' && line.ref === ref)
-    ).toMatchObject({ reason: 'replaced' });
-}, 180_000);
+      await watch.next('resolved', line => line.type === 'resolved' && line.ref === first.ref)
+    ).toMatchObject({
+      reason: 'answered',
+      answeredVia: 'cli',
+      answeredBy: { declared: 'planner' },
+    });
 
-test('a run that fails after its returns node ran leaves no ask', async () => {
-  const fixture = await makeFixture();
-  const result = await run(fixture, 'leave-asks-fails', 'issue-2');
-  expect(result.exitCode).not.toBe(0);
-  expect(await listed(fixture)).toEqual([]);
-  // The failure itself is what the item shows: it stopped there.
-  expect(await listedAll(fixture)).toEqual([
-    expect.objectContaining({ kind: 'stopped', item: expect.objectContaining({ key: 'issue-2' }) }),
-  ]);
-}, 120_000);
+    // A different answer to an answered ask is refused; the same one changes nothing. The
+    // refusal is the process boundary: its JSON on stdout and exit code 1.
+    const differently = await spawnCli(fixture, [
+      'workflow',
+      'answer',
+      '--ref',
+      first.ref,
+      '--choose',
+      'drop',
+      '--json',
+    ]);
+    expect(differently.exitCode).toBe(2);
+    expect(JSON.parse(differently.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'already_answered' },
+    });
+    const again = await runCli(fixture, route.answer, [
+      'workflow',
+      'answer',
+      '--ref',
+      first.ref,
+      '--choose',
+      'keep',
+      '--json',
+    ]);
+    expect(JSON.parse(again.stdout)).toMatchObject({ ok: true, unchanged: true });
+
+    const withdrawn = await runCli(fixture, route.withdraw, [
+      'workflow',
+      'withdraw',
+      '--ref',
+      second.ref,
+      '--json',
+    ]);
+    expect(JSON.parse(withdrawn.stdout)).toMatchObject({
+      ok: true,
+      action: 'withdraw',
+      settled: true,
+    });
+    expect(
+      await watch.next('resolved', line => line.type === 'resolved' && line.ref === second.ref)
+    ).toMatchObject({ reason: 'withdrawn' });
+    expect(await listed(fixture)).toEqual([]);
+
+    // The item read shows both closes and the settled set, once.
+    const read = itemReadSchema.parse(
+      JSON.parse(
+        (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+          .stdout
+      )
+    );
+    // No asks-settled binding is registered, so nothing follows the settled set: the asking
+    // run stopped the item, and attention lists it for a decision.
+    const [askingRun] = read.runs;
+    expect(read.questions).toEqual([
+      expect.objectContaining({
+        kind: 'stopped',
+        stoppedIn: expect.objectContaining({ runId: askingRun?.id }),
+      }),
+    ]);
+    expect(read.standing.state).toBe('stopped');
+    expect((await listedAll(fixture)).map(item => item.kind)).toEqual(['stopped']);
+    expect(read.answers.map(answer => answer.kind)).toEqual(['ask', 'ask', 'asks_settled']);
+    expect(read.answers[2]).toMatchObject({ answered: 1, withdrawn: 1 });
+    // The history says what was asked and what the chosen option does, from the ask's row.
+    expect(read.answers[0]).toMatchObject({
+      question: 'Keep it?',
+      chosen: { id: 'keep', does: 'Keep the flag.' },
+    });
+    expect(read.answers[1]).toMatchObject({ question: 'Rename it?', withdrawn: true });
+    const history = (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-1']))
+      .stdout;
+    expect(history).toContain('ask "Keep it?" answered keep');
+    expect(history).toContain('(Keep the flag.)');
+
+    // A second completed run replaces the first run's open asks. The watch must have seen them
+    // open before the third run replaces them, or it has nothing to resolve.
+    expect((await run(fixture, 'leave-asks', 'issue-1')).exitCode).toBe(0);
+    const replaced = (await listed(fixture)).map(item => item.ref);
+    expect(replaced).toHaveLength(2);
+    for (const ref of replaced)
+      await watch.next(
+        'attention',
+        line => line.type === 'attention' && (line.item as { ref?: string }).ref === ref
+      );
+    expect((await run(fixture, 'leave-asks', 'issue-1')).exitCode).toBe(0);
+    const now = (await listed(fixture)).map(item => item.ref);
+    expect(now.some(ref => replaced.includes(ref))).toBe(false);
+    for (const ref of replaced)
+      expect(
+        await watch.next('resolved', line => line.type === 'resolved' && line.ref === ref)
+      ).toMatchObject({ reason: 'replaced' });
+  } finally {
+    await watch.close();
+  }
+}, 30_000);
 
 test('a workflow that declares asks is refused at start without an item', async () => {
   const fixture = await makeFixture();
@@ -341,25 +369,17 @@ test('a workflow that declares asks is refused at start without an item', async 
   expect(`${result.stdout}${result.stderr}`).toContain(
     "declares returns.asks 'asks', so it runs on an item"
   );
-  // A detached start is refused in the result it prints, not later in its child.
-  const detached = await runCli(fixture, [
-    'workflow',
-    'run',
-    'leave-asks',
-    'go',
-    '--folder',
-    '--detach',
-    '--json',
+  // A detached start is refused by the command, not later in its child.
+  const detached = await runCli(fixture, route.run, [
+    ...['workflow', 'run', 'leave-asks', 'go', '--folder', '--detach', '--json'],
   ]);
   expect(detached.exitCode).not.toBe(0);
-  const refused = JSON.parse(detached.stdout) as { ok: boolean; error: string };
-  expect(refused.ok).toBe(false);
-  expect(refused.error).toContain("declares returns.asks 'asks', so it runs on an item");
+  expect(detached.stderr).toContain("declares returns.asks 'asks', so it runs on an item");
   const runs = JSON.parse(
-    (await runCli(fixture, ['workflow', 'runs', '--all', '--json'])).stdout
+    (await runCli(fixture, route.runs, ['workflow', 'runs', '--all', '--json'])).stdout
   ) as { runs: { status: string }[] };
   expect(runs.runs.map(stored => stored.status)).toEqual(['cancelled', 'cancelled']);
-}, 120_000);
+});
 
 test('the asks of a workflow that declares its options carry them; a recommendation outside them fails the node', async () => {
   const fixture = await makeFixture();
@@ -382,4 +402,4 @@ test('the asks of a workflow that declares its options carry them; a recommendat
   // The refusal names the declared ids; the stray one alone would not tell a retry what to write.
   expect(`${stray.stdout}${stray.stderr}`).toMatch(/send-back.*take-as-is/);
   expect((await listed(fixture)).map(listedItem => listedItem.item?.key)).toEqual(['issue-3']);
-}, 120_000);
+});

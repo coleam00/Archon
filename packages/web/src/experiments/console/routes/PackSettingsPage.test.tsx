@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PackSettings } from './PackSettingsPage';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { PackSettings, PackSettingsPage } from './PackSettingsPage';
 
 const setting = (name: string, value: string | null, fallback: string | null = null) => ({
   name,
@@ -46,4 +47,15 @@ test('settings sit under the sections the pack declares, and the rest follow', (
     ['Policies', ['c', 'a']],
     ['', ['b']],
   ]);
+});
+
+test('the header links back to the board of the project, not of the pack', () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={['/console/p/project-1/packs/sdlc/settings']}>
+      <Routes>
+        <Route path="/console/p/:projectId/packs/:pack/settings" element={<PackSettingsPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  expect(html).toContain('href="/console/p/project-1/board"');
 });

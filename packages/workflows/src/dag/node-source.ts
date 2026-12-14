@@ -56,7 +56,9 @@ export async function assertNodeSourceReadable(
 }
 
 export async function loadNodeCommandPrompt(
-  ctx: RunLayersContext,
+  ctx: Pick<RunLayersContext, 'cwd' | 'workflowSourceRoots' | 'configuredCommandFolder'> & {
+    deps: Pick<RunLayersContext['deps'], 'loadConfig'>;
+  },
   command: string,
   stepName: string
 ): Promise<Awaited<ReturnType<typeof loadCommandPrompt>>> {
@@ -70,20 +72,7 @@ export async function loadNodeCommandPrompt(
       ctx.workflowSourceRoots,
       verifiedFiles
     );
-    if (!result.success && isSourceReadFailure(result.cause, verifiedFiles)) {
-      // Packaged commands resolve by path, so ENOENT can also mean an authored command
-      // never existed. Only a file in the verified capture was lost on this host.
-      if (
-        result.reason === 'not_found' &&
-        !(
-          isSystemError(result.cause) &&
-          typeof result.cause.path === 'string' &&
-          verifiedFiles?.has(result.cause.path)
-        )
-      )
-        return result;
-      throw result.cause;
-    }
+    if (!result.success && isSourceReadFailure(result.cause, verifiedFiles)) throw result.cause;
     return result;
   } catch (error) {
     if (isSourceReadFailure(error, verifiedFiles))

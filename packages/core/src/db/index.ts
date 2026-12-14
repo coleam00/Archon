@@ -10,8 +10,8 @@
  */
 
 // Connection management
-export { pool, getDatabase, getDialect, closeDatabase, resetDatabase } from './connection';
-export type { IDatabase, SqlDialect, QueryResult } from './adapters/types';
+export { getDatabase, closeDatabase } from './connection';
+export type { IDatabase } from './adapters/types';
 
 // Re-export namespaced for convenience
 export * as conversationDb from './conversations';
@@ -26,7 +26,6 @@ export * as userDb from './users';
 // Also export individual functions for direct imports
 export * from './conversations';
 export * from './codebases';
-export { SessionNotFoundError } from './sessions';
 export * from './sessions';
 export * from './isolation-environments';
 export * from './workflows';

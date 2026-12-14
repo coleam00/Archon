@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { getArchonConfigPath } from '@archon/paths';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { isRunOwnerAnswering, startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { runAttention } from '@archon/workflows/schemas/run-attention';
+import { probeRunOwner, startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { claimDetachedRunProcessOwner } from '../detached-run-control';
 import { spawnAdmitted } from '../spawn-admitted';
@@ -22,7 +24,8 @@ import { spawnAdmitted } from '../spawn-admitted';
  * - `spawner`: start a detached child every few milliseconds, so a stop races a spawn.
  * - `nested`: start a process, as a node would, that launches a real CLI workflow with
  *   `--detach` through the job broker. Its run id is saved in `<dir>/child-run-id`.
- * - `nested-approve`: pause that run at an approval, then continue with `approve --detach`.
+ * - `nested-answer`: pause that run at an approval, answer it by its ref, then continue it
+ *   with `resume --run`, which hands it to a detached owner of its own.
  */
 
 const [runId, dir, mode] = process.argv.slice(2);
@@ -32,9 +35,9 @@ const modes = [
   'trigger-exit',
   'spawner',
   'nested',
-  'nested-approve',
+  'nested-answer',
   'relay',
-  'relay-approve',
+  'relay-answer',
 ];
 if (!runId || !dir || !mode || !modes.includes(mode)) {
   throw new Error(`Usage: windows-run-owner.ts <run-id> <dir> <${modes.join('|')}>`);
@@ -49,14 +52,14 @@ function writeReady(): void {
   renameSync(`${readyPath}.tmp`, readyPath);
 }
 
-async function runCli(args: string[]): Promise<string> {
+async function runCli(args: string[], detach = true): Promise<string> {
   const child = Bun.spawn(
     [
       process.execPath,
       resolve(import.meta.dir, '..', '..', 'cli.ts'),
       'workflow',
       ...args,
-      '--detach',
+      ...(detach ? ['--detach'] : []),
       '--json',
       '--cwd',
       dir,
@@ -76,7 +79,12 @@ async function runCli(args: string[]): Promise<string> {
   const stdout = await new Response(child.stdout).text();
   const code = await child.exited;
   if (code !== 0) throw new Error(`Nested CLI launch failed (${String(code)}): ${stdout}`);
-  const ack: unknown = JSON.parse(stdout);
+  const parsed: unknown = JSON.parse(stdout);
+  // A resume names the runs it continues (`{ ok, runs: [{ runId }] }`); the others name one.
+  const ack =
+    typeof parsed === 'object' && parsed !== null && 'runs' in parsed && Array.isArray(parsed.runs)
+      ? (parsed.runs[0] as unknown)
+      : parsed;
   if (
     typeof ack !== 'object' ||
     ack === null ||
@@ -88,18 +96,26 @@ async function runCli(args: string[]): Promise<string> {
   return ack.runId;
 }
 
-if (mode === 'relay' || mode === 'relay-approve') {
+if (mode === 'relay' || mode === 'relay-answer') {
   const childRunId = await runCli(['run', 'nested-child', '--folder']);
-  if (mode === 'relay-approve') {
+  if (mode === 'relay-answer') {
     const store = await createFileWorkflowStore({ root: join(dir, 'home', 'store') });
     while (
       (await store.getWorkflowRun(childRunId))?.status !== 'paused' ||
-      (await isRunOwnerAnswering(childRunId))
+      (await probeRunOwner(childRunId)) === 'answers'
     ) {
       await Bun.sleep(25);
     }
-    const continuedRunId = await runCli(['approve', childRunId]);
-    if (continuedRunId !== childRunId) throw new Error('Approval continued a different run');
+    const paused = await store.getWorkflowRun(childRunId);
+    const question = paused && runAttention(paused);
+    if (question?.kind !== 'attention') throw new Error('The child is not at its attention wait');
+    const answeredRunId = await runCli(
+      ['answer', '--ref', question.ref, '--choose', 'approve'],
+      false
+    );
+    if (answeredRunId !== childRunId) throw new Error('The answer named a different run');
+    const continuedRunId = await runCli(['resume', '--run', childRunId], false);
+    if (continuedRunId !== childRunId) throw new Error('The resume continued a different run');
   }
   writeFileSync(join(dir, 'child-run-id'), childRunId);
   process.exit(0);
@@ -108,7 +124,7 @@ if (mode === 'relay' || mode === 'relay-approve') {
     // The executor this owner starts reads this home; it must not reach the operator's.
     const home = join(dir, 'home');
     mkdirSync(home);
-    writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+    writeFileSync(getArchonConfigPath(home), 'store: files\n');
     Object.assign(process.env, {
       ARCHON_HOME: home,
       ARCHON_TELEMETRY_DISABLED: '1',
@@ -128,13 +144,13 @@ if (mode === 'relay' || mode === 'relay-approve') {
           "const fs = require('node:fs');",
           "const path = require('node:path');",
           'const dir = process.argv[1];',
-          `const child = spawn(process.execPath, ['-e', ${JSON.stringify(idle)}, dir], { detached: true, stdio: 'ignore' });`,
+          `const child = spawn(process.execPath, ['-e', ${JSON.stringify(idle)}, dir], { detached: true, stdio: 'ignore', windowsHide: true });`,
           "fs.writeFileSync(path.join(dir, 'grandchild'), String(child.pid));",
           'process.exit(0);',
         ].join('\n'),
         dir,
       ],
-      { stdio: 'ignore' }
+      { stdio: 'ignore', windowsHide: true }
     );
     intermediate.on('error', error => {
       throw error;
@@ -163,18 +179,22 @@ if (mode === 'relay' || mode === 'relay-approve') {
   } else if (mode === 'spawner') {
     const kidsDir = join(dir, 'kids');
     const loop = (): void => {
-      const child = spawn(process.execPath, ['-e', idle, dir], { detached: true, stdio: 'ignore' });
+      const child = spawn(process.execPath, ['-e', idle, dir], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
       writeFileSync(join(kidsDir, String(child.pid)), '');
       setTimeout(loop, 10);
     };
     mkdirSync(kidsDir);
     loop();
     writeReady();
-  } else if (mode === 'nested' || mode === 'nested-approve') {
+  } else if (mode === 'nested' || mode === 'nested-answer') {
     const workflows = join(dir, '.archon', 'workflows');
     mkdirSync(workflows, { recursive: true });
     mkdirSync(join(dir, 'home'));
-    writeFileSync(join(dir, 'home', 'config.yaml'), 'store: files\n');
+    writeFileSync(getArchonConfigPath(join(dir, 'home')), 'store: files\n');
     const readyPath = join(dir, 'child-ready');
     const script = `import { writeFileSync, renameSync } from 'node:fs'; writeFileSync(${JSON.stringify(`${readyPath}.tmp`)}, String(process.pid)); renameSync(${JSON.stringify(`${readyPath}.tmp`)}, ${JSON.stringify(readyPath)}); setInterval(() => {}, 1000);`;
     // The survivor query needs the directory on argv; inline source travels over stdin.
@@ -188,16 +208,17 @@ description: Nested detached owner fixture
 worktree:
   enabled: false
 nodes:
-${mode === 'nested-approve' ? '  - id: review\n    approval:\n      message: Continue?\n' : ''}  - id: hold
-${mode === 'nested-approve' ? '    depends_on: [review]\n' : ''}    runtime: bun
+${mode === 'nested-answer' ? '  - id: review\n    wait:\n      attention: Continue?\n      form: approval\n' : ''}  - id: hold
+${mode === 'nested-answer' ? '    depends_on: [review]\n' : ''}    runtime: bun
     script: hold
 `
     );
     const relay = spawn(
       process.execPath,
-      [import.meta.path, runId, dir, mode === 'nested-approve' ? 'relay-approve' : 'relay'],
+      [import.meta.path, runId, dir, mode === 'nested-answer' ? 'relay-answer' : 'relay'],
       {
         stdio: 'ignore',
+        windowsHide: true,
       }
     );
     relay.on('error', error => {

@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import { WorkflowNotResumableError, WorkflowResourceBusyError } from '@archon/workflows/store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,11 +14,7 @@ import {
 } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
-import {
-  answeredPauseContinuation,
-  isWorkflowWaitContext,
-  runAttention,
-} from '@archon/workflows/schemas/workflow-run';
+import { isWorkflowWaitContext, runAttention } from '@archon/workflows/schemas/workflow-run';
 import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { processProviderRegistration } from '@archon/core/providers/process-registration';
@@ -30,10 +25,11 @@ import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { PostgresAdapter } from '@archon/core/db/adapters/postgres';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 
 const tempRoots = trackTempRoots();
 const priorEnv = { ...process.env };
@@ -41,9 +37,9 @@ afterEach(async () => {
   process.env = { ...priorEnv };
 });
 
-function createTestHost(): WorkflowHost {
+async function createTestHost(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(tempRoots, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -58,18 +54,13 @@ function createTestHost(): WorkflowHost {
     engine: new InProcessWorkflowEngine(deps),
     operations: createWorkflowOperations({
       getUserRole: async userId => (await records.users.getUserById(userId))?.role,
-      store: {
-        ...store,
-        deleteWorkflowRun: async () => {
-          throw new Error('No run deletion');
-        },
-      },
+      store,
       hostStore: records,
       requestDetachedRunStop: async () => {
         throw new Error('No detached run');
       },
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => {
         throw new Error('No worktree');
       },
@@ -81,7 +72,7 @@ function createTestHost(): WorkflowHost {
   return host;
 }
 
-test('real CLI commands pause, approve, resume and query one run without SQL', async () => {
+test('real CLI commands pause, answer, resume and query one run without SQL', async () => {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-cli-store-')));
   const project = join(root, 'project');
   const archonHome = join(root, 'home');
@@ -105,17 +96,15 @@ nodes:
     bash: echo executed >> before-count; echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the result?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve the result?
+      form: approval
   - id: after
     depends_on: [review]
     bash: echo finished > "$ARTIFACTS_DIR/result.txt"; printf '%s' "$ARTIFACTS_DIR" > artifact-dir; echo finished
 `
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const {
     deps: { store },
   } = host;
@@ -149,8 +138,8 @@ nodes:
     sqlAccesses = 0;
     const {
       workflowRunCommand,
-      workflowApproveCommand,
-      workflowResumeCommand,
+      operatorOperationCommand,
+      continueResumedRun,
       workflowGetCommand,
       workflowRunsCommand,
       workflowStatusCommand,
@@ -165,7 +154,7 @@ nodes:
     const paused = (await store.listWorkflowRuns()).runs[0];
     expect(paused?.status).toBe('paused');
     if (!paused) throw new Error('Run not recorded');
-    expect(runAttention(paused)?.kind).toBe('awaiting_response');
+    expect(runAttention(paused)?.kind).toBe('attention');
     expect(paused.origin).toBeNull();
     expect(paused.conversation_id).toBeNull();
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
@@ -175,42 +164,41 @@ nodes:
     expect(JSON.parse(output.join('').trim()).runs[0].id).toBe(paused.id);
     output.length = 0;
     const attention = runAttention(paused);
-    if (attention?.kind !== 'awaiting_response') throw new Error('Gate not awaiting a response');
+    if (attention?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
     // An answer prepared for an earlier pause is refused and names the current one.
-    await workflowApproveCommand(host, paused.id, 'Ship it', true, project, false, 'stale');
+    const answer = { choose: ['approve'], text: 'Ship it' };
+    await operatorOperationCommand(
+      host,
+      'answer',
+      { ref: `${paused.id}:stale`, ...answer },
+      true,
+      process.env
+    );
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: false,
-      error: expect.stringContaining(`awaiting occurrence '${attention.occurrence}'`),
+      refusal: { code: 'item_moved', movedTo: attention.ref },
     });
     output.length = 0;
-    await workflowApproveCommand(
+    await operatorOperationCommand(
       host,
-      paused.id,
-      'Ship it',
+      'answer',
+      { ref: attention.ref, ...answer },
       true,
-      project,
-      false,
-      attention.occurrence
+      process.env
     );
     expect(JSON.parse(output.join('').trim())).toMatchObject({
       ok: true,
-      action: 'approve',
+      answered: 'run',
       runId: paused.id,
-      resumable: true,
     });
     output.length = 0;
-    expect((await store.getWorkflowRun(paused.id))?.metadata.approval).toMatchObject({
-      resolved: 'approved',
+    expect((await store.getWorkflowRun(paused.id))?.metadata.wait).toMatchObject({
+      answer: { decision: 'approve', text: 'Ship it' },
       answeredVia: 'cli',
       answeredAt: expect.any(String),
     });
     expect((await store.getWorkflowRun(paused.id))?.status).toBe('paused');
-    const snapshot = await store.getDagResumeSnapshot(paused.id);
-    expect(snapshot.completedNodeOutputs.get('review')?.structuredOutput).toEqual({
-      decision: 'approve',
-      text: 'Ship it',
-    });
-    await workflowResumeCommand(host, paused.id, false, project);
+    await continueResumedRun(host, paused.id);
     const completed = await store.getWorkflowRun(paused.id);
     expect(completed?.status).toBe('completed');
     expect((await store.listWorkflowRuns()).total).toBe(1);
@@ -264,11 +252,9 @@ nodes:
     bash: echo executed >> before-count
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the wait?
-      decisions:
-        - id: approve
-        - id: reject
+    wait:
+      attention: Approve the wait?
+      form: approval
   - id: hold
     depends_on: [review]
     wait:
@@ -279,7 +265,7 @@ nodes:
     bash: echo finished > result.txt
 `
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const store = host.deps.store;
   let sqlAccesses = 0;
   const failSql = (): never => {
@@ -304,7 +290,7 @@ nodes:
     }
   );
   try {
-    const { workflowRunCommand, workflowWaitCommand, workflowApproveCommand } = await import(
+    const { workflowRunCommand, workflowWaitCommand, operatorOperationCommand } = await import(
       './workflow'
     );
     const { workflowContinuationCommand } = await import('./workflow-continuations');
@@ -317,7 +303,15 @@ nodes:
     if (!paused) throw new Error('Run not recorded');
     expect(paused.origin).toBeNull();
     expect(await workflowWaitCommand(host, paused.id, true, project)).toBe(0);
-    await workflowApproveCommand(host, paused.id, 'Proceed', true, project);
+    const question = runAttention(paused);
+    if (question?.kind !== 'attention') throw new Error('Wait not awaiting an answer');
+    await operatorOperationCommand(
+      host,
+      'answer',
+      { ref: question.ref, choose: ['approve'], text: 'Proceed' },
+      true,
+      process.env
+    );
     const { resumeWorkflowContinuation } = await import('@archon/core/workflows/continuation-host');
     const admission = await resumeWorkflowContinuation(host, paused.id, async () => ({
       kind: 'ready',
@@ -331,18 +325,10 @@ nodes:
     if (!isWorkflowWaitContext(wait) || wait.kind !== 'event')
       throw new Error('Event wait not recorded');
     expect(await workflowWaitCommand(host, paused.id, true, project, 0)).toBe(3);
-    expect(
-      await workflowContinuationCommand(host, 'signal', [paused.id], {
-        json: true,
-        event: 'ready',
-        'resume-at': new Date(Date.parse(wait.resumeAt) + 1000).toISOString(),
-      })
-    ).toBe(1);
-    expect((await store.getWorkflowRun(paused.id))?.metadata.wait).toEqual(wait);
     expect(await store.signalWorkflowWait(paused.id, wait, { ready: true })).toEqual({
       signaled: true,
     });
-    expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
     expect((await store.getWorkflowRun(paused.id))?.status).toBe('completed');
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
     expect(readFileSync(join(project, 'result.txt'), 'utf8')).toBe('finished\n');
@@ -380,7 +366,7 @@ test('a source host with only Codex refuses a Claude workflow before any worktre
     join(project, '.archon', 'workflows', 'missing.yaml'),
     'name: missing\ndescription: Missing provider proof\nprovider: claude\nisolation: worktree\nnodes:\n  - id: ai\n    prompt: never spend\n'
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const logs: string[] = [];
   setLogSink(line => logs.push(line));
   try {
@@ -405,13 +391,33 @@ test('a source host with only Codex refuses a Claude workflow before any worktre
   }
 });
 
+const ENDED = "Ended by the workflow at node 'stop': ended by the test";
+const STOP = '  - id: stop\n    depends_on: [go]\n    cancel: ended by the test\n';
+
+/** What a command settled to: its value, or what it threw. */
+const outcomeOf = (command: Promise<unknown>): Promise<unknown> =>
+  command.then(
+    value => value,
+    (rejection: unknown) => rejection
+  );
+
+/** What the operator reads: every logged line and, when the command threw, its message. */
+function seen(log: ReturnType<typeof spyOn>, outcome: unknown): string {
+  const message = outcome instanceof Error ? outcome.message : '';
+  return [...log.mock.calls.flat().map(String), message].join('\n');
+}
+
 /**
- * Pause a run at a gate, then make `interleave` happen between approve recording the
- * answer and its inline resume, as `archon serve` or a cancel can on a shared database.
+ * Run `halted`, made of `nodes`, with `workflow run` on a fresh host; `ran` is what it threw,
+ * if anything.
  */
-async function approveAfter(
-  interleave: (store: WorkflowHost['deps']['store'], runId: string) => Promise<void>
-): Promise<{ host: WorkflowHost; runId: string; log: ReturnType<typeof spyOn> }> {
+async function runHalted(nodes: string): Promise<{
+  host: WorkflowHost;
+  project: string;
+  runId: string;
+  ran: unknown;
+  log: ReturnType<typeof spyOn>;
+}> {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-cli-store-')));
   const project = join(root, 'project');
   process.env.ARCHON_HOME = join(root, 'home');
@@ -421,170 +427,110 @@ async function approveAfter(
   registerBuiltinProviders();
   mkdirSync(join(project, '.archon', 'workflows'), { recursive: true });
   writeFileSync(
-    join(project, '.archon', 'workflows', 'raced.yaml'),
-    `name: raced
-description: a gate answered while another process acts on the run
-worktree:
-  enabled: false
-nodes:
-  - id: before
-    bash: echo before
-  - id: review
-    depends_on: [before]
-    approval:
-      message: Approve?
-  - id: after
-    depends_on: [review]
-    bash: echo after
-`
+    join(project, '.archon', 'workflows', 'halted.yaml'),
+    `name: halted\ndescription: a run its own cancel node ends\nworktree:\n  enabled: false\nnodes:\n${nodes}`
   );
-  const host = createTestHost();
-  const { store } = host.deps;
+  const host = await createTestHost();
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
   const { workflowRunCommand } = await import('./workflow');
-  await workflowRunCommand(host, project, 'raced', 'go', {
-    folder: true,
-    noWorktree: true,
-    quiet: true,
-  });
-  const paused = (await store.listWorkflowRuns()).runs[0];
-  if (!paused) throw new Error('Run not recorded');
-  const approve = host.operations.approveWorkflow;
-  host.operations.approveWorkflow = async (...args) => {
-    const result = await approve(...args);
-    await interleave(store, paused.id);
-    return result;
-  };
-  log.mockClear();
-  return { host, runId: paused.id, log };
+  const ran = await outcomeOf(
+    workflowRunCommand(host, project, 'halted', 'go', {
+      folder: true,
+      noWorktree: true,
+      quiet: true,
+    })
+  );
+  const run = (await host.deps.store.listWorkflowRuns()).runs[0];
+  if (!run) throw new Error('Run not recorded');
+  return { host, project, runId: run.id, ran, log };
 }
 
-test('approve reports a run the continuation host claimed first as continuing elsewhere', async () => {
-  const { host, runId, log } = await approveAfter(async (store, id) => {
-    const answered = await store.getWorkflowRun(id);
-    const gate = answered ? answeredPauseContinuation(answered) : undefined;
-    if (!gate) throw new Error('Approval did not leave an answered gate');
-    await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
-  });
-  try {
-    const { workflowApproveCommand } = await import('./workflow');
-    await workflowApproveCommand(host, runId);
+/** A wait gate whose reject goes to the workflow's own cancel node and whose approve does not. */
+function pauseHaltedRun(): ReturnType<typeof runHalted> {
+  return runHalted(`  - id: go
+    wait:
+      form: approval
+      attention: approve or reject
+  - id: stop
+    depends_on: [go]
+    when: "$go.output.decision == 'reject'"
+    cancel: rejected by the test
+  - id: done
+    depends_on: [go]
+    when: "$go.output.decision == 'approve'"
+    bash: echo done
+`);
+}
 
-    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('running');
-    expect(log.mock.calls.flat()).toContain(
-      `Run ${runId} is already continuing in another process.`
-    );
+test('workflow run names the cancel node that ended the run and exits 0', async () => {
+  const { host, runId, ran, log } = await runHalted(
+    '  - id: stop\n    cancel: ended by the test\n'
+  );
+  try {
+    expect(ran).toBeUndefined();
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
+    expect(seen(log, ran)).toContain(ENDED);
   } finally {
     log.mockRestore();
   }
 }, 30_000);
 
-test('approve reports a run the continuation host already completed without executing it again', async () => {
-  let refusal: unknown;
-  let attempts = 0;
-  const { host, runId, log } = await approveAfter(async (store, id) => {
-    const answered = await store.getWorkflowRun(id);
-    const gate = answered ? answeredPauseContinuation(answered) : undefined;
-    if (!gate) throw new Error('Approval did not leave an answered gate');
-    await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
-    await store.completeWorkflowRun(id, { duration_ms: 0 });
-    const resume = store.resumeWorkflowRun;
-    store.resumeWorkflowRun = async (...args) => {
-      attempts++;
-      try {
-        return await resume(...args);
-      } catch (error) {
-        refusal = error;
-        throw error;
-      }
-    };
-  });
+test('a resumed run names the cancel node it reached and settles without an error', async () => {
+  // The first attempt fails and leaves `once` behind, so the resumed attempt passes `go`.
+  const { host, runId, log } = await runHalted(
+    '  - id: go\n    bash: "test -f once || { touch once; exit 1; }"\n' + STOP
+  );
   try {
-    const { workflowApproveCommand } = await import('./workflow');
-    expect(await workflowApproveCommand(host, runId)).toBe(0);
-    expect(attempts).toBe(1);
-    expect(refusal).toBeInstanceOf(WorkflowNotResumableError);
-    expect(refusal).toMatchObject({ runId, currentStatus: 'completed' });
-    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('completed');
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('failed');
+    log.mockClear();
+    const { continueResumedRun } = await import('./workflow');
+    const resumed = await outcomeOf(continueResumedRun(host, runId));
+    expect(resumed).toBeUndefined();
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
+    expect(seen(log, resumed)).toContain(ENDED);
+  } finally {
+    log.mockRestore();
+  }
+}, 30_000);
+
+test('wake continues a recorded reject to the cancel node and reports cancelled_by_node', async () => {
+  const { host, runId, log } = await pauseHaltedRun();
+  const stdout = spyOnJsonStdout();
+  try {
+    const paused = await host.deps.store.getWorkflowRun(runId);
+    const attention = paused ? runAttention(paused) : null;
+    if (attention?.kind !== 'attention') throw new Error('Run not awaiting an answer');
+    const { operatorOperationCommand } = await import('./workflow');
+    // An answer records the reject and returns; only the wake continues the run.
     expect(
-      (await host.deps.store.getDagResumeSnapshot(runId)).completedNodeOutputs.has('after')
-    ).toBe(false);
-    const output = log.mock.calls.flat().join('\n');
-    expect(output).toContain(
-      `Run ${runId} has already continued in another process and is completed.`
-    );
-    expect(output).not.toContain('failed to resume');
-    expect(output).not.toContain('to retry');
+      await operatorOperationCommand(
+        host,
+        'answer',
+        { ref: attention.ref, choose: ['reject'], text: 'no' },
+        true,
+        process.env
+      )
+    ).toBe(0);
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('paused');
+    stdout.mockClear();
+    const { workflowContinuationCommand } = await import('./workflow-continuations');
+    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+    // The logger writes to stdout too, so the report is the line with `"action":"wake"`.
+    const written: string[] = stdout.mock.calls.map((call: unknown[]) => String(call[0]));
+    const wakeReport = written.find(line => line.includes('"action":"wake"'));
+    expect(JSON.parse(wakeReport ?? '{}')).toMatchObject({
+      ok: true,
+      outcomes: [
+        {
+          runId,
+          status: 'cancelled_by_node',
+          cancelledByNode: { nodeId: 'stop', reason: 'rejected by the test' },
+        },
+      ],
+    });
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
   } finally {
+    stdout.mockRestore();
     log.mockRestore();
   }
 }, 30_000);
-
-test.each(['other-run', 'failed', 'ordinary'] as const)(
-  'approve still fails on a %s resume error even when the run is completed',
-  async kind => {
-    const { host, runId, log } = await approveAfter(async (store, id) => {
-      const answered = await store.getWorkflowRun(id);
-      const gate = answered ? answeredPauseContinuation(answered) : undefined;
-      if (!gate) throw new Error('Approval did not leave an answered gate');
-      await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
-      await store.completeWorkflowRun(id, { duration_ms: 0 });
-      store.resumeWorkflowRun = async () => {
-        if (kind === 'ordinary') throw new Error('Run is completed in another process');
-        throw new Error('Resume refused', {
-          cause: new WorkflowNotResumableError(
-            kind === 'other-run' ? 'another-run' : id,
-            kind === 'failed' ? 'failed' : 'completed'
-          ),
-        });
-      };
-    });
-    try {
-      const { workflowApproveCommand } = await import('./workflow');
-      await expect(workflowApproveCommand(host, runId)).rejects.toThrow(
-        "Approved but failed to resume workflow 'raced'"
-      );
-      expect(log.mock.calls.flat().join('\n')).not.toContain('has already continued');
-    } finally {
-      log.mockRestore();
-    }
-  }
-);
-
-test('approve still fails when the run was cancelled before its inline resume', async () => {
-  const { host, runId, log } = await approveAfter(async (store, id) => {
-    await store.cancelWorkflowRun(id);
-  });
-  try {
-    const { workflowApproveCommand } = await import('./workflow');
-    await expect(workflowApproveCommand(host, runId)).rejects.toThrow(
-      "Approved but failed to resume workflow 'raced'"
-    );
-
-    expect(log.mock.calls.flat()).not.toContain(
-      `Run ${runId} is already continuing in another process.`
-    );
-  } finally {
-    log.mockRestore();
-  }
-}, 30_000);
-
-test.each(['paused', 'failed'] as const)(
-  'approve still fails on a %s resource refusal',
-  async refusal => {
-    const { host, runId, log } = await approveAfter(async (store, id) => {
-      store.resumeWorkflowRun = async () => {
-        throw new WorkflowResourceBusyError(id, { kind: 'run', id: 'holder' }, refusal);
-      };
-    });
-    try {
-      const { workflowApproveCommand } = await import('./workflow');
-      await expect(workflowApproveCommand(host, runId)).rejects.toThrow(
-        "Approved but failed to resume workflow 'raced'"
-      );
-      expect(log.mock.calls.flat().join('\n')).not.toContain('The answer was recorded.');
-    } finally {
-      log.mockRestore();
-    }
-  }
-);

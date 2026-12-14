@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { setPlatformPolicies } from '../platforms/registry';
-import { afterAll, afterEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test';
+import * as gitModule from '@archon/git';
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, mkdir, writeFile } from 'node:fs/promises';
@@ -11,6 +12,9 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { WorktreeProvider } from '@archon/isolation';
 import { getDefaultBranch, syncWorkspace, toRepoPath, toBranchName } from '@archon/git';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-base-branch-')));
 const dbPath = join(root, 'upgrade.sqlite');
@@ -223,6 +227,19 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
     defaultBranch: null,
     reason: 'ambiguous_remote',
   });
+  // A local clone source in `url` previews the directory it clones; a local path
+  // to register previews its repository root, as registration does.
+  expect(await inspectProjectBaseBranch({ url: subdirectory })).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'ambiguous_remote',
+  });
+  const { inspectLocalProject } = await import('./register-local-project');
+  expect(await inspectLocalProject(await import('../db/codebases'), subdirectory)).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'unknown_head',
+  });
   await expect(registerRepository(local, { baseBranch: 'absent' })).rejects.toThrow(
     "Configured base branch 'absent' not found on remote 'upstream'"
   );
@@ -249,7 +266,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   await mkdir(join(local, '.archon'), { recursive: true });
   await writeFile(join(local, '.archon', 'config.yaml'), config);
   const project = await registerRepository(local);
-  const provider = new WorktreeProvider(async () => ({ remote: ' upstream ' }));
+  const provider = new WorktreeProvider(async () => ({ remote: 'upstream' }));
   const env = await provider.create({
     codebaseId: project.codebaseId,
     canonicalRepoPath: toRepoPath(local),
@@ -307,7 +324,8 @@ test('the exported inspection seam rejects an ambiguous source before inspecting
 });
 
 test('a repo owned by another user registers as a repo; a plain directory gets no trust', async () => {
-  const { detectProjectKind } = await import('../services/project-kind');
+  const { registerLocalProject } = await import('./register-local-project');
+  const codebases = await import('../db/codebases');
   const checkout = join(root, 'foreign-owned');
   const plain = join(root, 'foreign-plain');
   await mkdir(checkout);
@@ -328,11 +346,13 @@ test('a repo owned by another user registers as a repo; a plain directory gets n
   const sharedGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = join(root, 'foreign-owned.gitconfig');
   try {
-    // The Settings → Projects route classifies the path, then registers it.
-    expect(await detectProjectKind(checkout)).toBe('repo');
-    const result = await registerRepository(checkout);
-    expect((await getCodebase(result.codebaseId))?.kind).toBe('repo');
-    expect(await detectProjectKind(plain)).toBe('folder');
+    // The one registration operation every surface calls.
+    const registered = await registerLocalProject(codebases, { path: checkout });
+    if (registered.status !== 'registered') throw new Error('Expected a registration');
+    expect((await getCodebase(registered.result.codebaseId))?.kind).toBe('repo');
+    expect(await registerLocalProject(codebases, { path: plain })).toMatchObject({
+      status: 'not_a_repository',
+    });
     expect(grants().split('\n')).toEqual([checkout]);
   } finally {
     delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;

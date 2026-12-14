@@ -5,7 +5,6 @@ import {
   outcomeLabel,
   outcomeWords,
   stageHandOffs,
-  stageSteps,
   type StructureView,
 } from './graph-structure';
 
@@ -26,7 +25,7 @@ const stage = (name: string, nodes: string[]): Stage => ({
   asks: false,
   nodes: nodes.map(id => ({
     id,
-    kind: 'agent',
+    kind: 'prompt',
     dependsOn: [],
     loopGroup: null,
     blocks: [],
@@ -71,6 +70,7 @@ const graph = {
   ],
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 } as unknown as PackGraph;
 
 const view: StructureView = {
@@ -91,16 +91,6 @@ const worded: StructureView = {
 };
 
 describe('the structure the pack graph gives', () => {
-  test("a stage's steps are the graph's nodes of each graph stage it stands for", () => {
-    expect(stageSteps(view.stages[0] ?? { workflows: [] }, graph)).toEqual([
-      { workflow: 'triage', steps: ['judge', 'admit'] },
-    ]);
-    expect(stageSteps({ workflows: ['link', 'gone'] }, graph)).toEqual([
-      { workflow: 'link', steps: ['given', 'link', 'end'] },
-      { workflow: 'gone', steps: undefined },
-    ]);
-  });
-
   test("the map's arrows: the graph's between stages in its order, each pair labelled with its values in words once, wake-ups and drains left out", () => {
     expect(mapArrows(view, graph)).toEqual([
       { from: 'intake', to: 'plan', label: 'Whole, Small' },

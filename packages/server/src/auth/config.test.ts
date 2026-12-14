@@ -6,7 +6,7 @@ import {
   isEmailAllowed,
   getSignupMode,
   isApiGateEnabled,
-  isConversationOwnershipEnforced,
+  installHasDistinctUsers,
   isArchonOwnedAuthPath,
 } from './config';
 
@@ -121,10 +121,10 @@ describe('auth/config', () => {
     });
   });
 
-  describe('isConversationOwnershipEnforced', () => {
+  describe('installHasDistinctUsers', () => {
     test('true when web auth is enabled, even with the API gate opted out', () => {
       expect(
-        isConversationOwnershipEnforced({
+        installHasDistinctUsers({
           DATABASE_URL: PG_URL,
           BETTER_AUTH_SECRET: VALID_SECRET,
           ARCHON_WEB_AUTH_REQUIRED: 'false',
@@ -133,13 +133,11 @@ describe('auth/config', () => {
     });
 
     test('true when a proxy supplies identity through ARCHON_WEB_AUTH_HEADER', () => {
-      expect(isConversationOwnershipEnforced({ ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' })).toBe(
-        true
-      );
+      expect(installHasDistinctUsers({ ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' })).toBe(true);
     });
 
     test('false on a solo install', () => {
-      expect(isConversationOwnershipEnforced({})).toBe(false);
+      expect(installHasDistinctUsers({})).toBe(false);
     });
   });
 

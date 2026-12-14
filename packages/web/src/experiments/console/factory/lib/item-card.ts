@@ -1,14 +1,13 @@
 /**
  * What a board card shows of an item beyond its standing: its title, the step running now,
- * its check rounds, how often it was sent back and why, its pull request, and how many asks
- * are open on it. Composed here, in the web, from generic reads:
+ * its check rounds, how often it was sent back and why, its pull request, and how much
+ * waits on the operator there when it has open asks. Composed here, in the web, from generic reads:
  * the item read, run records, the forge's answers, the attention list's asks, and the pack's
  * graph for every name, word and declaration (`graph-view.ts`). The engine knows none of these words.
  *
  * The board furniture builds on `cardProgress` and `CardProgress`: keep them stable.
  */
 import type { ItemRead } from '../../skills/items';
-import type { ItemAsk } from '../../primitives/run';
 import type { ForgeSubjects, RunRecord } from '../api';
 import type { FactoryWords } from './graph-view';
 import { displayItemKey, issueNumber } from '../../lib/item-key';
@@ -16,6 +15,7 @@ import { retiredRun, type OutcomeWords } from '../../routes/board/standing';
 import { arrowLabels } from './curated-view';
 import { outcomeWords } from './graph-structure';
 import { stageLabel, stageWords } from './stage-words';
+import { cleanedId } from './step-label';
 import { runFacts, type RoundVerdict, type RunFacts, type RunRounds } from './run-facts';
 
 type ReadRun = { run: ItemRun; workflow: string | null; facts: RunFacts };
@@ -51,8 +51,8 @@ export interface CardProgress {
   returned: { count: number; text: string; reason: string | null } | null;
   /** The pull request, with the run that named it (null for the merge the item recorded). */
   pr: { url: string; number: number | null; run: string | null } | null;
-  /** How many asks are open on the item; null when none are. */
-  asks: { count: number } | null;
+  /** The number on the Needs you button (`needsYouOf`); null for no button. */
+  needsYou: number | null;
   /** A run record the card needs could not be read: its rounds and returns are unknown. */
   unread: boolean;
 }
@@ -103,8 +103,8 @@ export function runOutcomeWords(
 }
 
 /**
- * The outcome words of `read`'s runs, under the pack the item is read under (`packOf`); `packs`
- * null while the board has read none. Every board surface that words an outcome binds it here.
+ * The outcome words of `read`'s runs under the pack the item is read under (`packOf`).
+ * Every board surface that words an outcome binds it here.
  */
 export function outcomeWordsFor(
   packs: ReadonlyMap<string, CardPack> | null,
@@ -112,6 +112,22 @@ export function outcomeWordsFor(
 ): OutcomeWords {
   const pack = packs === null ? null : packOf(packs, read);
   return (run, outcome) => runOutcomeWords(pack, run, outcome);
+}
+
+/** Outcome words bound to each run's own recorded pack, with the pack map read once. */
+export function outcomeWordsForRun(packs: ReadonlyMap<string, CardPack> | null): OutcomeWords {
+  return (run, outcome) =>
+    runOutcomeWords(packs === null ? null : packOfRun(packs, run), run, outcome);
+}
+
+/** The pack a run recorded, or the one whose graph places its workflow; null when none does. */
+function packOfRun(
+  packs: ReadonlyMap<string, CardPack>,
+  run: Pick<ItemRead['runs'][number], 'workflow' | 'pack'>
+): CardPack | null {
+  if (run.pack !== null) return packs.get(run.pack.key) ?? null;
+  for (const pack of packs.values()) if (viewWorkflow(pack, run) !== null) return pack;
+  return null;
 }
 
 /**
@@ -123,12 +139,8 @@ export function packOf(packs: ReadonlyMap<string, CardPack>, read: ItemRead): Ca
   const standing = read.standing.pack === null ? undefined : packs.get(read.standing.pack);
   if (standing !== undefined) return standing;
   for (const run of [...read.runs].sort(byStart).reverse()) {
-    if (run.pack !== null) {
-      const recorded = packs.get(run.pack.key);
-      if (recorded !== undefined) return recorded;
-      continue;
-    }
-    for (const pack of packs.values()) if (viewWorkflow(pack, run) !== null) return pack;
+    const recorded = packOfRun(packs, run);
+    if (recorded !== null) return recorded;
   }
   return null;
 }
@@ -175,17 +187,6 @@ function orderKey(read: ItemRead): string | null {
       link => link.kind === 'part_of' && link.direction === 'outgoing' && link.ended === null
     )?.other.key ?? null
   );
-}
-
-/** An undeclared step id made readable: loop prefixes dropped, a doubled include collapsed. */
-function cleanedId(stepId: string): string {
-  const step = stepId.split('.').at(-1) ?? '';
-  const parts = step
-    .split('__')
-    .filter((part, index, all) => part !== '' && part !== all[index - 1])
-    .map(part => part.replace(/[_-]+/g, ' ').trim())
-    .filter(part => part !== '');
-  return parts.length === 0 ? stepId : parts.join(': ');
 }
 
 /**
@@ -362,7 +363,7 @@ export function cardProgress(
   read: ItemRead,
   pack: CardPack | null,
   reads: CardReads,
-  asks: readonly ItemAsk[]
+  needsYou: number | null
 ): CardProgress {
   const words = pack?.words ?? null;
   const wanted = pack === null ? [] : runsToRead(pack, read);
@@ -379,7 +380,7 @@ export function cardProgress(
       : null,
     returned: counted ? returnedField(words, progressRuns) : null,
     pr: prOf(read, progressRuns, reads.forge),
-    asks: asks.length === 0 ? null : { count: asks.length },
+    needsYou,
     unread,
   };
 }

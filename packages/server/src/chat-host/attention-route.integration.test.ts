@@ -7,11 +7,12 @@ import type { ChatAttentionNoticeRequest } from '@archon/chat-contract';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowRun } from '@archon/core/db/workflows';
 import { listAttentionNotices } from '@archon/core/db/workflow-events';
+import { withRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
-import { AttentionRouter } from '../services/attention-router';
+import { AttentionRouter, type PushDestination } from '../services/attention-router';
 import { createChatHost } from './runtime';
-import { descriptor } from './fixtures/descriptor';
+import { descriptor, stallDescriptor } from './fixtures/descriptor';
 
 let root: string;
 let savedHome: string | undefined;
@@ -71,32 +72,46 @@ async function setRun(id: string, status: string, metadata: Record<string, unkno
     [status, JSON.stringify(metadata), id]
   );
 }
-const gate = (pauseId: string) => ({
-  approval: {
+const review = (pauseId: string) => ({
+  wait: {
+    kind: 'attention',
+    owner: 'node',
     nodeId: 'review',
-    pauseId,
+    waitingSince: '2026-10-13T01:00:00.000Z',
     message: 'Ship it?',
-    type: 'approval',
-    decisionsAuthored: true,
-    decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+    pauseId,
+    form: 'select',
+    options: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
   },
 });
 const routes = [
   { platform: 'fixture-chat', destination: 'ops' },
   { platform: 'missing-chat', destination: 'ops' },
 ];
+/** The fixture plugin appends each notice request it receives to this file. */
+function noticeLog() {
+  const file = join(root, 'notices.jsonl');
+  writeFileSync(file, '');
+  const received = (): ChatAttentionNoticeRequest[] =>
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(line => line.startsWith('{'))
+      .map(line => JSON.parse(line) as ChatAttentionNoticeRequest);
+  return { file, received };
+}
+async function untilLive(route: PushDestination) {
+  const deadline = Date.now() + testTimeout(5000);
+  while ((await route.state()) !== 'active') {
+    if (Date.now() > deadline) throw new Error('Chat plugin did not become live');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
 
 test(
   'a chat route is quiet on activation, sends one notice per occurrence across scans and restart, and threads the terminal follow-up',
   async () => {
-    const file = join(root, 'notices.jsonl');
-    writeFileSync(file, '');
-    const received = (): ChatAttentionNoticeRequest[] =>
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .filter(line => line.startsWith('{'))
-        .map(line => JSON.parse(line) as ChatAttentionNoticeRequest);
-    const stale = await pause(gate('stale'));
+    const { file, received } = noticeLog();
+    const stale = await pause(review('stale'));
     const host = createChatHost(
       [
         {
@@ -114,11 +129,7 @@ test(
     await Promise.all(host.attentionDestinations.map(destination => destination.activate()));
     host.start();
     try {
-      const deadline = Date.now() + testTimeout(5000);
-      while ((await route.state()) !== 'active') {
-        if (Date.now() > deadline) throw new Error('Chat plugin did not become live');
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      await untilLive(route);
       const router = new AttentionRouter(host.attentionDestinations, new Set());
       await router.scan();
       expect(received()).toEqual([]);
@@ -130,7 +141,7 @@ test(
         { id: 'missing-chat:ops', state: 'misconfigured' },
       ]);
 
-      const gated = await pause(gate('first'));
+      const reviewing = await pause(review('first'));
       const waiting = await pause({
         wait: {
           kind: 'attention',
@@ -150,14 +161,19 @@ test(
       expect(opened.map(request => request.notice)).toEqual(
         expect.arrayContaining([
           {
-            type: 'gate',
-            runId: gated,
+            type: 'attention',
+            runId: reviewing,
             workflowName: 'nightly',
             nodeId: 'review',
             pauseId: 'first',
-            gateType: 'approval',
+            ref: `${reviewing}:first`,
             message: 'Ship it?',
-            decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+            form: 'select',
+            options: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+            answerLines: [
+              `Ship (ship): \`archon workflow answer --ref ${reviewing}:first --choose ship [--text <text>]\``,
+              `rework: \`archon workflow answer --ref ${reviewing}:first --choose rework [--text <text>]\``,
+            ],
           },
           {
             type: 'attention',
@@ -165,9 +181,14 @@ test(
             workflowName: 'nightly',
             nodeId: 'hold',
             pauseId: 'w1',
+            ref: `${waiting}:w1`,
             message: 'Pick a base',
             form: 'select',
             options: [{ id: 'use-main' }, { id: 'use-dev', label: 'Dev' }],
+            answerLines: [
+              `use-main: \`archon workflow answer --ref ${waiting}:w1 --choose use-main [--text <text>]\``,
+              `Dev (use-dev): \`archon workflow answer --ref ${waiting}:w1 --choose use-dev [--text <text>]\``,
+            ],
           },
         ])
       );
@@ -175,11 +196,11 @@ test(
       expect(opened.every(request => request.destination === 'ops')).toBe(true);
       expect(opened.some(request => request.conversationId !== undefined)).toBe(false);
 
-      await setRun(gated, 'paused', gate('second'));
+      await setRun(reviewing, 'paused', review('second'));
       await router.scan();
       await router.scan();
       expect(received().length).toBe(3);
-      const rows = await listAttentionNotices([gated]);
+      const rows = await listAttentionNotices([reviewing]);
       expect(rows.map(row => row.data.destination)).toEqual([
         'fixture-chat:ops',
         'fixture-chat:ops',
@@ -187,7 +208,7 @@ test(
       const threadOfSecond = rows[1]?.data.conversationId;
       expect(threadOfSecond).toMatch(/^thread-\d+$/);
 
-      await setRun(gated, 'completed', { total_cost_usd: 0.5 });
+      await setRun(reviewing, 'completed', { total_cost_usd: 0.5 });
       await router.scan();
       await router.scan();
       const all = received();
@@ -197,17 +218,17 @@ test(
         conversationId: threadOfSecond,
         notice: {
           type: 'terminal',
-          runId: gated,
+          runId: reviewing,
           workflowName: 'nightly',
           status: 'completed',
           totalCostUsd: 0.5,
         },
       });
-      expect((await listAttentionNotices([gated])).length).toBe(3);
+      expect((await listAttentionNotices([reviewing])).length).toBe(3);
 
-      // A restart re-activates the route; once it has ledger rows, a gate opened while the
+      // A restart re-activates the route; once it has ledger rows, a pause opened while the
       // server was down is sent, not baselined.
-      const openedWhileDown = await pause(gate('while-down'));
+      const openedWhileDown = await pause(review('while-down'));
       await route.activate();
       await router.scan();
       expect(received().length).toBe(5);
@@ -227,13 +248,13 @@ test(
 );
 
 test('a route whose plugin lacks the capability is misconfigured and activation writes nothing', async () => {
-  const stale = await pause(gate('stale'));
+  const stale = await pause(review('stale'));
   const { attentionDestinations } = createChatHost(
     [
       {
         descriptor: {
           ...descriptor,
-          capabilities: { defaultWorkflowDispatch: 'foreground' },
+          capabilities: {},
         },
         argv: [process.execPath],
       },
@@ -249,3 +270,85 @@ test('a route whose plugin lacks the capability is misconfigured and activation 
   expect(await route.state()).toBe('misconfigured');
   expect(await listAttentionNotices([stale])).toEqual([]);
 });
+
+test.each([
+  { mode: 'attention', takesStalls: false },
+  { mode: 'stalls', takesStalls: true },
+])(
+  'a plugin is sent stalls only when it declares stallNotices: $mode',
+  async ({ mode, takesStalls }) => {
+    const { file, received } = noticeLog();
+    const host = createChatHost(
+      [
+        {
+          descriptor: takesStalls ? stallDescriptor : descriptor,
+          argv: [process.execPath, `${import.meta.dir}/fixtures/plugin.ts`, mode, file],
+        },
+      ],
+      {},
+      new ConversationLockManager(),
+      new Map(),
+      [],
+      { routes: routes.slice(0, 1), inlinePlatforms: new Set() }
+    );
+    const [route] = host.attentionDestinations;
+    await route.activate();
+    host.start();
+    try {
+      await untilLive(route);
+      const router = new AttentionRouter(host.attentionDestinations, new Set());
+      const runId = await pause(review('first'));
+      await router.scan();
+      const told = (await listAttentionNotices([runId])).map(row => row.data);
+      await setRun(runId, 'running', {
+        tool_call_attention: [
+          {
+            streamId: 'stream',
+            nodeId: 'inspect',
+            provider: 'codex',
+            toolCallId: 'one',
+            name: 'shell',
+            title: 'private command line',
+            startedAt: '2026-12-07T02:30:00.000Z',
+            lastProgressAt: '2026-12-07T02:36:00.000Z',
+            raisedAt: '2026-12-07T03:06:00.000Z',
+            thresholdMs: 1_800_000,
+          },
+        ],
+      });
+      await withRunLiveOwner(runId, {}, async () => {
+        await router.scan();
+        await router.scan();
+      });
+      expect(received().slice(1)).toEqual(
+        takesStalls
+          ? [
+              {
+                destination: 'ops',
+                notice: {
+                  type: 'stalled',
+                  runId,
+                  workflowName: 'nightly',
+                  nodeId: 'inspect',
+                  quietSince: '2026-12-07T02:36:00.000Z',
+                  tools: ['shell'],
+                },
+              },
+            ]
+          : []
+      );
+      expect((await listAttentionNotices([runId])).length).toBe(takesStalls ? 2 : 1);
+
+      // The finish notice answers the pause, so it goes to the pause's thread.
+      await setRun(runId, 'completed', {});
+      await router.scan();
+      expect(received().at(-1)).toMatchObject({
+        conversationId: told[0]?.conversationId,
+        notice: { type: 'terminal', runId },
+      });
+    } finally {
+      await host.stop();
+    }
+  },
+  testTimeout(15000)
+);

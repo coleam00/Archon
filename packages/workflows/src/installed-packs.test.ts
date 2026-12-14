@@ -24,6 +24,7 @@ import { discoverScriptsForCwd } from './script-discovery';
 import { resolveContinuationWorkflow } from './run-source';
 import { resolveFanOutChildDefinition } from './dag/nodes/compose-fan-out/compose-fan-out';
 import { packCopies, packWorkflows } from './pack-graph';
+import { packSettingsKey } from './pack-key';
 import {
   captureWorkflowSource,
   capturedSourceRoots,
@@ -75,6 +76,8 @@ interface PackFixture {
   files: Record<string, string>;
   /** Keys a newer Archon would write into the manifest and the receipt. */
   newerKeys?: true;
+  /** The `owner` the manifest declares. */
+  owner?: string;
 }
 
 /** Write a pack exactly where `archon plugin add` puts one. */
@@ -86,6 +89,7 @@ async function install(pack: PackFixture): Promise<void> {
     name: pack.name,
     description: 'fixture pack',
     entrypoints: pack.entrypoints,
+    ...(pack.owner !== undefined && { owner: pack.owner }),
     ...(pack.newerKeys && { skills: ['review'], compatibility: { archon: '>=0.1.0', min: 1 } }),
   };
   const tree = packTreePath(pluginsDir, pack.id, pack.commit);
@@ -174,6 +178,21 @@ afterEach(() => {
 });
 
 describe('installed packs in the catalog', () => {
+  // An installed entrypoint is addressed by its manifest key; its authored `name:` only names
+  // it inside the pack, so a name the HTTP routes would refuse does not drop it.
+  test('an entrypoint loads under its manifest name whatever its authored name', async () => {
+    const kit = reviewKit();
+    const files = { ...kit.files };
+    files['review/code-review.yaml'] = files['review/code-review.yaml'].replace(
+      'name: code-review',
+      'name: "v1..2"'
+    );
+    await install({ ...kit, files });
+    const catalog = await discover();
+    expect(catalog.errors).toEqual([]);
+    expect(names(catalog.workflows)).toContain(REVIEW);
+  });
+
   test('a broken pack affects only the workflows that name it, in the run and its children', async () => {
     await install(reviewKit());
     await writeFile(
@@ -261,6 +280,7 @@ nodes:
     const expected: WorkflowPack = {
       key: 'acme.review-kit',
       source: 'installed',
+      published: { owner: 'acme', name: 'review-kit' },
       settings: { depth: { type: 'string', default: 'shallow' } },
     };
     // The `review` entrypoint publishes `name: code-review`; within the pack it stays that.
@@ -269,6 +289,18 @@ nodes:
       ...expected,
       workflow: 'helper',
     });
+  });
+
+  test('two installed packs of one name keep their own settings files, whatever owner their manifests declare', async () => {
+    await install({ ...reviewKit(), owner: 'acme' });
+    await install({ ...reviewKit(), id: 'bob/packs/review-kit', owner: 'acme' });
+    const { workflows } = await discover();
+    const keyOf = (name: string): string | undefined => {
+      const pack = workflows.find(entry => entry.workflow.name === name)?.workflow.pack;
+      return pack && packSettingsKey(pack);
+    };
+    expect(keyOf(REVIEW)).toBe('acme.review-kit');
+    expect(keyOf('bob/review-kit:review')).toBe('bob.review-kit');
   });
 
   test('entrypoints are dispatchable as owner/plugin:entrypoint; support workflows only compose', async () => {
@@ -657,6 +689,29 @@ describe('a pack folder given as the source', () => {
   const discoverFrom = (source: string): ReturnType<typeof discoverWorkflowsWithConfig> =>
     discoverWorkflowsWithConfig(source, loadConfig, providerRegistry);
 
+  test('declares its published identity with an owner, keeping its key', async () => {
+    const folder = await packFolder('local', { owner: 'acme' });
+    const live = await discoverFrom(folder);
+    const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
+    expect(local?.workflow.pack).toMatchObject({
+      key: 'review-kit',
+      source: 'project',
+      published: { owner: 'acme', name: 'review-kit' },
+    });
+  });
+
+  test("spells its declared owner as the installed copy's receipt does, so both read one file", async () => {
+    await install({ ...reviewKit(), id: 'Acme/packs/review-kit' });
+    const folder = await packFolder('local', { owner: 'acme' });
+    const live = await discoverFrom(folder);
+    const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
+    const installed = live.workflows.find(
+      entry => entry.workflow.name === 'Acme/review-kit:review'
+    );
+    expect(local?.workflow.pack?.published).toEqual({ owner: 'Acme', name: 'review-kit' });
+    expect(packSettingsKey(local!.workflow.pack!)).toBe(packSettingsKey(installed!.workflow.pack!));
+  });
+
   test('is the project pack that runs, live and from its capture, beside the installed copy', async () => {
     await install(reviewKit(COMMIT_A, 'installed'));
     const folder = await packFolder('local');
@@ -665,6 +720,8 @@ describe('a pack folder given as the source', () => {
     const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
     expect(local?.source).toBe('project');
     expect(local?.workflow.pack?.key).toBe('review-kit');
+    // Its manifest declares no owner, so its settings are keyed by `key`.
+    expect(local?.workflow.pack).not.toHaveProperty('published');
     expect(local?.workflow.description).toBe('Review a change (local)');
     // The installed copy is still in reach under its own name and bytes.
     const installed = live.workflows.find(entry => entry.workflow.name === REVIEW);
@@ -764,6 +821,52 @@ describe('a pack folder given as the source', () => {
   }
   const flow = (name: string): string =>
     `name: ${name}\ndescription: d\nnodes:\n  - id: a\n    bash: echo ${name}\n`;
+
+  test('keys grouped workflows by path, so groups may reuse a file name, locally and installed (#7302)', async () => {
+    const grouped: PackFixture = {
+      id: 'acme/packs/grouped-kit',
+      name: 'grouped-kit',
+      commit: COMMIT_A,
+      entrypoints: { main: 'flows/main/main.yaml' },
+      files: {
+        '.pack/pack.yaml': 'groups: [flows, steps]\n',
+        'flows/main/main.yaml':
+          'name: main\ndescription: d\nnodes:\n  - id: a\n    include: step-a\n',
+        'steps/a/main.yaml': flow('step-a'),
+      },
+    };
+    await install(grouped);
+    const dir = join(dirname(project), 'grouped-kit-checkout');
+    for (const [path, content] of Object.entries({
+      ...grouped.files,
+      'archon-plugin.json': JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'grouped-kit',
+        description: 'fixture pack',
+        entrypoints: grouped.entrypoints,
+      }),
+    })) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), content);
+    }
+
+    const { workflows, errors } = await discoverFrom(dir);
+    expect(errors).toEqual([]);
+    const names = workflows.map(entry => entry.workflow.name);
+    expect(names).toEqual(expect.arrayContaining(['main', 'step-a', 'acme/grouped-kit:main']));
+    const local = workflows.find(entry => entry.workflow.name === 'main')?.workflow;
+    expect(local?.nodes.map(node => node.id)).toEqual(['a__a']);
+  });
+
+  test('reports a declared entrypoint the pack does not load, as installing would', async () => {
+    const folder = await rawPackFolder('gap-kit', { 'two/workflow.yaml': flow('two') });
+    const live = await discoverFrom(folder);
+    expect(live.workflows.map(entry => entry.workflow.name)).toContain('two');
+    expect(live.errors).toContainEqual(
+      expect.objectContaining({ filename: 'one/workflow.yaml', errorType: 'validation_error' })
+    );
+  });
 
   test('two workflow files with one filename fail live as they fail from the capture', async () => {
     const folder = await rawPackFolder('twin-kit', {
@@ -907,8 +1010,15 @@ describe('a pack folder given as the source', () => {
 function runWith(
   capture: WorkflowSourceCapture,
   workflowName: string
-): { workflow_name: string; metadata: Record<string, unknown> } {
+): {
+  id: string;
+  workflow_name: string;
+  metadata: Record<string, unknown>;
+  files_retired_at: null;
+} {
   return {
+    id: 'run-with-capture',
+    files_retired_at: null,
     workflow_name: workflowName,
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {

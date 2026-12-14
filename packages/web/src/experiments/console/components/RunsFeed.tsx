@@ -1,0 +1,128 @@
+import type { ReactElement } from 'react';
+import { ActiveRunCard } from './ActiveRunCard';
+import { ActiveRunRows } from './ActiveRunRows';
+import { DraftRunCard } from './DraftRunCard';
+import { RecentRunRow } from './RecentRunRow';
+import type { Run } from '../primitives/run';
+
+interface SectionHeaderProps {
+  label: string;
+  count: number | null;
+}
+
+function SectionHeader({ label, count }: SectionHeaderProps): ReactElement {
+  return (
+    <div className="mb-3 flex items-center gap-2.5 px-0.5">
+      <span className="font-mono text-console-11 font-bold uppercase tracking-console-label text-text-tertiary">
+        {label}
+      </span>
+      {count !== null ? (
+        <span
+          className="rounded-full border bg-surface-elevated px-2 py-px font-mono text-console-11 tabular-nums text-text-secondary"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          {count}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export const RUNS_VIEWS = ['cards', 'rows'] as const;
+export type RunsView = (typeof RUNS_VIEWS)[number];
+
+export interface RunsFeedProps {
+  runs: Run[];
+  showProject: boolean;
+  draftProject: { id: string; path: string } | null;
+  selectedRunId: string | null;
+  /** Heading of the finished runs: on the Running tab they are the ones that just ended. */
+  recentLabel: string;
+  /** How the active runs are laid out: a card each, or a row each in one table. */
+  view: RunsView;
+  /** Whether every active run shows its details, in either view; one page-level switch sets it. */
+  expanded: boolean;
+  /** Shown in place of the runs while none are known (loading, or the load failed). */
+  notice: ReactElement | null;
+}
+
+/**
+ * Feed split into Active (running + paused) and Recent (completed / failed /
+ * cancelled). Active cards get real estate; Recent collapses to compact rows.
+ * Matches the attention model: completed runs rarely get checked unless
+ * something went wrong — so failed stays eye-catching, completed is muted.
+ *
+ * When a project is scoped, a DraftRunCard sits at the top of Active — same
+ * card shape as a paused-approval card, just waiting for YOU instead of
+ * the agent. Starting a new run is "another card in the list."
+ *
+ * The Cards view caps the feed's width, so a card on a wide screen is not mostly empty
+ * space; the Rows view is a table and uses the width it has.
+ */
+export function RunsFeed({
+  runs,
+  showProject,
+  draftProject,
+  selectedRunId,
+  recentLabel,
+  view,
+  expanded,
+  notice,
+}: RunsFeedProps): ReactElement {
+  const active = runs.filter(r => r.status === 'running' || r.status === 'paused');
+  const recent = runs.filter(
+    r => r.status === 'completed' || r.status === 'failed' || r.status === 'cancelled'
+  );
+
+  const showActiveSection = active.length > 0 || draftProject !== null;
+
+  return (
+    <div className={`flex flex-col gap-6.5 ${view === 'cards' ? 'max-w-280' : ''}`}>
+      {showActiveSection ? (
+        <section>
+          <SectionHeader label="Active" count={notice !== null ? null : active.length} />
+          <div className="flex flex-col gap-2">
+            {draftProject !== null ? (
+              <DraftRunCard projectId={draftProject.id} projectCwd={draftProject.path} />
+            ) : null}
+            {view === 'rows' ? (
+              <ActiveRunRows
+                runs={active}
+                showProject={showProject}
+                selectedRunId={selectedRunId}
+                expanded={expanded}
+              />
+            ) : (
+              active.map(run => (
+                <ActiveRunCard
+                  key={run.id}
+                  run={run}
+                  showProject={showProject}
+                  selected={run.id === selectedRunId}
+                  expanded={expanded}
+                />
+              ))
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {notice}
+      {recent.length > 0 ? (
+        <section>
+          <SectionHeader label={recentLabel} count={recent.length} />
+          <div className="flex flex-col overflow-hidden rounded-console-12 border border-border bg-surface">
+            {recent.map(run => (
+              <RecentRunRow
+                key={run.id}
+                run={run}
+                showProject={showProject}
+                selected={run.id === selectedRunId}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}

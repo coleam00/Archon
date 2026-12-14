@@ -14,6 +14,8 @@ import {
   DetachedRunOwnerUnavailableError,
   type DetachedRunStopTarget,
 } from '../../services/run-owner-stop';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
+import { z } from 'zod';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 
 /**
@@ -53,41 +55,77 @@ export type AbandonOwnerOutcome =
     };
 
 /**
- * Operator-facing lines describing the owner outcome, shared by every abandon surface
- * so none of them words the cross-host warning differently.
+ * The owner outcome as every surface carries it: `AbandonOwnerOutcome` with the stop's
+ * warnings left to the result's own `cleanupWarnings`, and the facts serializable.
  */
-export function describeAbandonOwner(outcome: AbandonOwnerOutcome): string[] {
-  if (outcome.kind === 'stopped') {
-    return [
-      `Stopped the run's live owner process (pid ${String(outcome.pid)}) first.`,
-      ...(outcome.cleanupWarnings ?? []),
-    ];
-  }
-  const lines = [
-    `No live owner answered for this run on this host (${outcome.thisHost}; ${outcome.detail}).`,
-  ];
+export const abandonOwnerSchema = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('stopped'), pid: z.number() }),
+  z.object({
+    outcome: z.literal('no_owner_answered'),
+    /** The connection error that showed nothing answered. */
+    detail: z.string(),
+    /** The host abandon ran on, the only host whose endpoint it could ask. */
+    thisHost: z.string(),
+    /** The user abandon ran as; null where the platform has no uid. */
+    thisUid: z.number().nullable(),
+    /** The process that last executed the run; null on runs that predate owner recording. */
+    recordedOwner: z
+      .object({ host: z.string(), pid: z.number(), uid: z.number().optional() })
+      .nullable(),
+    lastActivityAt: z.string().nullable(),
+  }),
+]);
+export type AbandonOwner = z.infer<typeof abandonOwnerSchema>;
+
+export function abandonOwnerFacts(outcome: AbandonOwnerOutcome): AbandonOwner {
+  if (outcome.kind === 'stopped') return { outcome: 'stopped', pid: outcome.pid };
   const recorded = outcome.recordedOwner;
+  return {
+    outcome: 'no_owner_answered',
+    detail: outcome.detail,
+    thisHost: outcome.thisHost,
+    thisUid: outcome.thisUid ?? null,
+    recordedOwner: recorded
+      ? {
+          host: recorded.host,
+          pid: recorded.pid,
+          ...(recorded.uid === undefined ? {} : { uid: recorded.uid }),
+        }
+      : null,
+    lastActivityAt: outcome.lastActivityAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * Operator-facing lines describing the owner outcome, shared by cancel's refusal and every
+ * abandon surface so none of them words the cross-host warning differently.
+ */
+export function describeAbandonOwner(owner: AbandonOwner): string[] {
+  if (owner.outcome === 'stopped')
+    return [`Stopped the run's live owner process (pid ${String(owner.pid)}) first.`];
+  const lines = [
+    `No live owner answered for this run on this host (${owner.thisHost}; ${owner.detail}).`,
+  ];
+  const recorded = owner.recordedOwner;
   lines.push(
     recorded
       ? `Recorded owner: host ${recorded.host}, pid ${String(recorded.pid)}.`
       : 'Recorded owner: none (the run predates owner recording).'
   );
-  lines.push(
-    `Last activity: ${outcome.lastActivityAt ? outcome.lastActivityAt.toISOString() : 'none recorded'}.`
-  );
-  if (recorded && recorded.host !== outcome.thisHost) {
+  lines.push(`Last activity: ${owner.lastActivityAt ?? 'none recorded'}.`);
+  if (recorded && recorded.host !== owner.thisHost) {
     lines.push(
       `The recorded owner is on another host (${recorded.host}). Abandon cannot reach or stop a process there; ` +
         'if it is still running, it keeps running after this run is marked cancelled.'
     );
   } else if (
     recorded?.uid !== undefined &&
-    outcome.thisUid !== undefined &&
-    recorded.uid !== outcome.thisUid
+    owner.thisUid !== null &&
+    recorded.uid !== owner.thisUid
   ) {
     lines.push(
       `The recorded owner ran as another user (uid ${String(recorded.uid)}), and abandon runs as ` +
-        `uid ${String(outcome.thisUid)}. Abandon can only reach owners running as its own user; ` +
+        `uid ${String(owner.thisUid)}. Abandon can only reach owners running as its own user; ` +
         'if it is still running, it keeps running after this run is marked cancelled.'
     );
   }
@@ -119,29 +157,44 @@ export interface AbandonAttemptResult extends AbandonWorkflowResult {
   cancelledDescendants: WorkflowRun[];
 }
 
-export function ownerNotStoppedMessage(
-  runId: string,
-  error: DetachedRunOwnerUnavailableError
-): string {
+/**
+ * A live owner that could not be stopped. `next` is `'abandon'` only where `message` advises
+ * abandoning the run once its process is confirmed gone; one switch writes both, so they agree.
+ */
+export interface OwnerNotStopped {
+  kind: 'not_stopped';
+  message: string;
+  next?: 'abandon';
+}
+
+function ownerNotStopped(runId: string, error: DetachedRunOwnerUnavailableError): OwnerNotStopped {
   switch (error.reason) {
     case 'not_detached':
-      return (
-        `Run ${runId} is executing in another live Archon process that cannot be stopped from here, ` +
-        'because it is not a detached run (a foreground CLI run, or an Archon server). ' +
-        'The run was not changed. Stop it from that process: interrupt the foreground command, ' +
-        'or cancel the run on the server that executes it.'
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Run ${runId} is executing in another live Archon process that cannot be stopped from here, ` +
+          'because it is not a detached run (a foreground CLI run, or an Archon server). ' +
+          'The run was not changed. Stop it from that process: interrupt the foreground command, ' +
+          'or cancel the run on the server that executes it.',
+      };
     case 'unproven':
-      return (
-        `Something answered at run ${runId}'s owner endpoint, but it could not be proven to be ` +
-        `the run's owner (${error.detail}). The run was not changed.`
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Run ${runId}'s process could not be reached, and it may still be running ` +
+          `(${error.detail}). The run was not changed. ${unprovenOwnerAdvice(runId)}`,
+      };
     case 'unreachable':
     case undefined:
-      return (
-        `Could not ask run ${runId}'s owner endpoint whether an owner is live ` +
-        `(${error.detail}). The run was not changed.`
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Could not ask run ${runId}'s owner endpoint whether an owner is live ` +
+          `(${error.detail}). The run was not changed. Try again; if the endpoint keeps failing, ` +
+          "confirm the run's process is gone before you abandon the run.",
+        next: 'abandon',
+      };
   }
 }
 
@@ -279,8 +332,8 @@ export async function findParentBlockedOn(
   if (!run.parent_run_id) return null;
   try {
     const parent = await ctx.store.getWorkflowRun(run.parent_run_id);
-    // Shared invariant (isRunBlockedOnChild) — same predicate the auto-resume hook
-    // uses, so the two can't drift if the child_workflow gate shape changes.
+    // Shared invariant (isRunBlockedOnChild, over readChildBlock) — the same reader the
+    // auto-resume hook uses, so the two can't drift.
     if (parent && isRunBlockedOnChild(parent, run.id)) return parent.id;
     return null;
   } catch (err) {
@@ -368,12 +421,12 @@ export async function cancelRunAndCleanup(
  * Stop the run's live owner through the shared stop path, or report that none answered.
  * `not_stopped` means an owner answered but could not be stopped, or the endpoint could
  * not be asked; nothing about the run has changed. Cancel and abandon each translate it
- * into their own error.
+ * into their own error; cancel carries its `next`.
  */
 export async function stopLiveOwner(
   ctx: OperationContext,
   run: WorkflowRun
-): Promise<AbandonOwnerOutcome | { kind: 'not_stopped'; message: string }> {
+): Promise<AbandonOwnerOutcome | OwnerNotStopped> {
   let target: DetachedRunStopTarget;
   try {
     target = await ctx.requestDetachedRunStop(run.id);
@@ -389,7 +442,7 @@ export async function stopLiveOwner(
         thisUid: process.getuid?.(),
       };
     }
-    return { kind: 'not_stopped', message: ownerNotStoppedMessage(run.id, error) };
+    return ownerNotStopped(run.id, error);
   }
   try {
     const warnings = (await target.stop()).warnings;
@@ -403,7 +456,8 @@ export async function stopLiveOwner(
       kind: 'not_stopped',
       message:
         `Could not stop the live owner of run ${run.id} (pid ${String(target.pid)}): ` +
-        `${(error as Error).message}. The run was not changed.`,
+        `${(error as Error).message}. The run was not changed. Try again. If it fails again, ` +
+        "check that the run's owner and the processes it started are still this run's before you act on them.",
     };
   }
 }

@@ -1,17 +1,20 @@
 import { type ProviderRegistry } from '@archon/provider-contract';
-import { readFile, readdir, access, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
-import type { WorkflowPack } from '../schemas/pack-settings';
-import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
+import type { PublishedPackIdentity } from '../schemas/pack-settings';
+import { PackSettingsError } from '../pack-settings';
+import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
+import { packFilesAt } from '../pack-file-source';
+import type { WorkflowSourceRoots } from '../workflow-source/roots';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
 import { parseWorkflow } from '../loader';
-import { qualifyWorkflowResources } from '../packaged-workflow';
+import { qualifyWorkflowResources, type WorkflowResourceOwner } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
+import type { WorkflowFiles } from './files';
 import { getLog } from './log';
 import {
   fileSystemError,
@@ -26,6 +29,15 @@ export interface WorkflowParseContext {
   providers: ProviderRegistry;
   /** Env names the exec env-read checker treats as supplied. */
   configuredEnvNames: ReadonlySet<string>;
+  /**
+   * The roots discovery reads, when it has them. A pack inside a run's capture reads the
+   * capture's record of the pack files it could not freeze (`packFilesAt`).
+   */
+  roots?: WorkflowSourceRoots;
+  /**
+   * The reads of workflow folders and files (`liveFiles`). Required, so no read can skip it.
+   */
+  files: WorkflowFiles;
 }
 
 /**
@@ -41,10 +53,22 @@ export interface WorkflowParseContext {
  * cannot disagree.
  */
 export interface ParsedWorkflowFile {
-  filePath?: string;
+  /** The absolute path the text was read from; undefined for an embedded bundled default. */
+  filePath: string | undefined;
   workflow: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
+}
+
+/** One parsed workflow file, its commands and scripts qualified to `owner`'s pack. */
+export function parsedWorkflowFile(
+  workflow: WorkflowDefinition,
+  parseWarnings: readonly string[],
+  filePath: string | undefined,
+  owner?: WorkflowResourceOwner
+): ParsedWorkflowFile {
+  if (owner !== undefined) qualifyWorkflowResources(workflow, owner);
+  return { workflow, parseWarnings, filePath };
 }
 
 /** A discovered workflow file with the scope it came from. */
@@ -70,24 +94,36 @@ export interface PackLoad extends WorkflowParseContext {
   pack: string;
   source: WorkflowSource;
   label: string;
+  /** The pack's `<owner>/<name>` when it is known (`WorkflowPack.published`). */
+  published?: PublishedPackIdentity;
 }
 
 export function mergeScopeResults(base: DirLoadResult, packaged: DirLoadResult): DirLoadResult {
   for (const [filename, parsed] of packaged.workflows) {
-    if (!base.workflows.has(filename)) {
+    const flat = base.workflows.get(filename);
+    if (flat === undefined) {
       base.workflows.set(filename, parsed);
       continue;
     }
 
     base.workflows.delete(filename);
-    base.errors.push({
-      filename,
-      error: `Workflow filename collision within one scope: '${filename}'. Workflow filenames must be unique across flat and packaged folders.`,
-      errorType: 'validation_error',
-    });
+    // One error per dropped workflow, under its declared name, so a lookup by either
+    // name finds why it did not load.
+    const error = `Workflow filename collision within one scope: '${filename}'. Workflow filenames must be unique across flat and packaged folders.`;
+    for (const dropped of [flat, parsed]) {
+      base.errors.push(collisionError(filename, dropped, error));
+    }
   }
   base.errors.push(...packaged.errors);
   return base;
+}
+
+function collisionError(
+  filename: string,
+  dropped: ParsedWorkflowFile,
+  error: string
+): WorkflowLoadError {
+  return { filename, workflowName: dropped.workflow.name, error, errorType: 'validation_error' };
 }
 
 /** A scope directory's flat workflows and its packaged workflows, merged. */
@@ -110,9 +146,9 @@ export async function loadScopeDirectory(
 // one level deliberately — deeper nesting has never been part of the documented
 // convention and adds only routing ambiguity.
 
-async function isPackDirectory(dirPath: string): Promise<boolean> {
+async function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
   try {
-    await access(join(dirPath, PLUGIN_MANIFEST_FILE));
+    await files.access(join(dirPath, PLUGIN_MANIFEST_FILE));
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -121,6 +157,7 @@ async function isPackDirectory(dirPath: string): Promise<boolean> {
 }
 
 async function isWorkflowSubdirectory(
+  files: WorkflowFiles,
   entryPath: string,
   entry: string,
   depth: number
@@ -133,7 +170,7 @@ async function isWorkflowSubdirectory(
   if (depth >= MAX_DISCOVERY_DEPTH) return false;
   // A directory holding a pack manifest is a pack, read only by the pack loader,
   // so a copied pack loads the same tree the same way as when it was installed.
-  return !(await isPackDirectory(entryPath));
+  return !(await isPackDirectory(files, entryPath));
 }
 
 /**
@@ -149,7 +186,7 @@ export async function loadWorkflowsFromDir(
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
   try {
-    entries = await readdir(dirPath);
+    entries = await context.files.readdir(dirPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') {
@@ -182,8 +219,8 @@ async function loadDirEntry(
   depth: number
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
-  if ((await stat(entryPath)).isDirectory()) {
-    if (!(await isWorkflowSubdirectory(entryPath, entry, depth))) return;
+  if (await context.files.isDirectory(entryPath)) {
+    if (!(await isWorkflowSubdirectory(context.files, entryPath, entry, depth))) return;
     const subResult = await loadWorkflowsFromDir(context, entryPath, depth + 1);
     for (const [filename, parsed] of subResult.workflows) {
       into.workflows.set(filename, parsed);
@@ -193,7 +230,7 @@ async function loadDirEntry(
   }
   if (!isYamlFile(entry)) return;
 
-  const content = await readFile(entryPath, 'utf-8');
+  const content = await context.files.readFile(entryPath);
   const result = parseWorkflow(content, entry, context.providers, context.configuredEnvNames);
   if (!result.workflow) {
     into.errors.push(result.error);
@@ -203,16 +240,16 @@ async function loadDirEntry(
   if (packDirReader !== undefined) {
     into.errors.push({
       filename: entry,
-      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
+      workflowName: result.workflow.name,
+      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/[<group>/]<workflow>/<workflow>.yaml); move the workflow into one.`,
       errorType: 'validation_error',
     });
     return;
   }
-  into.workflows.set(entry, {
-    workflow: result.workflow,
-    parseWarnings: result.warnings,
-    filePath: resolve(entryPath),
-  });
+  into.workflows.set(
+    entry,
+    parsedWorkflowFile(result.workflow, result.warnings, resolve(entryPath))
+  );
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
 
@@ -230,50 +267,79 @@ export async function loadPackWorkflows(
 ): Promise<{ files: PackWorkflowFile[]; errors: WorkflowLoadError[] }> {
   const files: PackWorkflowFile[] = [];
   const errors: WorkflowLoadError[] = [];
-  const listing = await readPackWorkflowFolders(packPath, pack.label);
+  const listing = await readPackWorkflowFolders(pack.files, packPath, pack.label);
   if ('error' in listing) return { files, errors: [listing.error] };
-  let workflowPack: WorkflowPack | PackSettingsError;
-  let declarationWarnings: readonly string[] = [];
-  try {
-    const { warnings, ...declared } = await loadPackDeclaration(packPath, pack.label);
-    declarationWarnings = warnings ?? [];
-    workflowPack = { key: pack.pack, source: pack.source, ...declared };
-  } catch (error) {
-    if (!(error instanceof PackSettingsError)) throw error;
-    getLog().warn({ err: error, packPath }, 'pack_declaration_invalid');
-    workflowPack = error;
-  }
+  const packContext = await packWorkflowParseContext(pack, packPath);
   for (const entry of listing.folders) {
     if (entry.kind === 'empty') continue;
     if (entry.kind === 'error') {
       errors.push(entry.error);
       continue;
     }
-    const loaded = await loadPackWorkflowFile(pack, workflowPack, declarationWarnings, entry);
+    const loaded = await loadPackWorkflowFile(pack, packContext, entry);
     if ('parsed' in loaded) files.push(loaded);
     else errors.push(loaded);
   }
-
   return { files, errors };
+}
+
+interface PackWorkflowParseContext extends PackParseContext {
+  readonly declarationWarnings: readonly string[];
+}
+
+async function packWorkflowParseContext(
+  pack: PackLoad,
+  packPath: string
+): Promise<PackWorkflowParseContext | PackSettingsError> {
+  try {
+    const { context, warnings } = await loadPackParseContext(
+      await packFilesAt(pack.roots, packPath),
+      {
+        key: pack.pack,
+        source: pack.source,
+        ...(pack.published ? { published: pack.published } : {}),
+      },
+      pack.label
+    );
+    return { ...context, declarationWarnings: warnings };
+  } catch (error) {
+    if (!(error instanceof PackSettingsError)) throw error;
+    getLog().warn({ err: error, packPath }, 'pack_declaration_invalid');
+    return error;
+  }
+}
+
+/** Load the workflow at an explicit path, where sibling workflow folders may reuse its filename. */
+export async function loadPackWorkflowAt(
+  pack: PackLoad,
+  packPath: string,
+  folder: string,
+  filename: string
+): Promise<PackWorkflowFile | WorkflowLoadError | undefined> {
+  const listing = await readPackWorkflowFolders(pack.files, packPath, pack.label);
+  if ('error' in listing) return listing.error;
+  const entry = listing.folders.find(entry => entry.folder === folder);
+  if (entry?.kind === 'error') return entry.error;
+  if (entry?.kind !== 'workflow' || entry.filename !== filename) return undefined;
+  return loadPackWorkflowFile(pack, await packWorkflowParseContext(pack, packPath), entry);
 }
 
 /** The one workflow file of a pack's `<workflow>/` folder: its workflow or its load error. */
 async function loadPackWorkflowFile(
   pack: PackLoad,
-  workflowPack: WorkflowPack | PackSettingsError,
-  declarationWarnings: readonly string[],
+  packContext: PackWorkflowParseContext | PackSettingsError,
   { folder, path, filename }: PackWorkflowLocation
 ): Promise<PackWorkflowFile | WorkflowLoadError> {
   const folderLabel = `${pack.label}/${folder}`;
   // A scope file's error keeps its bare filename, which resume matches against a
   // run's workflow name. An installed pack's error names the pack and folder.
   const errorFilename = pack.source === 'installed' ? `${folderLabel}/${filename}` : filename;
-  if (workflowPack instanceof PackSettingsError) {
-    return { filename: errorFilename, error: workflowPack.message, errorType: 'validation_error' };
+  if (packContext instanceof PackSettingsError) {
+    return { filename: errorFilename, error: packContext.message, errorType: 'validation_error' };
   }
   let content: string;
   try {
-    content = await readFile(join(path, filename), 'utf-8');
+    content = await pack.files.readFile(join(path, filename));
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }
@@ -282,23 +348,18 @@ async function loadPackWorkflowFile(
     filename,
     pack.providers,
     pack.configuredEnvNames,
-    workflowPack
+    packContext
   );
   if (!parsed.workflow) return { ...parsed.error, filename: errorFilename };
-  qualifyWorkflowResources(parsed.workflow, {
-    source: pack.source,
-    pack: pack.pack,
-    workflow: folder,
-  });
-
   return {
     folder,
     filename,
-    parsed: {
-      workflow: parsed.workflow,
-      parseWarnings: [...parsed.warnings, ...declarationWarnings],
-      filePath: resolve(path, filename),
-    },
+    parsed: parsedWorkflowFile(
+      parsed.workflow,
+      [...parsed.warnings, ...packContext.declarationWarnings],
+      resolve(path, filename),
+      { source: pack.source, pack: pack.pack, workflow: folder }
+    ),
   };
 }
 
@@ -307,7 +368,7 @@ export async function loadPackagedWorkflowsFromDir(
   workflowsRoot: string,
   source: WorkflowSource
 ): Promise<DirLoadResult> {
-  const { packs, errors } = await readScopePacks(workflowsRoot);
+  const { packs, errors } = await readScopePacks(context.files, workflowsRoot);
   const result: DirLoadResult = { workflows: new Map(), errors };
   const collided = new Set<string>();
   for (const pack of packs) {
@@ -319,33 +380,48 @@ export async function loadPackagedWorkflowsFromDir(
 /**
  * Load one pack into a scope's packaged result. Two workflows of the scope's packs with
  * one filename both fail: a scope keys workflows by filename, so either would silently
- * replace the other. A pack-folder source is loaded through this too, so a pack folder
- * and a pack in `.archon/workflows` fail a filename collision the same way.
+ * replace the other. A grouped workflow is keyed by its path in the scope
+ * (`<pack>/<group>/<workflow>/<file>`), as installed discovery keys it, so file names stay
+ * local to their workflow folders and its authored `name:` alone identifies it. A
+ * pack-folder source is loaded through this too, so a pack folder and a pack in
+ * `.archon/workflows` key and collide the same way. Returns the workflow files the pack
+ * loaded, before any collision drops one.
  */
 export async function addPackToScope(
   context: WorkflowParseContext,
   result: DirLoadResult,
   collided: Set<string>,
-  pack: { name: string; path: string; source: WorkflowSource }
-): Promise<void> {
+  pack: { name: string; path: string; source: WorkflowSource; published?: PublishedPackIdentity }
+): Promise<readonly PackWorkflowFile[]> {
   const loaded = await loadPackWorkflows(
-    { ...context, pack: pack.name, source: pack.source, label: pack.name },
+    {
+      ...context,
+      pack: pack.name,
+      source: pack.source,
+      label: pack.name,
+      ...(pack.published ? { published: pack.published } : {}),
+    },
     pack.path
   );
   result.errors.push(...loaded.errors);
-  for (const { filename, parsed } of loaded.files) {
-    if (result.workflows.has(filename) || collided.has(filename)) {
+  for (const { folder, filename: file, parsed } of loaded.files) {
+    // A grouped folder is `<group>/<workflow>`; a flat pack's workflows keep the file name.
+    const filename = folder.includes('/') ? `${pack.name}/${folder}/${file}` : file;
+    const kept = result.workflows.get(filename);
+    if (kept !== undefined || collided.has(filename)) {
       result.workflows.delete(filename);
       collided.add(filename);
-      result.errors.push({
-        filename,
-        error: `Workflow filename collision across packaged folders: '${filename}'. Workflow filenames must be unique within a scope.`,
-        errorType: 'validation_error',
-      });
+      // One error per dropped workflow, under its declared name: the one loaded earlier
+      // on its first collision, and each later one.
+      const error = `Workflow filename collision across packaged folders: '${filename}'. Workflow filenames must be unique within a scope.`;
+      for (const dropped of kept === undefined ? [parsed] : [kept, parsed]) {
+        result.errors.push(collisionError(filename, dropped, error));
+      }
       continue;
     }
     result.workflows.set(filename, parsed);
   }
+  return loaded.files;
 }
 
 /**

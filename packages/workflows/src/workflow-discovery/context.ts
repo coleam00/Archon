@@ -11,6 +11,12 @@ export interface DiscoveryContext extends WorkflowParseContext {
   capture: Awaited<ReturnType<typeof loadWorkflowSource>> | undefined;
   commandScan: CommandScanConfig;
   /**
+   * The catalog is read to continue a run already admitted. Its graph is returned as
+   * recorded: a refusal that only applies to fresh admission (an empty command file) is
+   * not applied, and the run meets it at the node instead.
+   */
+  admittedRun?: boolean;
+  /**
    * Every load error so far, in discovery order. Include expansion reads it, so a scope
    * expanded later sees the errors of the scopes before it.
    */

@@ -44,8 +44,7 @@ export type ParsedField<T> = { readonly value: T | undefined } | { readonly erro
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
- * than their input type. zod v4 removed `ZodTypeDef` as the middle type parameter, so the
- * old `z.ZodType<T, z.ZodTypeDef, unknown>` form no longer compiles.
+ * than their input type.
  */
 export function parseOptionalField<S extends z.ZodType>(
   raw: unknown,
@@ -158,9 +157,9 @@ export function parseDeprecation(raw: unknown): ParsedField<WorkflowDeprecation>
 }
 
 /**
- * Parse mutates_checkout — boolean, omitted means true (run the path-lock guard).
+ * Parse mutates_checkout — boolean, omitted means true (apply the checkout rule).
  * Invalid non-boolean values are dropped with a warning.
- * When false, the executor skips the path-lock guard and allows concurrent runs on the same checkout.
+ * When false, the executor skips the checkout rule and allows concurrent runs on the same checkout.
  */
 export function parseMutatesCheckout(raw: unknown, filename: string): boolean | undefined {
   if (raw === undefined) return undefined;
@@ -227,9 +226,10 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
 /**
  * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
  * an invalid spec, a non-identifier name (env mangling needs identifier names), or
- * a contradictory `required: true` + `default:` pair is dropped with a warning. A
- * `result_of` input that also declares `required` or `default`, or `at` without
- * `result_of`, is a load error: either reading would silently pick one meaning. The
+ * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
+ * filled from the item (`result_of`, `history_of`) that also declares `required`,
+ * `default` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
+ * is a load error: either reading would silently pick one meaning. The
  * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
@@ -269,7 +269,7 @@ function validInputSpecs(
       getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
       continue;
     }
-    const contradiction = resultOfContradiction(name, parsed.data);
+    const contradiction = itemInputContradiction(name, parsed.data);
     if (contradiction !== null) return contradiction;
     if (parsed.data.required === true && parsed.data.default !== undefined) {
       getLog().warn(
@@ -283,17 +283,41 @@ function validInputSpecs(
   return valid;
 }
 
-/** A `result_of` input is filled from the item: a `required` or `default` contradicts it. */
-function resultOfContradiction(name: string, spec: WorkflowInputSpec): string | null {
-  if (spec.result_of === undefined) {
-    return spec.at === undefined
-      ? null
-      : `Input '${name}' declares 'at' without 'result_of': 'at' only says which result a result_of input reads`;
-  }
+/**
+ * An input filled from the item (`result_of`, `history_of`) takes no `required` or
+ * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
+ */
+function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
+  return qualifierContradiction(name, spec) ?? filledInputContradiction(name, spec);
+}
+
+/** `result_of` and `history_of` exclude each other, and `at`/`reset_on` each need theirs. */
+function qualifierContradiction(name: string, spec: WorkflowInputSpec): string | null {
+  if (spec.result_of !== undefined && spec.history_of !== undefined)
+    return `Input '${name}' declares both 'result_of' and 'history_of': an input reads either the latest result or the runs`;
+  if (spec.at !== undefined && spec.result_of === undefined)
+    return `Input '${name}' declares 'at' without 'result_of': 'at' only says which result a result_of input reads`;
+  if (spec.reset_on === undefined) return null;
+  if (spec.history_of === undefined)
+    return `Input '${name}' declares 'reset_on' without 'history_of': 'reset_on' only says where a history_of input's runs start`;
+  return spec.reset_on === spec.history_of
+    ? `Input '${name}' declares 'reset_on' equal to 'history_of': every run of '${spec.history_of}' would end its own window, so the input would always be empty`
+    : null;
+}
+
+/** An input filled from the item takes no `required` or `default`. */
+function filledInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
+  const key =
+    spec.result_of !== undefined
+      ? 'result_of'
+      : spec.history_of !== undefined
+        ? 'history_of'
+        : null;
+  if (key === null) return null;
   const other = spec.required === true ? 'required' : spec.default !== undefined ? 'default' : null;
   return other === null
     ? null
-    : `Input '${name}' declares both 'result_of' and '${other}': a result_of input is filled from the run's item, so it takes no '${other}'`;
+    : `Input '${name}' declares both '${key}' and '${other}': a ${key} input is filled from the run's item, so it takes no '${other}'`;
 }
 
 /**
@@ -461,62 +485,18 @@ export function parseWorkflowResource(raw: unknown): ParsedField<WorkflowResourc
 }
 
 /**
- * The workflow-level `effort:`, with the deprecated `modelReasoningEffort:` translated into it.
- *
- * `effort:` is a workflow-level fallback field, warn-and-drop like `modelReasoningEffort` /
- * `webSearchMode`. It is declared on `workflowBaseSchema` and consumed by the DAG executor's
- * `workflowLevelOptions` (the object literal at the top of `executeDagWorkflow`, reading
- * `workflow.effort` etc.) as a default that per-node options inherit when unset. Without this
- * parser, a workflow YAML that sets e.g. `effort: high` at the root would be dropped at load
- * and a node without its own `effort` would never inherit the workflow-level default.
- *
- * Deprecated by #2556: `modelReasoningEffort:` was a second, Codex-only
- * spelling of reasoning depth. It is TRANSLATED into `effort:` here rather
- * than carried onto the workflow, so nothing downstream ever sees it.
- *
- * Translating at load time (rather than honouring it at execution time) is
- * what makes the deprecation terminal instead of indefinite: `effort:` has a
- * node-level counterpart and `modelReasoningEffort:` does not, so any pass
- * that collapses workflow-level config onto nodes — #1764's Task 1 — can
- * handle the translated form and could never have handled the original.
- *
- * Every `modelReasoningEffort` value is a valid `effort` rung, so the
- * translation is total. When both are declared, `effort:` wins and the old
- * field is dropped: the loader cannot know which nodes resolve to Codex, so
- * preserving the old field's Codex-only precedence is not expressible here.
+ * The workflow-level `effort:`, warn-and-drop like `webSearchMode`. The DAG executor's
+ * `workflowLevelOptions` reads `workflow.effort` as the default a node without its own
+ * `effort` inherits.
  */
-export function resolveEffort(
-  raw: unknown,
-  modelReasoningEffort: EffortLevel | undefined,
-  workflowName: string,
-  filename: string,
-  warnings: string[]
-): EffortLevel | undefined {
-  const declaredEffort = parseOptionalField(
+export function parseWorkflowEffort(raw: unknown, filename: string): EffortLevel | undefined {
+  return parseOptionalField(
     raw,
     effortLevelSchema,
     filename,
     'invalid_workflow_effort_value_ignored',
     { valid: effortLevelSchema.options }
   );
-  const effort = declaredEffort ?? modelReasoningEffort;
-  if (modelReasoningEffort !== undefined) {
-    const message =
-      declaredEffort === undefined
-        ? `Workflow '${workflowName}': 'modelReasoningEffort: ${modelReasoningEffort}' is deprecated and ` +
-          `has been applied as 'effort: ${modelReasoningEffort}'. NOTE: 'effort:' applies to EVERY node ` +
-          'in this workflow, including non-Codex ones, where the old Codex-only field applied to none. ' +
-          "Set 'effort:' per node if only some nodes should reason that deeply."
-        : `Workflow '${workflowName}': 'modelReasoningEffort: ${modelReasoningEffort}' is deprecated and was ` +
-          `IGNORED because this workflow also declares 'effort: ${declaredEffort}', which now applies on ` +
-          "every provider including Codex. Delete the 'modelReasoningEffort:' line.";
-    warnings.push(message);
-    // Carry the prose, not just the payload, so the warning is legible on both
-    // channels: the log stream, and `parseWarnings` — which `executeWorkflow`
-    // persists verbatim as a `workflow_parse_warnings` event (#2213).
-    getLog().debug({ filename, warning: message }, 'workflow_model_reasoning_effort_deprecated');
-  }
-  return effort;
 }
 
 /**

@@ -1,12 +1,12 @@
 import { noDefaultProviderMessage } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
-import type { UpdateConversationInput } from '../schemas/conversation';
+import type { ConversationCheckout, UpdateConversationInput } from '../schemas/conversation';
 /**
  * Database operations for conversations
  */
 import { lockConversationOwnership } from './conversation-ownership';
 import { listConversationDetachBlockers } from './workflows';
-import { pool, getDialect, getDatabase, getDatabaseType } from './connection';
+import { pool, getDialect, getDatabase } from './connection';
 import { visibilityWhere, type ConversationVisibility } from './conversation-visibility';
 import type { Codebase, Conversation } from '../types';
 import { ConversationNotFoundError } from '../types';
@@ -89,7 +89,7 @@ export async function getOrCreateConversation(
     return existing.rows[0];
   }
 
-  // Check if we should inherit from a parent conversation (e.g., Discord thread inheriting from parent channel)
+  // Check if we should inherit from a parent conversation (e.g., a chat thread inheriting from its parent channel)
   let inheritedCodebaseId: string | null = null;
   let inheritedCwd: string | null = null;
   let assistantType: string | undefined;
@@ -141,49 +141,110 @@ export async function getOrCreateConversation(
   return created.rows[0];
 }
 
+/** Update a conversation; throws `ConversationNotFoundError` when it does not exist. */
 export async function updateConversation(
   id: string,
   updates: UpdateConversationInput
 ): Promise<void> {
   assertPublicConversation(id);
+  const set = assignments(updates);
+  if (set === undefined) return;
+  const result = await pool.query(
+    `UPDATE remote_agent_conversations SET ${set.sql} WHERE id = $${String(set.values.length + 1)}`,
+    [...set.values, id]
+  );
+  if (result.rowCount > 0) return;
+  getLog().error({ conversationId: id, updates }, 'db.conversation_update_not_found');
+  throw new ConversationNotFoundError(id);
+}
+
+/**
+ * Select the conversation's project. `clear` always drops its checkout binding (an operator's
+ * project switch); `keep-same-project` keeps the binding when the conversation already names
+ * `project` (a start attaching the project it runs on), and drops it otherwise, so a start on
+ * another project never inherits the old project's checkout.
+ */
+export async function selectConversationProject(
+  id: string,
+  project: string,
+  binding: 'clear' | 'keep-same-project'
+): Promise<void> {
+  assertPublicConversation(id);
+  // SET expressions read the row as it was before the update, on SQLite and PostgreSQL alike.
+  const kept = binding === 'keep-same-project' ? 'codebase_id = $1' : 'FALSE';
+  const result = await pool.query(
+    `UPDATE remote_agent_conversations SET
+       cwd = CASE WHEN ${kept} THEN cwd ELSE NULL END,
+       isolation_env_id = CASE WHEN ${kept} THEN isolation_env_id ELSE NULL END,
+       codebase_id = $1,
+       updated_at = ${getDialect().now()}
+     WHERE id = $2`,
+    [project, id]
+  );
+  if (result.rowCount > 0) return;
+  getLog().error({ conversationId: id, project }, 'db.conversation_update_not_found');
+  throw new ConversationNotFoundError(id);
+}
+
+/**
+ * Bind a start's checkout to its conversation, only while the conversation still names
+ * `project`, the project the start was made for; `true` when the binding was written.
+ *
+ * A start binds its checkout long after the message that started it, by which time the
+ * conversation may have been switched to another project, whose binding the start must not
+ * overwrite. The project test and the write are one UPDATE, so no switch lands between them.
+ * A conversation that does not exist is reported as skipped too: this write cannot tell the
+ * two apart without a second read, and neither leaves a binding to keep.
+ */
+export async function bindConversationCheckout(
+  id: string,
+  project: string,
+  checkout: ConversationCheckout
+): Promise<boolean> {
+  assertPublicConversation(id);
+  const set = assignments(checkout);
+  if (set === undefined) return true;
+  const result = await pool.query(
+    `UPDATE remote_agent_conversations SET ${set.sql} WHERE id = $${String(set.values.length + 1)} AND codebase_id = $${String(set.values.length + 2)}`,
+    [...set.values, id, project]
+  );
+  if (result.rowCount > 0) return true;
+  getLog().info({ conversationId: id, project }, 'db.conversation_update_skipped');
+  return false;
+}
+
+/**
+ * The conversation as it is now, with the checkout it holds for `project`: none when it names
+ * another project, so a start never takes a checkout bound for a project it was not made for.
+ */
+export async function getConversationCheckoutFor(
+  id: string,
+  project: string
+): Promise<Conversation> {
+  const conversation = await getConversationById(id);
+  if (!conversation) throw new ConversationNotFoundError(id);
+  return conversation.codebase_id === project
+    ? conversation
+    : { ...conversation, cwd: null, isolation_env_id: null };
+}
+
+/** The SET clause for `updates` with `updated_at`, its values numbered from $1. */
+function assignments(
+  updates: UpdateConversationInput
+): { sql: string; values: (string | number | null)[] } | undefined {
   const fields: string[] = [];
   const values: (string | number | null)[] = [];
-  let i = 1;
-
-  if (updates.codebase_id !== undefined) {
-    fields.push(`codebase_id = $${String(i++)}`);
-    values.push(updates.codebase_id);
-  }
-  if (updates.cwd !== undefined) {
-    fields.push(`cwd = $${String(i++)}`);
-    values.push(updates.cwd);
-  }
-  if (updates.isolation_env_id !== undefined) {
-    fields.push(`isolation_env_id = $${String(i++)}`);
-    values.push(updates.isolation_env_id);
-  }
-  if (updates.hidden !== undefined) {
-    fields.push(`hidden = $${String(i++)}`);
-    values.push(updates.hidden ? 1 : 0);
-  }
-
-  if (fields.length === 0) {
-    return; // No updates
-  }
-
-  const dialect = getDialect();
-  fields.push(`updated_at = ${dialect.now()}`);
-  values.push(id);
-
-  const result = await pool.query(
-    `UPDATE remote_agent_conversations SET ${fields.join(', ')} WHERE id = $${String(i)}`,
-    values
-  );
-
-  if (result.rowCount === 0) {
-    getLog().error({ conversationId: id, fields, updates }, 'db.conversation_update_not_found');
-    throw new ConversationNotFoundError(id);
-  }
+  const set = (column: string, value: string | number | null): void => {
+    values.push(value);
+    fields.push(`${column} = $${String(values.length)}`);
+  };
+  if (updates.codebase_id !== undefined) set('codebase_id', updates.codebase_id);
+  if (updates.cwd !== undefined) set('cwd', updates.cwd);
+  if (updates.isolation_env_id !== undefined) set('isolation_env_id', updates.isolation_env_id);
+  if (updates.hidden !== undefined) set('hidden', updates.hidden ? 1 : 0);
+  if (fields.length === 0) return undefined;
+  fields.push(`updated_at = ${getDialect().now()}`);
+  return { sql: fields.join(', '), values };
 }
 
 /**
@@ -297,10 +358,6 @@ export async function detachConversationProject(input: {
   parentPlatformId?: string;
 }): Promise<ConversationDetachResult> {
   return getDatabase().withTransaction(async query => {
-    // SQLite must acquire its writer lock before the parent lookup creates a read snapshot.
-    if (getDatabaseType() === 'sqlite') {
-      await lockConversationOwnership(query, [input.conversationId]);
-    }
     const findParent = async (): Promise<Conversation | undefined> => {
       if (!input.parentPlatformId) return undefined;
       const result = await query<Conversation>(

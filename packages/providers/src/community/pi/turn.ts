@@ -6,8 +6,9 @@
  * are loaded inside `streamPiTurn` (see the lazy-load note in ./provider.ts).
  */
 import { createLogger } from '@archon/paths';
+import { systemPromptText } from '@archon/provider-contract';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
-import type { MessageChunk, SendQueryOptions, SystemPromptInput } from '../../types';
+import type { MessageChunk, SendQueryOptions } from '../../types';
 import { ClassifiedProviderError } from '../../shared/failure';
 import { resumedOutcome, withResumedOutcome } from '../../shared/resumed';
 import { authorizePiTurn, openTurnModelRuntime, piAuthEnv, resolvePiModel } from './auth';
@@ -65,6 +66,7 @@ async function loadPiTurnModules() {
     sessionSetup,
     nativeTools,
     structuredOutputTool,
+    backendErrors,
   ] = await Promise.all([
     import('@earendil-works/pi-coding-agent'),
     import('./event-bridge'),
@@ -73,6 +75,7 @@ async function loadPiTurnModules() {
     import('./session-setup'),
     import('./native-tools'),
     import('./structured-output-tool'),
+    import('./backend-errors'),
   ]);
 
   // Ensure both registrations are in place before any session work — the SDK
@@ -88,6 +91,7 @@ async function loadPiTurnModules() {
     sessionSetup,
     nativeTools,
     structuredOutputTool,
+    backendErrors,
   };
 }
 
@@ -107,9 +111,14 @@ export async function* streamPiTurn(
     piConfig.env,
     requestOptions?.env,
     requestOptions?.protectedEnvKeys,
-    requestOptions?.userCredentialEnvKeys
+    requestOptions?.userCredentials,
+    requestOptions?.currentUserCredential
   );
   const requestModelRuntime = await openTurnModelRuntime(modules.pi, parsed.provider, authEnv);
+  modules.backendErrors.redactBackendErrors(
+    requestModelRuntime.runtime,
+    requestModelRuntime.secretValues
+  );
 
   // Everything below uses the runtime, so this `finally` runs on every exit:
   // completion, a setup or lookup throw, and a consumer that stops reading.
@@ -416,16 +425,11 @@ async function* translateNodeOptions(
     };
   }
 
-  // systemPrompt: request-level (AgentRequestOptions) wins over
-  // node-level, which wins over `appendSystemPrompt`; any of them
-  // overrides Pi's default. Pi only supports string system prompts, so
-  // string[] is dropped. Validate each level INDEPENDENTLY before
-  // applying precedence — a dropped request-level value must not win
-  // via `??` and mask a valid node-level string.
+  // A systemPrompt wins over `appendSystemPrompt`; either overrides Pi's default.
   const systemPrompt =
-    coerceStringPrompt(requestOptions?.systemPrompt, 'request') ??
-    coerceStringPrompt(nodeConfig?.systemPrompt, 'node') ??
-    requestOptions?.appendSystemPrompt;
+    requestOptions?.systemPrompt !== undefined
+      ? systemPromptText(requestOptions.systemPrompt)
+      : requestOptions?.appendSystemPrompt;
 
   // skills: Archon uses name references (e.g. `skills: [agent-browser]`).
   // Resolve each name against .agents/skills and .claude/skills (project
@@ -454,27 +458,16 @@ async function* translateNodeOptions(
   };
 }
 
-function coerceStringPrompt(
-  value: SystemPromptInput | undefined,
-  source: 'request' | 'node'
-): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === 'string') return value;
-  getLog().warn(
-    { systemPromptType: typeof value, systemPromptSource: source },
-    'pi.system_prompt_dropped_non_string'
-  );
-  return undefined;
-}
-
 /**
- * In-process tools (native tools such as manage_run, and the structured_output
+ * In-process tools (native tools such as attention, and the structured_output
  * tool) via Pi customTools, with whether Pi's own built-ins must be suppressed.
  *
  * A list Archon built to restrict the node or to hook the shell replaces Pi's set, so Pi is told
- * not to activate its own. A shell overlay is registered over Pi's definitions by name instead:
- * Pi keeps building everything else — its `read` with `images.autoResize`, and any tool an
- * extension adds — and a shell activated later still gets the deadline.
+ * not to activate its own, and an unrestricted node that only adds a tool re-supplies the defaults
+ * a session without customTools would start with. A shell overlay is registered over Pi's
+ * definitions by name instead: Pi keeps building everything else — its `read` with
+ * `images.autoResize`, and any tool an extension adds — and a shell activated later still gets
+ * the deadline.
  */
 function piCustomTools(
   { optionsTranslator, nativeTools }: PiTurnModules,

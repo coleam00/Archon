@@ -1,5 +1,7 @@
 // @archon-test-isolated
-import { afterEach, expect, mock, test } from 'bun:test';
+import { pauseAtAttention } from '../test/pause-at-attention';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import * as gitModule from '@archon/git';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +11,9 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { toBranchName, toRepoPath } from '@archon/git';
 import { configureIsolation, WorktreeProvider } from '@archon/isolation';
 import { setPlatformPolicies } from '../platforms/registry';
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 
 setLogLevel('silent');
 const sqlOpen = mock(() => {
@@ -139,7 +144,8 @@ async function createClaimant(
   });
   if (claimant === 'proof') await host.deps.store.failWorkflowRun(row.id, 'failure');
   if (claimant === 'env') await host.deps.store.updateWorkflowRun(row.id, { status: 'paused' });
-  if (claimant === 'completed') await host.deps.store.claimPendingWorkflowRun(row.id);
+  if (claimant === 'completed')
+    await host.deps.store.claimPendingWorkflowRun(row.id, undefined, { mutatesCheckout: false });
   if (claimant === 'completed')
     await host.deps.store.completeWorkflowRun(row.id, { duration_ms: 1 });
   return row.id;
@@ -161,11 +167,7 @@ test.each(['none', 'path', 'proof', 'partial-proof', 'env', 'completed', 'handof
       },
     });
     await host.deps.store.claimPendingWorkflowRun(run.id);
-    await host.deps.store.pauseWorkflowRun(run.id, {
-      nodeId: 'review',
-      pauseId: 'pause',
-      message: 'Choose',
-    });
+    await pauseAtAttention(host.deps.store, run.id);
     const other = await createClaimant({ host, codebase, created, env }, claimant, proof);
     const result = await host.operations.abandonWorkflow(run.id, { kind: 'operator' });
     if (claimant === 'none' || claimant === 'completed') {
@@ -176,7 +178,7 @@ test.each(['none', 'path', 'proof', 'partial-proof', 'env', 'completed', 'handof
       await git(repo, 'rev-parse', '--verify', created.branchName);
     } else {
       expect(result.releasedWorktrees ?? []).toHaveLength(0);
-      expect(result.cleanupWarnings?.join('\n')).toContain(`claimable run ${other}`);
+      expect(result.cleanupWarnings?.join('\n')).toContain(`run ${String(other).slice(0, 8)} is `);
       expect(existsSync(created.workingPath)).toBe(true);
       expect((await host.records.isolation.getById(env.id))?.status).toBe('active');
     }

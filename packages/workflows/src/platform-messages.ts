@@ -15,6 +15,16 @@ export interface SendMessageContext {
 }
 
 /**
+ * The metadata an engine send carries: a relay keeps its `nodeText`, and every other send
+ * is stamped `engineNotice`. Stamping here, where every workflow send passes, is what lets a
+ * reader tell this engine's run from an older one's by a key it wrote rather than by what
+ * the messages happen to say.
+ */
+function engineMetadata(metadata?: WorkflowMessageMetadata): WorkflowMessageMetadata {
+  return metadata?.nodeText ? metadata : { ...metadata, engineNotice: true };
+}
+
+/**
  * Send a message to the platform without failing the run when the send fails.
  * Returns true if the message was sent, false otherwise. A send failure is logged and
  * suppressed whatever it says: no adapter reports a typed send failure, and the run's
@@ -28,7 +38,7 @@ export async function safeSendMessage(
   metadata?: WorkflowMessageMetadata
 ): Promise<boolean> {
   try {
-    await platform.sendMessage(conversationId, message, metadata);
+    await platform.sendMessage(conversationId, message, engineMetadata(metadata));
     return true;
   } catch (error) {
     const err = error as Error;
@@ -68,7 +78,7 @@ export async function sendCriticalMessage(
 ): Promise<boolean> {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      await platform.sendMessage(conversationId, message, metadata);
+      await platform.sendMessage(conversationId, message, engineMetadata(metadata));
       return true;
     } catch (error) {
       const err = error as Error;

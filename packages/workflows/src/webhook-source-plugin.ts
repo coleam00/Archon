@@ -8,7 +8,7 @@ import type {
   WorkItemList,
   WorkItemOpened,
 } from '@archon/forge';
-import type { ItemWaitSubject } from './schemas/item-wait';
+import { type ItemWaitAbout, type ItemWaitSubject, itemWaitAboutSchema } from './schemas/item-wait';
 import { sourceReceiptAcceptanceSchema } from './schemas/resource-start';
 
 export interface WebhookSourceRequest {
@@ -17,9 +17,29 @@ export interface WebhookSourceRequest {
   receivedAt: string;
 }
 
+/**
+ * A source plugin's bindings carry no `startOverrides`. A run config layer names `env:`
+ * values and provider settings for a start, and `--model` rebinds its tiers, so choosing
+ * either is the operator's decision about that start rather than something a webhook
+ * payload's handler may take. `trigger fire --config|--model` is the only producer, and a
+ * plugin that sends the field is refused rather than having it dropped.
+ *
+ * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
+ * each label read's inside it — so a refusal names the field that carried it and no second
+ * walk has to repeat the rule.
+ */
+export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine(
+  acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
+  {
+    message:
+      "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
+    path: ['bindings'],
+  }
+);
+
 export const webhookSourceResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('rejected'), reason: z.literal('unauthenticated') }).strict(),
-  z.object({ status: z.literal('received'), acceptance: sourceReceiptAcceptanceSchema }).strict(),
+  z.object({ status: z.literal('received'), acceptance: sourcePluginAcceptanceSchema }).strict(),
 ]);
 export type WebhookSourceResult = z.infer<typeof webhookSourceResultSchema>;
 
@@ -27,11 +47,13 @@ export type WebhookSourceResult = z.infer<typeof webhookSourceResultSchema>;
 export interface ObservedItemWait {
   workflowName: string;
   event: string;
-  about: string;
+  about: ItemWaitAbout;
   /** The issue or pull request the wait names, or null when it names none. */
   subject: ItemWaitSubject | null;
   /** The key of the item the wait is on. */
   itemKey: string;
+  /** The run that left the wait. */
+  runId: string;
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
   /**
@@ -42,11 +64,17 @@ export interface ObservedItemWait {
   pastDeadline?: true;
 }
 
-const observedLabelReadSchema = z
+export const observedLabelReadSchema = z
   .object({
     bindingId: z.string().min(1),
     repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),
     label: z.string().min(1),
+    /**
+     * The logins the binding's selector admits as the label's adder, when it admits only
+     * some (none, when empty), for reports. The plugin's match decides; the engine never
+     * filters by it.
+     */
+    labellers: z.array(z.string().min(1)).optional(),
   })
   .strict();
 /** One label a binding of a source starts on: the open issues and pull requests carrying it are listed. */
@@ -108,7 +136,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
- * the same call names: a commit a wait is about; a pull request (its reviews, or its checks
+ * the same call names: a commit a wait is about; the head of a branch a wait is about; a
+ * pull request (its reviews, or its checks
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
@@ -116,6 +145,11 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
+  /**
+   * The checks on the head of `branch`, the ones its pushes ran, with the checks the branch
+   * requires. `revision` on the answer is the head that was read.
+   */
+  branchChecks(input: { remote: string; branch: string }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
   /** A commit's checks, with the checks the base of the pull request `number` requires. */
   prChecks(input: { remote: string; number: number; revision: string }): Promise<ChecksObservation>;
@@ -138,12 +172,17 @@ export interface SourceForgeReader {
 }
 
 const observedWaitSchema = z
-  .object({ workflowName: z.string(), event: z.string(), about: z.string(), itemKey: z.string() })
+  .object({
+    workflowName: z.string(),
+    event: z.string(),
+    about: itemWaitAboutSchema,
+    itemKey: z.string(),
+  })
   .strict();
 
 export const sourceObservationSchema = z
   .object({
-    acceptances: z.array(sourceReceiptAcceptanceSchema),
+    acceptances: z.array(sourcePluginAcceptanceSchema),
     /** Waits this source binds but cannot observe, with why. */
     unserved: z.array(z.object({ wait: observedWaitSchema, reason: z.string().min(1) }).strict()),
     /** Reads that failed; the other waits are still observed. */
@@ -158,7 +197,7 @@ export const sourceObservationSchema = z
           .object({
             bindingId: z.string().min(1),
             label: z.string().min(1),
-            acceptance: sourceReceiptAcceptanceSchema,
+            acceptance: sourcePluginAcceptanceSchema,
           })
           .strict()
       )
@@ -185,6 +224,7 @@ export const sourceObservationSchema = z
   })
   .strict();
 export type SourceObservation = z.infer<typeof sourceObservationSchema>;
+
 /**
  * What a plugin's `observe` returns: `openedIssueFailures` only when the engine passed
  * `openedIssues`, so an engine that predates them still parses the result.

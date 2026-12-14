@@ -1,14 +1,5 @@
 import type { To } from 'react-router';
-
-/** A project's Overview tab, where the curated map and its stage modal are drawn. */
-export function overviewPath(projectId: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/overview`;
-}
-
-/** An item's run log, where a map or stage modal row opens it: the console has no item page. */
-export function runLogPath(projectId: string, runId: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/r/${encodeURIComponent(runId)}`;
-}
+import { projectPath } from '../../primitives/run';
 
 /** A link that opens a stage as the modal over the Overview's map. */
 export interface StageModalLink {
@@ -29,7 +20,10 @@ export type StageTab = 'does' | 'items' | 'workflow';
  */
 export function stageModalLink(projectId: string, stage: string, tab?: StageTab): StageModalLink {
   return {
-    to: { pathname: overviewPath(projectId), search: `?stage=${encodeURIComponent(stage)}` },
+    to: {
+      pathname: projectPath(projectId, 'overview'),
+      search: `?stage=${encodeURIComponent(stage)}`,
+    },
     state: tab === undefined ? { stageModal: true } : { stageModal: true, tab },
   };
 }

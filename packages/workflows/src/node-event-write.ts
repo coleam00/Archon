@@ -115,6 +115,7 @@ export function deriveTranscriptEvent(
       return { type: 'node_skipped', step: node.id, content: 'prior_success' };
     case 'node_prior_cache_invalidated':
     case 'node_always_run_reset':
+    case 'node_retry_scheduled':
       return undefined;
     case 'node_suspended':
       return {
@@ -203,6 +204,7 @@ function emitterEventFromRecord(
       };
     case 'node_prior_cache_invalidated':
     case 'node_always_run_reset':
+    case 'node_retry_scheduled':
       return undefined;
     case 'node_suspended':
       return undefined;

@@ -49,6 +49,10 @@ export function verifyForgeSourceConformance<T extends ForgeSourceConformanceFix
 export {
   runForgeReadConformance,
   runForgeMutationConformance,
+  runForgeOverviewConformance,
+  runForgePrHeadConformance,
   type ForgeReadConformanceCase,
   type ForgeMutationConformanceCase,
+  type ForgeOverviewConformanceCase,
+  type ForgePrHeadConformanceCase,
 } from './outbound-conformance';

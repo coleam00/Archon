@@ -18,9 +18,6 @@ import { resolveCliUserId } from '../utils/cli-user';
 import { writeJsonLine } from '../utils/stdout';
 import { inheritedWorkflowCodebase } from './workflow-shared';
 
-export const WORKFLOW_END_USAGE =
-  'Usage: archon workflow end --item <key> [--as <name>] [--json] -- <reason>';
-
 export interface WorkflowEndRequest {
   item: string;
   reason: string;

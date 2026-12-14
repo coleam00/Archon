@@ -10,6 +10,14 @@ import {
   inlinePrompt,
 } from './include-expander.fixtures';
 import { readComposedMeta, readForwardedFanOutWith } from './compiled-command';
+import { commandBodies } from './test-utils';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { FileSettingError, resolveRunStartInputs } from './pack-settings';
+
+const trackTempRoot = trackTempRoots();
 
 describe('expandWorkflowIncludes — with input mapping', () => {
   test('inlines literals, preserves caller refs, and still namespaces internal refs', () => {
@@ -85,13 +93,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
           },
         },
       },
-      {
-        id: 'gate',
-        approval: {
-          message: 'Approve $INPUTS.detail?',
-          on_reject: { prompt: 'Retry with $INPUTS.detail' },
-        },
-      },
     ]);
     const parent = wf('parent', [
       { id: 'review', include: 'parameterized', with: { detail: 'CLEAN-TEMP-FILES' } },
@@ -110,13 +111,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         },
       },
     });
-    expect(nodeById(expanded, 'review__gate')).toMatchObject({
-      message: 'Approve CLEAN-TEMP-FILES?',
-      decisions: [
-        { id: 'approve' },
-        { id: 'reject', rework: { prompt: 'Retry with CLEAN-TEMP-FILES' } },
-      ],
-    });
   });
 
   test('an unsupplied input on those same surfaces fails the load', () => {
@@ -127,10 +121,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         systemPrompt: 'You handle $INPUTS.fromSystem',
         agents: { helper: { description: 'd', prompt: 'Sub: $INPUTS.fromAgent' } },
       },
-      {
-        id: 'gate',
-        approval: { message: 'ok?', on_reject: { prompt: 'Retry $INPUTS.fromReject' } },
-      },
       { id: 'fan', workflow: 'child', fan_out: { items: '$INPUTS.fromFanOut' } },
     ]);
     const parent = wf('parent', [{ id: 'review', include: 'parameterized' }]);
@@ -140,7 +130,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const message = errors.find(error => error.filename === 'parent')?.error;
     expect(message).toContain('$INPUTS.fromAgent');
     expect(message).toContain('$INPUTS.fromFanOut');
-    expect(message).toContain('$INPUTS.fromReject');
     expect(message).toContain('$INPUTS.fromSystem');
   });
 
@@ -304,12 +293,10 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         id: 'loop',
         loop: {
           prompt: 'Do $INPUTS.value',
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
         },
       },
-      { id: 'approval', approval: { message: 'Approve $INPUTS.value?' } },
       { id: 'cancel', cancel: 'Stop: $INPUTS.value' },
       {
         id: 'subrun',
@@ -320,7 +307,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
           nodes: [{ id: 'body', bash: 'echo $INPUTS.value' }],
@@ -335,7 +321,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     expect(errors).toHaveLength(0);
     const expanded = workflows.get('parent')!;
     const loop = nodeById(expanded, 'review__loop');
-    const approval = nodeById(expanded, 'review__approval');
     const group = nodeById(expanded, 'review__group');
     // Shell slots read the value from the env the executor delivers, never as source.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
@@ -345,7 +330,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     expect(loop).toMatchObject({
       loop: { prompt: 'Do done', until_bash: 'test "${INPUTS_VALUE}" = done' },
     });
-    expect(approval).toMatchObject({ message: 'Approve done?' });
     expect(nodeById(expanded, 'review__cancel')).toMatchObject({ reason: 'Stop: done' });
     expect(nodeById(expanded, 'review__subrun')).toMatchObject({
       input: 'scope=done',
@@ -645,7 +629,6 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
         id: 'shell',
         loop: {
           prompt: 'go',
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test -n "${INPUTS_TONE}"',
         },
@@ -657,7 +640,6 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'shell',
         loop_group: {
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test -n "$INPUTS_TONE"',
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -670,7 +652,7 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'shell', bash: 'echo "$INPUTS_TONE"' }],
         },
@@ -958,7 +940,7 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     workflows: Map<string, ReturnType<typeof wf>>,
     commands: [string, string | null][] = []
   ): Record<string, readonly string[] | undefined> => {
-    const result = expandWorkflowIncludes(workflows, new Map(commands));
+    const result = expandWorkflowIncludes(workflows, commandBodies(commands));
     expect(result.errors).toHaveLength(0);
     return Object.fromEntries(
       [...result.workflows].map(([name, w]) => [name, w.pack?.fileSettingReads])
@@ -969,6 +951,27 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     id: 'a',
     script: 'console.log(process.env.INPUTS_POLICY)',
     runtime: 'bun',
+    with: bound,
+  });
+
+  const blockInputs = { policy: { required: true }, item: { required: false } };
+  const missingDefault = {
+    ...pack.settings,
+    policy: { type: 'string' as const, file: true as const, default: 'missing.md' },
+  };
+  const loopOn = (command: string) => ({
+    id: 'repeat',
+    loop: { command, until_bash: 'true', max_iterations: 1 },
+  });
+  const fanOutOf = (bound: Record<string, string>) => ({
+    id: 'fan',
+    include: 'block',
+    with: bound,
+    fan_out: { items: '["x"]', as: 'item' },
+  });
+  const wrap = (bound: Record<string, string>) => ({
+    id: 'wrapped',
+    include: 'inner',
     with: bound,
   });
 
@@ -1020,6 +1023,47 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
         )
       )
     ).toEqual({ shadowed: [], passed: ['my-policy'] });
+  });
+
+  // A fan-out body gets only what its fan-out node's `with:` passes, through every
+  // include around it, so a start checks a file setting only when that binding forwards it.
+  test.each([
+    ['passes a file directly', [fanOutOf({ policy: './fixed.md' })], []],
+    ['forwards the setting', [fanOutOf({ policy: '$INPUTS.policy' })], ['policy']],
+    ['is wrapped by an include that passes a file', [wrap({ policy: './fixed.md' })], []],
+    ['is wrapped by an include that forwards it', [wrap({ policy: '$INPUTS.policy' })], ['policy']],
+  ])('a fanned-out loop command whose caller %s', async (_shape, hostNodes, expected) => {
+    const result = expandWorkflowIncludes(
+      mapOf(
+        wf('block', [loopOn('land')], { pack, inputs: blockInputs }),
+        wf('inner', [fanOutOf({ policy: '$INPUTS.policy' })], {
+          pack,
+          inputs: { policy: { required: false } },
+        }),
+        wf('host', hostNodes, { pack: { ...pack, settings: missingDefault } })
+      ),
+      commandBodies([['land', 'read $INPUTS.policy first']])
+    );
+    expect(result.errors).toHaveLength(0);
+    const host = result.workflows.get('host');
+    expect(host?.pack?.fileSettingReads).toEqual(expected);
+    // The start refuses the missing pack default only when the run would read it.
+    const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-fan-out-reads-')));
+    const start = host === undefined ? undefined : resolveRunStartInputs(cwd, host, undefined);
+    if (expected.length === 0) await expect(start).resolves.toBeDefined();
+    else await expect(start).rejects.toBeInstanceOf(FileSettingError);
+  });
+
+  test('an included loop command whose caller passes a file does not read the setting', () => {
+    expect(
+      readsOf(
+        mapOf(
+          wf('block', [loopOn('land')], { pack, inputs: blockInputs }),
+          wf('host', [{ id: 'inc', include: 'block', with: { policy: './fixed.md' } }], { pack })
+        ),
+        [['land', 'read $INPUTS.policy first']]
+      )
+    ).toMatchObject({ host: [] });
   });
 
   test('a command body it cannot read counts as reading every file setting', () => {

@@ -14,10 +14,10 @@ for one node. Each node can receive specialized procedural knowledge — code re
 patterns, Remotion practices, testing conventions — without advertising it to every
 other node.
 
-Delivery is provider-specific. Claude, Pi, and Copilot consume the per-node list.
+Delivery is provider-specific. Claude and Pi consume the per-node list.
 Codex workflow nodes deliberately suppress Codex's automatic filesystem-skill catalog;
 authors invoke an installed skill explicitly in the command or prompt with
-`$skill-name`. OpenCode does not currently implement the top-level YAML field. Check
+`$skill-name`. Check
 the [provider capability matrix](/reference/provider-capabilities/) before relying on
 portable behavior.
 

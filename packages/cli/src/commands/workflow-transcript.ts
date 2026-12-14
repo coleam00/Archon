@@ -158,7 +158,7 @@ function formatToolCallUpdate(
     ...(event.exitCode !== undefined ? [`exit ${String(event.exitCode)}`] : []),
     ...(event.outputTruncated ? ['output truncated'] : []),
   ];
-  const outcome = `  ${oneLine(`${event.status}: ${name}`, TRANSCRIPT_TOOL_LINE_MAX / 2)}${details.length > 0 ? ` (${details.join(', ')})` : ''}`;
+  const outcome = `  ${oneLine(`${event.refused === true ? 'refused' : event.status}: ${name}`, TRANSCRIPT_TOOL_LINE_MAX / 2)}${details.length > 0 ? ` (${details.join(', ')})` : ''}`;
   const tail = event.output ? toolOutputTail(event.output) : undefined;
   return tail ? `${outcome}\n${tail}` : outcome;
 }

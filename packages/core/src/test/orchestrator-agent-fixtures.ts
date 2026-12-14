@@ -53,6 +53,7 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -60,7 +61,7 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 
 export function makePlatform() {
   return {
-    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: 'background' } as const,
+    capabilities: { messagePersistence: 'adapter' } as const,
     sendMessage: mock<IPlatformAdapter['sendMessage']>(() => Promise.resolve()),
     ensureThread: mock<NonNullable<IPlatformAdapter['ensureThread']>>(id => Promise.resolve(id)),
     getStreamingMode: mock<IPlatformAdapter['getStreamingMode']>(() => 'batch'),
@@ -175,15 +176,4 @@ export function makeCodebaseForSync(): Codebase {
 
 export function makeDispatchConversation(overrides: Partial<Conversation> = {}) {
   return makeConversation({ codebase_id: 'codebase-1', ...overrides });
-}
-
-/** A chat-style adapter that runs fresh workflows in the foreground. */
-export function makeForegroundPlatform() {
-  return {
-    ...makePlatform(),
-    capabilities: {
-      messagePersistence: 'adapter',
-      defaultWorkflowDispatch: 'foreground',
-    } as const,
-  };
 }

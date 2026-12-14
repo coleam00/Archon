@@ -27,8 +27,11 @@ const trackTempRoot = trackTempRoots();
 async function wakeScheduled(host: WorkflowHost) {
   const config = workflowWakeScheduleConfig();
   expect(config.programArguments).toContain('--watch');
-  stdout.mockImplementation(async () => {
-    if (stdout.mock.calls.length === 8) process.emit('SIGTERM');
+  // A watch also runs the retention loop, which writes its own lines as fast as the
+  // zeroed timers allow. Stop after eight wake passes, not eight lines of either loop.
+  let passes = 0;
+  stdout.mockImplementation(async text => {
+    if (JSON.parse(text).action === 'wake' && ++passes === 8) process.emit('SIGTERM');
   });
   const originalTimeout = globalThis.setTimeout;
   const timers: {
@@ -38,7 +41,7 @@ async function wakeScheduled(host: WorkflowHost) {
     originalTimeout(callback, 0)
   );
   try {
-    await workflowContinuationCommand(host, 'wake', [], {
+    await workflowContinuationCommand(host, [], {
       json: true,
       watch: config.programArguments.includes('--watch'),
     });
@@ -129,6 +132,7 @@ for (const source of [
       adopted_from_run_id: null,
       output_root: null,
       checkout_baseline: null,
+      files_retired_at: null,
       item_id: null,
       metadata: {
         workflow_source: {
@@ -159,6 +163,7 @@ for (const source of [
       deps: {
         store: {
           getWorkflowRun: getRun,
+          readCheckoutRefusal: async () => undefined,
           listDueWorkflowContinuations: async () => [run],
           deferWorkflowContinuation: defer,
         },
@@ -176,8 +181,7 @@ for (const source of [
     if (source === 'scheduled') {
       await wakeScheduled(host);
     } else {
-      for (let i = 0; i < 8; i++)
-        await workflowContinuationCommand(host, 'wake', [], { json: true });
+      for (let i = 0; i < 8; i++) await workflowContinuationCommand(host, [], { json: true });
     }
     expect(getRun).toHaveBeenCalledTimes(validSource ? 8 : 3);
     expect(defer).toHaveBeenCalledTimes(validSource ? 8 : 2);
@@ -189,7 +193,9 @@ for (const source of [
       expect(warn.mock.calls[0]).toEqual([
         expect.objectContaining({ runId: run.id, path: join(sourcePath, 'manifest.json') }),
         expect.stringMatching(
-          new RegExp(`archon workflow resume ${run.id}.*archon workflow abandon ${run.id}`)
+          new RegExp(
+            `archon workflow resume --run ${run.id}.*archon workflow abandon --run ${run.id}`
+          )
         ),
       ]);
     }

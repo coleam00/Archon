@@ -10,7 +10,15 @@ test('the read serves the observing sources with their reads and the recorded la
       {
         sourceInstanceId: 'forge',
         everySeconds: 30,
-        labels: [{ bindingId: 'b1', repo: { host: 'example.test', path: 'o/r' }, label: 'go' }],
+        labels: [
+          { bindingId: 'b1', repo: { host: 'example.test', path: 'o/r' }, label: 'go' },
+          {
+            bindingId: 'b3',
+            repo: { host: 'example.test', path: 'o/r' },
+            label: 'ship',
+            labellers: ['maintainer'],
+          },
+        ],
         openedIssues: [],
         unservedBindings: [{ bindingId: 'b2', reason: 'names no label' }],
         wakes: [],
@@ -21,7 +29,15 @@ test('the read serves the observing sources with their reads and the recorded la
   });
   const body = observingResponseSchema.parse(await (await app.request('/api/observing')).json());
   expect(body.sources[0]).toMatchObject({ source: 'forge', everySeconds: 30 });
-  expect(body.sources[0]?.labels.map(read => read.bindingId)).toEqual(['b1']);
+  expect(body.sources[0]?.labels).toEqual([
+    { bindingId: 'b1', repo: { host: 'example.test', path: 'o/r' }, label: 'go' },
+    {
+      bindingId: 'b3',
+      repo: { host: 'example.test', path: 'o/r' },
+      label: 'ship',
+      labellers: ['maintainer'],
+    },
+  ]);
   expect(body.sources[0]?.unserved.map(binding => binding.bindingId)).toEqual(['b2']);
   expect(body.lastPass?.at).toBe(lastPass.at);
 });
@@ -47,4 +63,30 @@ test('a last-pass record that does not read is reported as unreadable, not as no
     lastPass: null,
     lastPassUnreadable: 'ok: expected boolean',
   });
+});
+
+test('the OpenAPI document declares the optional labellers of a label read', () => {
+  const app = new OpenAPIHono();
+  registerObservingRoute(app, { observing: [], lastPass: async () => ({ kind: 'none' }) });
+  const document = app.getOpenAPIDocument({
+    openapi: '3.0.0',
+    info: { title: 'Observing', version: '1' },
+  });
+  const observing = document.components?.schemas?.Observing as {
+    properties: {
+      sources: {
+        items: {
+          properties: {
+            labels: { items: { properties: Record<string, unknown>; required: string[] } };
+          };
+        };
+      };
+    };
+  };
+  const labelRead = observing.properties.sources.items.properties.labels.items;
+  expect(labelRead.properties.labellers).toEqual({
+    type: 'array',
+    items: { type: 'string', minLength: 1 },
+  });
+  expect(labelRead.required).not.toContain('labellers');
 });

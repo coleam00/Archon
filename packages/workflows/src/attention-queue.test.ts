@@ -4,16 +4,22 @@ import { join } from 'node:path';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import {
   type AttentionQueueSource,
-  attentionQueueItemForRun,
-  fanOutPosition,
+  attentionQueueItemsForRun,
+  eventWaitRef,
+  readAttentionQueueItemByRef,
+  runIdOfRef,
   listAttentionQueue,
+  readAttentionQueueItem,
+} from './attention-queue';
+import {
   parseAttentionLabelPairs,
   parseAttentionQueueCountBy,
   parseAttentionQueueOrder,
   parseAttentionQueueRequest,
-  projectRefForRun,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefForRun } from './project-ref';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
+import { fanOutPosition } from './run-queue-items';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 
 describe('attention queue arguments', () => {
@@ -102,6 +108,76 @@ describe('queue item identity', () => {
   });
 });
 
+describe('the ref of an event wait', () => {
+  const eventWait = {
+    owner: 'node',
+    nodeId: 'checks',
+    kind: 'event',
+    event: 'checks.complete',
+    waitingSince: '2026-10-15T09:00:00.000Z',
+    resumeAt: '2026-10-15T10:00:00.000Z',
+  };
+  const paused = (wait: Record<string, unknown>) => ({
+    id: 'run-1',
+    status: 'paused' as const,
+    metadata: { wait },
+  });
+
+  test('names the run and the occurrence of the event wait it is paused at', () => {
+    expect(eventWaitRef(paused({ ...eventWait, pauseId: 'pause-1' }))).toBe('run-1:pause-1');
+  });
+
+  test('gives no ref to a wait an older version recorded without a pause identity', () => {
+    expect(eventWaitRef(paused(eventWait))).toBeUndefined();
+  });
+
+  test('is undefined for a run not paused, or paused at another kind of wait', () => {
+    expect(
+      eventWaitRef({ ...paused({ ...eventWait, pauseId: 'pause-1' }), status: 'running' })
+    ).toBeUndefined();
+    expect(
+      eventWaitRef(
+        paused({
+          owner: 'node',
+          nodeId: 'ask',
+          kind: 'attention',
+          pauseId: 'pause-1',
+          waitingSince: '2026-10-15T09:00:00.000Z',
+          message: 'Ship it?',
+        })
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe('a ref that names no run', () => {
+  const runId = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+
+  test('is told from a run ref before any run is read', () => {
+    expect(runIdOfRef(`${runId}:pause-1`)).toBe(runId);
+    expect(runIdOfRef(runId.replaceAll('-', ''))).toBe(runId.replaceAll('-', ''));
+    for (const ref of [`ask:${runId}`, `wait:${runId}`, 'no-waker', 'garbage', 'run-1:x', ''])
+      expect(runIdOfRef(ref)).toBeUndefined();
+  });
+
+  // A store keyed by UUID, as PostgreSQL is, fails on any other run id, so the resolver
+  // must not hand it one.
+  test.each([`ask:${runId}`, 'garbage', 'garbage:pause-1'])(
+    'reads %p without a run lookup',
+    async ref => {
+      const getWorkflowRun = jest.fn(async () => null);
+      const source = {
+        store: { getWorkflowRun },
+        branchOf: async () => null,
+        itemsWithoutRun: async () => [],
+      } as unknown as AttentionQueueSource;
+      const read = await readAttentionQueueItemByRef(source, ref);
+      expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
+      expect(getWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('a usage-limit wait', () => {
   test('is an item naming its provider, node, reset time and pause time, with nothing to answer', async () => {
     const run: WorkflowRun = {
@@ -135,6 +211,7 @@ describe('a usage-limit wait', () => {
       adopted_from_run_id: null,
       output_root: null,
       checkout_baseline: null,
+      files_retired_at: null,
       item_id: null,
     };
     const attention = queuedRunAttention(run);
@@ -171,7 +248,7 @@ describe('a usage-limit wait', () => {
       branchOf: async () => null,
     });
     expect(
-      await attentionQueueItemForRun(
+      await attentionQueueItemsForRun(
         source([
           failed('implement', 'codex'),
           failed('review', 'pi'),
@@ -179,19 +256,19 @@ describe('a usage-limit wait', () => {
         ]),
         run
       )
-    ).toMatchObject({
-      kind: 'usage_limit',
-      ref: 'limited',
-      run: { id: 'limited', node: 'implement' },
-      resetAt: '2026-10-15T14:00:00.000Z',
-      provider: 'claude',
-      pausedAt: '2026-10-15T09:00:00.000Z',
-    });
+    ).toMatchObject([
+      {
+        kind: 'usage_limit',
+        ref: 'limited',
+        run: { id: 'limited', node: 'implement' },
+        resetAt: '2026-10-15T14:00:00.000Z',
+        provider: 'claude',
+        pausedAt: '2026-10-15T09:00:00.000Z',
+      },
+    ]);
     // A failure record bound to no provider names none.
-    expect(await attentionQueueItemForRun(source([failed('implement')]), run)).not.toHaveProperty(
-      'provider',
-      expect.anything()
-    );
+    const [unnamed] = await attentionQueueItemsForRun(source([failed('implement')]), run);
+    expect(unnamed).not.toHaveProperty('provider', expect.anything());
   });
 });
 
@@ -218,6 +295,7 @@ describe('owner observations', () => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
 
@@ -301,6 +379,7 @@ describe('a continuation a host gave up on', () => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
   const source = {
@@ -317,20 +396,76 @@ describe('a continuation a host gave up on', () => {
   };
 
   test('is listed while the run is at that continuation, with what to do', async () => {
-    const item = await attentionQueueItemForRun(
+    const [item] = await attentionQueueItemsForRun(
       source,
       paused({ wait, continuation_given_up: givenUp(wait.resumeAt) })
     );
     expect(item).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
-    expect(item && 'detail' in item ? item.detail : '').toContain('archon workflow resume parked');
+    expect(item && 'detail' in item ? item.detail : '').toContain(
+      'archon workflow resume --run parked'
+    );
   });
 
   test('is inert once the run waits at another continuation', async () => {
     expect(
-      await attentionQueueItemForRun(
+      await attentionQueueItemsForRun(
         source,
         paused({ wait, continuation_given_up: givenUp('2026-11-25T08:30:00.000Z') })
       )
-    ).toBeNull();
+    ).toEqual([]);
+  });
+
+  test('a gone checkout sends a sub-run to its parent, whatever its continuation', async () => {
+    const goneDetail = async (parent: string | null) => {
+      const run = paused({
+        wait,
+        continuation_given_up: {
+          ...givenUp('2026-11-25T08:30:00.000Z'),
+          reason: 'checkout_gone',
+        },
+      });
+      const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
+      return item && 'detail' in item ? item.detail : '';
+    };
+    expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
+    const child = await goneDetail('parent-run');
+    expect(child).toContain('archon workflow abandon --run parent-run');
+    expect(child).not.toContain('restart --run parked');
+  });
+
+  test('a run with nothing left to wait for reads the same in the list and on its own', async () => {
+    // The gate is answered; only the give-up record keeps the run in attention.
+    const run = paused({
+      wait: {
+        owner: 'node',
+        kind: 'attention',
+        nodeId: 'ask',
+        waitingSince: '2026-11-25T08:00:00.000Z',
+        message: 'Go on?',
+        pauseId: 'pause-1',
+        form: 'approval',
+        answer: { decision: 'approve', text: '' },
+        answeredVia: 'api',
+        answeredAt: '2026-11-25T08:01:00.000Z',
+      },
+      pause_cause: 'wait',
+      continuation_given_up: {
+        ...givenUp(wait.resumeAt),
+        reason: 'checkout_gone',
+        cursor: { kind: 'answered', nodeId: 'ask', pauseId: 'pause-1' },
+      },
+    });
+    const holding = {
+      ...source,
+      store: {
+        ...source.store,
+        listAttentionQueueRows: async () => [run],
+        getWorkflowRun: async (id: string) => (id === run.id ? run : null),
+      },
+    };
+    const [listed, ...rest] = await listAttentionQueue(holding);
+    expect(rest).toEqual([]);
+    expect(listed).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
+    expect<unknown>(await readAttentionQueueItem(holding, run.id)).toEqual(listed);
   });
 });

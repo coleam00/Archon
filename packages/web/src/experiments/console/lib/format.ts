@@ -100,6 +100,12 @@ export function formatCost(usd: number): string {
   return `$${usd.toFixed(4)}`;
 }
 
+/** A tool call's duration: `850 ms` under a second, `11.2 s` under ten, `75 s` beyond. */
+export function formatCallDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms).toString()} ms`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+}
+
 /**
  * Compact project subtitle. Prefer the local filesystem path because it's
  * what the user actually navigates to (and what worktrees / artifacts hang

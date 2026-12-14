@@ -100,7 +100,7 @@ describe('classifyAndFormatError', () => {
         new TerminalStatusWriteError(new Error('SQLITE_BUSY: database is locked'))
       );
       expect(result).toContain('final status could not be saved');
-      expect(result).toContain('/workflow status');
+      expect(result).toContain('archon workflow status');
       expect(result).not.toContain('/reset');
     });
 

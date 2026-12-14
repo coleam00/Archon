@@ -6,6 +6,8 @@ import { z } from '@hono/zod-openapi';
 
 export const runFilesReportSchema = z.object({
   removedBytes: z.number(),
+  /** Shared workflow source store entries removed because no kept run linked to them. */
+  removedSourceEntries: z.number(),
   /** Paths that are still on disk, with the error that kept each. */
   failed: z.array(z.object({ path: z.string(), error: z.string() })),
   /** Runs whose files cannot be located: no trusted root, or an id that is not a run id. */

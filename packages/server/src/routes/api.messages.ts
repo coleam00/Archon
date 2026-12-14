@@ -12,13 +12,23 @@ import * as messageDb from '@archon/core/db/messages';
 import type { WebAdapter } from '../adapters/web';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
 import { DASHBOARD_STREAM } from '../adapters/web/transport';
-import { isConversationOwnershipEnforced } from '../auth';
-import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
-import { authorizeConversation, authorizeDispatchConversation } from './api-request-auth';
+import { installHasDistinctUsers } from '../auth';
+import {
+  formEntries,
+  type OrchestratorDispatch,
+  persistUploadedFiles,
+} from './api-message-dispatch';
+import {
+  authorizeConversation,
+  authorizeDispatchConversation,
+  authorizeWebConversation,
+} from './api-request-auth';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import {
   apiError,
   getLog,
   getValidatedBody,
+  getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
@@ -48,6 +58,7 @@ const listMessagesRoute = createRoute({
       content: { 'application/json': { schema: messageListResponseSchema } },
       description: 'Message list',
     },
+    400: jsonError('Bad request'),
     404: jsonError('Not found'),
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),
@@ -134,7 +145,7 @@ export function registerMessageRoutes(
   // GET /api/conversations/:id/messages - Message history
   registerOpenApiRoute(listMessagesRoute, async c => {
     const platformConversationId = c.req.param('id') ?? '';
-    const limit = Math.min(Number(c.req.query('limit') ?? '200'), 500);
+    const { limit } = getValidatedQuery(c, listMessagesQuerySchema);
     try {
       const access = await authorizeConversation(c, { platformId: platformConversationId }, 'read');
       if ('error' in access) return access.error;
@@ -171,12 +182,10 @@ export function registerMessageRoutes(
     if (body instanceof Response) return body;
     const { message, savedFiles } = body;
 
-    // Persist user message and pass DB ID to adapter for assistant message persistence
     if (conv) {
-      const userId = actor.kind === 'user' ? actor.userId : undefined;
+      const userId = executionUserIdOf(actor);
       const refused = await persistUserMessage(c, conv, conversationId, body, userId);
       if (refused) return refused;
-      webAdapter.setConversationDbId(conversationId, conv.id);
     }
 
     // Pass savedFiles to dispatchToOrchestrator so cleanup happens inside the lock handler,
@@ -197,13 +206,13 @@ export function registerMessageRoutes(
   });
 
   // POST /api/conversations/:id/cancel - Stop the in-flight reply. Same id check and
-  // authority as sending a message: whoever may send to the chat may stop its reply.
+  // authority over the chat as sending a message. It starts nothing, so it needs no user.
   registerOpenApiRoute(cancelConversationRoute, async c => {
     const conversationId = c.req.param('id') ?? '';
     if (!/^[\w-]+$/.test(conversationId)) {
       return c.json({ error: 'Invalid conversation ID' }, 400);
     }
-    const access = await authorizeDispatchConversation(c, conversationId);
+    const access = await authorizeWebConversation(c, conversationId);
     if ('error' in access) return access.error;
     const { turnId } = getValidatedBody(c, cancelConversationBodySchema);
     return c.json({ cancelled: lockManager.cancel(conversationId, turnId) });
@@ -252,7 +261,7 @@ export function registerMessageRoutes(
     // Decided before streamSSE owns the response, so a refused caller gets a JSON
     // error rather than an open stream. A solo install skips the lookup and keeps
     // streaming ids whose row has not been written yet.
-    if (isConversationOwnershipEnforced()) {
+    if (installHasDistinctUsers()) {
       try {
         const access = await authorizeConversation(
           c,
@@ -359,12 +368,6 @@ async function readMultipartMessage(
   return { message, savedFiles: result.savedFiles };
 }
 
-/** A multipart field parsed with `all: true` is absent, one entry, or a list of them. */
-function formEntries(raw: string | File | (string | File)[] | undefined): (string | File)[] {
-  if (Array.isArray(raw)) return raw;
-  return raw === undefined ? [] : [raw];
-}
-
 async function readJsonMessage(
   c: Context,
   conversationId: string
@@ -372,8 +375,9 @@ async function readJsonMessage(
   let body: unknown;
   try {
     body = await c.req.json();
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr, conversationId }, 'message.json_parse_failed');
+  } catch {
+    // The parse error quotes the body, so it is not logged.
+    getLog().warn({ conversationId }, 'message.json_parse_failed');
     return c.json({ error: 'Invalid JSON in request body' }, 400);
   }
 

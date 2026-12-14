@@ -43,6 +43,8 @@ export interface WorkflowSourceAnchor {
   readonly root: string;
   readonly digest: string;
   readonly config: WorkflowSourceConfig;
+  /** The shared store entry's content key; absent for a capture that has its own directory. */
+  readonly key?: string;
 }
 
 export interface LiveWorkflowSourceRoots extends WorkflowSourceRootPaths {

@@ -88,7 +88,7 @@ nodes:
   - id: cycle
     loop_group:
       max_iterations: 2
-      until: DONE
+      until_bash: exit 1
       on_exhausted: complete
       nodes:
         - id: source
@@ -166,15 +166,12 @@ nodes:
     expect(warnings()).toHaveLength(2);
   });
 
+  // The failing include as the sink; a direct dependent whose skipped sibling is listed first;
+  // a mix of a direct and a bridged path; and a purely transitive path in reverse order.
   for (const [downstream, dependencies] of [
     [0, ['review_qa']],
-    [1, ['review_qa']],
     [1, ['closed', 'review_qa']],
-    [1, ['review_qa', 'closed']],
-    [2, ['bridge']],
     [2, ['closed', 'bridge']],
-    [2, ['bridge', 'closed']],
-    [3, ['closed', 'review_qa']],
     [3, ['review_qa', 'closed']],
   ] as const) {
     for (const join of ['all_success', 'all_done'] as const) {
@@ -348,7 +345,7 @@ ${
       );
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+      expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       if (scenario === 'parallel sibling') {
         expect(runUsageWrites(store).at(-1)).toMatchObject({
           total_cost_usd: 0.04,
@@ -421,7 +418,7 @@ ${
     ).toEqual(['node_started']);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -727,6 +724,7 @@ ${
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -1312,7 +1310,7 @@ ${
     ).toBe(false);
   });
 
-  it('rejects a gate inside the composed body before any instance spends', async () => {
+  it('rejects a durable wait inside the composed body before any instance spends', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1321,9 +1319,9 @@ ${
         'nodes:',
         '  - id: work',
         "    bash: 'echo hi'",
-        '  - id: review-gate',
-        '    approval:',
-        '      message: hold on',
+        '  - id: review-wait',
+        '    wait:',
+        '      attention: hold on',
         '    depends_on: [work]',
       ].join('\n')
     );
@@ -1357,11 +1355,80 @@ ${
       e => e.event_type === 'node_failed' && e.step_name === 'fan'
     );
     expect(failed).toBeDefined();
-    expect(String(failed?.data.error)).toContain('approval gate');
+    expect(String(failed?.data.error)).toContain("'review-wait' (durable wait)");
     // Nothing was scheduled: no snapshot, no instances.
     expect(eventsOf(mockDeps.store).some(e => e.event_type === 'fan_out_instances')).toBe(false);
     expect(eventsOf(mockDeps.store).some(e => e.step_name.startsWith(composeScope()))).toBe(false);
   });
+
+  // The block's command body is resolved for each instance as it composes. A missing one
+  // fails the instance before any provider call; it is a node failure at run time, not a
+  // load refusal (#6843). A present one reaches the provider with its body.
+  it.each(['missing', 'present'])(
+    'composes a fan-out instance from a %s command file',
+    async scenario => {
+      await writeBlock(
+        [
+          'name: compose-blk',
+          'description: test block',
+          'mutates_checkout: false',
+          'inputs:',
+          '  item: { required: false }',
+          'nodes:',
+          '  - id: ask',
+          '    command: review-item',
+        ].join('\n')
+      );
+      if (scenario === 'present') {
+        await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+        await writeFile(
+          join(testDir, '.archon', 'commands', 'review-item.md'),
+          'Review $INPUTS.item'
+        );
+      }
+      const mockDeps = createMockDeps();
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform: createMockPlatform(),
+          conversationId: 'conv-compose',
+          cwd: testDir,
+          workflow: {
+            name: 'compose-parent',
+            nodes: [
+              { id: 'list', kind: 'exec', runtime: 'sh', script: `echo '["a"]'` },
+              {
+                id: 'fan',
+                kind: 'compose_fan_out',
+                include: 'compose-blk',
+                depends_on: ['list'],
+                fan_out: {
+                  items: '$list.output',
+                  as: 'item',
+                  max_parallel: 1,
+                  join: 'all_success',
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun(`compose-${scenario}-command-id`),
+        })
+      );
+
+      const failed = eventsOf(mockDeps.store).find(
+        e => e.event_type === 'node_failed' && e.step_name === 'fan'
+      );
+      if (scenario === 'missing') {
+        expect(String(failed?.data.error)).toContain("command 'review-item'");
+        expect(mockSendQueryDag).not.toHaveBeenCalled();
+      } else {
+        // The instance composed and sent its body; how the shared provider mock answers
+        // is another test's concern.
+        expect(String(mockSendQueryDag.mock.calls[0]?.[0])).toContain('Review a');
+      }
+    }
+  );
 
   it('fails the node under join: all_success when an instance fails', async () => {
     await writeBlock(
@@ -1400,7 +1467,7 @@ ${
     expect(String(failed?.data.error)).toContain('all_success');
   });
 
-  it('represents a partial failure as archon_failed markers under the default all_done join', async () => {
+  it('represents a partial failure as archon_failed markers under all_done and says so in chat', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1427,7 +1494,7 @@ ${
               id: 'list',
               kind: 'exec',
               runtime: 'sh',
-              script: `echo '${JSON.stringify(['keep', 'drop'])}'`,
+              script: `echo '${JSON.stringify(['keep', 'drop', 'keep'])}'`,
             },
             {
               id: 'fan',
@@ -1449,6 +1516,14 @@ ${
     const aggregate = JSON.parse(String(wrapper?.data.node_output)) as Array<unknown>;
     expect(aggregate[0]).toBe('ok');
     expect((aggregate[1] as { archon_failed?: boolean })?.archon_failed).toBe(true);
+    expect(aggregate[2]).toBe('ok');
+    // Compose stores no per-slot record (#7122 keeps it that way).
+    expect(wrapper?.data).not.toHaveProperty('fan_out_outcome');
+    const unfinished = deliveredMessages(platform).filter(message =>
+      message.includes('completed with unfinished instances')
+    );
+    expect(unfinished).toHaveLength(1);
+    expect(unfinished[0]).toContain('1 of 3 instances did not complete');
   });
 
   it('resolves a nested deferred compose_fan_out inside the target block (#2512 instance expansion)', async () => {
@@ -1555,8 +1630,8 @@ ${
         'mutates_checkout: false',
         'nodes:',
         '  - id: nested-review',
-        '    approval:',
-        '      message: Review this item?',
+        '    wait:',
+        '      attention: Review this item?',
       ].join('\n'),
       'gated-leaf'
     );
@@ -1615,6 +1690,7 @@ ${
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));

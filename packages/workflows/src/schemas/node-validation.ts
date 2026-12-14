@@ -4,8 +4,6 @@
  * shares. Mode selection itself, and its errors, stay in dag-node.ts beside the mode table.
  */
 import { z } from 'zod';
-import { approvalConfigSchema } from './gate-node';
-import { deprecationReplacement, fieldDeprecation } from './field-deprecation';
 import { isValidCommandName } from '../command-validation';
 import {
   declaredFieldsFromSchema,
@@ -75,7 +73,6 @@ const MODE_VALIDATORS: Partial<Record<NodeMode, ModeValidator>> = {
   script: validateScriptNode,
   loop: validateLoopNode,
   loop_group: validateLoopGroupNode,
-  approval: validateApprovalNode,
   wait: validateWaitNode,
   include: validateIncludeNode,
   workflow: validateWorkflowNode,
@@ -199,28 +196,6 @@ function validateLoopUntilField(data: DagNodeFields, ctx: z.RefinementCtx): void
   }
 }
 
-function validateApprovalNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
-  const decisions = data.approval?.decisions;
-  if (decisions === undefined) return;
-  const path = ['approval', 'decisions'];
-  if (data.approval?.on_reject !== undefined) {
-    addIssue(
-      ctx,
-      "'approval.decisions' and 'approval.on_reject' are mutually exclusive. " +
-        deprecationReplacement(fieldDeprecation(approvalConfigSchema.shape.on_reject), [
-          'approval',
-          'on_reject',
-        ]),
-      path
-    );
-    return;
-  }
-  const ids = decisions.map(d => d.id);
-  if (new Set(ids).size !== ids.length) {
-    addIssue(ctx, "'approval.decisions' ids must be unique", path);
-  }
-}
-
 function validateWaitNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
   if (data.output_format !== undefined) {
     addIssue(ctx, "'output_format' is fixed by wait nodes and cannot be overridden", [
@@ -276,15 +251,10 @@ function validateWorkflowNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
 function validateComposedFanOut(data: DagNodeFields, ctx: z.RefinementCtx): void {
   const fanOut = data.fan_out;
   if (fanOut === undefined) return;
-  // `first_success` racing is REJECTED, not deferred — the earlier deferral is dead. A
-  // winner aborting and cancelling its losers is one child's outcome ending its siblings',
-  // which the independence rule forbids, and racing without terminating the losers is not
-  // racing. So there is no PR to wait for and the message must not imply one.
-  //
-  // The enum value stays even though its original "so the eventual PR only lifts a guard"
-  // justification is gone. A better one replaces it: an author whose YAML already says
-  // `first_success` gets a message naming the rejection and the shape that serves the want,
-  // instead of an opaque unrecognised-enum-value error. Do not remove it as dead weight.
+  // `first_success` racing is rejected, not deferred: a winner cancelling its losers is one
+  // child's outcome ending its siblings', which the independence rule forbids. The enum
+  // value stays so an author who writes it gets this message naming the shape that serves
+  // the want, not an unrecognised-enum-value error. Do not remove it as dead weight.
   if (fanOut.join === 'first_success') {
     addIssue(
       ctx,

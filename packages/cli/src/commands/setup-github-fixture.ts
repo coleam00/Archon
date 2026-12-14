@@ -60,7 +60,7 @@ export class GitHubSetupFixture {
       process.env.ARCHON_HOME = join(this.root, 'home');
       mkdirSync(join(this.root, 'home'));
       mkdirSync(join(this.root, '.archon'));
-      this.target = join(this.root, '.archon', '.env');
+      this.target = join(this.root, 'home', '.env');
       this.appId = '123';
       this.appSlug = 'fixture-app';
       this.inputValidation = [];
@@ -76,7 +76,7 @@ export class GitHubSetupFixture {
       this.keySource = 'path';
       this.switchAnswer = true;
       this.setupMode = 'update';
-      this.scope = 'project';
+      this.scope = 'home';
       this.output = [];
       this.initialAuthMode = undefined;
       this.passwordMessages = [];
@@ -99,7 +99,6 @@ export class GitHubSetupFixture {
         return chosen.value;
       });
       const input = spyOn(prompts, 'text').mockImplementation(async options => {
-        if (options.message === 'Enter allowed Telegram user IDs (comma-separated):') return '222';
         if (
           options.message ===
           'Enter allowed Slack user IDs (comma-separated, or leave empty for all):'
@@ -126,7 +125,6 @@ export class GitHubSetupFixture {
       });
       const secret = spyOn(prompts, 'password').mockImplementation(async options => {
         this.passwordMessages.push(options.message);
-        if (options.message === 'Enter your Telegram Bot Token:') return '123456:new-telegram';
         if (options.message === 'Enter your Slack Bot Token (xoxb-...):') return 'xoxb-new-slack';
         if (options.message === 'Enter your Slack App Token (xapp-...):') return 'xapp-new-slack';
         if (options.message === 'GitHub App private key (PEM):') {

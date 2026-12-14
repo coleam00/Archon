@@ -1,18 +1,28 @@
-import { readdir, access } from 'fs/promises';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
-  BUNDLED_SCRIPT_PACKS,
   BUNDLED_WORKFLOWS,
   BUNDLED_WORKFLOW_OWNERS,
   BUNDLED_WORKFLOW_PATHS,
   isBinaryBuild,
   type BundledWorkflowOwner,
 } from '../defaults/bundled-defaults';
-import { collectInstalledBundleSources, readBundleContent } from '../defaults/bundle-inventory';
+import {
+  collectInstalledBundleSources,
+  readBundleContent,
+  type BundleSourceFile,
+} from '../defaults/bundle-inventory';
 import { parseWorkflow, type ParseResult } from '../loader';
-import { PACK_DECLARATION_PATH, qualifyWorkflowResources } from '../packaged-workflow';
+import {
+  embeddedPackSchemas,
+  loadPackSchemas,
+  warnUnusableSchemas,
+  type PackSchemaCatalog,
+} from '../pack-schemas';
+import { embeddedPackFiles } from '../pack-file-source';
+import { directoryPackFiles } from '../pack-files';
+import { PACK_DECLARATION_PATH } from '../packaged-workflow';
 import { PackSettingsError, parsePackDeclaration, type PackDeclaration } from '../pack-settings';
 import type { DiscoveryContext } from './context';
 import {
@@ -21,6 +31,7 @@ import {
   loadScopeDirectory,
   loadWorkflowsFromDir,
   mergeScopeResults,
+  parsedWorkflowFile,
   type DirLoadResult,
   type ParsedWorkflowFile,
   type ScopeFile,
@@ -32,7 +43,10 @@ import {
   sourcePackFolder,
   type SourcePackFolder,
 } from '../workflow-source/source-pack';
+import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-packs';
+import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
+import type { WorkflowFiles } from './files';
 import { getLog } from './log';
 
 /** Workflows by filename; a higher scope's file replaces a lower scope's of the same name. */
@@ -105,15 +119,20 @@ export async function loadBundledScope(
  * `declaration` (the pack's `.pack/pack.yaml` text, undefined when it ships none) declares.
  * An invalid declaration fails every workflow of the pack, as it does for a pack folder.
  */
-function parseBundledWorkflow(
-  context: WorkflowParseContext,
+export function parseBundledWorkflow(
+  context: {
+    providers: WorkflowParseContext['providers'];
+    configuredEnvNames?: ReadonlySet<string>;
+  },
   content: string,
   filename: string,
   owner: BundledWorkflowOwner | undefined,
-  declaration: string | undefined
+  /** The pack's declaration text and schemas, when read from its folder; else the embedded pack's. */
+  resources?: BundledPackResources
 ): ParseResult {
   const { providers, configuredEnvNames } = context;
   if (owner === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
+  const { declaration, schemas } = resources ?? embeddedPackResources(owner.pack);
   let declared: PackDeclaration;
   try {
     declared =
@@ -127,11 +146,10 @@ function parseBundledWorkflow(
       error: { filename, error: error.message, errorType: 'validation_error' },
     };
   }
-  const { warnings = [], ...settings } = declared;
+  const { warnings = [], groups: _layout, ...settings } = declared;
   const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
-    key: owner.pack,
-    source: 'bundled',
-    ...settings,
+    pack: { key: owner.pack, source: 'bundled', ...settings },
+    schemas,
   });
   return parsed.workflow ? { ...parsed, warnings: [...parsed.warnings, ...warnings] } : parsed;
 }
@@ -146,29 +164,36 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
   const workflows = new Map<string, ParsedWorkflowFile>();
   const errors: WorkflowLoadError[] = [];
 
+  const packs = new Map<string, BundledPackResources>();
   for (const [name, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[name];
     if (path === undefined) throw new Error(`Bundled workflow "${name}" has no source path.`);
     const filename = basename(path);
     const owner = BUNDLED_WORKFLOW_OWNERS[name];
-    const declaration =
-      owner === undefined
-        ? undefined
-        : BUNDLED_SCRIPT_PACKS[owner.pack]?.files[PACK_DECLARATION_PATH];
-    const result = parseBundledWorkflow(context, content, filename, owner, declaration);
+    let pack = owner === undefined ? undefined : packs.get(owner.pack);
+    if (pack === undefined && owner !== undefined) {
+      pack = embeddedPackResources(owner.pack);
+      warnUnusableSchemas(owner.pack, pack.schemas);
+      packs.set(owner.pack, pack);
+    }
+    const result = parseBundledWorkflow(context, content, filename, owner, pack);
     if (!result.workflow) {
       // Bundled workflows should ALWAYS be valid - this indicates a build-time error
       getLog().error({ filename }, 'bundled_workflow_parse_failed');
       errors.push(result.error);
       continue;
     }
-    if (owner !== undefined) {
-      qualifyWorkflowResources(result.workflow, { source: 'bundled', ...owner });
-    }
-    workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
+    workflows.set(
+      filename,
+      parsedWorkflowFile(
+        result.workflow,
+        result.warnings,
+        undefined,
+        owner && { source: 'bundled', ...owner }
+      )
+    );
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
-
   return { workflows, errors };
 }
 
@@ -179,30 +204,63 @@ async function loadLiveBundle(
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   const sources = (await collectInstalledBundleSources(appWorkflowsPath)) ?? [];
-  const declarations = new Map<string, string>();
-  for (const file of sources) {
-    if (file.kind === 'pack-file' && file.packPath === PACK_DECLARATION_PATH) {
-      declarations.set(file.pack, await readBundleContent(file));
-    }
-  }
+  const packs = new Map<string, BundledPackResources>();
   for (const file of sources) {
     if (file.kind !== 'workflow') continue;
     const filename = basename(file.sourcePath);
+    let pack = packs.get(file.owner.pack);
+    if (pack === undefined) {
+      pack = await livePackResources(appWorkflowsPath, sources, file.owner.pack);
+      packs.set(file.owner.pack, pack);
+    }
     const parsed = parseBundledWorkflow(
       context,
       await readBundleContent(file),
       filename,
       file.owner,
-      declarations.get(file.owner.pack)
+      pack
     );
     if (!parsed.workflow) {
       result.errors.push(parsed.error);
       continue;
     }
-    qualifyWorkflowResources(parsed.workflow, { source: 'bundled', ...file.owner });
-    result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
+    result.workflows.set(
+      filename,
+      parsedWorkflowFile(parsed.workflow, parsed.warnings, resolve(file.sourcePath), {
+        source: 'bundled',
+        ...file.owner,
+      })
+    );
   }
   return result;
+}
+
+/** A bundled pack's settings declaration text, and its schemas read through the pack lookup. */
+interface BundledPackResources {
+  readonly declaration: string | undefined;
+  readonly schemas: PackSchemaCatalog;
+}
+
+function embeddedPackResources(pack: string): BundledPackResources {
+  const files = embeddedPackFiles(pack);
+  return { declaration: files.files[PACK_DECLARATION_PATH], schemas: embeddedPackSchemas(files) };
+}
+
+async function livePackResources(
+  root: string,
+  sources: readonly BundleSourceFile[],
+  pack: string
+): Promise<BundledPackResources> {
+  const declarationFile = sources.find(
+    file =>
+      file.kind === 'pack-file' && file.pack === pack && file.packPath === PACK_DECLARATION_PATH
+  );
+  const schemas = await loadPackSchemas(directoryPackFiles(join(root, pack)));
+  warnUnusableSchemas(pack, schemas);
+  return {
+    declaration: declarationFile ? await readBundleContent(declarationFile) : undefined,
+    schemas,
+  };
 }
 
 /** A capture's inventory belongs to that run, including packs no longer shipped. */
@@ -210,7 +268,7 @@ async function loadCapturedBundle(
   context: WorkflowParseContext,
   appWorkflowsPath: string
 ): Promise<DirLoadResult> {
-  await access(appWorkflowsPath);
+  await context.files.access(appWorkflowsPath);
   // A capture taken by a build that still shipped flat defaults holds them here.
   const appDefaultsPath = join(appWorkflowsPath, 'defaults');
   return mergeScopeResults(
@@ -227,7 +285,7 @@ export async function loadGlobalScope(context: DiscoveryContext, files: ScopeFil
   const homeWorkflowPath = context.roots.globalWorkflows;
   getLog().debug({ homeWorkflowPath }, 'searching_home_workflows');
   try {
-    await access(homeWorkflowPath);
+    await context.files.access(homeWorkflowPath);
     const homeResult = await loadScopeDirectory(
       context,
       homeWorkflowPath,
@@ -290,7 +348,7 @@ export async function loadProjectScope(
 
   // Surface repo workflow errors to users (these are actionable)
   context.allErrors.push(...repoResult.errors);
-  await warnDeprecatedRepoDefaults(join(workflowPath, 'defaults'));
+  await warnDeprecatedRepoDefaults(context.files, join(workflowPath, 'defaults'));
 }
 
 async function loadRepoWorkflows(
@@ -298,7 +356,7 @@ async function loadRepoWorkflows(
   workflowPath: string
 ): Promise<DirLoadResult> {
   try {
-    await access(workflowPath);
+    await context.files.access(workflowPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {
@@ -322,7 +380,7 @@ async function addSourcePack(
 ): Promise<void> {
   let pack: SourcePackFolder | null;
   try {
-    pack = await sourcePackFolder(projectRoot);
+    pack = await sourcePackFolder(projectRoot, context.files);
   } catch (error) {
     into.errors.push({
       filename: join(projectRoot, PLUGIN_MANIFEST_FILE),
@@ -340,19 +398,51 @@ async function addSourcePack(
   if (pack === null) return;
   getLog().debug({ pack: pack.name, packDir: pack.dir }, 'source_pack_folder_found');
   const packaged: DirLoadResult = { workflows: new Map(), errors: [] };
-  await addPackToScope(context, packaged, new Set(), {
+  const files = await addPackToScope(context, packaged, new Set(), {
     name: pack.name,
     path: pack.dir,
     source: 'project',
+    ...(pack.owner !== undefined
+      ? { published: await publishedIdentity(context, pack.owner, pack.name) }
+      : {}),
   });
+  // As `plugin add` and an installed pack do, a declared entrypoint the pack layout does
+  // not load is an error, so local validation fails where installing would.
+  for (const [entry, path] of Object.entries(pack.entrypoints)) {
+    if (files.some(file => `${file.folder}/${file.filename}` === path)) continue;
+    packaged.errors.push({
+      filename: path,
+      error: `Entrypoint '${entry}' in ${PLUGIN_MANIFEST_FILE} names ${path}, which did not load as a workflow of pack '${pack.name}'.`,
+      errorType: 'validation_error',
+    });
+  }
   mergeScopeResults(into, packaged);
 }
 
+/**
+ * The `<owner>/<name>` a source pack folder declares, with the owner spelled as an installed
+ * copy's receipt spells it (`isPublishedAs`), so the installed pack's settings file carries
+ * the receipt's spelling. The installer allows one pack per owner and name, ignoring case, so
+ * at most one matches. Listing errors are discovery's to report with the installed scope.
+ */
+async function publishedIdentity(
+  context: DiscoveryContext,
+  owner: string,
+  name: string
+): Promise<PublishedPackIdentity> {
+  const { packs } = await listInstalledPacks(context.roots.installed);
+  const installed = packs.find(pack => isPublishedAs({ owner, name }, pack));
+  return { owner: installed?.owner ?? owner, name };
+}
+
 /** Warn about deprecated non-prefixed defaults in the repo's defaults folder. */
-async function warnDeprecatedRepoDefaults(repoDefaultsPath: string): Promise<void> {
+async function warnDeprecatedRepoDefaults(
+  files: WorkflowFiles,
+  repoDefaultsPath: string
+): Promise<void> {
   try {
-    await access(repoDefaultsPath);
-    const defaultEntries = await readdir(repoDefaultsPath);
+    await files.access(repoDefaultsPath);
+    const defaultEntries = await files.readdir(repoDefaultsPath);
     const oldDefaults = defaultEntries.filter(f => isYamlFile(f) && !f.startsWith('archon-'));
     if (oldDefaults.length > 0) {
       getLog().warn(

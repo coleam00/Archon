@@ -99,26 +99,42 @@ export type PackSettingSpec =
   | (PackSettingBase & { readonly type: 'string' | 'bool' | 'list' })
   | (PackSettingBase & { readonly type: 'enum'; readonly values: readonly string[] });
 
+/** A pack's identity as published: installed, it is `<owner>/<name>`. */
+export interface PublishedPackIdentity {
+  readonly owner: string;
+  readonly name: string;
+}
+
 /**
  * The pack a discovered workflow belongs to. Set by discovery, never by YAML: a workflow
  * file cannot claim a pack it was not loaded from.
  *
- * `key` names the pack's settings: the scope folder name for a project, home or bundled
- * pack, and `<owner>.<manifest name>` for an installed one (never its install path).
- * `source` is the scope it was loaded from. Together they locate the pack's directory
+ * `key` names the pack for discovery and its resources: the scope folder name for a
+ * project, home or bundled pack, the manifest name for a pack folder given as the source,
+ * and `<owner>.<manifest name>` for an installed one (never its install path).
+ * `published` is the pack's `<owner>/<name>` when it is known: an installed pack's receipt
+ * owner and manifest name, or the `owner` a source pack folder's manifest declares and its
+ * name. The project settings file is keyed by `published` when it is set and by `key`
+ * otherwise (`packSettingsKey`), so a folder run of a published pack reads the installed
+ * pack's file.
+ * `source` is the scope it was loaded from. With `key` it locates the pack's directory
  * under whichever source roots a run reads (`packDirectory`); the path itself is not
  * stored, because a run's capture moves after discovery reads it.
  * `settings` is the pack's declaration, absent when the pack declares none.
  * `bindings` is the trigger bindings the pack recommends, by id; no run reads them.
  * `forge` is what the pack's workflows need from the forge; a fresh run of any of them is
  * refused at start when the run's repository cannot serve it.
+ * `deprecated` is the pack's deprecation message: a top-level run of any of its workflows gives
+ * it as a notice, and the workflow list marks them. It never blocks a run.
  */
 export interface WorkflowPack {
   readonly key: string;
   readonly source: WorkflowSource;
+  readonly published?: PublishedPackIdentity;
   readonly settings?: Readonly<Record<string, PackSettingSpec>>;
   readonly bindings?: Readonly<Record<string, PackBinding>>;
   readonly forge?: PackForgeNeeds;
+  readonly deprecated?: string;
 }
 
 /**

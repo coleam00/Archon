@@ -10,6 +10,9 @@ import {
   forgeManifestSchema,
   type ChatManifest,
   type ChatReceipt,
+  pluginCompanionAsset,
+  pluginExecutableFile,
+  pluginInstalledFiles,
   pluginReleaseAsset,
   PLUGIN_MANIFEST_FILE,
   pluginManifestSchema,
@@ -81,7 +84,7 @@ describe('keys this Archon does not know', () => {
       'compatibility.archon: Invalid input: expected string, received number'
     );
     expect(failure({ ...pack, entrypoints: { review: '../x/y.yaml' } })).toBe(
-      'entrypoints.review: must be <workflow folder>/<file>.yaml; entrypoints.review: must stay inside its workflow folder'
+      'entrypoints.review: must be [<group>/]<workflow folder>/<file>.yaml; entrypoints.review: must stay inside its workflow folder'
     );
     expect(failure({ ...pack, schemaVersion: 2 })).toBe('schemaVersion: Invalid input: expected 1');
   });
@@ -113,13 +116,18 @@ describe('workflow-pack manifest', () => {
 
   test('accepts entrypoints that each name one workflow folder YAML', () => {
     expect(pluginManifestSchema.safeParse(pack).success).toBe(true);
+    // A workflow folder may sit one group folder deep (#7302).
+    const grouped = { ...pack, entrypoints: { main: 'flows/main/main.yaml' } };
+    expect(pluginManifestSchema.safeParse(grouped).success).toBe(true);
   });
 
   test('refuses entrypoints discovery could not load as one packaged workflow', () => {
     for (const entrypoints of [
       {},
       { review: 'review.yaml' },
-      { review: 'review/nested/review.yaml' },
+      { review: 'flows/review/nested/review.yaml' },
+      { review: 'flows/../review/review.yaml' },
+      { review: '.flows/review/review.yaml' },
       { review: '../review/review.yaml' },
       { review: 'review/../x.yaml' },
       { review: '.shared/review.yaml' },
@@ -136,6 +144,18 @@ describe('workflow-pack manifest', () => {
     const skill = { name: 'review-kit', path: 'skills/review-kit' };
     expect(pluginManifestSchema.parse({ ...pack, skill })).toEqual({ ...pack, skill } as never);
     expect(unknownManifestKeys({ ...pack, skill })).toEqual([]);
+  });
+
+  test('declares an optional owner, a GitHub owner, that validate does not call unknown', () => {
+    expect(pluginManifestSchema.parse({ ...pack, owner: 'acme-co' })).toEqual({
+      ...pack,
+      owner: 'acme-co',
+    } as never);
+    expect(unknownManifestKeys({ ...pack, owner: 'acme-co' })).toEqual([]);
+    expect(pluginManifestSchema.parse(pack)).toEqual(pack as never);
+    for (const owner of ['', 'a.b', 'a/b', '-acme']) {
+      expect(pluginManifestSchema.safeParse({ ...pack, owner }).success).toBe(false);
+    }
   });
 
   test('refuses a skill path outside the pack and the names of Archon skill folders', () => {
@@ -189,6 +209,59 @@ describe('forge release asset', () => {
       'archon-forge-github-windows-x64.exe'
     );
     expect(() => pluginReleaseAsset('archon-forge-github', 'bun-freebsd-x64')).toThrow();
+  });
+
+  test('names the installed executable file for a platform', () => {
+    const executable = { executable: 'archon-provider-example' };
+    expect(pluginExecutableFile(executable, 'win32')).toBe('archon-provider-example.exe');
+    expect(pluginExecutableFile(executable, 'linux')).toBe('archon-provider-example');
+    expect(pluginExecutableFile(executable, 'darwin')).toBe('archon-provider-example');
+  });
+});
+
+describe('companion files', () => {
+  const provider = {
+    schemaVersion: 1,
+    kind: 'provider',
+    name: 'provider-example',
+    description: 'Example provider',
+    executable: 'archon-provider-example',
+  };
+
+  test('a provider manifest declares file names that stay beside the executable', () => {
+    const accepted = { ...provider, companions: ['photon_rs_bg.wasm', 'data.v2.bin'] };
+    expect(pluginManifestSchema.parse(accepted)).toMatchObject(accepted);
+    expect(unknownManifestKeys(accepted)).toEqual([]);
+    // Only providers declare companions; another kind does not know the key.
+    expect(unknownManifestKeys({ ...manifest, companions: ['photon_rs_bg.wasm'] })).toEqual([
+      'companions',
+    ]);
+    for (const companions of [
+      ['lib/photon.wasm'],
+      ['..\\photon.wasm'],
+      ['..'],
+      ['.photon.wasm'],
+      ['photon'],
+      ['installed'],
+      ['archon-forge-other.wasm'],
+      ['photon.wasm', 'photon.wasm'],
+    ]) {
+      expect(pluginManifestSchema.safeParse({ ...provider, companions }).success).toBe(false);
+    }
+  });
+
+  test('install beside the executable under their own name, released once for every target', () => {
+    const pi = { executable: 'archon-provider-pi', companions: ['photon_rs_bg.wasm'] };
+    expect(pluginInstalledFiles(pi, 'win32')).toEqual([
+      'archon-provider-pi.exe',
+      'photon_rs_bg.wasm',
+    ]);
+    expect(pluginInstalledFiles({ executable: 'archon-provider-pi' }, 'linux')).toEqual([
+      'archon-provider-pi',
+    ]);
+    expect(pluginCompanionAsset(pi.executable, 'photon_rs_bg.wasm')).toBe(
+      'archon-provider-pi-photon_rs_bg.wasm'
+    );
   });
 });
 
@@ -309,7 +382,7 @@ describe('chat manifests and receipts', () => {
     id: 'slack',
     displayName: 'Example',
     version: '1',
-    capabilities: { defaultWorkflowDispatch: 'background', resultFooter: true, runEvents: true },
+    capabilities: { resultFooter: true, runEvents: true },
     policy: { workspaceRetention: 'retain', streaming: { defaultMode: 'batch', envVar: 'STREAM' } },
     allowlist: { envVar: 'ALLOWED' },
     workflowCommand: { prefix: '/workflow ' },

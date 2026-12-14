@@ -274,6 +274,34 @@ it.each([false, true])(
 );
 
 it.each([
+  { saved: -0.5, increment: 0.25 },
+  { saved: 0, increment: 0.25 },
+  { saved: 0.1, increment: 0.15 },
+])(
+  'charges a resumed child from its saved cumulative cost of $saved only when it counts',
+  async ({ saved, increment }) => {
+    const snapshot = await foldDagResumeSnapshot(
+      [
+        {
+          step_name: 'sub',
+          event_type: 'node_failed',
+          data: {
+            type: 'workflow',
+            child_run_id: 'child',
+            cost_usd: saved,
+            child_usage: [{ childRunId: 'child', costUsd: saved }],
+          },
+        },
+      ],
+      'parent'
+    );
+    const next = unreportedChildUsage({ costUsd: 0.25 }, snapshot.reportedChildUsage, 'child');
+    expect(next.costUsd).toBeCloseTo(increment);
+    expect((snapshot.costUsd ?? 0) + (next.costUsd ?? 0)).toBeCloseTo(0.25);
+  }
+);
+
+it.each([
   {
     measured: { costUsd: 0 },
     expected: { costUsd: 0, tokens: { input: 7, output: 3, cacheRead: 5 } },

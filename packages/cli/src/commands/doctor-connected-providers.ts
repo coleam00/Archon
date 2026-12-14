@@ -1,5 +1,6 @@
 import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
 import type { CheckResult } from './doctor-check';
+import { resolveCliUserId } from '../utils/cli-user';
 
 export interface ProviderDeps {
   listUserProviderKeys: (
@@ -8,11 +9,8 @@ export interface ProviderDeps {
   getStoredCredentialStatus: (userId: string, vendor: string) => Promise<CredentialStatus>;
   // `platform` is the literal 'cli' — this check resolves the CLI identity only,
   // and narrowing it keeps the real (platform-union-typed) db fn assignable here.
-  findOrCreateUserByPlatformIdentity: (
-    platform: 'cli',
-    id: string,
-    name: string
-  ) => Promise<{ id: string }>;
+  // Read-only: a diagnostic must not create the user it is checking.
+  findUserByPlatformIdentity: (platform: 'cli', id: string) => Promise<{ id: string } | null>;
 }
 
 /** One line for a connected credential: its state, and what to do when it fails. */
@@ -42,8 +40,9 @@ function describeStoredCredential(
  * would use it: decrypt, and refresh an expired OAuth grant. A rotation is saved
  * only while the original credential remains stored.
  * Fails when a credential cannot be used and warns when one could not be verified.
- * Skips when there is no CLI identity, nothing is connected, or the database cannot
- * be read, so a DB hiccup does not make `archon doctor` exit non-zero.
+ * Skips when there is no CLI identity, nothing is connected (including an identity with
+ * no user yet: the check never creates one), or the database cannot be read, so a DB
+ * hiccup does not make `archon doctor` exit non-zero.
  */
 export async function checkConnectedProviders(
   env: NodeJS.ProcessEnv = process.env,
@@ -51,7 +50,7 @@ export async function checkConnectedProviders(
   loadDeps: () => Promise<ProviderDeps> = loadProviderDeps
 ): Promise<CheckResult> {
   const label = 'AI credentials';
-  const cliId = env.ARCHON_USER_ID || env.USER || env.USERNAME;
+  const cliId = resolveCliUserId(env);
   if (!cliId) {
     return { label, status: 'skip', message: 'no CLI identity (set ARCHON_USER_ID or USER)' };
   }
@@ -67,9 +66,10 @@ export async function checkConnectedProviders(
   }
   let checked: { row: { provider: string; kind: string }; status: CredentialStatus }[];
   try {
-    const user = await deps.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-    const rows = await deps.listUserProviderKeys(user.id);
-    if (rows.length === 0) {
+    // No user yet means nothing was ever connected for this identity.
+    const user = await deps.findUserByPlatformIdentity('cli', cliId);
+    const rows = user ? await deps.listUserProviderKeys(user.id) : [];
+    if (!user || rows.length === 0) {
       return {
         label,
         status: 'skip',
@@ -107,6 +107,6 @@ export async function loadProviderDeps(): Promise<ProviderDeps> {
   return {
     listUserProviderKeys,
     getStoredCredentialStatus,
-    findOrCreateUserByPlatformIdentity: userDb.findOrCreateUserByPlatformIdentity,
+    findUserByPlatformIdentity: userDb.findUserByPlatformIdentity,
   };
 }

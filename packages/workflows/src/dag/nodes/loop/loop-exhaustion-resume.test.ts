@@ -9,6 +9,9 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 // `on_exhausted: complete` across a real store: what the first pass records is what a
 // resume reads back, and an answer that extends the limit is judged at the new limit.
@@ -113,7 +116,7 @@ test('an answer past the limit runs one iteration, and its exhaustion completes 
         id: 'grp',
         loop_group: {
           max_iterations: 1,
-          until: 'DONE',
+          until_bash: 'false',
           on_exhausted: 'complete',
           nodes: [
             { id: 'work', prompt: 'Produce a value' },

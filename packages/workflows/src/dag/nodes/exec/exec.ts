@@ -34,14 +34,5 @@ export async function runExecNode(
       }),
     iteration
   );
-  return assertCheckoutUntouched(
-    node,
-    ctx.cwd,
-    excludes,
-    treeBefore,
-    output,
-    ctx.deps,
-    ctx.logDir,
-    ctx.guardedLayerSnapshots
-  );
+  return assertCheckoutUntouched(ctx, node, excludes, treeBefore, output);
 }

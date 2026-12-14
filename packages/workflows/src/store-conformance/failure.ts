@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { DETACHED_LAUNCH_METADATA_KEY, executionClaim } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
-import { approval } from './fixtures';
+import { pauseAtAttention } from './fixtures';
 
 export function describeExecutionFailureConformance(getHarness: () => WorkflowStoreHarness): void {
   for (const condition of ['detached', 'pending', 'combined'] as const) {
@@ -33,7 +33,7 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         });
         if (state !== 'pending' && state !== 'wrong token' && state !== 'missing') {
           await store.claimPendingWorkflowRun(run.id);
-          if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+          if (state === 'paused') await pauseAtAttention(store, run.id);
           if (state === 'completed') await store.completeWorkflowRun(run.id, { duration_ms: 0 });
           if (state === 'failed') await store.failWorkflowRun(run.id, 'first failure');
           if (state === 'cancelled') await store.cancelWorkflowRun(run.id);
@@ -90,18 +90,18 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         const run = await store.createWorkflowRun({ workflow_name: 'signal', user_message: '' });
         await store.claimPendingWorkflowRun(run.id);
         if (claimedBefore) {
-          await store.pauseWorkflowRun(run.id, approval);
+          await pauseAtAttention(store, run.id);
           await store.resumeWorkflowRun(run.id);
         }
         const predecessor = await store.getWorkflowRun(run.id);
         if (!predecessor) throw new Error('Missing predecessor');
         const expectedExecutionClaim = executionClaim(predecessor.metadata);
         if (state === 'successor') {
-          await store.pauseWorkflowRun(run.id, approval);
+          await pauseAtAttention(store, run.id);
           await store.resumeWorkflowRun(run.id);
         } else if (state === 'pending') {
           await store.updateWorkflowRun(run.id, { status: 'pending' });
-        } else if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+        } else if (state === 'paused') await pauseAtAttention(store, run.id);
         else if (state === 'completed') await store.completeWorkflowRun(run.id, { duration_ms: 0 });
         else if (state === 'failed') await store.failWorkflowRun(run.id, 'earlier failure');
         else if (state === 'cancelled') await store.cancelWorkflowRun(run.id);
@@ -145,7 +145,7 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       const { store } = harness;
       const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
       if (state !== 'pending') await store.claimPendingWorkflowRun(run.id);
-      if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+      if (state === 'paused') await pauseAtAttention(store, run.id);
       const before = await store.getWorkflowRun(run.id);
       const events = await store.listWorkflowEvents(run.id);
       expect(
@@ -161,6 +161,34 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         expect(await store.getWorkflowRun(run.id)).toEqual(before);
         expect(await store.listWorkflowEvents(run.id)).toEqual(events);
       }
+    }
+  );
+  // Its failure stops no item, so attention lists it by this key (`runFailedMetadata`). A
+  // child's failure is its parent's to tell.
+  test.each(['top-level', 'child'] as const)(
+    'a failure on no item records run_failed only on a top-level run, until a resume (%s)',
+    async role => {
+      const { store } = getHarness();
+      const parent =
+        role === 'child'
+          ? await store.createWorkflowRun({ workflow_name: 'parent', user_message: '' })
+          : undefined;
+      const run = await store.createWorkflowRun({
+        workflow_name: 'inspect',
+        user_message: '',
+        ...(parent === undefined ? {} : { parent_run_id: parent.id }),
+      });
+      const expected = role === 'top-level' ? true : undefined;
+      const recorded = async (): Promise<unknown> =>
+        (await store.getWorkflowRun(run.id))?.metadata.run_failed;
+      await store.claimPendingWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'first');
+      expect(await recorded()).toBe(expected);
+      await store.resumeWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'second');
+      expect(await recorded()).toBe(expected);
     }
   );
 }

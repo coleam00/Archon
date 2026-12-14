@@ -13,8 +13,9 @@ import {
   type WaitNode,
 } from '../../schemas';
 import type { AttentionOption } from '../../schemas/wait-node';
-import { stubFor, type DryRunContext } from '../context';
+import { hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
+import { nodeTypeName } from '../../node-type-name';
 
 export function simulateWait(
   node: WaitNode,
@@ -29,8 +30,8 @@ export function simulateWait(
   // An authored stub answers an attention wait, as an answer completes it in a real
   // run. Without one the simulation stops where the run would pause.
   const answer =
-    condition.kind === 'attention' && Object.hasOwn(ctx.stubs, node.id)
-      ? stubFor(node, ctx)
+    condition.kind === 'attention' && hasAuthoredStub(node, ctx)
+      ? stubFor(node, ctx, iteration)
       : undefined;
   if (answer !== undefined) {
     const hydrated = completedOutput(
@@ -42,7 +43,7 @@ export function simulateWait(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'wait',
+      nodeType: nodeTypeName(node),
       state: 'stubbed',
       reason: 'answered by stub',
       resolvedText,
@@ -55,7 +56,7 @@ export function simulateWait(
   outputs.set(node.id, { state: 'pending', output: '' });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: 'wait',
+    nodeType: nodeTypeName(node),
     state: 'paused',
     reason: 'durable wait',
     ...(resolvedText !== undefined ? { resolvedText } : {}),

@@ -1,13 +1,12 @@
 /**
- * Detects new run attention: gates, overdue tools, and terminal states. The console
+ * Detects new run attention: attention waits, overdue tools, and terminal states. The console
  * alerts once per occurrence (#1699).
  *
  * The dashboard stream only says "run X changed". Its payloads are not a reliable
- * transition log: the in-process emitter and the DB poller both deliver the same
- * transition, the poller can deliver a stale `running` after the emitter already
- * reported `failed`, and a fresh connection replays events buffered before the page
- * loaded. So the watcher treats an event as a cue to fetch the run, and compares
- * the authoritative state against the last state it saw for that run.
+ * transition log: they are best-effort cues mapped from stored events, and a fresh
+ * connection replays events buffered before the page loaded. So the watcher treats
+ * an event as a cue to fetch the run, and compares the authoritative state against
+ * the last state it saw for that run.
  */
 import type { Run } from '../primitives/run';
 
@@ -22,7 +21,6 @@ function attentionState(run: RunState): AttentionState {
       return attention.calls.map(call =>
         JSON.stringify([call.streamId, call.toolCallId, call.raisedAt])
       );
-    case 'awaiting_response':
     case 'attention':
       return [JSON.stringify([attention.kind, attention.occurrence])];
     case 'terminal':

@@ -45,7 +45,7 @@ export interface ResolveFolderBackendOptions {
  *   container (no silent container→host downgrade).
  */
 // Overloads: a `container: true` selection returns the CONCRETE ContainerBackend
-// (its Phase C write-back methods are required on that type), so the CLI can pass
+// (its write-back methods are required on that type), so the CLI can pass
 // it straight into the engine's write-back port without a runtime narrowing.
 export function resolveFolderBackend(
   codebase: BackendPrepareRequest['codebase'],

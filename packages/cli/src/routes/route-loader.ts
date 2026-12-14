@@ -40,9 +40,6 @@ function installProviderProcessErrorHandlers(
 export async function registerProviders(): Promise<void> {
   if (providersRegistered) return;
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
-  const { setDeprecationReporter } = await import('@archon/providers');
-  // stderr, like a deprecated workflow's notice: it survives --json's log silencing.
-  setDeprecationReporter((_provider, notice) => console.warn(notice));
   if (BUNDLED_IS_BINARY) {
     const { claimPiExtensionProcessError } = await import(
       '@archon/providers/pi/extension-error-broker'
@@ -53,9 +50,14 @@ export async function registerProviders(): Promise<void> {
   providersRegistered = true;
 }
 
+/**
+ * Whether this install uses the database store. Reads only the `store` setting: the rest of
+ * the config file is the command's to load, so `archon doctor` and the settings repair
+ * commands still run on a file with an invalid setting elsewhere.
+ */
 export async function usesDatabaseStore(): Promise<boolean> {
-  const { loadStoreSelection } = await import('@archon/core/config/store-selection');
-  return (await loadStoreSelection()) === 'database';
+  const { loadStoreKindSetting } = await import('@archon/core/config/store-selection');
+  return (await loadStoreKindSetting()) === 'database';
 }
 
 /** Records that this invocation opened the database, so `closeDb` closes it. */
@@ -67,17 +69,21 @@ export async function loadRoute<T>(
   loader: () => Promise<T>,
   options: { providers?: false; database?: boolean } = {}
 ): Promise<T> {
-  const [{ setPlatformPolicies }, { defaultPlatformPolicies }, { loadPlatformPolicies }] =
-    await Promise.all([
-      import('@archon/core/platforms/registry'),
-      import('@archon/adapters/platform-policies'),
-      import('@archon/core/platforms/chat-plugins'),
-    ]);
-  setPlatformPolicies(await loadPlatformPolicies(getPluginsPath(), defaultPlatformPolicies));
+  const [
+    { setPlatformPolicies },
+    { defaultPlatformPolicies },
+    { loadChatPlugins, platformPolicies },
+  ] = await Promise.all([
+    import('@archon/core/platforms/registry'),
+    import('@archon/adapters/platform-policies'),
+    import('@archon/core/platforms/chat-plugins'),
+  ]);
+  setPlatformPolicies(
+    platformPolicies(defaultPlatformPolicies, await loadChatPlugins(getPluginsPath()))
+  );
   if (options.providers !== false) await registerProviders();
   if (options.database) {
-    const { loadStoreSelection } = await import('@archon/core/config/store-selection');
-    if ((await loadStoreSelection()) === 'files') {
+    if (!(await usesDatabaseStore())) {
       const { FileStoreUnsupportedError: fileStoreUnsupportedError } = await import(
         '@archon/workflows/file-store'
       );

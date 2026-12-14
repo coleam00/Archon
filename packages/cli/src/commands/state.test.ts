@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { canonicalizeProjectPath, getProjectStoragePaths } from '@archon/paths';
+import { getProjectStoragePaths } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { stateCommand, type StateCommandOptions } from './state';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 
@@ -23,7 +24,7 @@ async function fixture() {
   const root = track(mkdtempSync(join(tmpdir(), 'state-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(track, records);
   const host = {
     records,
     deps: {
@@ -319,7 +320,7 @@ test('an operator write records the CLI surface in the registered folder project
   if (alias !== folder) symlinkSync(folder, alias);
   await host.records.codebases.createCodebase({
     name: 'Ops',
-    default_cwd: await canonicalizeProjectPath(folder),
+    default_cwd: await canonicalPath(folder),
     kind: 'folder',
   });
   expect(
@@ -368,7 +369,7 @@ test('operator state from a folder descendant inside Git belongs only to the fol
   expect(spawnSync('git', ['init', '-q', root]).status).toBe(0);
   await host.records.codebases.createCodebase({
     name: 'owner/repo',
-    default_cwd: await canonicalizeProjectPath(root),
+    default_cwd: await canonicalPath(root),
     kind: 'repo',
   });
   const folder = join(root, 'ops');
@@ -376,7 +377,7 @@ test('operator state from a folder descendant inside Git belongs only to the fol
   mkdirSync(descendant, { recursive: true });
   await host.records.codebases.createCodebase({
     name: 'Ops',
-    default_cwd: await canonicalizeProjectPath(folder),
+    default_cwd: await canonicalPath(folder),
     kind: 'folder',
   });
   expect(

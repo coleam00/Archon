@@ -4,7 +4,7 @@ import { createLogger } from '@archon/paths';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
-import { errorSchema } from './schemas/common.schemas';
+import { errorSchema, type ErrorResponse } from './schemas/common.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -28,11 +28,11 @@ export const WEB_AUTH_REQUIRED = jsonError(
 
 export function apiError(
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 422 | 500 | 503,
+  status: 400 | 401 | 403 | 404 | 409 | 415 | 422 | 500 | 503,
   message: string,
   detail?: string
 ): Response {
-  return c.json({ error: message, ...(detail ? { detail } : {}) }, status);
+  return c.json({ error: message, ...(detail ? { detail } : {}) } satisfies ErrorResponse, status);
 }
 
 /**

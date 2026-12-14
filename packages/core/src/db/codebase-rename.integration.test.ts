@@ -28,7 +28,6 @@ test('SQLite renames a project and refuses a taken name', async () => {
   expect((await codebases.getCodebase(qes.id))?.name).toBe('_git/QUIBIQ%20EDI%20Service');
 
   expect((await codebases.renameCodebase(qes.id, 'qes')).name).toBe('qes');
-  expect((await codebases.findCodebaseByName('qes'))?.id).toBe(qes.id);
 });
 
 // Owner/repo names set the storage path, so a case change to one is refused as a

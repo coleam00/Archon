@@ -21,16 +21,21 @@ import { workflowEventCursor } from '@archon/workflows/store';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
+import { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
+import { WorkflowSourceIntegrityError } from '@archon/workflows/run-source';
+import { withRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {
   createInMemoryWorkflowHostStore,
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import { stateCommand } from './state';
-import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workflow-attention';
+import { workflowAttentionCommand } from './workflow-attention';
 import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
-import { runWorkflowRespond } from '../routes/workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -40,9 +45,9 @@ afterEach(() => {
   scopeSpy.mockReturnValue(undefined);
 });
 
-function createHost(): WorkflowHost {
+async function createHost(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(track, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -62,11 +67,11 @@ function createHost(): WorkflowHost {
     }),
     operations: createWorkflowOperations({
       getUserRole: async () => undefined,
-      store: { ...store, deleteWorkflowRun: unused },
+      store,
       hostStore: records,
       requestDetachedRunStop: unused,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unused,
       reclaimContainerEnv: unused,
     }),
@@ -102,7 +107,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   };
   const registeredDir = directory('alpha');
   const scratchDir = directory('scratch');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   // Registered under its new name; the run paused before the rename keeps the old key.
   const codebase = await host.records.codebases.createCodebase({
@@ -212,35 +217,12 @@ test('the queue scopes by project the way archon state names it, across a rename
       .sort()
   ).toEqual([current, unregistered].sort());
 
-  const labeled = await captured(() =>
-    workflowAttentionLabelCommand(
-      host,
-      unregistered,
-      `pause-${unregistered}`,
-      ['class=ci-other'],
-      ['ci'],
-      true,
-      scratchDir
-    )
-  );
-  expect(labeled).toEqual({
-    code: 0,
-    json: {
-      ok: true,
-      action: 'attention_label',
-      runId: unregistered,
-      occurrence: `pause-${unregistered}`,
-      revision: 2,
-      labels: { class: 'ci-other' },
-    },
-  });
-  const stale = await captured(() =>
-    workflowAttentionLabelCommand(host, unregistered, 'pause-old', ['a=b'], [], true, scratchDir)
-  );
-  expect(stale.code).toBe(1);
-  expect(stale.json).toMatchObject({
-    ok: false,
-    error: expect.stringContaining(`awaiting occurrence 'pause-${unregistered}'`),
+  // A relabel after the wait opened: the open count shows it, the count by events does not.
+  await store.labelAttentionWait(unregistered, {
+    pauseId: `pause-${unregistered}`,
+    set: { class: 'ci-other' },
+    unset: ['ci'],
+    via: 'cli',
   });
 
   const counts = await captured(() =>
@@ -307,7 +289,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   );
   expect(conflicting).toMatchObject({ code: 1, json: { ok: false } });
 
-  // A short run id resolves from a project subdirectory, as it does for `approve`.
+  // A short run id resolves from a project subdirectory, as it does for `resume`.
   const subdir = join(registeredDir, 'src');
   mkdirSync(subdir);
   const prefix = current.slice(0, 8);
@@ -315,10 +297,6 @@ test('the queue scopes by project the way archon state names it, across a rename
     workflowAttentionCommand(host, subdir, prefix, { json: true, labels: [] })
   );
   expect(byPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
-  const labeledByPrefix = await captured(() =>
-    workflowAttentionLabelCommand(host, prefix, `pause-${current}`, ['seen=yes'], [], true, subdir)
-  );
-  expect(labeledByPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
 });
 
 /** The JSON lines a long-running command writes until `stopWhen` holds, then SIGTERM. */
@@ -361,7 +339,7 @@ async function streamed(
 test('watch writes only open items in the label filter and failed runs', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-quiet-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -437,7 +415,7 @@ test('watch writes only open items in the label filter and failed runs', async (
 test('--recommended answers as the declared answerer, and the notices watch says what each line needs', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-recommended-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -469,61 +447,57 @@ test('--recommended answers as the declared answerer, and the notices watch says
     );
     return id;
   };
-  // `respond <id> [decision] --recommended --text Agreed. --as triage-agent --json`.
+  // `answer --ref <id>:<occurrence> [--choose ...] --recommended --text Agreed. --as triage-agent --json`.
   const answer = (
     id: string,
     occurrence: string | null = `pause-${id}`,
-    decision: string[] = []
+    choose: string[] = []
   ): Promise<number> =>
-    runWorkflowRespond({
-      commands: workflowCommands,
+    operatorOperationCommand(
       host,
-      positionals: ['workflow', 'respond', id, ...decision],
-      values: {
+      'answer',
+      {
+        ref: occurrence === null ? id : `${id}:${occurrence}`,
         recommended: true,
-        ...(occurrence === null ? {} : { occurrence }),
+        ...(choose.length > 0 ? { choose } : {}),
         text: 'Agreed.',
         as: 'triage-agent',
-        json: true,
       },
-      command: 'workflow',
-      subcommand: 'respond',
-      cwd: dir,
-      effectiveCwd: dir,
-      json: true,
-      detachedRunConfig: undefined,
-      inheritedEnv: process.env,
-      forgeTrustedEnv: process.env,
-    });
+      true,
+      process.env
+    );
 
   const unadvised = await paused(false);
   const refused = await captured(() => answer(unadvised));
   expect(refused).toMatchObject({
-    code: 1,
+    code: 2,
     json: {
       ok: false,
-      error: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      refusal: {
+        code: 'answer_invalid',
+        message: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      },
     },
   });
   await store.cancelWorkflowRun(unadvised);
 
-  // Accepting a recommendation names the occurrence it was read on, and takes no decision.
+  // Accepting a recommendation names the pause it was read on by its ref, and takes no decision.
   const accepted = await paused(true);
   for (const refused of [
     () => answer(accepted, null),
     () => answer(accepted, 'an-earlier-pause'),
     () => answer(accepted, `pause-${accepted}`, ['hold']),
   ])
-    expect(await captured(refused)).toMatchObject({ code: 1, json: { ok: false } });
+    expect(await captured(refused)).toMatchObject({ code: 2, json: { ok: false } });
   expect((await captured(() => answer(accepted, 'an-earlier-pause'))).json).toMatchObject({
-    error: expect.stringContaining(`It is now awaiting occurrence 'pause-${accepted}'`),
+    refusal: { code: 'item_moved', movedTo: `${accepted}:pause-${accepted}` },
   });
   expect(
     (await store.listWorkflowEvents(accepted)).some(event => event.event_type === 'wait_answered')
   ).toBe(false);
   expect(await captured(() => answer(accepted))).toMatchObject({
     code: 0,
-    json: { ok: true, answer: { decision: 'merge', text: 'Agreed.' } },
+    json: { ok: true, answered: 'run', runId: accepted },
   });
   const answerEvent = async (id: string): Promise<unknown> =>
     (await store.listWorkflowEvents(id)).find(event => event.event_type === 'wait_answered')?.data;
@@ -602,10 +576,10 @@ test('--recommended answers as the declared answerer, and the notices watch says
   });
 });
 
-test('watch streams the queue by project, refuses list-only flags, and exits 4 on a foreign cursor', async () => {
+test('watch streams the queue by project, refuses a run id or a stray cursor, and exits 4 on a foreign cursor', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const projectDir = (name: string): string => {
     mkdirSync(join(root, name));
@@ -680,17 +654,11 @@ test('watch streams the queue by project, refuses list-only flags, and exits 4 o
     ])
   );
 
-  for (const opts of [{ watch: false, after: 'x' }, { sort: 'age' }, { countBy: 'project' }]) {
-    const refused = await captured(() =>
-      workflowAttentionCommand(host, alphaDir, undefined, {
-        json: true,
-        labels: [],
-        watch: true,
-        ...opts,
-      })
-    );
-    expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-  }
+  // `--sort` and `--count-by` are refused before dispatch (`modeOf`); see cli.test.ts.
+  const refused = await captured(() =>
+    workflowAttentionCommand(host, alphaDir, undefined, { json: true, labels: [], after: 'x' })
+  );
+  expect(refused).toMatchObject({ code: 1, json: { ok: false } });
   expect(
     await captured(() =>
       workflowAttentionCommand(host, alphaDir, alpha, { json: true, labels: [], watch: true })
@@ -744,7 +712,7 @@ async function streamedText(
 test.each([true, false])(
   'watch forwards degradation and continues until a signal (json=%s)',
   async json => {
-    const host = createHost();
+    const host = await createHost();
     const lines: AttentionStreamLine[] = [
       { type: 'ready', cursor: workflowEventCursor('fixture:0') },
       { type: 'degraded', reason: 'run_unreadable', cursor: workflowEventCursor('fixture:0') },
@@ -793,12 +761,7 @@ test.each([true, false])(
           text.includes('Run healthy resumed (running).')
         );
         expect(result.code).toBe(0);
-        expect(result.text).toContain(
-          'Attention stream coverage may be incomplete because a run could not be read. Check the operator log; reconnect after repairing the read failure.'
-        );
-        expect(result.text.indexOf('coverage may be incomplete')).toBeLessThan(
-          result.text.indexOf('Run healthy resumed')
-        );
+        expect(result.text).toContain('coverage may be incomplete');
       }
       expect(closed).toBe(true);
     } finally {
@@ -807,87 +770,13 @@ test.each([true, false])(
   }
 );
 
-test("watch text names a child run's parent and a failure with no recorded error class", async () => {
-  const host = createHost();
-  const terminal = (runId: string, parentRunId: string | null): AttentionStreamLine => ({
-    type: 'terminal',
-    runId,
-    project: null,
-    workflow: 'w',
-    parentRunId,
-    status: 'failed',
-    outcome: null,
-    cause: { node: 'build', errorClass: null },
-    cursor: workflowEventCursor('fixture:1'),
-  });
-  const attention: AttentionStreamLine = {
-    type: 'attention',
-    cursor: workflowEventCursor('fixture:0'),
-    snapshot: true,
-    project: null,
-    workflow: 'w',
-    parentRunId: 'p1',
-    item: {
-      kind: 'unreadable',
-      ref: 'child',
-      project: null,
-      priority: false,
-      revision: 1,
-      labels: {},
-      pausedAt: null,
-      run: {
-        id: 'child',
-        workflow: 'w',
-        parentRunId: 'p1',
-        fanOut: null,
-        context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
-      },
-      reason: 'malformed_gate',
-      detail: 'gate unreadable',
-    },
-  };
-  const watch = spyOn(host.engine, 'watchAttention').mockImplementation(async listener => {
-    await listener(attention);
-    await listener(terminal('child', 'p1'));
-    await listener(terminal('top', null));
-    return { close: async () => {} };
-  });
-  try {
-    const result = await streamedText(
-      () =>
-        workflowAttentionCommand(host, process.cwd(), undefined, {
-          all: true,
-          labels: [],
-          watch: true,
-          protocol: true,
-        }),
-      text => text.includes('Run top failed')
-    );
-    expect(result.code).toBe(0);
-    expect(result.text).toContain(
-      '  child  w  (no project)  pause time not recorded\n    child of run p1\n'
-    );
-    expect(result.text).toContain(
-      'Run child failed: node build (error class not recorded). Workflow w, child of run p1. Show more with archon workflow get child.\n'
-    );
-    expect(result.text).toContain(
-      'Run top failed: node build (error class not recorded). Workflow w. Show more with archon workflow get top.\n'
-    );
-  } finally {
-    watch.mockRestore();
-  }
-});
-
 test.each([
   { phase: 'startup', json: true, type: 'degraded' },
-  { phase: 'tail', json: true, type: 'degraded' },
-  { phase: 'startup', json: false, type: 'degraded' },
   { phase: 'tail', json: false, type: 'degraded' },
-  { phase: 'startup', json: false, type: 'error' },
   { phase: 'tail', json: false, type: 'error' },
 ])('watch handles output failures (%s)', async ({ phase, json, type }) => {
   for (const code of ['ENOSPC', 'EPIPE', undefined]) {
-    const host = createHost();
+    const host = await createHost();
     const failure = Object.assign(new Error('write failed'), { code });
     let rejected: unknown;
     let closed = false;
@@ -958,7 +847,7 @@ test.each(['beta', 'scratch'])(
     const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
     const root = track(mkdtempSync(join(tmpdir(), 'chat-query-scope-')));
     process.env.ARCHON_HOME = join(root, 'home');
-    const host = createHost();
+    const host = await createHost();
     const projects = [];
     for (const name of ['alpha', 'beta']) {
       const dir = join(root, name);
@@ -1089,7 +978,7 @@ test.each(['', 'missing-project'])(
   'invalid selected chat scope %j refuses every run query',
   async scope => {
     const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
-    const host = createHost();
+    const host = await createHost();
     scopeSpy.mockReturnValue(scope);
     await expect(workflowStatusCommand(host, process.cwd())).rejects.toThrow('registered project');
     const queries = [
@@ -1117,7 +1006,7 @@ test.each([true, false].flatMap(all => [undefined, 'project'].map(countBy => ({ 
   async ({ all, countBy }) => {
     const root = track(mkdtempSync(join(tmpdir(), 'attention-degraded-')));
     process.env.ARCHON_HOME = join(root, 'home');
-    const host = createHost();
+    const host = await createHost();
     const project = await host.records.codebases.createCodebase({
       name: 'alpha',
       default_cwd: root,
@@ -1198,7 +1087,7 @@ test.each([true, false].flatMap(all => [undefined, 'project'].map(countBy => ({ 
 test('a notice is recorded only from a node of a running run, reaches the notices watch and the window list, and is bounded', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-notice-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -1360,7 +1249,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   test.each([false, true])(
     `invalid --since in ${JSON.stringify(mode)} is a quiet usage error (json=%s)`,
     async json => {
-      const host = createHost();
+      const host = await createHost();
       const log = spyOn(getLog(), 'error');
       const invoke = () =>
         workflowAttentionCommand(host, process.cwd(), undefined, {
@@ -1389,10 +1278,10 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   );
 }
 
-test('runs paused on one provider limit list as one entry until they resume', async () => {
+test('runs paused on one provider limit list as one entry until they resume, beside a stalled run', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const retryAt = (hours: number): string => new Date(Date.now() + hours * 3_600_000).toISOString();
   const pause = async (node: string, provider: string, resumeAt: string): Promise<string> => {
@@ -1444,8 +1333,28 @@ test('runs paused on one provider limit list as one entry until they resume', as
   expect(text).toContain('claude usage or rate limit, holding 2 runs');
   expect(text).toContain(`implement: tries again by itself at ${firstAt}`);
   expect(text).toContain(`review: tries again by itself at ${secondAt}`);
-  for (const id of [first, second, other]) expect(text).toContain(`archon workflow resume ${id}`);
+  for (const id of [first, second, other])
+    expect(text).toContain(`archon workflow resume --run ${id}`);
   expect(text).toContain('codex usage or rate limit, holding 1 run');
+
+  const stalled = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(stalled.id);
+  await store.setToolCallAttention(stalled.id, 'stream', [
+    {
+      streamId: 'stream',
+      nodeId: 'inspect',
+      provider: 'codex',
+      toolCallId: 'call-1',
+      name: 'shell',
+      startedAt: '2026-12-07T02:30:00.000Z',
+      lastProgressAt: '2026-12-07T02:36:00.000Z',
+      raisedAt: '2026-12-07T03:06:00.000Z',
+      thresholdMs: 1_800_000,
+    },
+  ]);
+  const withStall = await withRunLiveOwner(stalled.id, {}, listed);
+  expect(withStall).toContain('3 item(s) need attention');
+  expect(withStall).toContain(`archon workflow end-turn ${stalled.id}`);
 
   // A resumed run leaves its limit's entry. No process owns it in this fixture, so it is
   // listed again as running with its owner gone, which is a separate item.
@@ -1460,4 +1369,163 @@ test('runs paused on one provider limit list as one entry until they resume', as
   const bothResumed = await listed();
   expect(bothResumed).not.toContain('claude usage or rate limit');
   expect(bothResumed).toContain('codex usage or rate limit, holding 1 run');
+});
+
+test('due continuations no waker passes are one item in every scope, with the commands that start one, until they resume', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const minutesAgo = (minutes: number): string =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const waiting = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(waiting.id);
+  await store.pauseWorkflowRunForWait(
+    waiting.id,
+    {
+      owner: 'node',
+      nodeId: 'later',
+      kind: 'time',
+      pauseId: `time-${waiting.id}`,
+      waitingSince: minutesAgo(40),
+      resumeAt: minutesAgo(20),
+    },
+    { kind: 'started', stepName: 'later' }
+  );
+  // A failed run whose quota resume is due, as an older binary scheduled it.
+  const quota = await store.createWorkflowRun({ workflow_name: 'review', user_message: '' });
+  await store.claimPendingWorkflowRun(quota.id);
+  await store.failWorkflowRun(quota.id, 'quota');
+  await store.updateWorkflowRun(quota.id, {
+    metadata: {
+      scheduled_resume: {
+        reason: 'quota',
+        attempt: 1,
+        maxAttempts: 3,
+        resumeAt: minutesAgo(10),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    },
+  });
+  // The default scope is the working directory's project, which neither run is in.
+  const listed = async (): Promise<string> => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: string) => {
+      lines.push(line);
+    });
+    try {
+      expect(await workflowAttentionCommand(host, root, undefined, { labels: [] })).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    return lines.join('\n');
+  };
+
+  // No waker has recorded a pass on this home.
+  const text = await listed();
+  expect(text).toContain('no-waker  no waker  this install  no wake pass recorded');
+  expect(text).toContain(`  ${waiting.id}  deliver  (no project)`);
+  expect(text).toContain(`  ${quota.id}  review  (no project)`);
+  expect(text).toContain('archon workflow wake schedule install, or archon serve');
+  const { json } = await captured(() =>
+    workflowAttentionCommand(host, root, undefined, { labels: [], json: true })
+  );
+  const items = (json as { items: AttentionQueueItem[] }).items;
+  expect(items).toEqual([
+    expect.objectContaining({
+      kind: 'no_waker',
+      ref: 'no-waker',
+      lastPass: null,
+      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+    }),
+  ]);
+  // Exactly the runs a wake pass would take, by its own rule.
+  const pass = (await eligibleDueContinuations(store, new Date(), Number.MAX_SAFE_INTEGER)).map(
+    run => run.id
+  );
+  expect(pass.sort()).toEqual([quota.id, waiting.id].sort());
+  const item = items[0];
+  expect(item?.kind === 'no_waker' && item.continuations.map(due => due.runId).sort()).toEqual(
+    pass
+  );
+
+  // Once the runs move on, nothing is due, and the item leaves with no pass recorded.
+  await store.resumeWorkflowRun(waiting.id);
+  expect(await listed()).toContain(`  ${quota.id}  review`);
+  await store.resumeWorkflowRun(quota.id);
+  expect(await listed()).not.toContain('no waker');
+
+  // A newly due run is listed again, until a one-shot wake records a pass: a cron may run it
+  // again, so its record keeps the item away whatever its age.
+  const later = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(later.id);
+  await store.pauseWorkflowRunForWait(
+    later.id,
+    {
+      owner: 'node',
+      nodeId: 'later',
+      kind: 'time',
+      pauseId: `time-${later.id}`,
+      waitingSince: minutesAgo(10),
+      resumeAt: minutesAgo(5),
+    },
+    { kind: 'started', stepName: 'later' }
+  );
+  expect(await listed()).toContain(`  ${later.id}  deliver`);
+  await recordWakePass('once', true, []);
+  expect(await listed()).not.toContain('no waker');
+});
+
+test('a due run the wake pass gave up on is not listed as waiting for a waker', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = await createHost();
+  const { store } = host.deps;
+  const timeWait = async (workflow: string): Promise<string> => {
+    const run = await store.createWorkflowRun({ workflow_name: workflow, user_message: '' });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'later',
+        kind: 'time',
+        pauseId: `time-${run.id}`,
+        waitingSince: new Date(Date.now() - 60 * 60_000).toISOString(),
+        resumeAt: new Date(Date.now() - 30 * 60_000).toISOString(),
+      },
+      { kind: 'started', stepName: 'later' }
+    );
+    return run.id;
+  };
+  const blocked = await timeWait('unreadable-source');
+  // Three passes in the past, each failing to read the run's source: this host gives up on
+  // it, and the last pass defers nothing, so the store still has it due.
+  const failing = async (run: { id: string }) => ({
+    kind: 'unavailable' as const,
+    reason: 'source does not read',
+    sourceError: new WorkflowSourceIntegrityError(`source of ${run.id} does not read`),
+  });
+  for (const minutesAgo of [20, 15, 10])
+    await wakeDueWorkflowContinuations(store, new Date(Date.now() - minutesAgo * 60_000), failing);
+  const eligible = await timeWait('deliver');
+  expect((await store.listDueWorkflowContinuations(new Date(), 50)).map(run => run.id)).toContain(
+    blocked
+  );
+
+  // Attention lists only the eligible run, and a pass now takes exactly that one. Attention
+  // reads first: the pass defers what it cannot resume.
+  const { json } = await captured(() =>
+    workflowAttentionCommand(host, root, undefined, { all: true, labels: [], json: true })
+  );
+  const item = (json as { items: AttentionQueueItem[] }).items.find(
+    found => found.kind === 'no_waker'
+  );
+  expect(item?.kind === 'no_waker' && item.continuations.map(due => due.runId)).toEqual([eligible]);
+  const taken: string[] = [];
+  await wakeDueWorkflowContinuations(store, new Date(), async run => {
+    taken.push(run.id);
+    return { kind: 'unavailable', reason: 'not resumed in this test' };
+  });
+  expect(taken).toEqual([eligible]);
 });

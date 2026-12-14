@@ -12,10 +12,12 @@ import {
   readWorkflowWaitContext,
   workflowWaitStepName,
   type WorkflowAttentionWaitContext,
+  type WorkflowNodeWaitContext,
   type WorkflowRun,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
 import {
   answeredAttentionWait,
@@ -40,17 +42,16 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
-/** Replace the engine-owned wait object and remove any stale human approval. */
+/** Replace the engine-owned wait object. */
 function replaceWaitMetadata(paramIndex: number, causeIndex: number): string {
   const value = `$${String(paramIndex)}`;
   const cause = `$${String(causeIndex)}`;
-  const metadata = getDialect().jsonRemove('metadata', 'approval');
   return getDatabaseType() === 'postgresql'
-    ? `jsonb_set(jsonb_set(${metadata}, '{wait}', ${value}::jsonb, true), '{${PAUSE_CAUSE_METADATA_KEY}}', to_jsonb(${cause}::text), true)`
-    : `json_set(${metadata}, '$.wait', json(${value}), '$.${PAUSE_CAUSE_METADATA_KEY}', ${cause})`;
+    ? `jsonb_set(jsonb_set(metadata, '{wait}', ${value}::jsonb, true), '{${PAUSE_CAUSE_METADATA_KEY}}', to_jsonb(${cause}::text), true)`
+    : `json_set(metadata, '$.wait', json(${value}), '$.${PAUSE_CAUSE_METADATA_KEY}', ${cause})`;
 }
 
 /** Pause a running run on a persisted wait condition. */
@@ -73,6 +74,7 @@ export async function pauseWorkflowRunForWait(
       }
       if (pause.kind === 'started') {
         await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
+        if (pause.nodeEvent) await insertWorkflowEvent(query, pause.nodeEvent);
       } else {
         await insertWorkflowEvent(query, waitContinuedEvent(id, parsedWaitContext));
       }
@@ -88,7 +90,7 @@ export async function pauseWorkflowRunForWait(
 /** Atomically consume one exact wait cursor and persist its completed node snapshot. */
 export async function clearWorkflowWaitContext(
   id: string,
-  waitContext: WorkflowWaitContext,
+  waitContext: WorkflowNodeWaitContext,
   completion: WorkflowWaitCompletion
 ): Promise<{ cleared: false } | { cleared: true; nodeEvent: NodeStateEventInput }> {
   const dialect = getDialect();
@@ -129,29 +131,20 @@ export async function clearWorkflowWaitContext(
 }
 
 /**
- * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
- * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
- * and runs released for an unreadable source. The answered clauses mirror
- * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * The wake pass's candidate query: `$1` is now, `$2` the page size, `$3` its offset.
  */
-export async function listDueWorkflowContinuations(
-  now: Date,
-  limit: number
-): Promise<WorkflowRun[]> {
+export function dueWorkflowContinuationsSql(): string {
   const dialect = getDialect();
-  const metadataText = (path: string): string => dialect.jsonText('metadata', path);
+  // A row whose metadata does not read is no candidate, so it cannot fail every waker's scan
+  // and every attention read with it.
+  const metadataText = (path: string): string =>
+    validJson('metadata', dialect.jsonText('metadata', path));
   const resumeAt = metadataText('wait.resumeAt');
   const signaledAt = metadataText('wait.signaledAt');
   const waitKind = metadataText('wait.kind');
   const scheduledResumeAt = metadataText('scheduled_resume.resumeAt');
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
   const retryAt = metadataText('continuation_retry_at');
-  const answeredGate = `status = 'paused' AND ${metadataText('wait')} IS NULL
-               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
-               AND ${metadataText('approval.resolved')} IN ('approved', 'rejected')
-               AND ${metadataText('approval.pauseId')} IS NOT NULL
-               AND COALESCE(${metadataText('approval.nodeId')}, '') <> ''
-               AND COALESCE(${metadataText('approval.type')}, 'approval') NOT IN ('child_workflow', 'fan_out', 'writeback')`;
   const answeredAttention = `status = 'paused' AND ${waitKind} = 'attention'
                AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
                AND ${metadataText('wait.pauseId')} IS NOT NULL
@@ -160,29 +153,60 @@ export async function listDueWorkflowContinuations(
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
                CASE WHEN status = 'failed' THEN ${scheduledResumeAt} END)`;
+  // Every branch below implies this term, so it changes no result. It is the predicate of
+  // `idx_workflow_runs_wake`, which holds paused runs and untriggered quota schedules only, so
+  // the 5 s pass never reads terminal history. SQLite matches a partial index by its terms'
+  // text and, without statistics, prefers the status index, hence `INDEXED BY`: it fails the
+  // query outright if this term and the index ever disagree.
+  const candidate = `(status = 'paused' OR (status = 'failed' AND ${scheduledResumeAt} IS NOT NULL AND ${scheduledTriggeredAt} IS NULL))`;
+  return `SELECT *, CAST(origin AS TEXT) AS origin
+       FROM remote_agent_workflow_runs${dialect.indexedBy('idx_workflow_runs_wake')}
+       WHERE ${candidate}
+         AND (${retryAt} IS NULL OR ${retryAt} <= $1)
+         -- A run whose checkout is gone is no candidate on any host (\`readContinuationGiveUp\`).
+         AND COALESCE(${metadataText(`${CONTINUATION_GIVEN_UP_METADATA_KEY}.reason`)}, '') <> 'checkout_gone'
+         AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
+               AND ${waitKind} IN ('time', 'event', 'quota')
+               -- An event wait an older version recorded without a pause id is never continued.
+               AND (${waitKind} <> 'event' OR ${metadataText('wait.pauseId')} IS NOT NULL)
+               AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
+          OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
+          OR (${answeredAttention})
+          OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
+              AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
+       ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
+       LIMIT $2 OFFSET $3`;
+}
+
+/**
+ * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
+ * waits, due quota resumes an older binary scheduled, answered attention waits, and runs
+ * released for an unreadable source. The deadline clause mirrors
+ * `pendingWorkflowWaitDeadline` and the answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ */
+export async function listDueWorkflowContinuations(
+  now: Date,
+  limit: number
+): Promise<WorkflowRun[]> {
+  const sql = dueWorkflowContinuationsSql();
   try {
     const due: WorkflowRun[] = [];
     let offset = 0;
     // SQL narrows the candidates; typed readers own the persisted cursor contract.
     // Read past malformed candidates so they cannot consume the bounded due slots.
     while (true) {
-      const result = await pool.query<WorkflowRunRow>(
-        `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE (${retryAt} IS NULL OR ${retryAt} <= $1)
-         AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
-               AND ${waitKind} IN ('time', 'event', 'quota')
-               AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
-          OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
-          OR (${answeredGate})
-          OR (${answeredAttention})
-          OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
-              AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
-       ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
-       LIMIT $2 OFFSET $3`,
-        [now.toISOString(), limit, offset]
-      );
+      const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       for (const row of result.rows) {
-        const run = normalizeWorkflowRun(row);
+        let run: WorkflowRun;
+        try {
+          run = normalizeWorkflowRun(row);
+        } catch {
+          // One row that does not decode is no candidate, as one whose metadata does not
+          // read; the attention queue's own read reports it. Parser errors can quote stored
+          // data, so only the id is logged.
+          getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+          continue;
+        }
         if (
           run.status !== 'paused' ||
           readSourceRelease(run.metadata) ||
@@ -214,9 +238,6 @@ export async function listWorkflowEventSignalCandidates(
 ): Promise<WorkflowEventSignalCandidate[]> {
   const postgres = getDatabaseType() === 'postgresql';
   const dialect = getDialect();
-  // SQLite stores JSON as TEXT, so a malformed row must read as NULL instead of failing the scan.
-  const validJson = (column: string, expr: string): string =>
-    postgres ? expr : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
   const runJson = (path: string): string =>
     validJson('r.metadata', dialect.jsonText('r.metadata', `wait.${path}`));
   const eventJson = (path: string): string => validJson('e.data', dialect.jsonText('e.data', path));
@@ -299,8 +320,6 @@ export async function deferWorkflowContinuation(
   const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
   const waitNodeId = metadataText('wait.nodeId');
   const scheduledAttempt = jsonIntExtract('metadata', 'scheduled_resume.attempt');
-  const gatePauseId = metadataText('approval.pauseId');
-  const gateNodeId = metadataText('approval.nodeId');
   const waitPauseId = metadataText('wait.pauseId');
   const releaseNodeId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`);
   const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
@@ -313,7 +332,6 @@ export async function deferWorkflowContinuation(
            AND (${waitPauseId} = $7 OR (${waitPauseId} IS NULL AND $7 IS NULL)))
          OR (status = 'failed' AND ${scheduledResumeAt} = $3
            AND ${scheduledTriggeredAt} IS NULL AND ${scheduledAttempt} = $5)
-         OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${gatePauseId} = $6 AND ${gateNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitPauseId} = $6 AND ${waitNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} = $4 AND ${releasedAt} = $8
            AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,
@@ -345,11 +363,7 @@ export async function answerAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const answered =
-        row &&
-        answeredAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata) },
-          write
-        );
+        row && answeredAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!answered) return { answered: false };
       await writeWaitContext(query, id, answered);
       await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
@@ -372,11 +386,7 @@ export async function labelAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const labeled =
-        row &&
-        labeledAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata) },
-          write
-        );
+        row && labeledAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!labeled) return { labeled: false } as const;
       await writeWaitContext(query, id, labeled);
       await insertWorkflowEvent(query, attentionLabeledEvent(id, labeled, write));

@@ -13,7 +13,7 @@ import type {
   CredentialStatus,
   IAgentProvider,
   ProviderDiagnostics,
-  ProviderModelList,
+  ProviderModelCatalog,
   SendQueryOptions,
 } from '@archon/provider-contract';
 import { descriptor as fixtureDescriptor, chunks, invalidMessages } from './process-provider-data';
@@ -23,6 +23,8 @@ const descriptor =
   mode === 'pi-gated'
     ? (await import('@archon/providers/pi/descriptor')).descriptor
     : fixtureDescriptor;
+// Serves under a maintained provider's id, so a test launches it as that provider.
+if (mode === 'plugin-env' && process.argv[3]) descriptor.id = process.argv[3];
 if (mode === 'mismatch') {
   descriptor.id = process.argv[4] ?? descriptor.id;
   descriptor.version = '2';
@@ -218,7 +220,6 @@ await serveProvider(
                 setInterval(() => undefined, 1000);
                 return await new Promise<never>(() => undefined);
               }
-              if (mode === 'live-eof') return await closeOutput();
               if (mode === 'information-crash') {
                 process.stderr.write('private message and token');
                 throw new PluginRemoteError(-32603, 'private message and token', {
@@ -237,14 +238,38 @@ await serveProvider(
                 ],
               };
             },
-      async listModels(): Promise<ProviderModelList> {
+      // The user scope lists what reached the plugin: each delivered credential, and each
+      // delivered env key its process env holds.
+      async listModels({
+        scope,
+        env,
+        userCredentials,
+        userCredentialEnvKeys,
+      }): Promise<ProviderModelCatalog> {
         if (mode === 'hung-models') {
           setInterval(() => undefined, 1000);
           return await new Promise<never>(() => undefined);
         }
-        if (mode === 'live-eof') return await closeOutput();
+        if (scope === 'install')
+          return {
+            state: 'models',
+            models: [
+              { id: 'fixture/model', label: 'Fixture model', reasoningLevels: ['low', 'high'] },
+              { id: 'fixture/other', label: 'Other fixture model' },
+            ],
+          };
         return {
-          models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
+          state: 'models',
+          models: [
+            ...(userCredentials ?? []).map(credential => ({
+              id: `${credential.vendor}/${credential.kind}`,
+              label: credential.vendor,
+            })),
+            ...(userCredentialEnvKeys ?? []).map(key => ({
+              id: `env/${key}`,
+              label: env[key] ?? '',
+            })),
+          ],
         };
       },
       async checkCredential({ env, signal, execContext, cwd }): Promise<CredentialStatus> {
@@ -277,7 +302,6 @@ await serveProvider(
           : { state: 'not_connected', source: 'native' };
       },
       async resolveCredentialModel(request): Promise<string> {
-        if (mode === 'live-eof') return await closeOutput();
         return request.model ?? 'openai/native-model';
       },
       async *sendQuery(prompt, _cwd, resume, options): AsyncGenerator<ProviderChunk> {
@@ -285,7 +309,6 @@ await serveProvider(
           yield* gatedQuery(prompt, options);
           return;
         }
-        if (mode === 'live-eof') return await closeOutput();
         if (mode === 'resume') {
           yield { type: 'result', sessionId: resume };
           yield { type: 'settled' };
@@ -300,6 +323,8 @@ await serveProvider(
               host: process.env.PROCESS_HOST_CANARY,
               path: process.env.PATH,
               container: process.env.PROCESS_CANARY,
+              home: process.env.ARCHON_HOME,
+              installHome: process.env.ARCHON_INSTALL_HOME,
             }),
           };
           yield { type: 'settled' };

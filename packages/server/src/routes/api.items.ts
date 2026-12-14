@@ -1,8 +1,9 @@
 /**
  * GET /api/items: read one item, its runs, open questions, and answers with rulings
  * (`readItem`). GET /api/items/window: a page of the project's items with a run started in
- * a window (`readItemWindow`). POST /api/items/rulings records a ruling on an item; POST
- * /api/items/rulings/{rulingId}/withdraw withdraws one. POST /api/items/ends ends an item.
+ * a window, or all of them (`readItemWindow`). POST /api/items/rulings records a ruling on an
+ * item; POST /api/items/rulings/{rulingId}/withdraw withdraws one. POST /api/items/ends ends
+ * an item.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -21,8 +22,12 @@ import { recordItemEnd } from '@archon/core/operations/item-ends';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { readItem } from '@archon/workflows/item-read';
-import { ItemWindowQueryError, readItemWindow } from '@archon/workflows/item-window';
+import { readItem, windowItemSchema } from '@archon/workflows/item-read';
+import {
+  ItemWindowQueryError,
+  itemWindowSchema,
+  readItemWindow,
+} from '@archon/workflows/item-window';
 import {
   ItemRulingNotFoundError,
   ItemRulingOutsideProjectError,
@@ -47,7 +52,6 @@ import {
   itemReadQuerySchema,
   itemReadResponseSchema,
   itemWindowQuerySchema,
-  itemWindowResponseSchema,
   itemRulingResponseSchema,
   itemEndRefusedResponseSchema,
   itemEndResponseSchema,
@@ -55,6 +59,12 @@ import {
   recordItemRulingBodySchema,
   withdrawItemRulingBodySchema,
 } from './schemas/workflow.schemas';
+
+/** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
+// A listed item is its own component, so a client names it apart from the read of one item.
+const itemWindowResponseSchema = itemWindowSchema
+  .extend({ items: z.array(windowItemSchema.meta({ id: 'WindowItem' })) })
+  .meta({ id: 'ItemWindow' });
 
 const getItemRoute = createRoute({
   method: 'get',
@@ -77,7 +87,8 @@ const getItemWindowRoute = createRoute({
   method: 'get',
   path: '/api/items/window',
   tags: ['Workflows'],
-  summary: "A page of a project's items with a run started in a window, each read whole",
+  summary:
+    "A page of a project's items with a run started in a window, each read without usage coverage",
   request: { query: itemWindowQuerySchema },
   responses: {
     200: {
@@ -203,11 +214,11 @@ export function registerItemRoutes(app: OpenAPIHono): void {
   });
 
   registerOpenApiRoute(getItemWindowRoute, async c => {
-    const { project: spec, ...query } = getValidatedQuery(c, itemWindowQuerySchema);
+    const { project: spec, all, ...query } = getValidatedQuery(c, itemWindowQuerySchema);
     try {
       const project = await projectKeyOf(spec);
       if ('refusal' in project) return apiError(c, 400, project.refusal);
-      return c.json(await readItemWindow(source, project.key, query));
+      return c.json(await readItemWindow(source, project.key, { ...query, all: all === 'true' }));
     } catch (error) {
       if (error instanceof ItemWindowQueryError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'api.item_window_read_failed');

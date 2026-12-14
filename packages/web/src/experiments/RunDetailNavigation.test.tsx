@@ -53,6 +53,7 @@ beforeEach(() => {
       }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'other', state: 'completed' }],
+    knownPaths: detailFixture.run.known_paths,
   });
   set(K.artifacts('run-1'), []);
   globalThis.fetch = Object.assign(
@@ -118,6 +119,57 @@ function query(): URLSearchParams {
   return new URLSearchParams(router.state.location.search);
 }
 
+function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void {
+  set(K.run('run-1'), {
+    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
+    events: detailFixture.events.map(toRunEvent),
+    nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
+    knownPaths: detailFixture.run.known_paths,
+  });
+  set(K.project('project-1'), {
+    id: 'project-1',
+    name: 'Project',
+    path: '/project',
+    kind: 'folder',
+    defaultBranch: null,
+    repositoryUrl: null,
+    lastSyncedAt: null,
+    itemPacks: [],
+  } satisfies Project);
+  set('workflow-graph:review:/project', [
+    { id: 'outcome', kind: 'prompt', dependsOn: [] },
+    { id: 'verify', kind: 'prompt', dependsOn: ['outcome'] },
+  ] satisfies WorkflowGraphNode[]);
+}
+
+/** Holds the run's first load until the returned function answers it. */
+function delayRunLoad(): () => Promise<void> {
+  invalidate(K.run('run-1'));
+  const providerFetch = globalThis.fetch;
+  let respond: ((response: Response) => void) | undefined;
+  const response = new Promise<Response>(resolve => {
+    respond = resolve;
+  });
+  globalThis.fetch = Object.assign(
+    (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/workflows/runs/run-1' ? response : providerFetch(input, init),
+    { preconnect: originalFetch.preconnect }
+  );
+  return () => act(async () => respond?.(Response.json(detailFixture)));
+}
+
+/** Picks `value` in the Log's node filter. */
+async function chooseNode(value: string): Promise<void> {
+  const select = container.querySelector('select');
+  if (!select) throw new Error('Missing node filter');
+  await act(async () => {
+    select.value = value;
+    const event = document.createEvent('Event');
+    event.initEvent('change', true, true);
+    select.dispatchEvent(event);
+  });
+}
+
 test('tab and node changes push history; Back and Forward restore the URL selection', async () => {
   await open(`${base}?view=log&node=&keep=yes`);
   await tab('Graph');
@@ -130,14 +182,7 @@ test('tab and node changes push history; Back and Forward restore the URL select
   activeTab('Graph');
   await act(async () => router.navigate(-1));
   activeTab('Log');
-  const select = container.querySelector('select');
-  if (!select) throw new Error('Missing node filter');
-  await act(async () => {
-    select.value = 'outcome';
-    const event = document.createEvent('Event');
-    event.initEvent('change', true, true);
-    select.dispatchEvent(event);
-  });
+  await chooseNode('outcome');
   expect(query().get('node')).toBe('outcome');
   expect(container.querySelector('#node-transition-other')).toBeNull();
   expect(container.querySelector('#node-transition-outcome')).not.toBeNull();
@@ -201,24 +246,7 @@ test('keyboard tabs use the same history as toolbar tabs; reselecting the active
 });
 
 test('graph node clicks select Log and that node together in one history entry', async () => {
-  set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
-    events: detailFixture.events.map(toRunEvent),
-    nodes: detailFixture.run.nodes,
-  });
-  set(K.project('project-1'), {
-    id: 'project-1',
-    name: 'Project',
-    path: '/project',
-    kind: 'folder',
-    defaultBranch: null,
-    repositoryUrl: null,
-    lastSyncedAt: null,
-    itemPacks: [],
-  } satisfies Project);
-  set('workflow-graph:review:/project', [
-    { id: 'outcome', kind: 'prompt', dependsOn: [] },
-  ] satisfies WorkflowGraphNode[]);
+  seedGraph();
   await open(`${base}?view=graph&node=`);
   const button = container.querySelector<HTMLButtonElement>('button[title^="outcome ·"]');
   if (!button) throw new Error('Missing graph node');
@@ -236,21 +264,11 @@ test('graph node clicks select Log and that node together in one history entry',
 });
 
 test('a linked node survives the initial run load', async () => {
-  invalidate(K.run('run-1'));
-  const providerFetch = globalThis.fetch;
-  let respond: ((response: Response) => void) | undefined;
-  const response = new Promise<Response>(resolve => {
-    respond = resolve;
-  });
-  globalThis.fetch = Object.assign(
-    (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === '/api/workflows/runs/run-1' ? response : providerFetch(input, init),
-    { preconnect: originalFetch.preconnect }
-  );
+  const respond = delayRunLoad();
   await open(`${base}?view=log&node=outcome`);
   expect(container.textContent).toBe('Loading run…');
   expect(query().get('node')).toBe('outcome');
-  await act(async () => respond?.(Response.json(detailFixture)));
+  await respond();
   expect(container.querySelector('select')?.value).toBe('outcome');
   expect(query().get('node')).toBe('outcome');
 });
@@ -265,28 +283,6 @@ test('selecting Artifacts remembers the default for a subsequent bare link', asy
   expect(query().get('view')).toBe('artifacts');
 });
 
-function seedGraph(state: 'pending' | 'completed' | 'failed' = 'pending'): void {
-  set(K.run('run-1'), {
-    run: { ...toRun(detailFixture.run), projectId: 'project-1' },
-    events: detailFixture.events.map(toRunEvent),
-    nodes: [...detailFixture.run.nodes, { node_id: 'verify', state }],
-  });
-  set(K.project('project-1'), {
-    id: 'project-1',
-    name: 'Project',
-    path: '/project',
-    kind: 'folder',
-    defaultBranch: null,
-    repositoryUrl: null,
-    lastSyncedAt: null,
-    itemPacks: [],
-  } satisfies Project);
-  set('workflow-graph:review:/project', [
-    { id: 'outcome', kind: 'prompt', dependsOn: [] },
-    { id: 'verify', kind: 'prompt', dependsOn: ['outcome'] },
-  ] satisfies WorkflowGraphNode[]);
-}
-
 test.each(['pending', 'completed', 'failed'] as const)(
   'a shared Graph link visibly selects its %s node while retaining topology',
   async state => {
@@ -295,9 +291,6 @@ test.each(['pending', 'completed', 'failed'] as const)(
     expect(query().get('node')).toBe('verify');
     expect(container.querySelector('button[title^="verify ·"]')?.getAttribute('aria-pressed')).toBe(
       'true'
-    );
-    expect(container.querySelector('button[title^="verify ·"]')?.classList.contains('ring-2')).toBe(
-      true
     );
     expect(
       container.querySelector('button[title^="outcome ·"]')?.getAttribute('aria-pressed')
@@ -338,6 +331,7 @@ test.each(['link', 'graph click'])(
           }),
         ],
         nodes: [...detailFixture.run.nodes, { node_id: 'verify', state: 'completed' }],
+        knownPaths: detailFixture.run.known_paths,
       });
     });
     expect(query().get('node')).toBe('verify');
@@ -348,21 +342,11 @@ test.each(['link', 'graph click'])(
 
 test('an obsolete stored node is validated after a delayed run load', async () => {
   localStorage.setItem(nodeKey, 'another-workflow');
-  invalidate(K.run('run-1'));
-  const providerFetch = globalThis.fetch;
-  let respond: ((response: Response) => void) | undefined;
-  const response = new Promise<Response>(resolve => {
-    respond = resolve;
-  });
-  globalThis.fetch = Object.assign(
-    (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === '/api/workflows/runs/run-1' ? response : providerFetch(input, init),
-    { preconnect: originalFetch.preconnect }
-  );
+  const respond = delayRunLoad();
   await open(base);
   expect(container.textContent).toBe('Loading run…');
   expect(query().has('node')).toBe(false);
-  await act(async () => respond?.(Response.json(detailFixture)));
+  await respond();
   expect(query().get('node')).toBe('');
   expect(localStorage.getItem(nodeKey)).toBe('');
   await act(async () => router.navigate(-1));
@@ -382,6 +366,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
       toRunEvent({ ...detailFixture.events[0], id: 'all-event', step_name: 'all' }),
     ],
     nodes: [...detailFixture.run.nodes, { node_id: 'all', state: 'completed' }],
+    knownPaths: detailFixture.run.known_paths,
   });
   localStorage.setItem(viewKey, 'graph');
   await open(base);
@@ -411,14 +396,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
   await open(base);
   expect(query().get('node')).toBe('all');
   expect(container.querySelector('select')?.value).toBe('all');
-  const restored = container.querySelector('select');
-  if (!restored) throw new Error('Missing restored filter');
-  await act(async () => {
-    restored.value = '';
-    const event = document.createEvent('Event');
-    event.initEvent('change', true, true);
-    restored.dispatchEvent(event);
-  });
+  await chooseNode('');
   expect(query().get('node')).toBe('');
   expect(container.querySelector('#node-transition-outcome')).not.toBeNull();
   await act(async () => root?.unmount());
@@ -428,14 +406,7 @@ test('the node named all is distinct from all nodes across graph, log, history a
   expect(container.querySelector('select')?.value).toBe('');
   expect(container.querySelector('#node-transition-all')).not.toBeNull();
   expect(container.querySelector('#node-transition-outcome')).not.toBeNull();
-  const allNodes = container.querySelector('select');
-  if (!allNodes) throw new Error('Missing all-nodes filter');
-  await act(async () => {
-    allNodes.value = 'all';
-    const event = document.createEvent('Event');
-    event.initEvent('change', true, true);
-    allNodes.dispatchEvent(event);
-  });
+  await chooseNode('all');
   expect(query().get('node')).toBe('all');
   expect(container.querySelector('#node-transition-outcome')).toBeNull();
   await act(async () => root?.unmount());

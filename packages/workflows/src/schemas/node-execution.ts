@@ -11,7 +11,6 @@ import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
 import { loopNodeSchema } from './loop-node';
 import { loopGroupNodeSchema } from './dag-node';
-import { gateNodeSchema } from './gate-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
 import { workflowNodeSchema } from './workflow-node';
@@ -93,7 +92,8 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     .pick({ id: true, kind: true })
     .extend({ ...composedField, command: z.string().optional() }),
   loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
-  gateNodeSchema.pick({ id: true, kind: true }).extend(composedField),
+  // An approval gate an older version ran; its records stay readable.
+  z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
   haltNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   waitNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   workflowNodeSchema
@@ -187,6 +187,12 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     failureKind: nodeFailureKindSchema.optional(),
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
+    /**
+     * The provider that reported `providerFailure`, recorded by a loop group, which forwards a
+     * body node's failure and is bound to no provider itself. A node bound to a provider names
+     * it in its binding instead.
+     */
+    failureProvider: z.string().optional(),
     /** Numeric exit code from the subprocess, when one was available. Absent for spawn failures, timeouts, and cancellations. */
     exitCode: z.number().optional(),
   }),
@@ -258,6 +264,10 @@ export const executionDiagnosticsSchema = z.object({
   sessionSourceNodeId: z.string().optional(),
   sessionForkRequested: z.boolean().optional(),
   sessionForked: z.boolean().optional(),
+  /** The upstream resumer a named resume forked, when it is not the named source (#6470). */
+  sessionForkedNodeId: z.string().optional(),
+  /** Parallel resumer branches a named resume gave up to fork their last shared point. */
+  sessionDroppedBranches: z.array(z.string()).optional(),
   backgroundTasksIncomplete: z.array(z.string()).optional(),
   /** The child run this node ran, or is suspended on. */
   childRunId: z.string().optional(),
@@ -274,6 +284,7 @@ export const executionDiagnosticsSchema = z.object({
   fanOutOutcome: fanOutOutcomeSchema.optional(),
   identity: z.string().optional(),
   ordinal: z.number().optional(),
+  /** The decision an approval gate an older version ran recorded. */
   approvalDecision: z.string().optional(),
   expr: z.string().optional(),
   /** The node's optional MCP servers were not loaded, and why. */

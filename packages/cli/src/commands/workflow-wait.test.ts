@@ -82,37 +82,14 @@ describe('workflowWaitCommand', () => {
     expect(consoleSpy.mock.calls.flat().join(' ')).toContain(`Run ${FULL_ID} failed.`);
   });
 
-  it('names the child run when the gate lives below the run being watched', async () => {
+  it('offers only abandon for a wait an older version recorded without a pause id', async () => {
     mockWaitForRunAttention.mockResolvedValueOnce({
       kind: 'attention',
       attention: {
-        kind: 'awaiting_response',
-        runId: 'child-9',
-        respondTo: { runId: 'child-9', nodeId: 'review' },
-        occurrence: 'legacy:review',
-        message: 'Approve?',
-      },
-    });
-
-    const code = await workflowWaitCommand(createTestWorkflowHost(), FULL_ID, undefined, '/repo');
-
-    expect(code).toBe(0);
-    const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain('blocked on sub-run child-9');
-    expect(printed).toContain("gate 'review'");
-  });
-
-  it('sends an attention wait from before answers to resume', async () => {
-    mockWaitForRunAttention.mockResolvedValueOnce({
-      kind: 'attention',
-      attention: {
-        kind: 'attention',
+        kind: 'unreadable',
         runId: FULL_ID,
-        nodeId: 'rerun-ci',
-        occurrence: 'legacy:rerun-ci',
-        message: 'Re-run CI, then resume.',
-        form: 'message',
-        options: [],
+        reason: 'wait_without_pause_id',
+        detail: "paused by an older version at attention wait 'rerun-ci'",
       },
     });
 
@@ -120,8 +97,9 @@ describe('workflowWaitCommand', () => {
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain('Re-run CI, then resume.');
-    expect(printed).toContain(`archon workflow resume ${FULL_ID}`);
+    expect(printed).toContain("attention wait 'rerun-ci'");
+    expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
+    expect(printed).not.toContain('resume');
   });
 
   it('names how to answer a multi_select attention wait at its occurrence', async () => {
@@ -132,6 +110,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         nodeId: 'pick',
         occurrence: 'pause-7',
+        ref: `${FULL_ID}:pause-7`,
         message: 'Which checks?',
         form: 'multi_select',
         options: [{ id: 'lint' }, { id: 'test', label: 'Tests' }],
@@ -143,9 +122,11 @@ describe('workflowWaitCommand', () => {
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain(`Run ${FULL_ID} needs attention: Which checks?`);
-    expect(printed).toContain('Choose one or more of: lint, Tests (test)');
     expect(printed).toContain(
-      `archon workflow answer ${FULL_ID} --occurrence pause-7 --choose <id>`
+      `archon workflow answer --ref ${FULL_ID}:pause-7 --choose lint [--choose <id>]`
+    );
+    expect(printed).toContain(
+      `Tests (test): \`archon workflow answer --ref ${FULL_ID}:pause-7 --choose test [--choose <id>]`
     );
     expect(printed).not.toContain('workflow resume');
   });
@@ -158,6 +139,7 @@ describe('workflowWaitCommand', () => {
         runId: FULL_ID,
         nodeId: 'ask',
         occurrence: 'pause-8',
+        ref: `${FULL_ID}:pause-8`,
         message: 'Merge it?',
         form: 'select',
         options: [
@@ -172,9 +154,11 @@ describe('workflowWaitCommand', () => {
 
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
-    expect(printed).toContain('Recommended: merge (high confidence). Review is ready.');
     expect(printed).toContain(
-      `Merge it (merge): Squash-merges the pull request. \`archon workflow respond ${FULL_ID} merge [text]\``
+      'Accept the recommendation: merge (high confidence). Review is ready.'
+    );
+    expect(printed).toContain(
+      `Merge it (merge): Squash-merges the pull request.\n  \`archon workflow answer --ref ${FULL_ID}:pause-8 --choose merge [--text <text>]\``
     );
   });
 
@@ -215,7 +199,7 @@ describe('workflowWaitCommand', () => {
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain(`lost its execution owner while still running`);
     expect(printed).toContain('The run was not changed');
-    expect(printed).toContain(`archon workflow abandon ${FULL_ID}`);
+    expect(printed).toContain(`archon workflow abandon --run ${FULL_ID}`);
   });
 
   it('emits owner_lost JSON without inventing attention or terminal status', async () => {
@@ -350,11 +334,14 @@ describe('workflowWaitCommand', () => {
     mockWaitForRunAttention.mockResolvedValueOnce({
       kind: 'attention',
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: FULL_ID,
-        respondTo: { runId: FULL_ID, nodeId: 'review' },
-        occurrence: 'legacy:review',
+        nodeId: 'review',
+        occurrence: 'pause-1',
+        ref: `${FULL_ID}:pause-1`,
         message: 'Approve?',
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
 
@@ -367,11 +354,14 @@ describe('workflowWaitCommand', () => {
       runId: FULL_ID,
       result: 'attention',
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: FULL_ID,
-        respondTo: { runId: FULL_ID, nodeId: 'review' },
-        occurrence: 'legacy:review',
+        nodeId: 'review',
+        occurrence: 'pause-1',
+        ref: `${FULL_ID}:pause-1`,
         message: 'Approve?',
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
   });

@@ -6,7 +6,6 @@ import { validateStructuredOutput } from '../structured-output';
 import { resolvedBodyNodes } from '../graph-plan';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
-  isGateNode,
   isHaltNode,
   isComposeFanOutNode,
   isLoopGroupNode,
@@ -19,6 +18,7 @@ import {
   type ResolvedWorkflow,
 } from '../schemas';
 import { loopIterationCompletes } from './loop-completion';
+import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
   z.string(),
@@ -59,15 +59,55 @@ export const dryRunStubsSchema = z.unknown().transform((value, ctx) => {
 });
 export type DryRunStubs = z.infer<typeof dryRunStubsSchema>;
 
+export const dryRunIterationStubsSchema = z.unknown().transform((value, ctx) => {
+  if (!isRecord(value)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'expected a mapping of node ids to iteration outputs',
+    });
+    return z.NEVER;
+  }
+  const entries: [string, DryRunStubValue[]][] = [];
+  for (const [id, candidate] of Object.entries(value)) {
+    if (!isIterationSequence(candidate)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [id],
+        message: 'expected a nonempty array of iteration outputs',
+      });
+      continue;
+    }
+    entries.push([id, candidate]);
+  }
+  return Object.fromEntries(entries);
+});
+export type DryRunIterationStubs = z.infer<typeof dryRunIterationStubsSchema>;
+
+export function assertDisjointStubs(
+  stubs: DryRunStubs,
+  iterationStubs: DryRunIterationStubs
+): void {
+  for (const id of Object.keys(iterationStubs)) {
+    if (Object.hasOwn(stubs, id)) {
+      throw new Error(`Node '${id}' has both a static stub and fixture.iteration-stubs`);
+    }
+  }
+}
+
 /** Reserved keys of the `.stubs.yaml` fixture format (#2772); `loadDryRunStubs` rejects them so a fixture file is never mis-read as plain stubs. */
 export const RESERVED_FIXTURE_KEYS = new Set(['fixture', 'exec-code']);
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function isStubValue(value: unknown): value is DryRunStubValue {
   return dryRunStubValueSchema.safeParse(value).success;
+}
+
+/** Own indexes only. `every` skips holes, and `Array.from` follows a custom iterator. */
+function isIterationSequence(candidate: unknown): candidate is DryRunStubValue[] {
+  if (!Array.isArray(candidate) || candidate.length === 0) return false;
+  for (let index = 0; index < candidate.length; index += 1) {
+    if (!Object.hasOwn(candidate, index) || !isStubValue(candidate[index])) return false;
+  }
+  return true;
 }
 
 function objectPlaceholder(
@@ -174,7 +214,29 @@ function placeholderFromSchema(
     return structuredClone(schema.enum[0]);
   }
 
-  switch (schema.type) {
+  // A nullable type such as [object, 'null'] stubs as its one non-null type, so the
+  // simulation follows the path where a value exists, and as null when the property's
+  // own schema rejects that value. A list with two or more non-null types keeps the
+  // 'TODO' default. generatedStubFor still certifies the result against the whole output.
+  if (Array.isArray(schema.type)) {
+    const valueTypes: unknown[] = schema.type.filter(member => member !== 'null');
+    if (valueTypes.length <= 1) {
+      const value = placeholderForType(valueTypes[0], schema, rootSchema);
+      return schema.type.includes('null') &&
+        candidateSatisfiesSchema(value, schema, rootSchema) !== true
+        ? null
+        : value;
+    }
+  }
+  return placeholderForType(schema.type, schema, rootSchema);
+}
+
+function placeholderForType(
+  type: unknown,
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>
+): unknown {
+  switch (type) {
     case 'object':
       return objectPlaceholder(schema, rootSchema);
     case 'array': {
@@ -200,7 +262,7 @@ function placeholderFromSchema(
 
 export function generatedStubFor(node: DagNode): DryRunStubValue {
   if (node.output_format === undefined) {
-    return isLoopNode(node) && node.loop.until !== undefined ? node.loop.until : 'TODO';
+    return 'TODO';
   }
   if (node.output_format.$async === true) {
     throw new Error(
@@ -303,7 +365,6 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
 function collectsStub(node: DagNode): boolean {
   // `include:` is no longer a DagNode member (#2486) — it never reaches this function.
   return !(
-    isGateNode(node) ||
     isWaitNode(node) ||
     isHaltNode(node) ||
     isWorkflowNode(node) ||

@@ -63,7 +63,7 @@ test('a second resume recomputes output invalidated before a rejected node start
       });
       return createQueryResult([]);
     }
-    if (sql.startsWith('SELECT step_name, event_type, data')) {
+    if (sql.startsWith('SELECT step_name, event_type, CAST(data AS TEXT) AS data')) {
       return createQueryResult(rows.filter(row => params?.includes(row.event_type)));
     }
     // Every exec invocation reads the run's node-state events for its node-outcome listing.
@@ -104,6 +104,7 @@ test('a second resume recomputes output invalidated before a rejected node start
     parent_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     adopted_from_run_id: null,
   };

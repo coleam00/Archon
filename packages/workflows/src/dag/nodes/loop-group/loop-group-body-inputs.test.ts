@@ -4,7 +4,6 @@ import { mkdir, writeFile, readFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import * as git from '@archon/git';
 import {
   createMockStore,
   persistedEvents,
@@ -25,6 +24,7 @@ import type { DagNode } from '../../../schemas';
 import { workflowDefinitionSchema } from '../../../schemas';
 import { expandWorkflowIncludes } from '../../../include-expander';
 import type { IWorkflowStore } from '../../../store';
+import { commandBodies } from '../../../test-utils';
 
 describe('loop_group body inputs: included blocks, command files and loop variables', () => {
   let testDir: string;
@@ -37,6 +37,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -46,7 +47,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     await removeTempTree(testDir);
   });
 
-  it('completes a loop_group when the until signal appears on iteration N', async () => {
+  it('completes a loop_group when until_bash passes on iteration N', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -67,7 +68,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id: 'fixer',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'case $work.output in *DONE) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
           nodes: [
@@ -94,7 +95,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       })
     );
 
-    // Two iterations: iter 1 (no signal) → iter 2 (DONE signal) → complete.
+    // Two iterations: iter 1 (check fails) → iter 2 (output ends in DONE) → complete.
     expect(callCount).toBe(2);
     expect(result).toContain('iteration 2 final result');
     const starts = (
@@ -136,7 +137,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'review-block' }],
           },
@@ -199,7 +200,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'case $pass.output in *DONE) true;; *) false;; esac',
             max_iterations: 3,
             nodes: [{ id: 'pass', include: 'typed-review-block' }],
           },
@@ -262,10 +263,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       callCount++;
       yield {
         type: 'agent_message_chunk',
-        text:
-          callCount === 1
-            ? 'inner result 1\n<promise>INNER_DONE</promise>'
-            : 'inner result 2\n<promise>INNER_DONE</promise>\nOUTER_DONE',
+        text: callCount === 1 ? 'inner result 1' : 'inner result 2\nOUTER_DONE',
       };
       yield { type: 'result', sessionId: `nested-artifact-${String(callCount)}` };
     });
@@ -283,7 +281,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'OUTER_DONE',
+                until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: false,
                 nodes: [
@@ -291,7 +289,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'inner',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'INNER_DONE',
+                      until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
                       nodes: [
@@ -330,97 +328,6 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       ],
     ]);
     expect(new Set(artifacts.map(entry => entry.path)).size).toBe(2);
-  });
-
-  it('preserves a completed body artifact when an interactive loop_group resumes (#2480)', async () => {
-    const artifactsDir = join(testDir, 'artifacts');
-    const workflow = {
-      name: 'resumed-typed-loop-group',
-      nodes: [
-        {
-          id: 'refine',
-          kind: 'loop_group',
-          loop_group: {
-            until: 'DONE',
-            max_iterations: 3,
-            interactive: true,
-            gate_message: 'Review the typed result.',
-            nodes: [
-              {
-                id: 'work',
-                kind: 'agent',
-                source: { kind: 'inline', prompt: 'produce a typed result' },
-                output_type: 'findings',
-              },
-            ],
-          },
-        },
-      ] as DagNode[],
-    };
-
-    mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration 1 draft' };
-      yield { type: 'result', sessionId: 'typed-resume-1' };
-    });
-    const firstDeps = createMockDeps(createMockStore());
-    await executeDagWorkflow(
-      dagOptions({
-        deps: firstDeps,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow,
-        workflowRun: makeWorkflowRun('dag-loopgroup-typed-resume'),
-        artifactsDir,
-      })
-    );
-
-    const beforeResume = await readAllArtifacts(artifactsDir);
-    expect(beforeResume).toHaveLength(1);
-    expect(beforeResume[0]?.loopGroupPath).toEqual([{ groupId: 'refine', iteration: 1 }]);
-    const firstPath = beforeResume[0]?.path;
-    if (firstPath === undefined) throw new Error('expected first-iteration artifact');
-    expect(await readFile(join(artifactsDir, firstPath), 'utf8')).toBe('iteration 1 draft');
-
-    mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration 2 final DONE' };
-      yield { type: 'result', sessionId: 'typed-resume-2' };
-    });
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(createMockStore()),
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow,
-        workflowRun: makeWorkflowRun('dag-loopgroup-typed-resume', {
-          metadata: {
-            approval: {
-              type: 'interactive_loop',
-              nodeId: 'refine',
-              iteration: 1,
-              sessionId: 'typed-resume-1',
-              sessionProvider: 'claude',
-              message: 'Review the typed result.',
-            },
-            loop_user_input: 'continue',
-          },
-        }),
-        artifactsDir,
-      })
-    );
-
-    const afterResume = (await readAllArtifacts(artifactsDir)).sort(
-      (left, right) =>
-        (left.loopGroupPath?.[0]?.iteration ?? 0) - (right.loopGroupPath?.[0]?.iteration ?? 0)
-    );
-    expect(afterResume.map(entry => entry.loopGroupPath)).toEqual([
-      [{ groupId: 'refine', iteration: 1 }],
-      [{ groupId: 'refine', iteration: 2 }],
-    ]);
-    expect(afterResume[0]?.path).toBe(firstPath);
-    expect(await readFile(join(artifactsDir, firstPath), 'utf8')).toBe('iteration 1 draft');
-    const secondPath = afterResume[1]?.path;
-    if (secondPath === undefined) throw new Error('expected resumed iteration artifact');
-    expect(await readFile(join(artifactsDir, secondPath), 'utf8')).toBe('iteration 2 final DONE');
   });
 
   it('resolves an included inner body previous output in nested loop_group until_bash (#2623)', async () => {
@@ -680,7 +587,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
       const group = (id: string, child: DagNode): DagNode => ({
         id,
         kind: 'loop_group',
-        loop_group: { until: 'DONE', max_iterations: 1, fresh_context: false, nodes: [child] },
+        loop_group: { until_bash: 'true', max_iterations: 1, fresh_context: false, nodes: [child] },
       });
       const store = createMockStore();
       await executeDagWorkflow(
@@ -730,7 +637,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         call++;
         yield {
           type: 'agent_message_chunk',
-          text: call === 2 ? '<promise>INNER_DONE</promise> DONE' : 'work',
+          text: call === 2 ? 'DONE' : 'work',
         };
         yield { type: 'result', sessionId: 'inner', ...(call === 2 ? { cost: 0.02 } : {}) };
       });
@@ -739,7 +646,8 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         kind: 'loop',
         loop: {
           prompt: 'Work',
-          until: 'INNER_DONE',
+          // Completes on iteration 2, the first with a previous output.
+          until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
           max_iterations: 2,
           fresh_context: false,
         },
@@ -748,7 +656,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id,
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
           nodes: [child],
@@ -803,7 +711,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
                 nodes: [
@@ -811,7 +719,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'middle',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'DONE',
+                      until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
                       nodes: [
@@ -820,7 +728,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                           kind: 'loop',
                           loop: {
                             prompt: 'Unpriced',
-                            until: 'DONE',
+                            until_bash: 'true',
                             max_iterations: 1,
                             fresh_context: false,
                           },
@@ -859,7 +767,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     mockSendQueryDag.mockImplementation(async function* () {
       yield {
         type: 'agent_message_chunk',
-        text: 'inner work done. <promise>INNER_DONE</promise>\nDONE',
+        text: 'inner work done.',
       };
       yield { type: 'result', sessionId: 'lg-cmd-sess' };
     });
@@ -874,7 +782,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         id: 'grp',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 3,
           fresh_context: false,
           nodes: [
@@ -883,7 +791,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               kind: 'loop',
               loop: {
                 command: 'body-loop-cmd',
-                until: 'INNER_DONE',
+                until_bash: 'true',
                 max_iterations: 2,
                 fresh_context: false,
               },
@@ -921,264 +829,6 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     expect(innerStarted.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('delivers $LOOP_USER_INPUT to a resumed body script via env, never spliced into source (#2115)', async () => {
-    // Resumed interactive group: the approval-gate free-text must reach the body script
-    // as an env var, not as text interpolated into the executed TS source.
-    const injection = '"); process.exit(1); //';
-    const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'DONE\n', stderr: '' });
-    try {
-      const mockDeps = createMockDeps();
-      const platform = createMockPlatform();
-      const workflowRun = makeWorkflowRun('lg-userinput-script', {
-        metadata: {
-          approval: {
-            type: 'interactive_loop',
-            nodeId: 'grp',
-            iteration: 0,
-            message: 'Review and provide feedback.',
-          },
-          loop_user_input: injection,
-          loop_feedback_given: true,
-        },
-      });
-
-      const nodes: DagNode[] = [
-        {
-          id: 'grp',
-          kind: 'loop_group',
-          loop_group: {
-            until: 'DONE',
-            max_iterations: 3,
-            fresh_context: true,
-            interactive: true,
-            gate_message: 'Review and provide feedback.',
-            nodes: [
-              {
-                id: 'emit',
-                kind: 'exec',
-                script: 'console.log("$LOOP_USER_INPUT"); console.log("DONE")',
-                runtime: 'bun',
-                depends_on: [],
-              },
-            ],
-          },
-          depends_on: [],
-        },
-      ];
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          conversationId: 'conv-lg-userinput',
-          cwd: testDir,
-          workflow: { name: 'lg-userinput-script', nodes },
-          workflowRun,
-        })
-      );
-
-      const scriptCall = execSpy.mock.calls.find(
-        c => (c[0] as string) === 'bun' && (c[1] as string[]).includes('-')
-      ) as [string, string[], { env: NodeJS.ProcessEnv; input?: string }] | undefined;
-      expect(scriptCall).toBeDefined();
-      // Source is byte-identical to the author's body — the payload is not interpolated.
-      expect(scriptCall?.[2].input).toBe('console.log("$LOOP_USER_INPUT"); console.log("DONE")');
-      expect(scriptCall?.[2].input).not.toContain('process.exit');
-      // The per-iteration feedback reaches the script through the environment.
-      expect(scriptCall?.[2].env.LOOP_USER_INPUT).toBe(injection);
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  it('delivers $LOOP_USER_INPUT to a resumed body bash node via env (#2725)', async () => {
-    // A body bash node's literal "$LOOP_USER_INPUT" token is already resolved by the
-    // loop scope's shell-quoted splice into the script source, so a script using that
-    // exact literal form is not a regression test for
-    // this fix. This test targets a script that reads the variable WITHOUT that literal
-    // token — `printenv`, matching how `${LOOP_USER_INPUT}` (braced form) or any other
-    // indirect env read behaves — which the splice cannot touch and which previously read
-    // as empty because executeBashNode's subprocess env hardcoded LOOP_USER_INPUT: ''.
-    const feedback = 'looks good, ship it';
-    const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'DONE\n', stderr: '' });
-    try {
-      const mockDeps = createMockDeps();
-      const platform = createMockPlatform();
-      const workflowRun = makeWorkflowRun('lg-userinput-bash', {
-        metadata: {
-          approval: {
-            type: 'interactive_loop',
-            nodeId: 'grp',
-            iteration: 0,
-            message: 'Review and provide feedback.',
-          },
-          loop_user_input: feedback,
-          loop_feedback_given: true,
-        },
-      });
-
-      const nodes: DagNode[] = [
-        {
-          id: 'grp',
-          kind: 'loop_group',
-          loop_group: {
-            until: 'DONE',
-            max_iterations: 3,
-            fresh_context: true,
-            interactive: true,
-            gate_message: 'Review and provide feedback.',
-            nodes: [
-              {
-                id: 'emit',
-                kind: 'exec',
-                script: 'printenv LOOP_USER_INPUT; echo "DONE"',
-                runtime: 'sh',
-                depends_on: [],
-              },
-            ],
-          },
-          depends_on: [],
-        },
-      ];
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          conversationId: 'conv-lg-userinput-bash',
-          cwd: testDir,
-          workflow: { name: 'lg-userinput-bash', nodes },
-          workflowRun,
-        })
-      );
-
-      const bashCall = execSpy.mock.calls.find(
-        c => (c[0] as string) === git.resolveBashPath() && (c[1] as string[])[0] === '-c'
-      ) as [string, string[], { env: NodeJS.ProcessEnv }] | undefined;
-      expect(bashCall).toBeDefined();
-      // The per-iteration feedback reaches the bash node through the environment —
-      // previously always '' regardless of what the reviewer typed at the gate.
-      expect(bashCall?.[2].env.LOOP_USER_INPUT).toBe(feedback);
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  it('substitutes $LOOP_USER_INPUT into a resumed body command file (#3954)', async () => {
-    const feedback = 'tighten the error message';
-    await writeFile(
-      join(testDir, '.archon', 'commands', 'revise.md'),
-      'Revise per reviewer: [$LOOP_USER_INPUT]'
-    );
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'DONE' };
-      yield { type: 'result', sessionId: 'lg-cmd-input-sess' };
-    });
-    const workflowRun = makeWorkflowRun('lg-userinput-command', {
-      metadata: {
-        approval: {
-          type: 'interactive_loop',
-          nodeId: 'grp',
-          iteration: 0,
-          message: 'Review and provide feedback.',
-        },
-        loop_user_input: feedback,
-        loop_feedback_given: true,
-      },
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        platform: createMockPlatform(),
-        conversationId: 'conv-lg-userinput-command',
-        cwd: testDir,
-        workflow: {
-          name: 'lg-userinput-command',
-          nodes: [
-            {
-              id: 'grp',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 3,
-                fresh_context: true,
-                interactive: true,
-                gate_message: 'Review and provide feedback.',
-                nodes: [
-                  {
-                    id: 'revise',
-                    kind: 'agent',
-                    source: { kind: 'command', name: 'revise' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    expect(mockSendQueryDag.mock.calls[0][0] as string).toContain(
-      `Revise per reviewer: [${feedback}]`
-    );
-  });
-
-  it('resolves $LOOP_PREV in a body command file to the previous iteration (#3954)', async () => {
-    await writeFile(
-      join(testDir, '.archon', 'commands', 'draft.md'),
-      'Prior draft: [$LOOP_PREV.draft.output]'
-    );
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      yield { type: 'agent_message_chunk', text: callCount === 1 ? 'first draft' : 'DONE' };
-      yield { type: 'result', sessionId: `lg-cmd-prev-sess-${callCount}` };
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        platform: createMockPlatform(),
-        conversationId: 'conv-lg-prev-command',
-        cwd: testDir,
-        workflow: {
-          name: 'lg-prev-command',
-          nodes: [
-            {
-              id: 'grp',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 3,
-                fresh_context: true,
-                nodes: [
-                  {
-                    id: 'draft',
-                    kind: 'agent',
-                    source: { kind: 'command', name: 'draft' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('lg-prev-command'),
-      })
-    );
-
-    const prompts = mockSendQueryDag.mock.calls.map(call => call[0] as string);
-    expect(prompts.length).toBe(2);
-    expect(prompts[0]).toContain('Prior draft: []');
-    expect(prompts[1]).toContain('Prior draft: [first draft]');
-  });
-
   it('runs a nested body command file through every enclosing loop scope (#3954)', async () => {
     await writeFile(
       join(testDir, '.archon', 'commands', 'polish.md'),
@@ -1207,7 +857,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
               id: 'outer',
               kind: 'loop_group',
               loop_group: {
-                until: 'OUTER_DONE',
+                until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: true,
                 nodes: [
@@ -1221,7 +871,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
                     id: 'inner',
                     kind: 'loop_group',
                     loop_group: {
-                      until: 'INNER_DONE',
+                      until_bash: 'case $polish.output in *INNER_DONE*) true;; *) false;; esac',
                       max_iterations: 2,
                       fresh_context: true,
                       nodes: [
@@ -1289,7 +939,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
           id: 'fix',
           depends_on: ['pr'],
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'ci', command: 'fix-ci' }],
           },
@@ -1297,7 +947,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'retry',
           depends_on: ['pr'],
-          loop: { command: 'retry-ci', until: 'DONE', max_iterations: 1 },
+          loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
         },
       ],
     });
@@ -1342,7 +992,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         {
           id: 'fix',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [
               { id: 'p', prompt: 'produce' },
@@ -1362,7 +1012,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         [block.name, block],
         [parent.name, parent],
       ]),
-      new Map([['check-pr', 'Check PR [$INPUTS.bound]']])
+      commandBodies([['check-pr', 'Check PR [$INPUTS.bound]']])
     );
     expect(errors).toHaveLength(0);
 

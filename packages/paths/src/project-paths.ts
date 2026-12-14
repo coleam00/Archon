@@ -3,55 +3,12 @@
  * directory tree under `workspaces/` that every project kind gets.
  */
 
-import { join, normalize, basename, resolve, relative } from 'path';
+import { join, basename, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
-import { mkdir, symlink, lstat, readdir, readlink, realpath, rm } from 'fs/promises';
-import { createLogger } from './logger';
-import { expandTilde, getArchonWorkspacesPath, isPathInside } from './home-paths';
-
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('archon-paths');
-  return cachedLog;
-}
-
-/**
- * Canonicalize a directory path into the single form stored in and looked up
- * from `remote_agent_codebases.default_cwd`.
- *
- * Every writer and every reader of that column MUST resolve through this one
- * function. The column is matched by exact string equality (and by a
- * separator-anchored prefix), so two call sites using two different
- * canonicalizers silently stop finding each other's rows. That is issue #2927:
- * on Windows `fs/promises.realpath` expands an 8.3 short component
- * (`C:\Users\RUNNER~1\…` → `C:\Users\runneradmin\…`) while `fs.realpathSync`
- * does not, so a folder project registered by the CLI became invisible to every
- * later command run in that same directory.
- *
- * `fs/promises.realpath` is the chosen implementation for two reasons. It is the
- * only variant whose Windows short-name behaviour has actually been observed
- * here (`fs.realpathSync.native` is believed equivalent but is unverified on
- * Windows, so nothing depends on it). And expansion is what makes this a
- * canonicalization at all: the long name is the one name a directory has, so
- * the non-expanding variant would leave two spellings of one directory able to
- * register two rows.
- *
- * Fail-safe: a path that cannot be resolved (missing, unreadable parent, race)
- * canonicalizes to its own absolute form rather than throwing, so a lookup still
- * gets an answer to reject. Nothing is swallowed — callers that require the path
- * to exist detect it immediately afterwards (`registerFolder` stats the result;
- * a reader misses the lookup and reports an unregistered directory).
- */
-export async function canonicalizeProjectPath(path: string): Promise<string> {
-  const absolute = resolve(expandTilde(path));
-  try {
-    return await realpath(absolute);
-  } catch (err) {
-    getLog().debug({ err, path: absolute }, 'paths.canonicalize_project_path_failed');
-    return absolute;
-  }
-}
+import { mkdir, symlink, lstat, readdir, readlink, rm } from 'fs/promises';
+import { sameDirectory } from './canonical-path';
+import { getArchonWorkspacesPath, isPathInside } from './home-paths';
+import { isMissingPathError } from './missing-path';
 
 /** Valid characters for owner/repo segments (GitHub-compatible, no path traversal) */
 const SAFE_NAME_CHARS = 'a-zA-Z0-9._-';
@@ -128,23 +85,7 @@ export function getProjectSourcePath(owner: string, repo: string): string {
  * Returns: ~/.archon/workspaces/owner/repo/worktrees/
  */
 export function getProjectWorktreesPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'worktrees');
-}
-
-/**
- * Get the artifacts directory for a project.
- * Returns: ~/.archon/workspaces/owner/repo/artifacts/
- */
-export function getProjectArtifactsPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'artifacts');
-}
-
-/**
- * Get the logs directory for a project.
- * Returns: ~/.archon/workspaces/owner/repo/logs/
- */
-export function getProjectLogsPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'logs');
+  return getStoragePathsForRoot(getProjectRoot(owner, repo)).worktreesDir;
 }
 
 /**
@@ -200,6 +141,8 @@ export interface ProjectStoragePaths {
    * path.
    */
   workflowSourceRoot: string;
+  /** Where a repo project's isolation worktrees are checked out; folder projects have none. */
+  worktreesDir: string;
 }
 
 /**
@@ -247,7 +190,7 @@ export function resolveProjectStorageKey(
  * change accepted in #2200 so that EVERY run's output is retrievable from one tree.
  *
  * An unregistered directory keys on a lexical SHA-256 of `resolve(cwd)`: pass a
- * {@link canonicalizeProjectPath} path to match the CLI's key. `@` starts no repo
+ * {@link canonicalPath} path to match the CLI's key. `@` starts no repo
  * owner, and 190 basename bytes + '-' + 64 hex digits fit a 255-byte name.
  */
 export function getProjectStoragePaths(key: ProjectStorageKey): ProjectStoragePaths {
@@ -311,6 +254,7 @@ export function getStoragePathsForRoot(root: string): ProjectStoragePaths {
     logsDir: join(root, 'logs'),
     stateRoot: join(root, 'state'),
     workflowSourceRoot: join(root, 'workflow-source'),
+    worktreesDir: join(root, 'worktrees'),
   };
 }
 
@@ -351,29 +295,13 @@ export function getFolderProjectRoot(slug: string): string {
 }
 
 /**
- * Get the artifacts directory for a folder project.
- * Returns: ~/.archon/workspaces/_folder/<slug>/artifacts/
- */
-export function getFolderProjectArtifactsPath(slug: string): string {
-  return join(getFolderProjectRoot(slug), 'artifacts');
-}
-
-/**
- * Get the logs directory for a folder project.
- * Returns: ~/.archon/workspaces/_folder/<slug>/logs/
- */
-export function getFolderProjectLogsPath(slug: string): string {
-  return join(getFolderProjectRoot(slug), 'logs');
-}
-
-/**
  * Ensure the on-disk storage directories for a folder project exist.
  * Creates artifacts/ and logs/ under _folder/<slug>/ (no source/ or worktrees/ —
  * folder projects run at their real path and are never git-isolated).
  */
 export async function ensureFolderProjectStructure(slug: string): Promise<void> {
-  const dirs = [getFolderProjectArtifactsPath(slug), getFolderProjectLogsPath(slug)];
-  await Promise.all(dirs.map(dir => mkdir(dir, { recursive: true })));
+  const { artifactsRoot, logsDir } = getStoragePathsForRoot(getFolderProjectRoot(slug));
+  await Promise.all([artifactsRoot, logsDir].map(dir => mkdir(dir, { recursive: true })));
 }
 
 /** A project's `source` path already holds something other than the requested checkout. */
@@ -393,11 +321,10 @@ export class ProjectSourceOccupiedError extends Error {
  */
 export async function ensureProjectStructure(owner: string, repo: string): Promise<void> {
   const source = getProjectSourcePath(owner, repo);
-  const dirs = [
-    getProjectWorktreesPath(owner, repo),
-    getProjectArtifactsPath(owner, repo),
-    getProjectLogsPath(owner, repo),
-  ];
+  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
+    getProjectRoot(owner, repo)
+  );
+  const dirs = [worktreesDir, artifactsRoot, logsDir];
 
   await Promise.all([
     mkdir(source, { recursive: true }).catch((error: unknown) => {
@@ -415,8 +342,9 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
 
 /**
  * Create a symlink at the project source path pointing to a local directory.
- * If the symlink already exists and points to the same target, it's a no-op.
- * If it exists and points elsewhere, it throws an error.
+ * If the source already names the same directory as `targetPath` (a link to it, or that
+ * directory itself, however either is spelled), it's a no-op; if it names another directory
+ * or holds a file, it throws `ProjectSourceOccupiedError`.
  */
 export async function createProjectSourceSymlink(
   owner: string,
@@ -426,12 +354,12 @@ export async function createProjectSourceSymlink(
   const linkPath = getProjectSourcePath(owner, repo);
 
   const stats = await lstat(linkPath).catch((error: unknown) => {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    if (!isMissingPathError(error)) throw error;
     return null;
   });
   if (stats?.isSymbolicLink()) {
+    if (await sameDirectory(linkPath, targetPath)) return;
     const existing = await readlink(linkPath);
-    if (normalize(existing) === normalize(targetPath)) return;
     throw new ProjectSourceOccupiedError(
       linkPath,
       `Source symlink at ${linkPath} already points to ${existing}, expected ${targetPath}`
@@ -446,7 +374,7 @@ export async function createProjectSourceSymlink(
     }
     const entries = await readdir(linkPath);
     if (entries.length > 0) {
-      if ((await realpath(linkPath)) === (await realpath(targetPath))) return;
+      if (await sameDirectory(linkPath, targetPath)) return;
       throw new ProjectSourceOccupiedError(
         linkPath,
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`

@@ -159,6 +159,13 @@ export function describeItemLinkConformance(
       const listed = await store.listItemLinks(piece?.item.id ?? '');
       expect(listed[0]).toEqual(ended);
       expect(listed.at(-1)).toEqual(renewed.link);
+      // The active read leaves the ended link out, from either side, in recording order.
+      const active = await store.listItemLinks(piece?.item.id ?? '', { active: true });
+      expect(active).toEqual(listed.filter(link => !('type' in link) && link.ended === null));
+      expect(active).not.toContainEqual(ended);
+      expect(await store.listItemLinks(renewed.link.to.id, { active: true })).toContainEqual(
+        renewed.link
+      );
 
       // The database refuses a self-link, as a backstop to the store.
       const pieceId = piece?.item.id ?? '';

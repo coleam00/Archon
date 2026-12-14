@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { isRunOwnerAnswering } from '@archon/core/services/run-live-owner';
+import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import {
   acceptRelayConnection,
@@ -90,8 +90,11 @@ describe('run job escape', () => {
     }
   });
 
-  for (const action of ['run', 'resume', 'approve', 'reject', 'respond']) {
-    it(`relays detached workflow ${action} through the broker`, async () => {
+  for (const launch of [
+    ['run', 'build', '--detach'],
+    ['resume', '--run', 'run-id'],
+  ]) {
+    it(`relays detached workflow ${launch[0]} through the broker`, async () => {
       const pipe = brokerPipe();
       const program = stubProgram();
       const server = await serveRunJobEscape(pipe, program);
@@ -100,7 +103,7 @@ describe('run job escape', () => {
           await relayOutsideRunJob(
             pipe,
             {
-              argv: [...program, 'workflow', action, 'run-id', '--detach'],
+              argv: [...program, 'workflow', ...launch],
               cwd: process.cwd(),
               env: {},
             },
@@ -423,7 +426,7 @@ nodes:
       const ack: { runId: string } = JSON.parse(Buffer.concat(stdout).toString());
       runId = ack.runId;
       const deadline = Date.now() + 15_000;
-      while (!existsSync(ready) || !(await isRunOwnerAnswering(runId))) {
+      while (!existsSync(ready) || (await probeRunOwner(runId)) !== 'answers') {
         if (Date.now() >= deadline) throw new Error('Detached executor did not claim its owner');
         await Bun.sleep(25);
       }
@@ -432,7 +435,7 @@ nodes:
       await (await requestDetachedRunStop(runId)).stop();
       runId = undefined;
     } finally {
-      if (runId && (await isRunOwnerAnswering(runId))) {
+      if (runId && (await probeRunOwner(runId)) === 'answers') {
         await (await requestDetachedRunStop(runId)).stop();
       }
       await server.close();
@@ -539,14 +542,10 @@ nodes:
   });
 
   it('relays only detached launches', () => {
-    for (const action of ['run', 'resume', 'approve', 'reject', 'respond']) {
-      expect(isDetachedLaunch(['workflow', action, 'run-id', '--detach'])).toBe(true);
-      expect(isDetachedLaunch(['workflow', action, 'run-id'])).toBe(false);
-      expect(isDetachedLaunch(['workflow', action, 'run-id', '--', '--detach'])).toBe(false);
-    }
-    for (const decision of ['approve', 'reject', 'custom']) {
-      expect(isDetachedLaunch(['workflow', 'respond', 'run-id', decision, '--detach'])).toBe(true);
-    }
+    // A resume always continues its run in a detached owner.
+    expect(isDetachedLaunch(['workflow', 'resume', '--run', 'run-id'])).toBe(true);
+    expect(isDetachedLaunch(['workflow', 'run', 'build'])).toBe(false);
+    expect(isDetachedLaunch(['workflow', 'answer', '--ref', 'r:p', '--detach'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'run', 'build', '--detach', '--json'])).toBe(true);
     expect(isDetachedLaunch(['workflow', 'run', 'build', 'ship --detach later'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'run', 'build', '--', '--detach'])).toBe(false);

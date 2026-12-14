@@ -7,3 +7,8 @@ export {
   type TransactionView,
 } from './transaction-view';
 export { isConversationResetTarget } from './transaction-reads';
+export {
+  fileStoreEventRetention,
+  readFileStoreSnapshot,
+  type FileStoreSnapshot,
+} from './snapshot';

@@ -1,8 +1,12 @@
 import { formatSkipCause } from '../../../skip-cause';
 import { boundaryIdComponent } from '../../../include/inline';
-import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
+import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { attemptSpend } from '../../../run-budget';
-import { nodeInvocationKey } from '../../../node-record-reader';
+import {
+  decodeEventData,
+  nodeInvocationKey,
+  readNodeRecordEvent,
+} from '../../../node-record-reader';
 import {
   startNodeExecution,
   finishNodeExecution,
@@ -19,7 +23,7 @@ import { NodeEventWriteError } from '../../../node-event-write';
 import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
-import type { DagResumeSnapshot, PersistedNodeOutput } from '../../../store';
+import type { DagResumeSnapshot, DagUsageEventRow, PersistedNodeOutput } from '../../../store';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { TerminalStatusWriteError } from '../../../terminal-status-write';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
@@ -32,6 +36,7 @@ import { RunSourceUnreadableError } from '../../node-source';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
+import { planReplay } from '../../replay-plan';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
 type InstanceUsage = Pick<
@@ -181,7 +186,6 @@ function instanceRunContext(
     providerLimitDeadline: ctx.providerLimitDeadline,
     toolAttention: ctx.toolAttention,
     unfinishedInvocations: resumeSnapshot.unfinishedInvocations,
-    loopUsageBaselines: resumeSnapshot.loopUsageBaselines,
     reportedChildUsage: resumeSnapshot.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot.unattributedChildUsagePaths,
     deps: ctx.deps,
@@ -214,6 +218,11 @@ function instanceRunContext(
     // Runtime cardinality changes only the deterministic instance prefix; the body
     // was fully resolved and validated before any parent node ran.
     layers: planGraph(nodes).layers,
+    replayPlan: planReplay(planGraph(nodes).layers, {
+      completedNodes: threaded.priorNodes,
+      replayedFailures: undefined,
+      nodeOutputs: threaded.nodeOutputs,
+    }),
     nodeOutputs: threaded.nodeOutputs,
     priorCompletedNodes: threaded.priorNodes,
     claimedWorkPausePolicy: 'finish_through_parent_pause',
@@ -235,26 +244,44 @@ function instanceRunContext(
   };
 }
 
+/** Whether an instance terminal's record reads; one that does not is left to the usage fold. */
+function terminalReads(row: DagUsageEventRow, runId: string): boolean {
+  const decoded = decodeEventData(row.data);
+  if (!decoded.readable) return false;
+  try {
+    return (
+      readNodeRecordEvent({ ...row, workflow_run_id: runId, data: decoded.data }) !== undefined
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function readOpenInstanceUsage(
   instance: Pick<InstanceRun, 'scope' | 'scopeName' | 'stepNamePrefix'>
 ): Promise<InstanceRun['priorUsage']> {
   const { ctx } = instance.scope;
-  const rows = await ctx.deps.store.listWorkflowEvents(ctx.workflowRun.id);
+  const runId = ctx.workflowRun.id;
+  const rows =
+    (await ctx.deps.store.listUsageHistories([runId], DAG_RESUME_EVENT_TYPES)).get(runId) ?? [];
+  const isTerminal = (row: (typeof rows)[number]): boolean =>
+    row.step_name === instance.scopeName &&
+    (row.event_type === 'node_completed' || row.event_type === 'node_failed');
+  // Only a terminal whose record reads closes a segment: an unreadable one owns no usage, so
+  // the spend before it stays open, and the fold below marks the row unreadable (cost partial).
   let lastTerminal = rows.length - 1;
-  while (lastTerminal >= 0) {
-    const row = rows[lastTerminal];
-    if (
-      row.step_name === instance.scopeName &&
-      (row.event_type === 'node_completed' || row.event_type === 'node_failed')
-    )
-      break;
+  while (
+    lastTerminal >= 0 &&
+    !(isTerminal(rows[lastTerminal]) && terminalReads(rows[lastTerminal], runId))
+  )
     lastTerminal--;
-  }
   // Earlier instance terminals already own their segment's usage. An unfinished
   // segment can span multiple starts, so a recovery start must not reset its spend.
   const snapshot = await foldDagResumeSnapshot(
-    rows.slice(lastTerminal + 1).filter(row => row.step_name?.startsWith(instance.stepNamePrefix)),
-    ctx.workflowRun.id
+    rows
+      .slice(lastTerminal + 1)
+      .filter(row => isTerminal(row) || row.step_name?.startsWith(instance.stepNamePrefix)),
+    runId
   );
   return {
     ...snapshot,

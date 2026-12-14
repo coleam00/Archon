@@ -1,0 +1,255 @@
+import { describe, expect, test } from 'bun:test';
+import { cliForgeResponseSchema } from '@archon/forge';
+import { observeItemMerge, type ItemMergeStore } from './item-merge-observe';
+import type { ForgeCliAnswer } from './run-forge-access';
+import type { ItemMerge, ItemMergeReport } from './schemas/item-merge';
+import type { ObservabilityEventInput } from './store';
+
+const url = 'https://forge.test/o/r/pull/7';
+const repo = { host: 'forge.test', path: 'o/r' };
+const ref = { repo, number: 7 };
+const commit = 'a'.repeat(40);
+const mergedAt = '2026-11-30T12:00:00Z';
+const item = { id: 'item-1', projectKey: 'p', key: 'order' };
+const run = { id: 'run-1', item_id: item.id };
+const forge = async () => ({ cliCommand: ['archon'], env: {}, cwd: '/w' });
+/** The operations a run's end may ask the forge: reads only. */
+const READS = ['resolve', 'pr.view'];
+
+type PrState = 'open' | 'closed' | 'merged';
+
+interface Fake {
+  store: ItemMergeStore;
+  merges: ItemMerge[];
+  landings: string[];
+  events: ObservabilityEventInput[];
+}
+
+function fakeStore(
+  options: { change?: string | 'unreadable' | null; merge?: ItemMerge; landing?: string } = {}
+): Fake {
+  const merges: ItemMerge[] = options.merge ? [options.merge] : [];
+  const landings: string[] = options.landing ? [options.landing] : [];
+  const events: ObservabilityEventInput[] = [];
+  const change = options.change === undefined ? url : options.change;
+  const store: ItemMergeStore = {
+    getItem: async id => (id === item.id ? item : null),
+    getItemChange: async () => {
+      if (change === null) return null;
+      if (change === 'unreadable')
+        return { type: 'degraded', reason: 'change_unreadable', itemId: item.id };
+      // Recorded by an earlier run on the item: the run that ends is seldom the one that
+      // opened the pull request.
+      return { change, recordedAt: mergedAt, fromRun: { runId: 'earlier-run', nodePath: 'pr' } };
+    },
+    getItemMerge: async () => merges[0] ?? null,
+    recordItemMerge: async (report: ItemMergeReport) => {
+      if (merges[0]) return { merge: merges[0], recorded: false };
+      const { change: merged, commit: sha, at, via, fromRun } = report;
+      merges.push({ change: merged, commit: sha, at, recordedAt: at, via, fromRun });
+      return { merge: merges[0] as ItemMerge, recorded: true };
+    },
+    getItemLanding: async () =>
+      landings[0] === undefined
+        ? null
+        : { branch: landings[0], recordedAt: mergedAt, fromRun: null },
+    recordItemLanding: async ({ branch }) => {
+      landings.unshift(branch);
+      return { branch, recordedAt: mergedAt, fromRun: null };
+    },
+    createWorkflowEvent: async event => {
+      events.push(event);
+    },
+  };
+  return { store, merges, landings, events };
+}
+
+/** A forge that answers each typed read, and records every operation it is asked. */
+function fakeForge(
+  options: {
+    state?: PrState;
+    subject?: 'pr' | 'issue';
+    timestamps?: boolean;
+    /** `absent`: a plugin released before `pr.view` reported the merge commit. */
+    mergeCommit?: string | null | 'absent';
+  } = {}
+) {
+  const asked: string[] = [];
+  const state = options.state ?? 'merged';
+  // Parsed as the host parses a plugin's answer, so an answer missing a field the contract
+  // requires fails here instead of reaching the observer.
+  const ok = (result: unknown): ForgeCliAnswer => ({
+    response: cliForgeResponseSchema.parse({ operationId: 'op', ok: true, result }),
+  });
+  const mergeCommit = options.mergeCommit === undefined ? commit : options.mergeCommit;
+  const pr = {
+    schemaVersion: 1,
+    ...ref,
+    url,
+    head: 'feat/x',
+    base: 'dev',
+    is_draft: false,
+    state,
+    head_repo: null,
+    head_revision: null,
+    base_revision: null,
+    maintainer_can_modify: null,
+  };
+  const view = () => ({
+    pr,
+    title: 't',
+    body: '',
+    ...(options.timestamps === false
+      ? {}
+      : {
+          timestamps: {
+            created_at: '2026-11-29T12:00:00Z',
+            merged_at: state === 'merged' ? mergedAt : null,
+            // A close time apart from the merge time: the merge time is the one recorded.
+            closed_at: state === 'open' ? null : '2026-11-30T12:00:05Z',
+          },
+        }),
+    ...(mergeCommit === 'absent' ? {} : { merge_commit: state === 'merged' ? mergeCommit : null }),
+  });
+  const call = async (subcommand: string): Promise<ForgeCliAnswer> => {
+    asked.push(subcommand);
+    if (subcommand === 'resolve')
+      return ok({
+        op: 'resolve',
+        value: {
+          kind: 'resolved',
+          forge: 'test',
+          repo,
+          plugin: { name: 'test', version: '1' },
+          subject: { kind: options.subject ?? 'pr', number: 7 },
+        },
+      });
+    if (subcommand === 'pr.view') return ok({ op: 'pr.view', value: view() });
+    throw new Error(`the observer asked the forge for ${subcommand}`);
+  };
+  return { call: call as unknown as Parameters<typeof observeItemMerge>[3], asked };
+}
+
+describe('observeItemMerge', () => {
+  test('a change an earlier run recorded, which the forge reports merged, is recorded by the run that ends, with its commit, time and base', async () => {
+    const fake = fakeStore();
+    const remote = fakeForge();
+    await observeItemMerge(fake.store, run, forge, remote.call);
+    expect(fake.merges).toEqual([
+      { change: url, commit, at: mergedAt, recordedAt: mergedAt, via: 'engine', fromRun: null },
+    ]);
+    expect(fake.landings).toEqual(['dev']);
+    // It only reads: no operation that writes to the forge is ever asked.
+    expect(remote.asked.every(op => READS.includes(op))).toBe(true);
+    expect(fake.events).toEqual([
+      expect.objectContaining({
+        event_type: 'item_merge_observed',
+        data: { change: url, outcome: 'recorded' },
+      }),
+    ]);
+  });
+
+  test('a landing the item already has is kept', async () => {
+    const fake = fakeStore({ landing: 'release/1' });
+    await observeItemMerge(fake.store, run, forge, fakeForge().call);
+    expect(fake.merges).toHaveLength(1);
+    expect(fake.landings).toEqual(['release/1']);
+  });
+
+  test.each(['open', 'closed'] as const)(
+    'a change the forge reports %s records nothing and writes no event',
+    async state => {
+      const fake = fakeStore();
+      const remote = fakeForge({ state });
+      await observeItemMerge(fake.store, run, forge, remote.call);
+      expect(fake.merges).toEqual([]);
+      expect(fake.landings).toEqual([]);
+      expect(fake.events).toEqual([]);
+      expect(remote.asked.every(op => READS.includes(op))).toBe(true);
+    }
+  );
+
+  const merge: ItemMerge = {
+    change: url,
+    commit: null,
+    at: mergedAt,
+    recordedAt: mergedAt,
+    via: 'forge',
+    fromRun: null,
+  };
+
+  test('an item with its merge and landing on record, a merge of another change, no change, or a run on no item makes no forge call', async () => {
+    for (const [fake, onRun] of [
+      [fakeStore({ merge, landing: 'dev' }), run],
+      [fakeStore({ merge: { ...merge, change: 'https://forge.test/o/r/pull/6' } }), run],
+      [fakeStore({ change: null }), run],
+      [fakeStore(), { id: 'child', item_id: null }],
+    ] as const) {
+      const remote = fakeForge();
+      await observeItemMerge(fake.store, onRun, forge, remote.call);
+      expect(remote.asked).toEqual([]);
+      expect(fake.events).toEqual([]);
+    }
+  });
+
+  test("a merge of the item's change whose landing is missing gets its landing, and keeps its merge", async () => {
+    const fake = fakeStore({ merge });
+    await observeItemMerge(fake.store, run, forge, fakeForge().call);
+    expect(fake.merges).toEqual([merge]);
+    expect(fake.landings).toEqual(['dev']);
+  });
+
+  test.each([
+    ['the forge names an issue', { subject: 'issue' as const }, 'not_a_pull_request'],
+    ['the plugin reports no merge time', { timestamps: false }, 'no_merge_time'],
+    ['the plugin reports no merge commit', { mergeCommit: 'absent' as const }, 'no_merge_commit'],
+    ['the forge has no merge commit', { mergeCommit: null }, 'no_merge_commit'],
+  ])('when %s nothing is recorded and the run says why', async (_, options, reason) => {
+    const fake = fakeStore();
+    await observeItemMerge(fake.store, run, forge, fakeForge(options).call);
+    expect(fake.merges).toEqual([]);
+    expect(fake.landings).toEqual([]);
+    expect(fake.events).toEqual([
+      expect.objectContaining({
+        data: expect.objectContaining({ change: url, outcome: 'unobserved', reason }),
+      }),
+    ]);
+  });
+
+  test('a host with no forge path, an unreadable change or a failing store never throws', async () => {
+    const noPath = fakeStore();
+    await observeItemMerge(
+      noPath.store,
+      run,
+      async () => ({ unavailable: 'no command' }),
+      fakeForge().call
+    );
+    expect(noPath.events).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ reason: 'no_forge_path' }) }),
+    ]);
+    const unreadable = fakeStore({ change: 'unreadable' });
+    await observeItemMerge(unreadable.store, run, forge, fakeForge().call);
+    expect(unreadable.events).toEqual([
+      expect.objectContaining({ data: { outcome: 'unobserved', reason: 'change_unreadable' } }),
+    ]);
+    const failing = fakeStore();
+    failing.store.recordItemMerge = async () => {
+      throw new Error('database locked');
+    };
+    await observeItemMerge(failing.store, run, forge, fakeForge().call);
+    expect(failing.events).toEqual([
+      expect.objectContaining({
+        data: { change: url, outcome: 'unobserved', reason: 'error', message: 'database locked' },
+      }),
+    ]);
+    // With the store down, writing the event fails too; the run's end still goes on.
+    const down = fakeStore();
+    down.store.recordItemMerge = failing.store.recordItemMerge;
+    down.store.createWorkflowEvent = async () => {
+      throw new Error('database down');
+    };
+    await expect(observeItemMerge(down.store, run, forge, fakeForge().call)).resolves.toBe(
+      undefined
+    );
+  });
+});

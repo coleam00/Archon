@@ -226,7 +226,7 @@ describe('workflowRunCommand — sparse config file (#2482)', () => {
     read.mockClear();
     try {
       await expect(workflowRunCommand(host, tempRoot, 'bench', 'go', options)).rejects.toThrow(
-        'selected project'
+        `No workflow run '${options.configFromRun}' in this project.`
       );
       expect(find).toHaveBeenCalledWith(options.configFromRun, 'selected-project');
       expect(read).not.toHaveBeenCalled();
@@ -265,7 +265,9 @@ describe('workflowRunCommand — sparse config file (#2482)', () => {
         );
         expect(find).toHaveBeenLastCalledWith(configFromRun, 'selected-project');
         expect(read).toHaveBeenLastCalledWith(id);
-        expect(config?.layer.envVars).toEqual({ PROJECT_TOKEN: 'selected-project-token' });
+        expect(config.runConfig?.layer.envVars).toEqual({
+          PROJECT_TOKEN: 'selected-project-token',
+        });
       } finally {
         scope.mockRestore();
         if (previousKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;

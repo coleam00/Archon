@@ -55,9 +55,8 @@ test('create proof distinguishes fresh content from recovery without exposing au
   const result = response(create.op, repo, facts);
   expect(matches(create, result)).toBe(true);
   for (const changed of [
-    { titleDigest: 'wrong' },
-    { bodyDigest: 'wrong' },
-    { markerDigest: 'wrong' },
+    { titleDigest: contentDigest('wrong') },
+    { markerDigest: contentDigest('wrong') },
     { workitem: { ...item, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } } },
     { workitem: { ...item, state: 'closed' } },
   ]) {
@@ -71,8 +70,8 @@ test('create proof distinguishes fresh content from recovery without exposing au
         repo,
         {
           ...facts,
-          titleDigest: 'edited',
-          bodyDigest: 'edited',
+          titleDigest: contentDigest('edited'),
+          bodyDigest: contentDigest('edited'),
           workitem: { ...item, state: 'closed' },
         },
         false
@@ -80,7 +79,10 @@ test('create proof distinguishes fresh content from recovery without exposing au
     )
   ).toBe(true);
   expect(
-    matches(create, response(create.op, repo, { ...facts, markerDigest: 'wrong' }, false))
+    matches(
+      create,
+      response(create.op, repo, { ...facts, markerDigest: contentDigest('wrong') }, false)
+    )
   ).toBe(false);
   const audit = JSON.stringify(forgeAuditResponse(result));
   expect(audit).not.toContain(create.title);
@@ -134,13 +136,20 @@ test('label ensure proof permits existing metadata but verifies newly authored m
   expect(
     matches(
       request,
-      response(request.op, repo, { label: { ...label, descriptionDigest: 'different' } })
+      response(request.op, repo, {
+        label: { ...label, descriptionDigest: contentDigest('different') },
+      })
     )
   ).toBe(false);
   expect(
     matches(
       request,
-      response(request.op, repo, { label: { ...label, descriptionDigest: 'different' } }, false)
+      response(
+        request.op,
+        repo,
+        { label: { ...label, descriptionDigest: contentDigest('different') } },
+        false
+      )
     )
   ).toBe(true);
   expect(
@@ -391,7 +400,7 @@ test('item and pull request views accept an author and still parse without one',
   }
 });
 
-test('pull request timestamps must agree with its state, and a view may omit them', () => {
+test('pull request timestamps and merge commit must agree with its state, and a view may omit them', () => {
   const pr = {
     schemaVersion: 1,
     ...ref,
@@ -406,13 +415,19 @@ test('pull request timestamps must agree with its state, and a view may omit the
   };
   const created = '2026-11-01T09:00:00Z';
   const later = '2026-11-02T09:00:00Z';
-  const parses = (state: string, timestamps?: object): boolean =>
+  const parses = (state: string, timestamps?: object, mergeCommit?: string | null): boolean =>
     forgeResponseSchema.safeParse({
       operationId: 'view',
       ok: true,
       result: {
         op: 'pr.view',
-        value: { pr: { ...pr, state }, title: '', body: '', timestamps },
+        value: {
+          pr: { ...pr, state },
+          title: '',
+          body: '',
+          timestamps,
+          ...(mergeCommit === undefined ? {} : { merge_commit: mergeCommit }),
+        },
       },
     }).success;
   expect(parses('open')).toBe(true);
@@ -423,6 +438,11 @@ test('pull request timestamps must agree with its state, and a view may omit the
   expect(parses('merged', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
   expect(parses('closed', { created_at: created, merged_at: null, closed_at: null })).toBe(false);
   expect(parses('open', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
+  // Only a merged pull request has a merge commit; a plugin released before the field omits it.
+  expect(parses('merged', undefined, 'a'.repeat(40))).toBe(true);
+  expect(parses('merged', undefined, null)).toBe(true);
+  expect(parses('open', undefined, null)).toBe(true);
+  expect(parses('open', undefined, 'a'.repeat(40))).toBe(false);
 });
 
 test('close proof verifies the issue, its closed state and the requested reason', () => {
@@ -581,5 +601,57 @@ test('a check log answers its unit within the size asked for, or says the unit h
   });
   expect(forgeAuditResponse(logged({ kind: 'none', reason: 'log_unavailable' }))).toMatchObject({
     result: { value: { log: { kind: 'none', reason: 'log_unavailable' } } },
+  });
+});
+
+test('an overview answers its repository, window and limit with open items of each kind', () => {
+  const request = {
+    operationId: 'read',
+    op: 'repo.overview',
+    repo,
+    since: '2026-11-20T00:00:00Z',
+    limit: 1,
+  } satisfies ForgeRequest;
+  const issue = { ...item, title: 'sentinel title', updatedAt: '2026-11-21T10:00:00Z' };
+  const pr = { ...issue, kind: 'pr', url: 'https://forge.example/group/team/repo/pulls/3' };
+  const overview = (value: object): ForgeResponse =>
+    read(request.op, {
+      repo,
+      since: request.since,
+      url: 'https://forge.example/group/team/repo',
+      name: 'group/team/repo',
+      description: 'sentinel description',
+      stats: { issues_open: { count: 0, url: 'https://forge.example/group/team/repo/issues' } },
+      pull_requests: [pr],
+      issues: [issue],
+      ...value,
+    });
+  expect(matches(request, overview({}))).toBe(true);
+  expect(matches(request, overview({ pull_requests: undefined, issues: undefined }))).toBe(true);
+  for (const wrong of [
+    overview({ repo: { ...repo, path: 'other/repo' } }),
+    overview({ since: '2026-11-19T00:00:00Z' }),
+    overview({ issues: [issue, issue] }),
+    overview({ issues: [{ ...issue, state: 'closed' }] }),
+    overview({ issues: [pr] }),
+    overview({
+      pull_requests: [{ ...pr, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } }],
+    }),
+  ])
+    expect(matches(request, wrong)).toBe(false);
+
+  const audit = forgeAuditResponse(overview({}));
+  expect(JSON.stringify(audit)).not.toContain('sentinel');
+  expect(audit).toMatchObject({
+    result: {
+      value: {
+        description: { digest: contentDigest('sentinel description') },
+        issues: [{ ref, content: { digest: contentDigest('sentinel title') } }],
+        stats: { issues_open: { count: 0 } },
+      },
+    },
+  });
+  expect(forgeAuditResponse(overview({ description: null }))).toMatchObject({
+    result: { value: { description: null } },
   });
 });

@@ -12,6 +12,7 @@ import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { validateDagStructure } from './dag-structure';
+import { commandBodies } from '../test-utils';
 
 describe('DAG output ref validation', () => {
   // One keyword is enough here: output-ref.test.ts proves the contract each composition
@@ -57,7 +58,7 @@ describe('DAG output ref validation', () => {
             {
               id: 'refine',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 2,
                 nodes: [
                   {
@@ -102,9 +103,9 @@ describe('DAG output ref validation', () => {
 
   it.each([
     [
-      'nested output paths in approval messages',
-      `name: nested-approval-output
-description: Nested structured output in a gate
+      'nested output paths in attention messages',
+      `name: nested-attention-output
+description: Nested structured output in an attention wait
 nodes:
   - id: review
     prompt: Review the proposal
@@ -119,8 +120,8 @@ nodes:
           required: [action, text]
       required: [proposal]
   - id: gate
-    approval:
-      message: |
+    wait:
+      attention: |
         Proposed: $review.output.proposal.action
         $review.output.proposal.text
     depends_on: [review]
@@ -146,7 +147,7 @@ description: Nested structured output from a prior iteration
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -164,7 +165,7 @@ description: Prior iteration condition
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -220,7 +221,7 @@ nodes:
 `,
       [/unknown node/i, 'analyize'],
     ],
-    // bash: (like script/cancel/approval.message/until_bash) is substituted at
+    // bash: (like script/cancel/wait.attention/until_bash) is substituted at
     // runtime, so a dangling ref there silently resolves to '' — it must be caught
     // at load time, same as prompt/when refs.
     [
@@ -238,7 +239,7 @@ nodes:
     ],
     // A script node stands in for the other code/text surfaces the scan covers.
     [
-      'a dangling script/cancel/approval.message/until_bash ref',
+      'a dangling script/cancel/wait.attention/until_bash ref',
       `name: script-unknown-ref
 description: Script node with a dangling output ref
 nodes:
@@ -291,19 +292,6 @@ nodes:
 `,
       ["field 'when'", '$caller.status'],
     ],
-    [
-      'a dangling approval.on_reject.prompt ref',
-      `name: bad-rejection-ref
-description: dangling rejection prompt ref
-nodes:
-  - id: gate
-    approval:
-      message: Approve?
-      on_reject:
-        prompt: "Revise $caller.output"
-`,
-      ["field 'approval.on_reject.prompt'", '$caller.output'],
-    ],
     // The scan reads the body verbatim, so a real (unknown) ref in prose and a
     // fenced example are both live; the prose one is reported first.
     [
@@ -336,7 +324,7 @@ nodes:
         \`\`\`
         $other-node.output
         \`\`\`
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
 `,
       ['$other-node.output'],
@@ -472,7 +460,7 @@ ${producers}
   it('rejects it for a loop producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until: DONE\n      max_iterations: 3',
+        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until_bash: "true"\n      max_iterations: 3',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -487,7 +475,7 @@ ${producers}
   it('rejects it for a loop_group producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop_group:\n      until: DONE\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
+        '  - id: refine\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -509,7 +497,7 @@ ${producers}
         status:
           type: string
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -532,7 +520,7 @@ nodes:
   - id: refine
     depends_on: [analyze]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -596,7 +584,7 @@ nodes:
           type: string
     loop:
       prompt: "Refine until done"
-      until: DONE
+      until_bash: "true"
       max_iterations: 3`,
       "$refine.output == 'DONE'",
       'refine',
@@ -782,7 +770,7 @@ nodes:
 ${nodes}`;
   const check = (yaml: string, contents: Record<string, string | null>) =>
     validateDagStructure(parseWorkflowYaml(yaml).workflow.nodes, {
-      commandContents: new Map(Object.entries(contents)),
+      commandContents: commandBodies(Object.entries(contents)),
     });
   const loopBody = (bodyNodes: string) =>
     body(`  - id: rounds
@@ -814,7 +802,7 @@ ${bodyNodes}`);
 
   it('checks a loop command body', () => {
     const yaml = body(`  - id: l
-    loop: { command: hello, until: DONE, max_iterations: 2 }
+    loop: { command: hello, until_bash: "true", max_iterations: 2 }
 `);
     expect(check(yaml, { hello: 'Use $nosuch.output' })).toContain(
       "Node 'l' field 'loop.command hello.md' references unknown node '$nosuch.output'"
@@ -893,10 +881,13 @@ ${bodyNodes}`);
       expect(result.workflows.map(w => w.workflow.name)).toEqual(['missing']);
     });
 
-    it('names a packaged command by its file in the pack', async () => {
-      const flow = join(root(), '.archon', 'workflows', 'demo', 'check');
-      await mkdir(join(flow, 'commands'), { recursive: true });
-      await writeFile(join(flow, 'commands', 'hello.md'), 'Prior: $nosuch.output');
+    it.each(['check', '.shared'])('names the resolved packaged command in %s', async folder => {
+      const pack = join(root(), '.archon', 'workflows', 'demo');
+      const flow = join(pack, 'check');
+      const commands = join(pack, folder, 'commands');
+      await mkdir(flow, { recursive: true });
+      await mkdir(commands, { recursive: true });
+      await writeFile(join(commands, 'hello.md'), 'Prior: $nosuch.output');
       await writeFile(
         join(flow, 'check.yaml'),
         'name: check\ndescription: Packaged.\nnodes:\n  - id: b\n    command: hello\n'
@@ -904,9 +895,59 @@ ${bodyNodes}`);
       const result = await discoverWorkflows(root(), { loadDefaults: false });
       expect(result.errors.map(e => e.error)).toContainEqual(
         expect.stringContaining(
-          "Node 'b' field 'command demo/check/commands/hello.md' references unknown node '$nosuch.output'"
+          `Node 'b' field 'command demo/${folder}/commands/hello.md' references unknown node '$nosuch.output'`
         )
       );
     });
+  });
+});
+
+describe('when: a reference-shaped quoted literal is a literal', () => {
+  const root = useTempWorkflowRoot();
+  const gated = (when: string) => `name: literal-ref
+description: Compares a field to a literal that looks like a reference
+nodes:
+  - id: a
+    bash: echo '{"status":"x"}'
+    output_format:
+      type: object
+      properties: { status: { type: string } }
+      required: [status]
+  - id: b
+    bash: echo b
+    depends_on: [a]
+    when: "${when}"
+`;
+
+  it.each([
+    "$a.output.status == '$ghost.x'",
+    "$a.output.status == '$ghost.output'",
+    "$a.output.status == '$ghost.output.x' || $a.status == '$LOOP_PREV.ghost.output'",
+  ])('loads %s', when => {
+    parseWorkflowYaml(gated(when));
+  });
+
+  it('still refuses an unknown node on the left-hand side', () => {
+    expectRejected(gated("$ghost.output.status == '$a.x'"), ["field 'when'", '$ghost']);
+  });
+
+  it('keeps the literal when the block is included', async () => {
+    const result = await discoverFiles(root(), {
+      'block.yaml': gated("$a.output.status == '$a.status' && $a.status != 'done'").replace(
+        'name: literal-ref',
+        'name: block'
+      ),
+      'parent.yaml': `name: parent
+description: includes the block
+nodes:
+  - id: inc
+    include: block
+`,
+    });
+    expect(result.errors).toEqual([]);
+    const b = result.workflows
+      .find(w => w.workflow.name === 'parent')
+      ?.workflow.nodes.find(n => n.id === 'inc__b');
+    expect(b?.when).toBe("$inc__a.output.status == '$a.status' && $inc__a.status != 'done'");
   });
 });

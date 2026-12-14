@@ -57,7 +57,7 @@ export interface SendBackArrow {
 interface RoutePill {
   box: Box;
   lines: string[];
-  /** Whether its reason line leaves some reasons out (`oneLineOf`). */
+  /** Whether its reason line leaves some reasons out. */
   shortened: boolean;
 }
 

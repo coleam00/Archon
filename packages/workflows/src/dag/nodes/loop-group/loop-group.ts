@@ -1,6 +1,5 @@
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { safeSendMessage } from '../../../platform-messages';
-import { describeUnmetCompletion } from '../../../executor-shared';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
@@ -12,6 +11,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
+import { publishGroupExports } from './sessions';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -21,7 +21,6 @@ import type {
 import {
   completeEscalatedResume,
   completeInterruptedRound,
-  finalizeGroupOnBareApprove,
   initialLoopGroupState,
   readLoopGroupResume,
   restoreLoopPrevOutputs,
@@ -30,11 +29,11 @@ import {
 import { completeLoopGroup, runLoopGroupIteration } from './iteration';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { releasePausedIterationScratch } from '../../node-scratch';
+import { exhaustLoop } from '../../loop-completion';
 
 /**
- * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until a
- * completion condition (`until` signal in the iteration's output, and/or
- * `until_bash` exit code) or `max_iterations`.
+ * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until its
+ * `until_bash` completion check passes or `max_iterations` is reached.
  *
  * Mirrors {@link executeLoopNode} at subgraph granularity: each iteration runs the body's
  * topological layers via {@link runLayers} against a fresh scoped `nodeOutputs` map. The
@@ -129,6 +128,9 @@ async function recordGroupResult(
         ...(result.providerFailure !== undefined
           ? { providerFailure: result.providerFailure }
           : {}),
+        ...(result.failureProvider !== undefined
+          ? { failureProvider: result.failureProvider }
+          : {}),
       };
       break;
     case 'skipped':
@@ -136,7 +138,7 @@ async function recordGroupResult(
       break;
     case 'running': {
       const suspensionPoint = result.suspensionPoint;
-      // A deferred body gate or terminal wait leaves the group running with its usage.
+      // A deferred terminal wait leaves the group running with its usage.
       if (suspensionPoint === undefined) return runningGroupOutput(execution, result);
       lifecycle = { status: 'suspended', point: suspensionPoint };
       break;
@@ -159,6 +161,9 @@ async function recordGroupResult(
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
+        ...(result.sessionDroppedBranches !== undefined
+          ? { sessionDroppedBranches: result.sessionDroppedBranches }
+          : {}),
       },
     })
   );
@@ -178,13 +183,7 @@ function runningGroupOutput(
 }
 
 function releasePausedIteration({ ctx, node, resume }: LoopGroupRun): Promise<void> {
-  return releasePausedIterationScratch(
-    ctx,
-    node,
-    resume.resumeIteration,
-    // The legacy interactive gate's execution is the group's own, which is still running.
-    resume.isEscalatedGateResume ? resume.loopGateMeta?.execution?.invocation.id : undefined
-  );
+  return releasePausedIterationScratch(ctx, node, resume.resumeIteration);
 }
 
 async function executeLoopGroupBody(
@@ -197,9 +196,8 @@ async function executeLoopGroupBody(
   workflowTier: TierName | undefined,
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
-  const { platform, conversationId, workflowRun } = ctx;
-  const group = node.loop_group;
-  const bodyNodes = resolvedBodyNodes(group);
+  const { workflowRun } = ctx;
+  const bodyNodes = resolvedBodyNodes(node.loop_group);
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {
@@ -225,21 +223,28 @@ async function executeLoopGroupBody(
       await readInterruptedIteration(ctx, node, bodyNodes, stepName)
     ),
   };
-  const { resume } = run;
+  const result = await runGroupBody(run);
+  if (result.state !== 'completed') return result;
+  const dropped = await publishGroupExports(
+    run.ctx,
+    run.node,
+    run.resume.bodySessionCursors,
+    run.execution.invocation.id
+  );
+  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
+}
 
-  const finalized = await finalizeGroupOnBareApprove(run);
-  if (finalized !== undefined) {
-    await releasePausedIteration(run);
-    return finalized;
-  }
+async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
+  const { ctx, node, resume, progress } = run;
+
   if (resume.isEscalatedWaitResume) {
     const waiting = await resumeTerminalWait(run);
     if (waiting !== undefined) return waiting;
+    // A loop resume never walks the iteration it paused in again, so the invocations that
+    // iteration left suspended are settled here rather than at dispatch.
+    await releasePausedIteration(run);
   }
-  // A loop resume never walks the iteration it paused in again, so the invocations that
-  // iteration left suspended are settled here rather than at dispatch.
-  if (resume.isLoopResume) await releasePausedIteration(run);
-  const loopPrevOutputs = resume.isLoopResume
+  const loopPrevOutputs = resume.isEscalatedWaitResume
     ? restoreLoopPrevOutputs(run)
     : await restoreInterruptedPrev(run);
   const resumedCompletion =
@@ -250,36 +255,23 @@ async function executeLoopGroupBody(
   if (resumedCompletion !== undefined) return resumedCompletion;
 
   const state = initialLoopGroupState(run, loopPrevOutputs);
-  const { startIteration, iterationLimit } = resume;
-  for (let i = startIteration; i <= iterationLimit; i++) {
+  for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
     const result = await runLoopGroupIteration(run, state, i);
     if (result !== undefined) return result;
   }
 
-  // Max iterations exceeded. A bare approve past the cap resumes beyond iterationLimit
-  // and runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (group.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      'loop_group_node.max_iterations_reached_completed'
-    );
-    return completeLoopGroup(run, state, iterations, iterationLimit);
+  const verdict = await exhaustLoop(ctx, node, resume);
+  if (verdict.kind === 'complete') {
+    return completeLoopGroup(run, state, verdict.iterations, verdict.exhaustedAt);
   }
-  const errorMsg = `Loop-group node '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(group)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit, signal: group.until },
-    'loop_group_node.max_iterations_reached'
-  );
-  await safeSendMessage(platform, conversationId, errorMsg, msgContext);
   return {
     state: 'failed',
     output: state.lastOutput,
-    error: errorMsg,
+    error: verdict.message,
     failureKind: 'max_iterations',
     ...progress.usage,
-    loopIterations: iterations,
-    maxIterations: iterationLimit,
+    loopIterations: verdict.iterations,
+    maxIterations: verdict.maxIterations,
   };
 }
 

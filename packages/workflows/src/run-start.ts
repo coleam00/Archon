@@ -1,4 +1,5 @@
 /** What a run records and tells the user as it starts, once its paths and source are ready. */
+import { relative } from 'path';
 import * as archonPaths from '@archon/paths';
 import { captureWorkflowInvoked, createLogger } from '@archon/paths';
 import { formatDeprecationNotice } from './deprecation';
@@ -6,11 +7,11 @@ import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import type { ExecuteWorkflowOptions } from './executor';
 import { logWorkflowResume, logWorkflowStart } from './logger';
+import { misnamedPackSettingsMessage } from './pack-settings';
 import { sendCriticalMessage, type SendMessageContext } from './platform-messages';
 import type { RunDispatch } from './run-dispatch';
 import {
   isExecNode,
-  isGateNode,
   isLoopGroupNode,
   isLoopNode,
   runMayPersistSessions,
@@ -18,6 +19,7 @@ import {
   type WorkflowRun,
 } from './schemas';
 import { workflowTelemetryShape } from './telemetry-shape';
+import { workflowNoticeDataSchema } from './workflow-notice';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -75,7 +77,20 @@ export async function announceRunStart(
 
   captureRunTelemetry(deps, platform, workflow, workflowRun, opts, dispatch);
   recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
-  await sendStartupMessage(platform, conversationId, cwd, workflow, workflowRun, opts);
+  const notices = [
+    packSettingsNotice(cwd, workflow, dispatch),
+    packDeprecationNotice(workflow, workflowRun, dispatch),
+  ].filter(notice => notice !== undefined);
+  for (const notice of notices) recordStartNotice(deps, workflowRun, notice);
+  await sendStartupMessage(
+    platform,
+    conversationId,
+    cwd,
+    workflow,
+    workflowRun,
+    opts,
+    notices.map(notice => notice.text)
+  );
 }
 
 /**
@@ -105,7 +120,6 @@ function captureRunTelemetry(
     nodeCount: telemetryNodes.length,
     usesLoop: telemetryNodes.some(isLoopNode),
     usesLoopGroup: telemetryNodes.some(isLoopGroupNode),
-    usesApproval: telemetryNodes.some(isGateNode),
     usesScript: telemetryNodes.some(n => isExecNode(n) && n.runtime !== 'sh'),
     usesBash: telemetryNodes.some(n => isExecNode(n) && n.runtime === 'sh'),
     usesOutputFormat: telemetryNodes.some(n => n.output_format !== undefined),
@@ -212,13 +226,93 @@ function recordStartEvents(
   }
 }
 
+/**
+ * What a fresh run tells the operator as it starts: in its startup message, and as a
+ * `workflow_notice` with `labels`. `log` is the warning the log records it under.
+ */
+interface StartNotice {
+  readonly text: string;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly log: { readonly event: string; readonly fields: Record<string, unknown> };
+}
+
+/**
+ * The notice for a fresh run whose pack settings file is missing while one under another
+ * key for the same pack exists (`RunDispatch.packSettingsMismatch`): the run starts without
+ * the project's values, and the operator must learn which file it did not read.
+ */
+function packSettingsNotice(
+  cwd: string,
+  workflow: ResolvedWorkflow,
+  dispatch: RunDispatch
+): StartNotice | undefined {
+  const mismatch = dispatch.packSettingsMismatch;
+  if (mismatch === undefined || workflow.pack === undefined) return undefined;
+  const read = relative(cwd, mismatch.read);
+  const found = mismatch.found.map(path => relative(cwd, path));
+  return {
+    text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
+    labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
+    log: { event: 'pack_settings_file_misnamed', fields: { read, found } },
+  };
+}
+
+/**
+ * The pack's own `deprecated:` message, given once, when a top-level run starts. A resume
+ * does not repeat it, and a `workflow:` child run does not give it: the operator started the
+ * top-level run, and a child per stage would repeat the message for each one.
+ */
+function packDeprecationNotice(
+  workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
+  dispatch: RunDispatch
+): StartNotice | undefined {
+  const pack = workflow.pack;
+  if (dispatch.isContinuation || workflowRun.parent_run_id != null) return undefined;
+  if (pack?.deprecated === undefined) return undefined;
+  return {
+    text: pack.deprecated,
+    labels: { kind: 'pack_deprecated', pack: pack.key },
+    log: { event: 'pack_deprecated', fields: { pack: pack.key } },
+  };
+}
+
+/**
+ * The notice's durable record: a `workflow_notice` on the run's attention stream, and a
+ * warning in the log. The startup message carries the same text to whoever started the run.
+ */
+function recordStartNotice(
+  deps: WorkflowDeps,
+  workflowRun: WorkflowRun,
+  notice: StartNotice
+): void {
+  const { text, labels, log } = notice;
+  getLog().warn({ workflowRunId: workflowRun.id, ...log.fields }, log.event);
+  const data = workflowNoticeDataSchema.safeParse({ text, node: null, labels });
+  // A path too long for a notice leaves the warning above and the startup message.
+  if (!data.success) return;
+  deps.store
+    .createWorkflowEvent({
+      workflow_run_id: workflowRun.id,
+      event_type: 'workflow_notice',
+      data: data.data,
+    })
+    .catch((err: Error) => {
+      getLog().error(
+        { err, workflowRunId: workflowRun.id, eventType: 'workflow_notice' },
+        'workflow_event_persist_failed'
+      );
+    });
+}
+
 async function sendStartupMessage(
   platform: IWorkflowPlatform,
   conversationId: string,
   cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
-  opts: ExecuteWorkflowOptions
+  opts: ExecuteWorkflowOptions,
+  notices: readonly string[]
 ): Promise<void> {
   // Context for error logging
   const workflowContext: SendMessageContext = {
@@ -231,11 +325,9 @@ async function sendStartupMessage(
   // Add isolation context to startup message
   const { isolationContext } = opts;
   if (isolationContext) {
-    const { isPrReview, prSha, prBranch, branchName } = isolationContext;
+    const { branchName } = isolationContext;
 
-    if (isPrReview && prSha && prBranch) {
-      startupMessage += `Reviewing PR at commit \`${prSha.substring(0, 7)}\` (branch: \`${prBranch}\`)\n\n`;
-    } else if (branchName) {
+    if (branchName) {
       const repoName = cwd.split(/[/\\]/).pop() || 'repository';
       await sendCriticalMessage(
         platform,
@@ -249,12 +341,7 @@ async function sendStartupMessage(
       getLog().warn(
         {
           workflowId: workflowRun.id,
-          hasFields: {
-            isPrReview: !!isPrReview,
-            prSha: !!prSha,
-            prBranch: !!prBranch,
-            branchName: !!branchName,
-          },
+          hasFields: { branchName: false },
         },
         'isolation_context_incomplete'
       );
@@ -272,6 +359,7 @@ async function sendStartupMessage(
     .trim();
   const descriptionText = cleanDescription || workflow.name;
   startupMessage += `🚀 **Starting workflow**: \`${workflow.name}\`\n\n> ${descriptionText}`;
+  for (const notice of notices) startupMessage += `\n\n⚠️ ${notice}`;
 
   // Send consolidated message - use critical send with limited retries (1 retry max)
   // to avoid blocking workflow execution while still catching transient failures

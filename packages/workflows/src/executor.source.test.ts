@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -24,34 +24,47 @@ import {
   writeManifest,
   type WorkflowSourceManifest,
 } from './workflow-source/manifest';
+import { publishCapture } from './workflow-source/store';
 
 const trackTempRoot = trackTempRoots();
 beforeEach(resetExecutorMocks);
 
-async function sourceRun(withFile = false) {
-  const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'executor-source-')));
+/**
+ * A running run with a recorded capture. `shared` publishes it the way a current build
+ * does, as a link into the project's source store; otherwise it is a run's own directory,
+ * the shape a build before the store wrote.
+ */
+async function sourceRun(withFile = false, shared = false) {
+  const temp = trackTempRoot(await mkdtemp(join(tmpdir(), 'executor-source-')));
+  const staging = shared ? join(temp, 'staged') : temp;
+  await mkdir(staging, { recursive: true });
   const content = 'original';
-  if (withFile) await writeFile(join(root, 'source.txt'), content);
+  if (withFile) await writeFile(join(staging, 'source.txt'), content);
   const manifest: WorkflowSourceManifest = {
     version: 1,
     engine_version: 'test',
-    origin: root,
+    origin: temp,
     captured_at: new Date().toISOString(),
-    digest: foldDigest(await digestEntries(root)),
+    digest: foldDigest(await digestEntries(staging)),
     file_count: withFile ? 1 : 0,
     byte_count: withFile ? Buffer.byteLength(content) : 0,
     scopes: [],
     source_config: DEFAULT_WORKFLOW_SOURCE_CONFIG,
   };
-  await writeManifest(root, manifest);
+  await writeManifest(staging, manifest);
+  const root = shared ? join(temp, 'workflow-source', 'runs', 'run') : temp;
+  // The store publication derives from `root`: beside its runs directory.
+  const storeDir = join(temp, 'workflow-source', 'store');
+  const storeKey = shared ? await publishCapture({ staging, runRoot: root }) : undefined;
   const run = makeRun({
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {
         version: 1,
         root,
-        origin: root,
+        origin: temp,
         captured_at: manifest.captured_at,
         digest: manifest.digest,
+        ...(storeKey !== undefined ? { store_key: storeKey } : {}),
         file_count: manifest.file_count,
         byte_count: manifest.byte_count,
       },
@@ -66,7 +79,7 @@ async function sourceRun(withFile = false) {
       return { failed: true };
     }),
   });
-  return { root, run, store };
+  return { root, storeDir, storeKey, run, store };
 }
 
 type Rejection = 'release' | 'follow-up read' | 'source_config pin';
@@ -241,4 +254,83 @@ describe('stopped source establishment', () => {
       });
     }
   );
+});
+
+describe('a resumed run reads the capture it recorded', () => {
+  it.each([true, false])('resumes from its capture, shared=%s', async shared => {
+    const { run, store } = await sourceRun(true, shared);
+    await startWorkflow({ store, options: resumeOf(run) });
+    // The mocked DAG returns without finalizing, which the executor records as its own
+    // failure; what matters here is that the source was established and the DAG ran.
+    expect(store.failWorkflowRun).not.toHaveBeenCalledWith(run.id, expect.anything(), {
+      exitReason: 'source_unavailable',
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  // Windows has no POSIX permission bits to change; the case runs on POSIX hosts only.
+  it.skipIf(process.platform === 'win32')(
+    'fails closed when only the permissions in its stored capture changed',
+    async () => {
+      const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+      await chmod(join(storeDir, storeKey ?? '', 'source.txt'), 0o755);
+      expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+        success: false,
+      });
+      expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+        exitReason: 'source_unavailable',
+      });
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    }
+  );
+
+  // A keyed run's link is its one reference to its entry: a missing entry or link fails the
+  // run, the link is never recreated, and no copy outside the store stands in.
+  it.each([
+    'a lost link',
+    'a same-named copy outside the store',
+    'a link at the store key to a copy outside the store',
+    'a wrong recorded key',
+  ])('fails closed when its stored entry is reached only through %s', async variant => {
+    const { root, run, store, storeDir, storeKey } = await sourceRun(true, true);
+    const entry = join(storeDir, storeKey ?? '');
+    const backup = join(storeDir, '..', 'backup', storeKey ?? '');
+    const link = process.platform === 'win32' ? 'junction' : 'dir';
+    if (variant === 'a wrong recorded key') {
+      const record = run.metadata[WORKFLOW_SOURCE_METADATA_KEY] as Record<string, unknown>;
+      run.metadata[WORKFLOW_SOURCE_METADATA_KEY] = { ...record, store_key: 'f'.repeat(64) };
+    } else if (variant === 'a lost link') {
+      await rm(root, { recursive: true, force: true });
+    } else {
+      await mkdir(join(backup, '..'), { recursive: true });
+      await rename(entry, backup);
+      if (variant === 'a same-named copy outside the store') {
+        await rm(root, { recursive: true, force: true });
+        await symlink(backup, root, link);
+      } else {
+        // The run's link is untouched; the key slot itself redirects outside the store.
+        await symlink(backup, entry, link);
+      }
+    }
+    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+      success: false,
+    });
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+      exitReason: 'source_unavailable',
+    });
+    expect(store.releaseRunForUnreadableSource).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the shared store entry it links to was altered', async () => {
+    const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+    await writeFile(join(storeDir, storeKey ?? '', 'source.txt'), 'altered');
+    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+      success: false,
+    });
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+      exitReason: 'source_unavailable',
+    });
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
 });

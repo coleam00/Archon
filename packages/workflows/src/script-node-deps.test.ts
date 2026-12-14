@@ -22,6 +22,7 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
   mkdirAsync: mock(async () => undefined),
 }));
@@ -97,6 +98,7 @@ function createMockStore(): IWorkflowStore {
         parent_run_id: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
         adopted_from_run_id: null,
       })
@@ -109,7 +111,6 @@ function createMockStore(): IWorkflowStore {
     getWorkflowRunsByIds: mock(() => Promise.resolve([])),
     findChildRuns: mock(() => Promise.resolve([])),
     getRunAncestry: mock(() => Promise.resolve([])),
-    getActiveWorkflowRunByPath: mock(() => Promise.resolve(null)),
     resumeWorkflowRun: mock(() =>
       Promise.resolve({
         origin: { conversationId: 'conv-mock' },
@@ -132,6 +133,7 @@ function createMockStore(): IWorkflowStore {
         parent_run_id: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
         adopted_from_run_id: null,
       })
@@ -144,7 +146,6 @@ function createMockStore(): IWorkflowStore {
     getWorkflowRunStatus: mock(() => Promise.resolve('running' as const)),
     completeWorkflowRun: mock(() => Promise.resolve({ startReceipts: [] })),
     failWorkflowRun: mock(() => Promise.resolve({ failed: true })),
-    pauseWorkflowRun: mock(() => Promise.resolve()),
     pauseWorkflowRunForWait: mock(() => Promise.resolve()),
     clearWorkflowWaitContext: mock((id: string, _wait: unknown, completion: { stepName: string }) =>
       Promise.resolve({
@@ -196,6 +197,7 @@ const mockSendQuery = mock<ReturnType<WorkflowDeps['getAgentProvider']>['sendQue
 const mockGetAgentProvider = mock<WorkflowDeps['getAgentProvider']>(_provider => ({
   sendQuery: mockSendQuery,
   checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+  listModels: async () => ({ state: 'unsupported' as const }),
   getType: () => 'claude',
   getCapabilities: () => ({
     backgroundWork: 'unobserved' as const,
@@ -267,6 +269,7 @@ function makeWorkflowRun(id: string): WorkflowRun {
     parent_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     adopted_from_run_id: null,
   };

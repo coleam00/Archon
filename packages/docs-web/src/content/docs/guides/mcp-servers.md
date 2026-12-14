@@ -15,7 +15,7 @@ user/project/plugin MCP by default, including the servers of plugins the node na
 `plugins:`, and expose exactly the external servers in their declared file, plus
 governed native tools that Archon injects for the current workflow when applicable.
 
-MCP works with Claude, Codex, and Copilot workflow nodes. On Pi and OpenCode, a
+MCP works with Claude and Codex workflow nodes. On Pi, a
 node with a required `mcp:` fails the run before any node starts, and
 `archon validate workflows` reports it as an error. A node can instead declare its
 servers [optional](#optional-servers) and run without them.
@@ -70,7 +70,7 @@ file exists. Otherwise it runs without them:
 
 | Reason | When |
 |--------|------|
-| `provider_unsupported` | The node's provider cannot load MCP servers (Pi, OpenCode) |
+| `provider_unsupported` | The node's provider cannot load MCP servers (Pi) |
 | `config_missing` | The config file does not exist |
 
 The node's `node_started` and terminal rows record `mcp_unavailable` with the declared
@@ -84,9 +84,14 @@ the node as described under [Connection Failure Handling](#connection-failure-ha
 The engine adds nothing to the prompt. The agent sees which servers loaded from its own
 tool list, so write the prompt to check for the `mcp__<server>__*` tools, as above.
 
-Only a missing file counts as absent. A file that exists but is unreadable or invalid
-JSON still fails `archon validate workflows`. Invalid JSON and unreadable checkout
-config files fail the node on a provider that loads MCP. A host-local read failure
+Only a missing file counts as absent. On a provider that loads MCP, a file that exists
+but fails the shared structure check (invalid JSON, a server that is not an object, an
+`env` or `headers` value that is not a string) fails the node, and
+`archon validate workflows` reports that structure error with the same reason. A
+provider can refuse a structurally valid file for its own reasons, such as Codex
+rejecting a server with no field it supports; validation does not run those checks, so
+they surface when the node starts. Unreadable checkout config files fail the node too.
+A host-local read failure
 in a run's captured home MCP config pauses the run so it can resume on a host that
 can read the capture, including when the MCP declaration is optional.
 `archon validate workflows` reports nothing for an optional declaration whose file is missing or whose provider
@@ -278,9 +283,7 @@ nodes:
 This restricts which tools the node can call, not what those tools can do.
 An MCP server that exposes file or shell tools can still provide filesystem
 access or command execution. Codex does not support Archon's `allowed_tools` /
-`denied_tools` restrictions, so this pattern is not enforced on Codex. On Copilot,
-`allowed_tools: []` also removes the MCP tools; use `allowed_tools: ["mcp:*"]`
-there instead.
+`denied_tools` restrictions, so this pattern is not enforced on Codex.
 
 ## Connection Failure Handling
 
@@ -301,9 +304,8 @@ Required MCP server "github" could not connect (failed): spawn ENOENT
 ```
 
 Check your config file path, server command, and environment variables if this happens.
-Copilot still reports the failure as a warning and runs the node without that server's tools.
 
-Claude, Codex, and Copilot report each server's status as an `mcp_server_status`
+Claude and Codex report each server's status as an `mcp_server_status`
 provider event, which the run record keeps with the server name and the vendor's error.
 
 Claude's and Codex's strict workflow configuration prevents undeclared user/plugin MCPs
@@ -500,8 +502,11 @@ bun run cli workflow run my-workflow "Review PR #123"
 - **Haiku model** — Tool search (lazy loading for many tools) is not supported on
   Haiku. You'll see a warning. Consider using Sonnet or Opus for MCP nodes.
 - **No load-time validation** — Loading the workflow YAML does not read the MCP config
-  file. `archon validate workflows` checks that a required file exists and is valid JSON;
-  otherwise a typo in the path surfaces when the node runs.
+  file. `archon validate workflows` checks that a required file exists and passes the shared
+  structure check (JSON, a server map, string `env` and `headers` values). It does not
+  run a provider's own checks on each server, so a file can validate clean and still be
+  refused when the node starts. Without validation, a typo in the path surfaces when the
+  node runs.
 - **No inline config** — MCP configs must be in a separate JSON file, not inline in YAML.
   This is intentional — it keeps secrets out of version-controlled workflow files.
 

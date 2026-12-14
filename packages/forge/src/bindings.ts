@@ -50,6 +50,9 @@ export const forgeEventFieldSchema = z.enum([
   'check.result',
   'checks.revision',
   'checks.result',
+  'branch.name',
+  'branch.revision',
+  'branch.result',
 ]);
 export type ForgeEventField = z.infer<typeof forgeEventFieldSchema>;
 
@@ -67,6 +70,14 @@ const predicateSchema = z.union([
   z
     .object({
       field: z.literal('label.name'),
+      equals: z.string().min(1).optional(),
+      in: z.array(z.string().min(1)).min(1).optional(),
+    })
+    .refine(value => (value.equals === undefined) !== (value.in === undefined)),
+  // Who added or removed the label, compared without regard to case.
+  z
+    .object({
+      field: z.literal('label.actor.login'),
       equals: z.string().min(1).optional(),
       in: z.array(z.string().min(1)).min(1).optional(),
     })
@@ -146,6 +157,10 @@ const rawForgeEventSelectorSchema = z.discriminatedUnion('kind', [
   }),
   selectorIdentitySchema.extend({
     kind: z.literal('checks.settled'),
+    actions: z.tuple([z.literal('settled')]),
+  }),
+  selectorIdentitySchema.extend({
+    kind: z.literal('branch.checks.settled'),
     actions: z.tuple([z.literal('settled')]),
   }),
 ]);
@@ -234,6 +249,15 @@ const fieldsByKind = {
     'checks.revision',
     'checks.result',
   ]),
+  'branch.checks.settled': new Set<ForgeEventField>([
+    'event.kind',
+    'event.action',
+    'repository.host',
+    'repository.path',
+    'branch.name',
+    'branch.revision',
+    'branch.result',
+  ]),
 } as const;
 
 /** Whether events of `kind` can carry `field`, so a binding may read it. */
@@ -245,11 +269,14 @@ export function isForgeEventFieldAvailable(
 }
 
 export const forgeEventSelectorSchema = rawForgeEventSelectorSchema.superRefine((selector, ctx) => {
-  if (selector.kind === 'check.changed' && selector.subject !== undefined) {
+  if (
+    (selector.kind === 'check.changed' || selector.kind === 'branch.checks.settled') &&
+    selector.subject !== undefined
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['subject'],
-      message: 'check.changed has no single subject',
+      message: `${selector.kind} has no single subject`,
     });
   } else if (selector.kind === 'issue.lifecycle' && selector.subject?.kind === 'pr') {
     ctx.addIssue({
@@ -327,6 +354,7 @@ function eventRepo(event: ForgeEvent): RepoRef {
     case 'comment.changed':
       return event.subject.ref.repo;
     case 'check.changed':
+    case 'branch.checks.settled':
       return event.repo;
   }
 }
@@ -343,6 +371,7 @@ function eventSubject(event: ForgeEvent): { kind: 'issue' | 'pr'; number: number
     case 'comment.changed':
       return { kind: event.subject.kind, number: event.subject.ref.number };
     case 'check.changed':
+    case 'branch.checks.settled':
       return undefined;
   }
 }
@@ -402,6 +431,9 @@ const FIELD_READERS: Readonly<Record<ForgeEventField, FieldReader>> = {
   'check.result': fieldOf('check.changed', event => event.result),
   'checks.revision': fieldOf('checks.settled', event => event.revision),
   'checks.result': fieldOf('checks.settled', event => event.result),
+  'branch.name': fieldOf('branch.checks.settled', event => event.branch),
+  'branch.revision': fieldOf('branch.checks.settled', event => event.revision),
+  'branch.result': fieldOf('branch.checks.settled', event => event.result),
 };
 
 /** The field's value on `event`, or undefined when the event does not carry it. */
@@ -429,10 +461,45 @@ export function matchForgeEvent(selector: ForgeEventSelector, event: ForgeEvent)
     return false;
   return (selector.predicates ?? []).every(predicate => {
     const value = readForgeEventField(event, predicate.field);
+    const same =
+      predicate.field === 'label.actor.login'
+        ? (candidate: string) => typeof value === 'string' && sameForgeLogin(candidate, value)
+        : (candidate: string) => candidate === value;
     return predicate.equals !== undefined
-      ? value === predicate.equals
-      : predicate.in?.some(candidate => candidate === value) === true;
+      ? same(predicate.equals)
+      : predicate.in?.some(candidate => same(candidate)) === true;
   });
+}
+
+/**
+ * Whether two logins name one forge account. A forge treats `Wirasm` and `wirasm` as one, so
+ * a binding must not miss a labeller over spelling. A missing actor matches no login.
+ */
+export function sameForgeLogin(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** The values each of a selector's predicates on `field` names, one list per predicate. */
+export function predicateValues(selector: ForgeEventSelector, field: ForgeEventField): string[][] {
+  return (selector.predicates ?? []).flatMap(predicate =>
+    predicate.field !== field ? [] : [predicate.in ?? [predicate.equals ?? '']]
+  );
+}
+
+/**
+ * The logins a selector admits as who changed the label: those every `label.actor.login`
+ * predicate admits, as `matchForgeEvent` compares them, once each in the first predicate's
+ * spelling. Undefined when it has no such predicate, so it admits anyone; empty when its
+ * predicates admit no login in common.
+ */
+export function admittedLabellers(selector: ForgeEventSelector): string[] | undefined {
+  const [first, ...rest] = predicateValues(selector, 'label.actor.login');
+  if (first === undefined) return undefined;
+  return first.filter(
+    (login, index) =>
+      first.findIndex(other => sameForgeLogin(other, login)) === index &&
+      rest.every(list => list.some(other => sameForgeLogin(other, login)))
+  );
 }
 
 export type MapForgeInputsResult<T> =

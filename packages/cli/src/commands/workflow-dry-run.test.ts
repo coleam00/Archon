@@ -59,7 +59,6 @@ describe('workflowRunCommand — dry-run', () => {
       stubsPath: 'fixtures.yaml',
       defaultStubs: true,
       execCode: true,
-      pauseAtGates: true,
       json: true,
     });
 
@@ -71,7 +70,6 @@ describe('workflowRunCommand — dry-run', () => {
         stubs,
         defaultStubs: true,
         execCode: true,
-        pauseAtGates: true,
       })
     );
     expect(executeWorkflow).not.toHaveBeenCalled();
@@ -201,6 +199,7 @@ describe('workflowRunCommand — dry-run', () => {
       const dryRun = await import('@archon/workflows/dry-run');
       (core.loadConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
         assistant: 'claude',
+        assistants: {},
         tiers: {},
         aliases: {},
       });

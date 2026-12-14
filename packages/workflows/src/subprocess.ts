@@ -1,15 +1,16 @@
-import { type ChildProcess, type ExecFileException, spawn } from 'node:child_process';
-import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-process';
+import type { ChildProcess, ExecFileException } from 'node:child_process';
+import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
-import { CONTAINER_ENV_DENYLIST } from '@archon/provider-contract';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { execFileAsync } from '@archon/git';
 import {
   collectCredentialValues,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { logExecOutput } from './logger';
+import { GIT_CREDENTIAL_ENV_KEY } from './run-git-credential-binding';
 
 export { retainStreamTail } from './executor-shared';
 
@@ -37,17 +38,15 @@ export function buildSubprocessDockerArgs(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; input?: string }
 ): string[] {
-  const dockerArgs = ['exec', '-w', options.cwd];
-  if (options.input !== undefined) dockerArgs.push('-i');
-  if (execContext.execUser) dockerArgs.push('-u', execContext.execUser);
-  for (const [key, value] of Object.entries(options.env)) {
-    // Skip the denylist (PATH/HOME/…): a project env var must not clobber the
-    // in-container binary/home resolution — same policy as the Claude spawn path.
-    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
-    dockerArgs.push('-e', `${key}=${value}`);
-  }
-  dockerArgs.push(execContext.containerId, containerCommandName(cmd), ...args);
-  return dockerArgs;
+  return [
+    ...dockerExecPrefix(execContext, {
+      interactive: options.input !== undefined,
+      cwd: options.cwd,
+      env: options.env,
+    }),
+    containerCommandName(cmd),
+    ...args,
+  ];
 }
 
 /** Subprocess failure evidence, including execFile timeout and exit fields. */
@@ -58,7 +57,7 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   /** The owned group deadline expired, independent of the eventual exit code. */
   timedOut?: boolean;
   /**
-   * A node's deadline expired but its process tree could not be ended. That is a failure,
+   * An owned process tree could not be confirmed stopped. That is a failure,
    * never a timeout `on_timeout: skip` could pass over while the tree may still run.
    */
   treeSurvived?: true;
@@ -66,7 +65,33 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   cancelled?: true;
   /** Spawn's close event includes null when the command exited without a signal. */
   signal?: string | null;
+  /**
+   * The node's output passed its limit; the kept stream is cut short and must not be read
+   * as complete. `stream` and `receivedBytes` are known only on the owned-group path:
+   * execFile does not say which stream overflowed.
+   */
+  outputLimit?: OutputLimit;
 };
+
+interface OutputLimit {
+  limitBytes: number;
+  stream?: 'stdout' | 'stderr';
+  receivedBytes?: number;
+}
+
+/**
+ * The most a node subprocess may write to each of stdout and stderr. It bounds memory:
+ * the whole of stdout is held as the node's value. Applies to every execution path.
+ */
+export const NODE_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
+
+/** The operator-facing text of an output-limit failure; it quotes none of the output. */
+function describeOutputLimit({ limitBytes, stream, receivedBytes }: OutputLimit): string {
+  const limit = `${stream ?? 'output'} passed the node output limit of ${String(limitBytes)} bytes (${String(limitBytes / (1024 * 1024))} MiB)`;
+  return receivedBytes === undefined
+    ? `${limit}; more than ${String(limitBytes)} bytes were written`
+    : `${limit}; ${String(receivedBytes)} bytes were received before it was stopped`;
+}
 
 /**
  * The errno of a host command that could not be spawned. In a container the spawned
@@ -98,11 +123,11 @@ export function isSubprocessTimeout(error: RawSubprocessRejection): boolean {
  * timeout into a generic failure.
  *
  * `cmd` and `spawnargs` are not redundant with `message`. They can be the only
- * carriers when the rejection
- * is not a non-zero exit: a maxBuffer overflow rejects with `message` = 'stdout
- * maxBuffer length exceeded' — no argv at all — so the credentials survive solely
- * in `cmd`. Pino serializes every enumerable `err` property, so an unredacted `cmd`
- * writes the token to the detached-run log even when `message` is already clean.
+ * carriers when the rejection is not a non-zero exit: an output-limit overflow
+ * rejects with a `message` that names the limit — no argv at all — so the
+ * credentials survive solely in `cmd`. Pino serializes every enumerable `err`
+ * property, so an unredacted `cmd` writes the token to the detached-run log even
+ * when `message` is already clean.
  */
 export function redactSubprocessError(
   e: RawSubprocessRejection,
@@ -126,7 +151,7 @@ export function redactSubprocessError(
 
 interface SharedNodeProcessRecorder {
   mode: 'shared';
-  roots: Set<{ pid: number; disarm: () => void; child: ChildProcess }>;
+  roots: Set<OwnedTree>;
   ended: boolean;
 }
 type NodeProcessRecorder = SharedNodeProcessRecorder | DetachedNodeProcesses;
@@ -138,10 +163,11 @@ interface RecordedNodeTrees {
 }
 
 /**
- * Record the root of every host node subprocess this process starts, so its trees can
- * be ended. Each root leads its own process group on POSIX; `taskkill /T` walks the tree
- * from the PID on Windows. A POSIX root also gets a watcher that ends its group when this
- * process dies.
+ * Record every host node subprocess tree this process starts, so its trees can be ended.
+ * On POSIX each tree is an owned tree (`spawnOwnedTree`): its keeper holds the group, so
+ * the tree can be ended even after its root exited, and ends it when this process dies.
+ * On Windows the tree is read from the process table while the root runs, its members
+ * pinned by PID and creation time.
  *
  * Process-scoped on purpose, because process-group membership belongs to the owning
  * process. Two owners turn this on:
@@ -151,8 +177,7 @@ interface RecordedNodeTrees {
  * - `archon serve` ends one run's trees through each node's `abortSignal` when that run
  *   stops, and never calls `end()`.
  *
- * Detached POSIX owners use explicit parent-side termination preparation instead of an
- * owner-death watcher: a watcher cannot know whether the command leader was reaped.
+ * Detached POSIX owners also stop their trees when a controller prepares the run's stop.
  *
  * `end()` refuses every later node subprocess, so a sibling or retry the executor
  * starts while the owner exits never runs.
@@ -182,22 +207,16 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
       recorder.ended = true;
       const failed: string[] = [];
       await Promise.all(
-        [...recorder.roots].map(({ pid, disarm, child }) => {
-          // Windows can reuse the PID at exit; POSIX groups remain endable until close.
-          if (
-            process.platform === 'win32' &&
-            (child.exitCode !== null || child.signalCode !== null)
-          ) {
-            failed.push(
-              `${String(pid)} (root exited before output closed; descendants may still be running)`
-            );
-            return;
+        [...recorder.roots].map(async tree => {
+          const pid = String(tree.child.pid);
+          try {
+            if (!(await tree.stop('SIGKILL')))
+              failed.push(
+                `${pid} (root exited before output closed; descendants may still be running)`
+              );
+          } catch (error) {
+            failed.push(`${pid} (${error instanceof Error ? error.message : String(error)})`);
           }
-          return terminateTree(pid).then(disarm, (error: unknown) => {
-            failed.push(
-              `${String(pid)} (${error instanceof Error ? error.message : String(error)})`
-            );
-          });
         })
       );
       if (failed.length > 0) {
@@ -210,44 +229,14 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
   };
 }
 
-// A node runs in its own session, so terminal hangup or a second Ctrl-C kills the owner
-// without reaching the node, and so does SIGKILL. The watcher sits outside the node's
-// group and session: owner death of any kind closes its stdin before the release line.
-const NODE_LIFELINE = 'IFS= read -r line || kill -s KILL -- "-$1"';
-
-function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => void {
-  const watcher = spawn('/bin/sh', ['-c', NODE_LIFELINE, 'archon-node-lifeline', String(pgid)], {
-    detached: true,
-    stdio: ['pipe', 'ignore', 'ignore'],
-  });
-  watcher.unref();
-  watcher.once('error', onError);
-  // EPIPE only means the watcher already exited, so there is nothing left to disarm.
-  watcher.stdin?.on('error', () => undefined);
-  return () => {
-    watcher.stdin?.end('\n');
-  };
-}
-
-function recordNodeProcess(
-  child: ChildProcess,
-  recorder: NodeProcessRecorder | undefined,
-  onError: (error: Error) => void
-): void {
-  const rootPid = child.pid;
-  if (!recorder || rootPid === undefined) return;
+function recordNodeProcess(tree: OwnedTree, recorder: NodeProcessRecorder | undefined): void {
+  if (!recorder || tree.child.pid === undefined) return;
   if (recorder.mode === 'detached-posix') {
-    recorder.record(child);
+    recorder.record(tree);
     return;
   }
-  const disarm =
-    process.platform !== 'win32' ? armNodeLifeline(rootPid, onError) : (): void => undefined;
-  const root = { pid: rootPid, disarm, child };
-  recorder.roots.add(root);
-  child.once('close', () => {
-    recorder.roots.delete(root);
-    disarm();
-  });
+  recorder.roots.add(tree);
+  tree.child.once('close', () => recorder.roots.delete(tree));
 }
 
 interface SubprocessRetention {
@@ -287,10 +276,12 @@ type SubprocessOptions = {
   env: NodeJS.ProcessEnv;
   protectedEnvKeys?: readonly string[];
   protectedCredentialValues?: readonly string[];
+  /** Per-stream limit; absent means {@link NODE_OUTPUT_MAX_BYTES}. Only tests set it. */
+  outputLimitBytes?: number;
   retention: SubprocessRetention | { standalone: true };
 } & (
   | {
-      /** Host setup: stdin belongs to the owner-death lifeline, never a payload. */
+      /** Host setup: the command reads no stdin. */
       ownProcessGroup?: true;
       input?: never;
     }
@@ -303,7 +294,8 @@ type SubprocessOptions = {
  *
  * `options.env` is the ARCHON-MANAGED env only (node vars + codebase env + creds)
  * — NEVER pre-merged with `process.env`. The host path layers it over the
- * (already-cleaned) host `process.env`, byte-identical to before. The container
+ * (already-cleaned) host `process.env` without the host's own Archon git credential
+ * ({@link hostSubprocessEnv}). The container
  * path delivers ONLY that managed env via `docker exec -e` (host `process.env`
  * never crosses the boundary — the isolation invariant) and runs the command
  * in-container at the same absolute cwd, so `bash:`/`script:` nodes have no
@@ -322,12 +314,13 @@ export async function runSubprocess(
     throw new Error('Owned subprocess groups require host execution');
   }
   const subprocessEnv =
-    execContext.kind === 'container' ? options.env : { ...process.env, ...options.env };
+    execContext.kind === 'container' ? options.env : hostSubprocessEnv(options.env);
   // Both outcomes redact against the same values, so the credential set is resolved
   // once here rather than separately per path — a success path that redacted less than
   // the failure path would be the security hole, not a style difference.
   const credentialValues = subprocessCredentialValues(execContext, options);
   const retention = options.retention;
+  const outputLimitBytes = options.outputLimitBytes ?? NODE_OUTPUT_MAX_BYTES;
   // Container env is delivered in argv, while either execution mode can echo a
   // credential in output. Sanitize at the shared boundaries below so every downstream
   // reader — the rejection's consumers and the retained evidence alike — sees the same
@@ -342,9 +335,9 @@ export async function runSubprocess(
               env: options.env,
               input: options.input,
             }),
-            { timeout: options.timeout, input: options.input }
+            { timeout: options.timeout, input: options.input, maxBuffer: outputLimitBytes }
           )
-        : await execHostSubprocess(cmd, args, options, subprocessEnv);
+        : await execHostSubprocess(cmd, args, options, subprocessEnv, outputLimitBytes);
 
     result.stderr = redactCredentialValues(result.stderr, credentialValues);
     // Retention is the EVIDENCE copy, taken from a redacted-then-capped copy of the
@@ -367,7 +360,14 @@ export async function runSubprocess(
     // failure's preview) redacts against exactly this set rather than resolving its own.
     return { ...result, credentialValues };
   } catch (err) {
-    const rejection = redactSubprocessError(err as RawSubprocessRejection, credentialValues);
+    const raw = err as RawSubprocessRejection;
+    // execFile's overflow message names neither the limit nor the node; the owned group
+    // already set `outputLimit`. Branch on the code, never on Node's message text.
+    if (raw.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && !raw.outputLimit) {
+      raw.outputLimit = { limitBytes: outputLimitBytes };
+      raw.message = describeOutputLimit(raw.outputLimit);
+    }
+    const rejection = redactSubprocessError(raw, credentialValues);
     // `redactSubprocessError` already scrubbed these fields in place, so retention reads
     // the same safe values every other failure consumer sees.
     if (!('standalone' in retention))
@@ -391,6 +391,18 @@ export async function runSubprocess(
 }
 
 /**
+ * A host subprocess's env: the host `process.env` under the managed env. The host's own
+ * Archon git credential (the engine's, which reaches any repository the App does) never
+ * crosses: workflow code holds only the credential its managed env delivers, the run's
+ * (`layerRunCredentials`), or none, as worktree setup has none before the run binds one.
+ * Empty, not deleted, so a Bun child's `.env` loading cannot restore it. This only strips the
+ * credential; whether Archon's git helper stops git comes from the chain that registered it.
+ */
+function hostSubprocessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...process.env, [GIT_CREDENTIAL_ENV_KEY]: '', ...env };
+}
+
+/**
  * The credential values a subprocess started with these options can see, and so the
  * values {@link runSubprocess} redacts. Exported for a caller that records something
  * about the call when no subprocess ran: a tool call refused for its input.
@@ -400,7 +412,7 @@ export function subprocessCredentialValues(
   options: Pick<SubprocessOptions, 'env' | 'protectedEnvKeys' | 'protectedCredentialValues'>
 ): string[] {
   return collectCredentialValues(
-    execContext.kind === 'container' ? options.env : { ...process.env, ...options.env },
+    execContext.kind === 'container' ? options.env : hostSubprocessEnv(options.env),
     options.protectedEnvKeys,
     options.protectedCredentialValues
   );
@@ -410,9 +422,10 @@ function execHostSubprocess(
   cmd: string,
   args: string[],
   options: SubprocessOptions,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  outputLimitBytes: number
 ): Promise<{ stdout: string; stderr: string }> {
-  const shared = { cwd: options.cwd, timeout: options.timeout, env };
+  const shared = { cwd: options.cwd, timeout: options.timeout, env, maxBuffer: outputLimitBytes };
   if (options.ownProcessGroup) return execOwnedProcessGroup(cmd, args, shared);
   const recorded =
     nodeProcessRecorder && (nodeProcessRecorder.mode === 'shared' || options.endTreeOnTimeout);
@@ -431,30 +444,9 @@ function execHostSubprocess(
   return execFileAsync(cmd, args, { ...shared, input: options.input });
 }
 
-// Explicit <&0 keeps bash from replacing the background watcher's stdin with /dev/null.
-// Only the owner holds the write end; EOF covers even SIGKILL, without signal handlers.
-const SETUP_LIFELINE =
-  '{ while IFS= read -r; do :; done; kill -KILL 0; } <&0 >/dev/null 2>&1 &\n"$@" </dev/null';
-const TERMINATION_CONFIRM_MS = 1000;
-
-async function confirmGroupGone(pid: number): Promise<void> {
-  const deadline = Date.now() + TERMINATION_CONFIRM_MS;
-  while (true) {
-    try {
-      process.kill(-pid, 0);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ESRCH') return;
-      if (code !== 'EPERM') throw error;
-    }
-    if (Date.now() >= deadline) throw new Error(`Setup process group ${pid} is still running`);
-    await new Promise<void>(resolve => setTimeout(resolve, 25));
-  }
-}
-
 /**
  * Node mode keeps execFile's background-job and deadline semantics, while making
- * recorded trees endable. Stdin payload delivery is separate from the owner-death watcher.
+ * recorded trees endable.
  */
 interface NodeProcessOptions {
   recorder: NodeProcessRecorder | undefined;
@@ -468,36 +460,38 @@ function assertRecorderActive(recorder: NodeProcessRecorder | undefined): void {
   }
 }
 
-async function endDetachedNodeTree(
-  recorder: DetachedNodeProcesses,
-  pgid: number,
-  signal: NodeJS.Signals
-): Promise<void> {
-  const group = recorder.signal(pgid, signal);
-  if (!group.leaderReaped && group.signalError && group.signalError !== 'ESRCH')
-    throw new Error(`Could not signal node group ${pgid} (${group.signalError})`);
-  await confirmProcessGroupsGone([pgid], TERMINATION_CONFIRM_MS);
-}
-
 type OwnedProcessGroupOptions = {
   cwd: string;
   timeout?: number;
   env: NodeJS.ProcessEnv;
-} & ({ node?: NodeProcessOptions; input?: never } | { node: NodeProcessOptions; input?: string });
+  /** As execFile's: the most each stream may write before the group is ended. */
+  maxBuffer: number;
+  input?: string;
+  node?: NodeProcessOptions;
+};
 
 /** One spawned group, and the evidence its handlers record until it settles. */
 interface OwnedGroup {
   readonly cmd: string;
   readonly args: string[];
   readonly timeout: number | undefined;
+  readonly tree: OwnedTree;
   readonly child: ChildProcess;
   readonly node: NodeProcessOptions | undefined;
   readonly recorder: NodeProcessRecorder | undefined;
   readonly posix: boolean;
-  /** A setup command, run under the watcher that ends its group when the owner's pipe closes. */
-  readonly lifeline: boolean;
-  stdout: Buffer;
-  stderr: Buffer;
+  /**
+   * A POSIX command that is not a node body: its leftovers end with it. A node body's
+   * leftovers keep today's semantics: the node waits for its output to close, and only
+   * the owner's end, an abort or a deadline stops them.
+   */
+  readonly endsWithCommand: boolean;
+  /** What a deadline sends: SIGTERM to a node body or a payload reader, SIGKILL to setup. */
+  readonly deadlineSignal: 'SIGTERM' | 'SIGKILL';
+  readonly maxBuffer: number;
+  /** Chunks kept so far, joined once at settle; never more than the limit in total. */
+  stdout: StreamOutput;
+  stderr: StreamOutput;
   failure?: RawSubprocessRejection;
   inputError?: Error;
   timedOut: boolean;
@@ -508,9 +502,12 @@ interface OwnedGroup {
   terminationError?: Error;
 }
 
-const OUTPUT_MAX_BUFFER = 1024 * 1024;
+interface StreamOutput {
+  chunks: Buffer[];
+  /** Bytes the stream delivered, including any past the limit that were not kept. */
+  received: number;
+}
 
-/** Exported for tests, which mock it where a Windows bash or script node runs through it. */
 export async function execOwnedProcessGroup(
   cmd: string,
   args: string[],
@@ -518,11 +515,7 @@ export async function execOwnedProcessGroup(
 ): Promise<{ stdout: string; stderr: string }> {
   assertRecorderActive(options.node?.recorder);
   const group = spawnOwnedGroup(cmd, args, options);
-  recordNodeProcess(group.child, group.recorder, error => {
-    error.message = `could not start the node's owner-death watcher: ${error.message}`;
-    group.failure ??= error;
-    stopGroup(group, false);
-  });
+  recordNodeProcess(group.tree, group.recorder);
   armTimeout(group);
   const disarmAbort = armAbort(group);
   watchChild(group, options.input);
@@ -540,55 +533,76 @@ function spawnOwnedGroup(
 ): OwnedGroup {
   const { node } = options;
   const posix = process.platform !== 'win32';
-  const lifeline = posix && !node;
-  const child = spawn(cmd, lifeline ? ['-c', SETUP_LIFELINE, 'archon-setup', cmd, ...args] : args, {
+  const tree = spawnOwnedTree(cmd, args, {
     cwd: options.cwd,
     env: options.env,
-    windowsHide: true,
-    detached: posix,
-    stdio: [lifeline || node ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    stdio: [node || options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   return {
     cmd,
     args,
     timeout: options.timeout,
-    child,
+    tree,
+    child: tree.child,
     node,
     recorder: node?.recorder,
     posix,
-    lifeline,
-    stdout: Buffer.alloc(0),
-    stderr: Buffer.alloc(0),
+    endsWithCommand: posix && !node,
+    deadlineSignal: node || options.input !== undefined ? 'SIGTERM' : 'SIGKILL',
+    maxBuffer: options.maxBuffer,
+    stdout: { chunks: [], received: 0 },
+    stderr: { chunks: [], received: 0 },
     timedOut: false,
     cancelled: false,
     exited: false,
   };
 }
 
-function endTree(group: OwnedGroup, pid: number, signal: NodeJS.Signals): void {
-  const { recorder } = group;
-  const ending =
-    recorder?.mode === 'detached-posix'
-      ? endDetachedNodeTree(recorder, pid, signal)
-      : terminateTree(pid, signal);
-  group.termination = ending.catch((error: unknown) => {
-    group.terminationError = error instanceof Error ? error : new Error(String(error));
-    // `close` waits for the root, so a root left running would hang the caller. SIGKILL,
-    // because a root that ignores SIGTERM would otherwise outlive the deadline.
-    if (!group.exited) group.child.kill('SIGKILL');
-  });
+/** How long a detached owner's SIGTERM deadline waits for the root before SIGKILL. */
+const TERM_GRACE_MS = 1000;
+
+/**
+ * A detached owner must leave nothing running behind a deadline: a root still running
+ * one grace after SIGTERM is reported as a surviving tree and its whole tree is killed.
+ */
+async function escalateAfterGrace(group: OwnedGroup): Promise<void> {
+  if (group.exited) return;
+  const exited = new Promise<boolean>(resolve => group.child.once('exit', () => resolve(true)));
+  const graceOver = new Promise<boolean>(resolve =>
+    setTimeout(() => resolve(false), TERM_GRACE_MS).unref()
+  );
+  if (await Promise.race([exited, graceOver])) return;
+  await group.tree.stop('SIGKILL');
+  throw new Error(
+    `process group ${String(group.child.pid)} still ran ${TERM_GRACE_MS} ms after SIGTERM`
+  );
+}
+
+function endTree(group: OwnedGroup, signal: 'SIGTERM' | 'SIGKILL'): void {
+  const detachedTerm = signal === 'SIGTERM' && group.recorder?.mode === 'detached-posix';
+  const stopping = group.tree.stop(signal);
+  group.termination = (
+    detachedTerm ? stopping.then(() => escalateAfterGrace(group)) : stopping
+  ).then(
+    () => undefined,
+    (error: unknown) => {
+      group.terminationError = error instanceof Error ? error : new Error(String(error));
+      // `close` waits for the root, so a root left running would hang the caller. SIGKILL,
+      // because a root that ignores SIGTERM would otherwise outlive the deadline.
+      if (!group.exited) group.child.kill('SIGKILL');
+    }
+  );
 }
 
 function stopGroup(group: OwnedGroup, whole: boolean): void {
-  const { child } = group;
-  // Never signal a group after its leader exited: that PID may already be reused.
-  if (group.termination || child.pid === undefined) return;
-  if (group.exited && group.recorder?.mode !== 'detached-posix') return;
+  if (group.termination) return;
   if (!whole) {
-    child.kill('SIGTERM');
+    if (!group.exited) group.child.kill('SIGTERM');
     return;
   }
-  endTree(group, child.pid, group.node ? 'SIGTERM' : 'SIGKILL');
+  // On POSIX the keeper holds the group, so a tree is endable after its root exited.
+  if (group.exited && !group.posix) return;
+  endTree(group, group.deadlineSignal);
 }
 
 function closeOutput(group: OwnedGroup): void {
@@ -616,12 +630,10 @@ function armTimeout(group: OwnedGroup): void {
 function armAbort(group: OwnedGroup): () => void {
   const abortSignal = group.recorder ? group.node?.abortSignal : undefined;
   if (!abortSignal) return () => undefined;
-  const rootPid = group.child.pid;
   const abort = (): void => {
     group.cancelled = true;
     clearTimeout(group.timer);
-    if (!group.termination && rootPid !== undefined && (group.posix || !group.exited))
-      endTree(group, rootPid, 'SIGKILL');
+    if (!group.termination && (group.posix || !group.exited)) endTree(group, 'SIGKILL');
     closeOutput(group);
   };
   if (abortSignal.aborted) abort();
@@ -632,11 +644,17 @@ function armAbort(group: OwnedGroup): () => void {
 }
 
 function collectOutput(group: OwnedGroup, stream: 'stdout' | 'stderr', chunk: Buffer): void {
-  const previous = group[stream];
-  group[stream] = Buffer.concat([previous, chunk.subarray(0, OUTPUT_MAX_BUFFER - previous.length)]);
-  if (previous.length + chunk.length <= OUTPUT_MAX_BUFFER || group.failure) return;
-  group.failure = Object.assign(new Error(`${stream} maxBuffer length exceeded`), {
+  const output = group[stream];
+  const limit = group.maxBuffer;
+  const kept = Math.min(output.received, limit);
+  if (kept < limit) output.chunks.push(chunk.subarray(0, limit - kept));
+  output.received += chunk.length;
+  if (output.received <= limit || group.failure) return;
+  const outputLimit = { limitBytes: limit, stream, receivedBytes: output.received };
+  // The code stays execFile's, so every reader classifies both paths alike.
+  group.failure = Object.assign(new Error(describeOutputLimit(outputLimit)), {
     code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+    outputLimit,
   });
   clearTimeout(group.timer);
   stopGroup(group, !group.node || group.recorder?.mode === 'detached-posix');
@@ -652,8 +670,9 @@ function watchChild(group: OwnedGroup, input: string | undefined): void {
   });
   child.once('exit', () => {
     group.exited = true;
-    // The watcher ends leftovers from inside its group, without a stale-PID signal.
     child.stdin?.destroy();
+    // A setup command's leftovers end with it, so its output can close.
+    if (group.endsWithCommand && !group.termination) endTree(group, 'SIGKILL');
   });
   if (input !== undefined) {
     child.stdin?.on('error', error => {
@@ -678,15 +697,10 @@ async function releaseGroup(group: OwnedGroup): Promise<void> {
   await group.termination;
   if (recorder?.mode === 'detached-posix') {
     await recorder.waitForRelease();
-    recorder.forget(child);
+    recorder.forget(group.tree);
   }
-  if (group.lifeline && child.pid !== undefined) {
-    try {
-      await confirmGroupGone(child.pid);
-    } catch (error) {
-      group.terminationError = error instanceof Error ? error : new Error(String(error));
-    }
-  }
+  // A node's leftovers that did not hold its output keep running, as with execFile.
+  group.tree.release();
 }
 
 function settleOwnedGroup(
@@ -694,11 +708,14 @@ function settleOwnedGroup(
   closed: { code: number | null; signal: string | null }
 ): { stdout: string; stderr: string } {
   if (group.terminationError) failWithSurvivingTree(group, group.terminationError);
-  // taskkill ends the root with exit code 1; a node deadline keeps the SIGTERM that
+  // The Windows stop ends the root with exit code 1; a node deadline keeps the SIGTERM that
   // child.kill reported for it, as documented for `exit_code`.
   const exit =
     group.node && group.termination && !group.posix ? { code: null, signal: 'SIGTERM' } : closed;
-  const output = { stdout: group.stdout.toString('utf8'), stderr: group.stderr.toString('utf8') };
+  const output = {
+    stdout: Buffer.concat(group.stdout.chunks).toString('utf8'),
+    stderr: Buffer.concat(group.stderr.chunks).toString('utf8'),
+  };
   if (group.timedOut || group.cancelled || group.failure || exit.code !== 0)
     throw ownedGroupRejection(group, exit, output);
   if (group.inputError) throw Object.assign(group.inputError, output);
@@ -736,7 +753,7 @@ function ownedGroupRejection(
       ...(!failure ? { code: exit.code } : {}),
       signal: exit.signal,
       timedOut,
-      ...(group.node && group.terminationError ? { treeSurvived: true as const } : {}),
+      ...(group.terminationError ? { treeSurvived: true as const } : {}),
       ...(cancelled ? { cancelled: true as const } : {}),
       cmd: `${cmd} ${args.join(' ')}`,
       spawnargs: args,

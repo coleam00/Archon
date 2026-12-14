@@ -40,6 +40,7 @@ import { dirname, join } from 'node:path';
 
 import { expandTilde } from '@archon/paths';
 // Type-only: erased at compile time, so Pi's config.js never loads here.
+import type { CredentialStore } from '@earendil-works/pi-ai';
 import type { CreateModelRuntimeOptions, ModelRuntime } from '@earendil-works/pi-coding-agent';
 
 export interface CustomProviderEnvScope {
@@ -161,7 +162,17 @@ function resolveProviderConfigValue(
   const substituted = parts.map(part => substitutePart(part, env, protectedKeys));
   if (!substituted.some(part => part.didSubstitute))
     return { resolved: value, didSubstitute: false };
-  return { resolved: substituted.map(part => part.resolved).join(''), didSubstitute: true };
+  const resolved = substituted.map(part => part.resolved).join('');
+  // A leading `!` would make Pi run the value as a command; `$!` is Pi's literal `!`.
+  return { resolved: resolved.startsWith('!') ? `$${resolved}` : resolved, didSubstitute: true };
+}
+
+/**
+ * Text Pi's resolver reads back as exactly `text`. The per-call file is parsed again by
+ * Pi, so a literal `$` must be written as its `$$` escape.
+ */
+function asPiLiteral(text: string): string {
+  return text.replaceAll('$', '$$$$');
 }
 
 function classifyReferences(
@@ -184,7 +195,7 @@ function substitutePart(
   env: Readonly<Record<string, string>>,
   protectedKeys: ReadonlySet<string>
 ): SubstitutionResult {
-  if (part.type === 'literal') return { resolved: part.value, didSubstitute: false };
+  if (part.type === 'literal') return { resolved: asPiLiteral(part.value), didSubstitute: false };
   if (protectedKeys.has(part.name)) {
     // Placeholder is one valid identifier the SDK's parser recognises;
     // the SDK attempts to resolve `__ARCHON_BLOCKED_<VAR>` at request
@@ -202,7 +213,7 @@ function substitutePart(
     // SDK still reports it, while the protected placeholder survives into the per-call file.
     return { resolved: `\${${part.name}}`, didSubstitute: false };
   }
-  return { resolved: env[part.name], didSubstitute: true };
+  return { resolved: asPiLiteral(env[part.name]), didSubstitute: true };
 }
 
 /**
@@ -410,7 +421,7 @@ export interface RequestModelRuntime {
  */
 export async function createRequestModelRuntime(
   create: (options: CreateModelRuntimeOptions) => Promise<ModelRuntime>,
-  authPath: string | undefined,
+  credentials: CredentialStore | undefined,
   customProvider: CustomProviderEnvScope | undefined
 ): Promise<RequestModelRuntime> {
   const modelsPath = customProvider ? buildCustomProviderModelsPath(customProvider) : undefined;
@@ -419,7 +430,7 @@ export async function createRequestModelRuntime(
   };
   try {
     const runtime = await create({
-      authPath,
+      ...(credentials ? { credentials } : {}),
       ...(modelsPath ? { modelsPath, modelsStorePath: getUserModelsStorePath() } : {}),
     });
     return { runtime, release };

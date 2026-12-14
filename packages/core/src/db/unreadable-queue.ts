@@ -7,7 +7,7 @@ import type { UnreadableQueuedStart } from '@archon/workflows/resource-start-sto
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import {
   PRIORITY_ITEMS_CTE,
   queuedAheadSql,
@@ -64,7 +64,7 @@ export async function unreadableQueued(): Promise<(UnreadableQueuedStart & Queue
       resource: row.resource_key,
       hostId: row.host_id,
       itemId: row.item_id === null ? null : String(row.item_id),
-      queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+      queuedAt: toIsoTimestamp(row.created_at),
       // Postgres returns COUNT(*) and BIGSERIAL as strings.
       behind: Number(row.behind),
       rank: Number(row.queue_rank),

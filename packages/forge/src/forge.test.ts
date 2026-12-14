@@ -4,6 +4,7 @@ import {
   createForgeInputBindingSchema,
   createForgeBindingSchema,
   forgeEventEnvelopeSchema,
+  forgeEventSelectorSchema,
   mapForgeInputs,
   matchForgeEvent,
   settledChecks,
@@ -123,6 +124,87 @@ describe('authored forge bindings', () => {
         parsed.event
       )
     ).toBe(false);
+  });
+
+  test('admits a label event only from the named labellers, whatever their case', () => {
+    const labelled = {
+      kind: 'label.changed',
+      action: 'added',
+      subject: {
+        kind: 'issue',
+        ref: { repo: { host: 'github.com', path: 'org/repo' }, number: 7 },
+      },
+      label: { name: 'factory', id: null },
+      actor: { host: 'github.com', id: '42', login: 'wirasm' },
+    } as const;
+    const only = (predicate: Record<string, unknown>) =>
+      forgeEventSelectorSchema.parse({
+        kind: 'label.changed',
+        actions: ['added'],
+        predicates: [{ field: 'label.name', equals: 'factory' }, predicate],
+      });
+    const listed = only({ field: 'label.actor.login', in: ['Wirasm', 'other'] });
+    expect(matchForgeEvent(listed, labelled)).toBe(true);
+    expect(matchForgeEvent(only({ field: 'label.actor.login', equals: 'WIRASM' }), labelled)).toBe(
+      true
+    );
+    expect(matchForgeEvent(only({ field: 'label.actor.login', equals: 'octo' }), labelled)).toBe(
+      false
+    );
+    expect(
+      matchForgeEvent(only({ field: 'label.actor.login', equals: 'wirasm' }), {
+        ...labelled,
+        actor: { ...labelled.actor, login: 'Wirasm' },
+      })
+    ).toBe(true);
+    expect(
+      matchForgeEvent(listed, { ...labelled, actor: { ...labelled.actor, login: 'stranger' } })
+    ).toBe(false);
+    expect(matchForgeEvent(listed, { ...labelled, actor: null })).toBe(false);
+    // Several labeller predicates all apply, a pack's own list and the install's: only a
+    // login both admit, whatever its case, matches; one only either list admits does not.
+    const both = forgeEventSelectorSchema.parse({
+      kind: 'label.changed',
+      actions: ['added'],
+      predicates: [
+        { field: 'label.actor.login', in: ['wirasm', 'pack-only'] },
+        { field: 'label.actor.login', in: ['Wirasm', 'install-only'] },
+      ],
+    });
+    const by = (login: string) => ({ ...labelled, actor: { ...labelled.actor, login } });
+    expect(matchForgeEvent(both, by('WIRASM'))).toBe(true);
+    expect(matchForgeEvent(both, by('pack-only'))).toBe(false);
+    expect(matchForgeEvent(both, by('install-only'))).toBe(false);
+    // Without the predicate a selector admits every labeller, as before.
+    expect(
+      matchForgeEvent(
+        forgeEventSelectorSchema.parse({ kind: 'label.changed', actions: ['added'] }),
+        { ...labelled, actor: null }
+      )
+    ).toBe(true);
+    // The label name still compares exactly.
+    expect(matchForgeEvent(listed, { ...labelled, label: { name: 'Factory', id: null } })).toBe(
+      false
+    );
+  });
+
+  test('refuses a labeller predicate off a label event, with both or neither of equals and in, or empty', () => {
+    const selector = (kind: string, predicate: Record<string, unknown>) => ({
+      kind,
+      actions: kind === 'label.changed' ? ['added'] : ['created'],
+      predicates: [{ field: 'label.actor.login', ...predicate }],
+    });
+    expect(
+      forgeEventSelectorSchema.safeParse(selector('label.changed', { equals: 'a' })).success
+    ).toBe(true);
+    for (const rejected of [
+      selector('comment.changed', { equals: 'a' }),
+      selector('label.changed', { equals: 'a', in: ['b'] }),
+      selector('label.changed', {}),
+      selector('label.changed', { in: [] }),
+      selector('label.changed', { equals: '' }),
+    ])
+      expect(forgeEventSelectorSchema.safeParse(rejected).success).toBe(false);
   });
 
   test('maps typed literals and direct fields and rejects missing facts', () => {

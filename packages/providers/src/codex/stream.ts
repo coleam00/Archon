@@ -115,47 +115,47 @@ function toolCallOf(item: ToolItem): ToolCallEvent {
   }
 }
 
-/** A tool item that ran and failed, or that Codex refused to run. */
+/** A tool item that ran and failed. A refusal is decided beside it, in `toolCallUpdateOf`. */
 function itemFailed(item: ToolItem): boolean {
   if (item.type === 'webSearch') return false;
   if (item.type === 'dynamicToolCall') return item.status === 'failed' || item.success === false;
-  if (item.status === 'failed' || item.status === 'declined') return true;
+  if (item.status === 'failed') return true;
   return item.type === 'commandExecution' && item.exitCode !== null && item.exitCode !== 0;
 }
 
 /** The `tool_call_update` that closes a completed tool item. */
 function toolCallUpdateOf(item: ToolItem): ToolCallUpdateEvent {
-  const update: ToolCallUpdateEvent = {
-    type: 'tool_call_update',
-    toolCallId: item.id,
-    status: itemFailed(item) ? 'failed' : 'completed',
-  };
+  const refused = 'status' in item && item.status === 'declined';
+  const update: ToolCallUpdateEvent = refused
+    ? { type: 'tool_call_update', toolCallId: item.id, status: 'failed', refused: true }
+    : itemFailed(item)
+      ? { type: 'tool_call_update', toolCallId: item.id, status: 'failed' }
+      : { type: 'tool_call_update', toolCallId: item.id, status: 'completed' };
+  let output: string;
   switch (item.type) {
     case 'commandExecution':
       if (item.exitCode !== null) update.exitCode = item.exitCode;
-      return { ...update, ...truncateToolOutput(item.aggregatedOutput ?? '') };
+      output = item.aggregatedOutput ?? '';
+      break;
     case 'dynamicToolCall':
-      return {
-        ...update,
-        ...truncateToolOutput(
-          (item.contentItems ?? [])
-            .filter(item => item.type === 'inputText')
-            .map(item => item.text)
-            .join('\n')
-        ),
-      };
+      output = (item.contentItems ?? [])
+        .filter(item => item.type === 'inputText')
+        .map(item => item.text)
+        .join('\n');
+      break;
     case 'mcpToolCall':
-      if (item.status === 'failed') {
-        return { ...update, ...truncateToolOutput(item.error?.message ?? 'MCP tool failed') };
-      }
-      return {
-        ...update,
-        ...truncateToolOutput(item.result?.content ? JSON.stringify(item.result.content) : ''),
-      };
-    case 'webSearch':
+      output =
+        item.status === 'failed'
+          ? (item.error?.message ?? 'MCP tool failed')
+          : item.result?.content
+            ? JSON.stringify(item.result.content)
+            : '';
+      break;
     case 'fileChange':
+    case 'webSearch':
       return update;
   }
+  return { ...update, ...truncateToolOutput(output) };
 }
 
 type SubtaskEvent = Extract<ProviderEvent, { type: 'subtask' }>;
@@ -296,6 +296,8 @@ interface TurnObservation {
   parentCompleted: boolean;
   readonly startedToolIds: Set<string>;
   readonly liveTasks: Set<string>;
+  /** Declined unified exec commands already refused, so a replayed completion closes nothing twice. */
+  readonly refusedItemIds: Set<string>;
   readonly agentThreads: Set<string>;
   /** Threads spawned by Codex's v1 tool, which reports no subagent lifecycle of its own. */
   readonly v1Threads: Set<string>;
@@ -377,6 +379,7 @@ export async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageC
     parentCompleted: false,
     startedToolIds: new Set(),
     liveTasks: new Set(),
+    refusedItemIds: new Set(),
     agentThreads: new Set(),
     v1Threads: new Set(),
     otherThreads: new Map(),
@@ -777,8 +780,25 @@ function* observeBackgroundItem(
     }
     return;
   }
-  if (!observation.liveTasks.delete(event.taskId)) return;
-  yield event;
+  if (observation.liveTasks.delete(event.taskId)) yield event;
+  if (completed && item.type === 'commandExecution' && item.status === 'declined')
+    yield* refuseDeclinedCommand(observation, item);
+}
+
+/**
+ * The refusal of a declined unified exec command. Unified exec is a background lifecycle, so
+ * its completion can arrive after the turn's result: a `tool_call` here would reopen the
+ * result boundary the engine settles on, and its raw input would announce a foreground start
+ * that never ran. The update alone records the refusal, once per item, so a replayed
+ * completion adds no second terminal update.
+ */
+function* refuseDeclinedCommand(
+  observation: TurnObservation,
+  item: Extract<ToolItem, { type: 'commandExecution' }>
+): Generator<MessageChunk> {
+  if (observation.refusedItemIds.has(item.id)) return;
+  observation.refusedItemIds.add(item.id);
+  yield toolCallUpdateOf(item);
 }
 
 function* observeToolItem(

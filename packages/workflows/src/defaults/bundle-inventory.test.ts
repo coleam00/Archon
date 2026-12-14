@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -134,6 +134,124 @@ test('a workflow folder with two YAML files fails with the discovery error', asy
   await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
     yamlCountError('selected/crowded', 2).error
   );
+});
+
+test('a command path that live lookup cannot read fails generation instead of leaving the shared prompt to answer', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-command-dir-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/flow/commands/check.md/stray.txt': 'a directory, not a prompt',
+    'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+  });
+  await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+    'is not a file'
+  );
+});
+
+test.each([
+  [
+    'a directory at a shared command path',
+    '.shared/commands/check.md/stray.txt',
+    'stray',
+    'is not a file',
+  ],
+  ['an empty shared command', '.shared/commands/check.md', ' \n', 'is empty'],
+  [
+    'a named schema that is no JSON Schema',
+    '.shared/schemas/bad.yaml',
+    'type: nonsense\n',
+    'not a usable JSON Schema',
+  ],
+])('generation refuses %s, as live lookup does', async (_case, path, content, message) => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-shared-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    [`workflows/selected/${path}`]: content,
+  });
+  await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+    message
+  );
+});
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'generation refuses a shared file it cannot read instead of shipping other bytes',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-unreadable-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+    });
+    const file = join(root, 'workflows/selected/.shared/commands/check.md');
+    await chmod(file, 0o000);
+    try {
+      await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+        'check.md'
+      );
+    } finally {
+      await chmod(file, 0o644);
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  'generation refuses a dangling own commands folder instead of shipping the shared prompt',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-dangling-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+    });
+    await symlink(join(root, 'gone'), join(root, 'workflows/selected/flow/commands'), 'dir');
+    await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+      'symlink whose target does not exist'
+    );
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  'generation ships a shared prompt linked within the pack once, as live lookup reads it',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-inpack-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/docs/check.md': 'linked shared prompt\n',
+    });
+    await mkdir(join(root, 'workflows/selected/.shared/commands'), { recursive: true });
+    await symlink(
+      join(root, 'workflows/selected/.shared/docs/check.md'),
+      join(root, 'workflows/selected/.shared/commands/check.md')
+    );
+    const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+    const shipped = files.filter(file => file.relativePath.endsWith('.shared/commands/check.md'));
+    expect(shipped.map(file => file.content)).toEqual(['linked shared prompt\n']);
+  }
+);
+
+test('generation still ships a shared script from a folder spelled in another case', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-case-script-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/.SHARED/scripts/check.ts': 'export {};\n',
+  });
+  // Scripts keep the platform's directory lookup, as script discovery reads them live.
+  const live = await readFile(join(root, 'workflows/selected/.shared/scripts/check.ts')).then(
+    () => true,
+    () => false
+  );
+  const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+  expect(
+    files.some(file => file.relativePath === 'workflows/selected/.shared/scripts/check.ts')
+  ).toBe(live);
+});
+
+test('generation ships no shared prompt from a folder spelled in another case', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-case-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/.SHARED/commands/check.md': 'shared prompt\n',
+  });
+  const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+  expect(files.map(file => file.relativePath)).toEqual(['workflows/selected/flow/main.yaml']);
 });
 
 test('discovery and bundle entry points infer the same runtimes', async () => {

@@ -1,5 +1,4 @@
 import {
-  installedProviders,
   noDefaultProviderMessage,
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
@@ -37,7 +36,7 @@ export async function checkInstalledProviders(
   const label = 'Installed providers';
   try {
     const { versions, notices } = await loadInventory();
-    const installed = installedProviders(registry);
+    const installed = registry.list();
     const unavailable = [
       ...new Set([
         ...notices,
@@ -56,14 +55,7 @@ export async function checkInstalledProviders(
             (provider.builtIn ? BUNDLED_VERSION : 'version not reported'));
       return `${provider.id} (${version})`;
     });
-    // Only deprecated bundled providers remain: they can still run when configured, so
-    // the missing selection is a warning rather than a failure.
-    const status =
-      registry.list().length === 0 || unavailable.length > 0
-        ? 'fail'
-        : installed.length > 0
-          ? 'pass'
-          : 'warn';
+    const status = installed.length === 0 || unavailable.length > 0 ? 'fail' : 'pass';
     return {
       label,
       status,
@@ -86,49 +78,89 @@ export async function checkInstalledProviders(
   }
 }
 
-type ProviderSelection = Pick<MergedConfig, 'assistants'> &
-  Partial<Pick<MergedConfig, 'assistant'>>;
-
-/** The default assistant, or an `assistants.<id>` entry with settings in it. */
-function selectsProvider(config: ProviderSelection, id: string): boolean {
-  return config.assistant === id || Object.keys(config.assistants[id] ?? {}).length > 0;
-}
-
+/**
+ * Runs a provider's diagnostics once per model selected for it, each row labelled with its
+ * model, or once without a model when none is selected. A failure for one model is its own
+ * row and does not hide the others. When selection could not read something its model may
+ * depend on (`unresolved`), the model-less rows name what failed.
+ */
 export async function checkProviderDiagnostics(
   id: string,
-  provider?: Pick<IAgentProvider, 'diagnose'>,
-  load: () => Promise<ProviderSelection> = () => loadMergedConfig(process.cwd()),
-  signal: AbortSignal = AbortSignal.timeout(20_000)
+  {
+    models = [],
+    unresolved = [],
+    provider,
+    load = () => loadMergedConfig(process.cwd()),
+    signal = AbortSignal.timeout(20_000),
+  }: {
+    models?: Iterable<string>;
+    unresolved?: readonly string[];
+    provider?: Pick<IAgentProvider, 'diagnose'>;
+    load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<CheckResult[]> {
-  const label = `${id} diagnostics`;
+  const failed = (label: string, error: unknown): CheckResult[] =>
+    error instanceof PluginRemoteError && error.code === -32601
+      ? [{ label, status: 'skip', message: 'no diagnostics hook' }]
+      : [
+          {
+            label,
+            status: 'fail',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        ];
+  let diagnose: NonNullable<IAgentProvider['diagnose']>;
+  let assistantConfig: Record<string, unknown> | undefined;
   try {
-    let config: ProviderSelection | undefined;
-    if (!provider) {
-      const registration = getRegistration(id);
-      // A deprecated provider stays bundled whether or not anyone uses it, so its
-      // runtime is only worth checking for a user who selected or configured it.
-      // A config that fails to load selects nothing; the Config files check reports it.
-      if (registration.deprecationNotice) {
-        config = await load().catch(() => undefined);
-        if (!config || !selectsProvider(config, id)) return [];
-      }
-      // The factory, not getAgentProvider: a diagnostic is not a run, so it must not
-      // report the deprecation notice the Provider support check already shows.
-      provider = registration.factory();
-    }
-    if (!provider.diagnose) return [{ label, status: 'skip', message: 'no diagnostics hook' }];
-    config ??= await load();
-    const diagnostics = await provider.diagnose({ assistantConfig: config.assistants[id], signal });
-    return diagnostics.checks.map(check => ({
-      label: `${id}: ${check.label}`,
-      status: check.status === 'ok' ? 'pass' : check.status,
-      message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
-    }));
+    // The factory, not getAgentProvider: a diagnostic is not a run.
+    provider ??= getRegistration(id).factory();
+    if (!provider.diagnose)
+      return [{ label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook' }];
+    diagnose = provider.diagnose.bind(provider);
+    assistantConfig = (await load()).assistants[id];
   } catch (error) {
-    if (error instanceof PluginRemoteError && error.code === -32601)
-      return [{ label, status: 'skip', message: 'no diagnostics hook' }];
-    return [
-      { label, status: 'fail', message: error instanceof Error ? error.message : String(error) },
-    ];
+    return failed(`${id} diagnostics`, error);
   }
+  const selected = [...models];
+  const runs = selected.length > 0 ? selected : [undefined];
+  const rows = await Promise.all(
+    runs.map(async model => {
+      const subject =
+        model !== undefined
+          ? `${id} (${model})`
+          : unresolved.length > 0
+            ? `${id} (model not resolved: ${unresolved.join('; ')})`
+            : id;
+      try {
+        const diagnostics = await diagnose({
+          assistantConfig,
+          ...(model !== undefined ? { model } : {}),
+          signal,
+        });
+        return diagnostics.checks.map(
+          (check): CheckResult => ({
+            label: `${subject}: ${check.label}`,
+            status: check.status === 'ok' ? 'pass' : check.status,
+            message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
+          })
+        );
+      } catch (error) {
+        return failed(`${subject} diagnostics`, error);
+      }
+    })
+  );
+  return rows.flat();
+}
+
+/** The row for a registered provider that nothing selects; its diagnostics do not run. */
+export function unusedProviderDiagnostics(id: string): CheckResult[] {
+  return [
+    {
+      label: `${id} diagnostics`,
+      status: 'skip',
+      message:
+        'present but unused: no default provider, tier, alias or discovered workflow selects it',
+    },
+  ];
 }

@@ -170,6 +170,45 @@ describe('withIdleTimeout', () => {
       expect(state.done).toBe(true);
     });
 
+    test.each([
+      ['awake', false],
+      ['suspended right after', true],
+    ])('silence counts from a hold ending mid-tick (%s)', async (_label, suspended) => {
+      jest.useFakeTimers();
+      const onTimeout = mock(() => {});
+      let heldUntil = Infinity;
+      void (async (): Promise<void> => {
+        for await (const _ of withIdleTimeout(
+          hangAfter(['a']),
+          TIMEOUT_MS,
+          onTimeout,
+          undefined,
+          () => heldUntil
+        )) {
+          // consume
+        }
+      })();
+      await settle();
+
+      // The hold ends halfway through a tick, so that tick charges only its last 500 ms.
+      await stayAwake(2_500);
+      heldUntil = Date.now();
+      let remaining = TIMEOUT_MS;
+      if (suspended) {
+        // The sample that ends the tick comes late: the suspension adds nothing to it.
+        jest.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+        jest.advanceTimersToNextTimer();
+        await settle();
+        remaining -= 500;
+      }
+      await stayAwake(remaining - 1);
+      expect(onTimeout).not.toHaveBeenCalled();
+
+      await stayAwake(1);
+      await settle();
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+    });
+
     test('time suspended does not count, and a later silence while awake still fails', async () => {
       jest.useFakeTimers();
       const onTimeout = mock(() => {});
@@ -206,7 +245,9 @@ test('quiet live work suspends the watchdog, then silence times out after it end
     await new Promise<void>(() => {});
   }
   const values: string[] = [];
-  for await (const value of withIdleTimeout(work(), 30, timedOut, undefined, () => live)) {
+  for await (const value of withIdleTimeout(work(), 30, timedOut, undefined, () =>
+    live ? Infinity : 0
+  )) {
     values.push(value);
     live = value === 'started';
   }

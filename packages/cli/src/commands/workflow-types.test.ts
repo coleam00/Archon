@@ -70,6 +70,7 @@ describe('workflow types', () => {
       expect(missing.status).toBe(1);
       expect(missing.stderr).toContain(`${generated} is missing or stale`);
       expect(existsSync(join(root, 'home', 'config.yaml'))).toBe(false);
+      expect(existsSync(join(root, 'home', 'archon.db'))).toBe(false);
 
       const written = run('alpha');
       expect(written.status).toBe(0);
@@ -95,6 +96,45 @@ describe('workflow types', () => {
       const noOut = run('sorter', '--json');
       expect(noOut.status).toBe(1);
       expect(JSON.parse(noOut.stdout)).toMatchObject({ ok: false });
+    },
+    testTimeout(60_000)
+  );
+
+  it(
+    'finds a registered folder project from a directory inside it',
+    () => {
+      const root = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-cli-types-'))));
+      const notes = join(root, 'notes');
+      const inside = join(notes, 'sub');
+      mkdirSync(join(notes, '.archon', 'workflows', 'alpha', 'sorter'), { recursive: true });
+      mkdirSync(inside);
+      writeFileSync(
+        join(notes, '.archon', 'workflows', 'alpha', 'sorter', 'sorter.yaml'),
+        workflow('low, high')
+      );
+      const env = {
+        ...process.env,
+        ARCHON_HOME: join(root, 'home'),
+        ARCHON_TELEMETRY_DISABLED: '1',
+        DATABASE_URL: '',
+      };
+      const check = (): string =>
+        spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'types', 'alpha', '--check'], {
+          cwd: inside,
+          encoding: 'utf8',
+          env,
+        }).stderr;
+
+      expect(check()).toContain(`No pack or workflow 'alpha' in ${inside}`);
+      const added = spawnSync(process.execPath, [CLI_ENTRY, 'project', 'add', notes, '--folder'], {
+        encoding: 'utf8',
+        env,
+      });
+      expect(added.status).toBe(0);
+      expect(existsSync(join(root, 'home', 'archon.db'))).toBe(true);
+      expect(check()).toContain(
+        `${join(notes, '.archon', 'workflows', 'alpha', '.shared', 'outputs.generated.ts')} is missing or stale`
+      );
     },
     testTimeout(60_000)
   );

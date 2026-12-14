@@ -19,7 +19,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { ForgeMutationRequest, ForgeResponse } from '@archon/forge/operations';
-import { githubRequest, githubResponseError, githubSend, location, type Fetch } from './api';
+import {
+  githubRequest,
+  githubResponseError,
+  githubSend,
+  location,
+  readRepository,
+  type Fetch,
+} from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
 
 type PutRequest = Extract<ForgeMutationRequest, { op: 'attachment.put' }>;
@@ -34,11 +41,6 @@ const extensions = {
 } satisfies Record<PutRequest['contentType'], string>;
 
 const sha = z.string().min(1);
-const repositorySchema = z.object({
-  html_url: z.url(),
-  // Absent for some tokens; the ref write then answers for the permission.
-  permissions: z.object({ push: z.boolean() }).optional(),
-});
 const refSchema = z.object({ object: z.object({ sha }) });
 const commitSchema = z.object({ sha, tree: z.object({ sha }) });
 const treeSchema = z.object({ tree: z.array(z.object({ path: z.string() })) });
@@ -152,7 +154,7 @@ export async function putAttachment(
 ): Promise<ForgeResponse> {
   const { root, path } = location(request.repo);
   const api = `${root}/repos/${path}`;
-  const repository = repositorySchema.parse(await githubRequest(fetchImpl, token, api));
+  const repository = await readRepository(fetchImpl, token, request.repo);
   if (repository.permissions?.push === false) {
     return refused(request, {
       kind: 'authorization',

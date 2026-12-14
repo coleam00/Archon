@@ -13,7 +13,13 @@ import {
   BUNDLED_SERVER_SHA256,
 } from '@archon/paths';
 
-import { serverLaunchArgv, serverReleaseAsset } from '@archon/paths/server-launch';
+import { bunTarget } from '@archon/paths/release-asset';
+import {
+  type ServerLaunchOptions,
+  serverLaunchArgv,
+  serverReleaseAsset,
+} from '@archon/paths/server-launch';
+import { checksumFor } from '../utils/github-release';
 
 import { extractWebArchive } from './serve-web-archive';
 
@@ -38,6 +44,8 @@ export interface ServeOptions {
   port?: number;
   /** Download the server and web UI and exit without starting the server. */
   downloadOnly?: boolean;
+  /** Start a server that continues no paused run and is not a waker. */
+  noWake?: boolean;
 }
 
 type ServerChild = Pick<Bun.Subprocess, 'exited' | 'kill' | 'pid'>;
@@ -48,7 +56,7 @@ type SpawnServer = (
 
 export async function serveCommand(
   opts: ServeOptions,
-  spawn: SpawnServer = (argv, options) => Bun.spawn(argv, options)
+  spawn: SpawnServer = (argv, options) => Bun.spawn(argv, { ...options, windowsHide: true })
 ): Promise<number> {
   if (
     opts.port !== undefined &&
@@ -67,9 +75,7 @@ export async function serveCommand(
 
   const version = BUNDLED_VERSION;
   const webDistDir = getWebDistDir(version);
-  const asset = serverReleaseAsset(
-    `bun-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}`
-  );
+  const asset = serverReleaseAsset(bunTarget());
   const serverPath = join(getServerDistDir(version), asset);
   try {
     if (!existsSync(serverPath)) await downloadServer(version, serverPath, asset);
@@ -102,13 +108,16 @@ export async function serveCommand(
     return 0;
   }
 
-  return launchServer([serverPath], webDistDir, opts.port, spawn);
+  return launchServer(
+    [serverPath],
+    { port: opts.port, webDistPath: webDistDir, noWake: opts.noWake },
+    spawn
+  );
 }
 
 async function launchServer(
   command: string[],
-  webDistDir: string,
-  port: number | undefined,
+  launch: Omit<ServerLaunchOptions, 'cliVersion'>,
   spawn: SpawnServer
 ): Promise<number> {
   const ignoreInterrupt = (): void => undefined;
@@ -118,14 +127,7 @@ async function launchServer(
     // the server twice and cut its graceful shutdown short.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
-      [
-        ...command,
-        ...serverLaunchArgv({
-          cliVersion: BUNDLED_VERSION,
-          port,
-          webDistPath: webDistDir,
-        }),
-      ],
+      [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
       {
         stdin: 'inherit',
         stdout: 'inherit',
@@ -140,7 +142,10 @@ async function launchServer(
     log.info({ serverPid: child.pid }, 'server.spawned');
     return await child.exited;
   } catch (err) {
-    log.error({ err: toError(err), webDistDir, port }, 'server.start_failed');
+    log.error(
+      { err: toError(err), webDistDir: launch.webDistPath, port: launch.port },
+      'server.start_failed'
+    );
     console.error(`Error: Server failed to start: ${toError(err).message}`);
     return 1;
   } finally {
@@ -186,7 +191,7 @@ async function fetchVerifiedAsset(
       const checksums = await fetch(checksumsUrl);
       if (!checksums.ok)
         throw new Error(`Failed to download checksums from ${checksumsUrl}: ${checksums.status}`);
-      expectedHash = parseChecksum(await checksums.text(), asset);
+      expectedHash = checksumFor(await checksums.text(), asset);
     } else {
       throw new Error('Missing embedded server checksum');
     }
@@ -273,24 +278,6 @@ function cleanupAndThrow(tmpDir: string, message: string): never {
   throw new Error(message);
 }
 
-/**
- * Parse a SHA-256 checksum from a checksums.txt file (sha256sum format).
- * Format: `<hash>  <filename>` or `<hash> <filename>`
- */
-export function parseChecksum(checksums: string, filename: string): string {
-  for (const line of checksums.split('\n')) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length >= 2 && parts[1] === filename) {
-      const hash = parts[0];
-      if (!/^[0-9a-f]{64}$/.test(hash)) {
-        throw new Error(`Malformed checksum entry for ${filename}: "${line.trim()}"`);
-      }
-      return hash;
-    }
-  }
-  throw new Error(`Checksum not found for ${filename} in checksums.txt`);
-}
-
 function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<number> | number {
   const webDistDir = getSourceWebDistDir();
 
@@ -312,8 +299,7 @@ function serveSourceCheckout(opts: ServeOptions, spawn: SpawnServer): Promise<nu
   log.info({ webDistDir }, 'web_dist.source_build_found');
   return launchServer(
     [process.execPath, '--no-env-file', getSourceServerEntry()],
-    webDistDir,
-    opts.port,
+    { port: opts.port, webDistPath: webDistDir, noWake: opts.noWake },
     spawn
   );
 }

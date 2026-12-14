@@ -19,15 +19,19 @@ test('doctor gets credential status through a process-backed registration', asyn
   ]);
   const load = async () => ({
     assistant: registration.id,
-    model: 'openai/model',
-    vendor: 'openai',
+    targets: [{ model: 'openai/model', vendor: 'openai' }],
     connectedVendors: [],
     provider: registration.factory(),
   });
-  expect((await checkAssistantLogin({ TEST_CREDENTIAL: 'present-value' }, load)).status).toBe(
-    'pass'
+  const selection = { models: new Map(), unresolved: [] };
+  const [present] = await checkAssistantLogin(
+    { TEST_CREDENTIAL: 'present-value' },
+    selection,
+    load
   );
-  expect((await checkAssistantLogin({ TEST_CREDENTIAL: '' }, load)).status).toBe('fail');
+  expect(present.status).toBe('pass');
+  const [missing] = await checkAssistantLogin({ TEST_CREDENTIAL: '' }, selection, load);
+  expect(missing.status).toBe('fail');
 });
 
 test('doctor renders diagnostics returned by a registered process provider', async () => {
@@ -39,9 +43,11 @@ test('doctor renders diagnostics returned by a registered process provider', asy
   registerProvider(registration);
   try {
     expect(
-      await checkProviderDiagnostics(registration.id, undefined, async () => ({
-        assistants: { claude: {}, codex: {}, [registration.id]: { model: 'fixture/model' } },
-      }))
+      await checkProviderDiagnostics(registration.id, {
+        load: async () => ({
+          assistants: { claude: {}, codex: {}, [registration.id]: { model: 'fixture/model' } },
+        }),
+      })
     ).toEqual([
       {
         label: `${registration.id}: Configuration`,
@@ -66,13 +72,10 @@ test.each([
       resolve(import.meta.dir, '../../../core/src/providers/fixtures/process-provider.ts'),
       mode,
     ]);
-    const [check] = await checkProviderDiagnostics(
-      registration.id,
-      registration.factory(),
-      async () => ({
-        assistants: { claude: {}, codex: {} },
-      })
-    );
+    const [check] = await checkProviderDiagnostics(registration.id, {
+      provider: registration.factory(),
+      load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    });
     expect(check.status).toBe(status);
     expect(check.message).toContain(message);
     expect(check.message).not.toContain('private message and token');

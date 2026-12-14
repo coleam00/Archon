@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { executionClaim, type IWorkflowStore } from '../store';
 import { readSourceRelease } from '../schemas';
-import { approval, types } from './fixtures';
+import { pauseAtAttention, types } from './fixtures';
 
 /** The claimed row, whose metadata carries the execution claim the release must match. */
 async function running(store: IWorkflowStore) {
@@ -31,7 +31,7 @@ export function describeSourceReleaseConformance(getStore: () => IWorkflowStore)
       });
       expect((await store.getWorkflowRun(cancelled.id))?.status).toBe('cancelled');
       const gated = await running(store);
-      await store.pauseWorkflowRun(gated.id, approval);
+      await pauseAtAttention(store, gated.id);
       expect(await store.releaseRunForUnreadableSource(gated.id, release)).toEqual({
         released: false,
       });
@@ -44,7 +44,7 @@ export function describeSourceReleaseConformance(getStore: () => IWorkflowStore)
       test(`source release holds resume until its action finishes (${resumed ? 'resumed claim' : 'initial claim'})`, async () => {
         let run = await running(store);
         if (resumed) {
-          await store.pauseWorkflowRun(run.id, approval);
+          await pauseAtAttention(store, run.id);
           run = await store.resumeWorkflowRun(run.id);
         }
         const claimId = executionClaim(run.metadata);
@@ -113,13 +113,13 @@ export function describeSourceReleaseConformance(getStore: () => IWorkflowStore)
       expect(await store.releaseRunForUnreadableSource(run.id, release, action)).toEqual({
         released: false,
       });
-      await store.pauseWorkflowRun(run.id, approval);
+      await pauseAtAttention(store, run.id);
       const resumed = await store.resumeWorkflowRun(run.id);
       expect(
         await store.releaseRunForUnreadableSource(run.id, { ...release, claimId: null }, action)
       ).toEqual({ released: false });
       const matching = { ...release, claimId: executionClaim(resumed.metadata) };
-      await store.pauseWorkflowRun(run.id, approval);
+      await pauseAtAttention(store, run.id);
       expect(await store.releaseRunForUnreadableSource(run.id, matching, action)).toEqual({
         released: false,
       });

@@ -1,11 +1,11 @@
 import type { WorkflowDeps } from './deps';
 import type { JsonValue } from './output-ref';
-import { unsuppliedResultInputs } from './run-result';
+import { itemInputKey, unsuppliedItemInputs } from './run-result';
 import type { ResolvedWorkflow } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
-type StartRefusalDeps = Pick<WorkflowDeps, 'checkRunEndedBindings' | 'store'>;
+type StartRefusalDeps = Pick<WorkflowDeps, 'store'>;
 
 /**
  * The one place that decides the refusals readable from a pending row, its workflow and the
@@ -22,7 +22,6 @@ export async function refusePendingStart(
   startInputs: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<string | undefined> {
   const reason =
-    (await brokenRunEndedBinding(deps, run)) ??
     itemResultWithoutItem(workflow, run, 'asks') ??
     itemResultWithoutItem(workflow, run, 'waits') ??
     resultInputWithoutItem(workflow, run, startInputs);
@@ -45,26 +44,6 @@ interface Refusal {
 }
 
 /**
- * A run whose end would fire a broken run-ended binding is refused before it does any
- * work, so a binding that names a missing stage is found before the stage feeding it runs.
- */
-async function brokenRunEndedBinding(
-  deps: StartRefusalDeps,
-  run: WorkflowRun
-): Promise<Refusal | undefined> {
-  if (!deps.checkRunEndedBindings) return undefined;
-  try {
-    await deps.checkRunEndedBindings(run);
-    return undefined;
-  } catch (error) {
-    return {
-      text: `Run-ended trigger is invalid: ${(error as Error).message}`,
-      site: 'workflow.run_ended_binding_refused',
-    };
-  }
-}
-
-/**
  * A workflow that declares `returns.asks` or `returns.waits` leaves them on the run's item,
  * so a top-level run of it with no item is refused. A `workflow:` child carries no item and
  * opens neither, so it is not refused. A store without items refuses the item at creation,
@@ -84,7 +63,7 @@ function itemResultWithoutItem(
 }
 
 /**
- * A `result_of` input the run was not supplied is read from its item, so a run with no item
+ * A `result_of` or `history_of` input the run was not supplied is read from its item, so a run with no item
  * is refused unless every such input is supplied. A `workflow:` child carries no item, so its
  * parent must pass such an input through `with:`. Judged on the inputs the fill reads, so a
  * value from the project's pack settings counts as supplied on every kind of start.
@@ -95,11 +74,11 @@ function resultInputWithoutItem(
   startInputs: Readonly<Record<string, JsonValue>> | undefined
 ): Refusal | undefined {
   if (run.item_id !== null) return undefined;
-  const [first] = unsuppliedResultInputs(workflow, startInputs);
+  const [first] = unsuppliedItemInputs(workflow, startInputs);
   if (first === undefined) return undefined;
-  const [input, { workflow: source }] = first;
+  const [input, spec] = first;
   return {
-    text: `Workflow '${workflow.name}' reads input '${input}' from result_of '${source}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
+    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
     site: 'workflow.result_inputs_without_item_refused',
   };
 }

@@ -3,11 +3,7 @@ import { expect, test } from 'bun:test';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IWorkflowStore, WorkflowEventCursor } from './store';
-import {
-  assertWorkflowClaimRace,
-  assertWorkflowGateRace,
-  assertWorkflowEventFeedRace,
-} from './store-conformance';
+import { assertWorkflowClaimRace, assertWorkflowEventFeedRace } from './store-conformance';
 
 type RaceStore = Pick<
   IWorkflowStore,
@@ -17,8 +13,6 @@ type RaceStore = Pick<
   | 'createWorkflowRun'
   | 'getWorkflowRun'
   | 'claimPendingWorkflowRun'
-  | 'pauseWorkflowRun'
-  | 'resolveApprovalGate'
   | 'updateWorkflowRun'
   | 'persistWorkflowEvent'
   | 'listWorkflowEvents'
@@ -62,6 +56,7 @@ function makeRaceStore(): RaceStore {
         working_path: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
       };
       return structuredClone(run);
@@ -72,23 +67,6 @@ function makeRaceStore(): RaceStore {
       run.status = 'running';
       run.working_path = path ?? null;
       return structuredClone(run);
-    },
-    pauseWorkflowRun: async (_id, approval) => {
-      run.status = 'paused';
-      run.metadata.approval = structuredClone(approval);
-    },
-    resolveApprovalGate: async (_id, metadata, rows) => {
-      const approval = run.metadata.approval;
-      if (
-        run.status !== 'paused' ||
-        typeof approval !== 'object' ||
-        approval === null ||
-        ('resolved' in approval && approval.resolved != null)
-      )
-        return { resolved: false };
-      Object.assign(run.metadata, structuredClone(metadata));
-      for (const row of rows) await store.persistWorkflowEvent({ ...row, workflow_run_id: run.id });
-      return { resolved: true };
     },
     updateWorkflowRun: async (_id, patch) => {
       Object.assign(run, structuredClone(patch));
@@ -117,21 +95,6 @@ function breakCas(store: RaceStore): RaceStore {
       await store.updateWorkflowRun(id, { status: 'running', working_path: path });
       return store.getWorkflowRun(id);
     },
-    resolveApprovalGate: async (id, metadata, events) => {
-      const prior = await store.getWorkflowRun(id);
-      const approval = prior?.metadata.approval;
-      if (
-        prior?.status !== 'paused' ||
-        typeof approval !== 'object' ||
-        approval === null ||
-        ('resolved' in approval && approval.resolved != null)
-      )
-        return { resolved: false };
-      await store.updateWorkflowRun(id, { metadata });
-      for (const event of events)
-        await store.persistWorkflowEvent({ ...event, workflow_run_id: id });
-      return { resolved: true };
-    },
   };
 }
 
@@ -139,11 +102,6 @@ test('claim probe passes atomic CAS and rejects read-then-write through the publ
   await assertWorkflowClaimRace(makeRaceStore());
   await expect(assertWorkflowClaimRace(breakCas(makeRaceStore()))).rejects.toThrow();
 });
-test('gate probe passes atomic CAS and rejects read-then-write through the public port', async () => {
-  await assertWorkflowGateRace(makeRaceStore());
-  await expect(assertWorkflowGateRace(breakCas(makeRaceStore()))).rejects.toThrow();
-});
-
 test('feed probe catches skipped rows during concurrent commits', async () => {
   await assertWorkflowEventFeedRace(makeRaceStore());
   const store = makeRaceStore();

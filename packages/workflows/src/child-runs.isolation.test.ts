@@ -10,6 +10,8 @@ import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, cp } from 'fs/promises';
+import { existsSync } from 'fs';
+import * as git from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -120,6 +122,58 @@ nodes:
     expect(child?.status).toBe('completed');
     expect(child?.working_path).toBe(childCwd);
     expect(child?.working_path).not.toBe(cwd);
+  });
+
+  it("an isolated child holds its worktree alone, so its guarded node's scratch is moved (#6750)", async () => {
+    await writeWorkflow(
+      'child-scratch',
+      `
+name: child-scratch
+description: child whose read-only node leaves scratch
+nodes:
+  - id: verdict
+    bash: touch stray.txt
+    mutates_checkout: false
+`
+    );
+    await writeWorkflow(
+      'parent-scratch',
+      `
+name: parent-scratch
+description: parent that isolates its child
+nodes:
+  - id: sub
+    workflow: child-scratch
+    input: "x"
+    isolation: worktree
+`
+    );
+    const childCwd = join(cwd, 'child-worktree-0');
+    await mkdir(childCwd, { recursive: true });
+    await git.execFileAsync('git', ['init', '-q'], { cwd: childCwd });
+    await git.execFileAsync(
+      'git',
+      ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init', '--allow-empty'],
+      { cwd: childCwd }
+    );
+    const store = new InMemoryStore();
+    const { resolver } = makeFakeResolver(childCwd);
+
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-scratch'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { resolveChildIsolation: resolver }
+    );
+
+    expect(result.success).toBe(true);
+    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-scratch');
+    expect(child?.status).toBe('completed');
+    expect(existsSync(join(childCwd, 'stray.txt'))).toBe(false);
   });
 
   it("isolation: 'worktree' with NO resolver injected fails the node fast (no shared-checkout fallback)", async () => {
@@ -708,8 +762,9 @@ nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
   - id: gate
-    approval:
-      message: "review the sub-run"
+    wait:
+      attention: "review the sub-run"
+      form: approval
     depends_on: [implement]
   - id: wrap-up
     prompt: "summarize"
@@ -788,7 +843,7 @@ nodes:
     // Approve the child and resume it in its OWN worktree, the way the CLI does —
     // with a resolver injected, since the surface builds one per dispatch. The
     // child's completion fires the parent auto-resume hook in-process.
-    store.approveGate(gatedChild!.id);
+    store.answerWait(gatedChild!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(gatedChild!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -837,8 +892,9 @@ nodes:
     bash: |
       printf '%s' "$BASE_BRANCH"
   - id: gate
-    approval:
-      message: "approve the sub-run"
+    wait:
+      attention: "approve the sub-run"
+      form: approval
     depends_on: [work]
 `
     );
@@ -926,7 +982,7 @@ nodes:
     // Approve the child and resume it the way the approving surface does. The child's
     // completion fires the in-process parent auto-resume, which re-enters executeWorkflow
     // with nothing but what the run itself recorded.
-    store.approveGate(child!.id);
+    store.answerWait(child!.id);
     store.runs.get(child!.id)!.user_id = 'user-child';
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
     expect(hydrated).not.toBeNull();

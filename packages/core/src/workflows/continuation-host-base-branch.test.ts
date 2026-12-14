@@ -33,6 +33,7 @@ const run: WorkflowRun = {
   adopted_from_run_id: null,
   output_root: null,
   checkout_baseline: null,
+  files_retired_at: null,
   item_id: null,
 };
 const providerCreate = mock<IIsolationProvider['create']>(async () => ({
@@ -55,7 +56,9 @@ mock.module('@archon/isolation', () => ({
   configureIsolation: mock(() => undefined),
   getIsolationProvider: () => ({ create: providerCreate }),
 }));
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: async () => ({ close: async () => {} }),
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));
@@ -105,7 +108,12 @@ async function resumeAndResolveChild(
   await resumeWorkflowContinuation(
     {
       engine,
-      deps: { store: { getWorkflowRun: async () => resumedRun } },
+      deps: {
+        store: {
+          getWorkflowRun: async () => resumedRun,
+          readCheckoutRefusal: async () => undefined,
+        },
+      },
       records: {
         codebases: {
           getCodebase: async () => ({

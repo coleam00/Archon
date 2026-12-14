@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
-  hasWindowsTestDirective,
+  hasTestSetDirective,
   parseTestPart,
   partitionTestGroups,
   resolvePackageTestConcurrency,
   resolvePackageTestGroups,
+  SCHEDULED_TEST_DIRECTIVE,
   TEST_ISOLATION_DIRECTIVE,
   WINDOWS_TEST_DIRECTIVE,
+  withoutTestFiles,
 } from './package-test-groups';
 import weights from './test-weights.json';
 import { inspectPackage, isCollectedByRepositoryTest } from './test-inventory.test';
@@ -45,14 +47,30 @@ test('discovers suffixes and dot directories, partitions exact directives, and i
   ]);
 });
 
-test('the Windows directive counts anywhere in the leading comment lines, and only there', () => {
-  expect(hasWindowsTestDirective(`${WINDOWS_TEST_DIRECTIVE}\nimport 'x';`)).toBe(true);
-  expect(
-    hasWindowsTestDirective(`\uFEFF${TEST_ISOLATION_DIRECTIVE}\r\n${WINDOWS_TEST_DIRECTIVE}\r\n`)
-  ).toBe(true);
-  expect(hasWindowsTestDirective(`import 'x';\n${WINDOWS_TEST_DIRECTIVE}`)).toBe(false);
-  expect(hasWindowsTestDirective(`/** doc */\n${WINDOWS_TEST_DIRECTIVE}`)).toBe(false);
-  expect(hasWindowsTestDirective(`${WINDOWS_TEST_DIRECTIVE} because`)).toBe(false);
+test('a set directive counts anywhere in the leading comment lines, and only there', () => {
+  const has = (source: string): boolean => hasTestSetDirective(source, 'windows');
+  expect(has(`${WINDOWS_TEST_DIRECTIVE}\nimport 'x';`)).toBe(true);
+  expect(has(`\uFEFF${TEST_ISOLATION_DIRECTIVE}\r\n${WINDOWS_TEST_DIRECTIVE}\r\n`)).toBe(true);
+  expect(has(`import 'x';\n${WINDOWS_TEST_DIRECTIVE}`)).toBe(false);
+  expect(has(`/** doc */\n${WINDOWS_TEST_DIRECTIVE}`)).toBe(false);
+  expect(has(`${WINDOWS_TEST_DIRECTIVE} because`)).toBe(false);
+  // Each set reads only its own directive.
+  expect(has(`${SCHEDULED_TEST_DIRECTIVE}\n`)).toBe(false);
+  expect(hasTestSetDirective(`${SCHEDULED_TEST_DIRECTIVE}\n`, 'scheduled')).toBe(true);
+});
+
+test('leaving out scheduled files narrows only the groups that select one', () => {
+  const files = ['src/a.test.ts', 'src/b.test.ts', 'src/slow.test.ts', 'src/x/c.test.ts'];
+  const groups = [['src/slow.test.ts'], ['src/a.test.ts', 'src/slow.test.ts'], ['src/x/']];
+  expect(withoutTestFiles(groups, files, ['src/slow.test.ts'])).toEqual([
+    ['src/a.test.ts'],
+    ['src/x/'],
+  ]);
+  // A directory selector that holds a scheduled file is replaced by its other files.
+  expect(withoutTestFiles([['src/']], files, ['src/slow.test.ts'])).toEqual([
+    ['src/a.test.ts', 'src/b.test.ts', 'src/x/c.test.ts'],
+  ]);
+  expect(withoutTestFiles(groups, files, [])).toEqual(groups);
 });
 
 test('an isolation directive below the Windows marker fails discovery instead of being ignored', () => {

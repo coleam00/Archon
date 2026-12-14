@@ -2,6 +2,7 @@ import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-met
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import { COMPLETED_HOST_COMMAND_WARNING } from '@archon/workflows/host-command-cleanup';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
+import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import {
@@ -12,6 +13,7 @@ import {
 import { releaseRunResources, type OperationContext } from './context';
 import {
   cancelByOperator,
+  abandonOwnerFacts,
   describeAbandonOwner,
   recordAbandoned,
   rootRunIdOf,
@@ -31,14 +33,22 @@ import {
  *   operator's explicit call that the run is dead, so surfaces point there.
  * `not_stopped`: an owner answered but could not be stopped, or its container could not
  *   be confirmed.
+ *
+ * Whether abandon is the operator's next step is decided where the refusal is thrown, as
+ * {@link CancelRefusedError.next}; no surface derives it from the reason.
  */
 export type CancelRefusal = 'not_running' | 'starting' | 'no_owner_answered' | 'not_stopped';
 
-/** Cancel refused; the run is unchanged. The message states why. */
+/**
+ * Cancel refused; the run is unchanged. The message states why. `next` is `'abandon'` when the
+ * message advises abandoning the run once its process is confirmed gone; surfaces offer
+ * abandon exactly then, spelled their own way.
+ */
 export class CancelRefusedError extends Error {
   constructor(
     readonly reason: CancelRefusal,
-    message: string
+    message: string,
+    readonly next?: 'abandon'
   ) {
     super(message);
     this.name = 'CancelRefusedError';
@@ -75,7 +85,9 @@ async function confirmedRunContainer(
     throw new CancelRefusedError(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
-        'The run was not changed; its container tracking ID is missing.'
+        'The run was not changed; its container tracking ID is missing, so cancel cannot stop it. ' +
+        'Stop its process and container yourself, confirm both are gone, then abandon the run.',
+      'abandon'
     );
   }
   const env = await ctx.hostStore.isolation.getById(envId);
@@ -83,7 +95,8 @@ async function confirmedRunContainer(
     throw new CancelRefusedError(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
-        'The run was not changed; inspect the managed containers before retrying or abandoning it.'
+        'The run was not changed; inspect the managed containers before retrying or abandoning it.',
+      'abandon'
     );
   }
   return envId;
@@ -127,7 +140,8 @@ export async function cancelWorkflow(
 
   const containerEnvId = await confirmedRunContainer(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
-  if (owner.kind === 'not_stopped') throw new CancelRefusedError('not_stopped', owner.message);
+  if (owner.kind === 'not_stopped')
+    throw new CancelRefusedError('not_stopped', owner.message, owner.next);
   if (owner.kind === 'no_owner_answered') return cancelWithoutOwner(ctx, run, owner);
 
   if (containerEnvId) {
@@ -137,7 +151,9 @@ export async function cancelWorkflow(
       throw new CancelRefusedError(
         'not_stopped',
         'The owner process stopped, but the isolation container could not be confirmed stopped. ' +
-          `Run state was not changed. ${(error as Error).message}`
+          `Run state was not changed. ${(error as Error).message} ` +
+          'Inspect the managed containers, then cancel again, or abandon the run once its container is gone.',
+        'abandon'
       );
     }
   }
@@ -164,12 +180,26 @@ export async function cancelWorkflow(
   };
 }
 
+/** The pending run's live-owner lock, or `refused()` when a live process holds it. */
+async function takePendingOwner(
+  runId: string,
+  refused: () => CancelRefusedError
+): Promise<RunLiveOwner> {
+  try {
+    return await startRunLiveOwner(runId);
+  } catch (error) {
+    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refused();
+    throw error;
+  }
+}
+
 /**
  * A pending run has not started its workflow. A process that starts one takes the run's
  * exclusive live-owner lock and, under it, confirms the run is still pending before it
  * prepares a checkout; the engine's claim then fences execution. Cancel takes the same
  * lock around its pending-only write, so either a starter holds it and cancel refuses,
- * or cancel wins and every later starter sees the run cancelled.
+ * or cancel wins and every later starter sees the run cancelled. A start that is waiting
+ * for its turn (`start_wait`) is not preparing, so cancel withdraws it without the lock.
  *
  * The lock and endpoint are host-local. A starter on another machine sharing the store
  * holds its own lock there, which this cannot see; that limit is documented, and closing
@@ -177,7 +207,7 @@ export async function cancelWorkflow(
  *
  * A sub-run takes no lock of its own: the process of the ancestor that executes it
  * claims it. So an owner answering for any ancestor (the root, or an intermediate run
- * resumed on its own) is a live process that may start it, and cancel refuses.
+ * resumed on its own), or one that cannot be ruled out, may start it, and cancel refuses.
  */
 async function cancelPendingRun(
   ctx: OperationContext,
@@ -192,17 +222,19 @@ async function cancelPendingRun(
     );
   if (run.parent_run_id) {
     for (const ancestor of await ctx.store.getRunAncestry(run.id)) {
-      if (await ctx.isRunOwnerAnswering(ancestor.id)) throw refuseStarting(ancestor.id);
+      if ((await ctx.probeRunOwner(ancestor.id)) !== 'absent') throw refuseStarting(ancestor.id);
     }
   }
 
-  let owner: RunLiveOwner;
-  try {
-    owner = await startRunLiveOwner(run.id);
-  } catch (error) {
-    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refuseStarting(run.id);
-    throw error;
-  }
+  // A start that waits for its turn records that on its row (admission's waits, and a thread's
+  // start queued behind another start's checkout setup) and reads its own status when its turn
+  // comes: the pending-only write withdraws it, and the claim it would make next finds it
+  // cancelled. Only a start still preparing needs the lock. A queued thread start keeps its
+  // record while it then prepares; cancel withdraws it there too, and the claim stops it.
+  const owner =
+    readStartWait(run) === undefined
+      ? await takePendingOwner(run.id, () => refuseStarting(run.id))
+      : undefined;
   let cancelled: boolean;
   try {
     ({ cancelled } = await ctx.store.cancelWorkflowRun(
@@ -211,7 +243,7 @@ async function cancelPendingRun(
       { pendingOnly: true }
     ));
   } finally {
-    await owner.close();
+    await owner?.close();
   }
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);
@@ -244,17 +276,19 @@ async function cancelWithoutOwner(
   owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>
 ): Promise<CancelWorkflowResult> {
   const rootRunId = run.parent_run_id ? await rootRunIdOf(ctx, run.id) : undefined;
-  if (rootRunId && (await ctx.isRunOwnerAnswering(rootRunId))) return cooperativeCancel(ctx, run);
+  if (rootRunId && (await ctx.probeRunOwner(rootRunId)) === 'answers')
+    return cooperativeCancel(ctx, run);
   throw new CancelRefusedError(
     'no_owner_answered',
     [
-      ...describeAbandonOwner(owner),
+      ...describeAbandonOwner(abandonOwnerFacts(owner)),
       ...(rootRunId
         ? [`No live owner answered for its root run ${rootRunId} on this host either.`]
         : []),
       `Cancel has nothing to stop, so run ${run.id} was not changed. ` +
         'If its process is gone, abandon the run to release it.',
-    ].join('\n')
+    ].join('\n'),
+    'abandon'
   );
 }
 

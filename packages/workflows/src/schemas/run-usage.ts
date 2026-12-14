@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { tokenUsageSchema } from '@archon/provider-contract';
+import { reportedCostUsd, tokenUsageSchema } from '@archon/provider-contract';
 import type { WorkflowRun } from './workflow-run';
 
 export const runUsageSchema = z.object({
@@ -38,6 +38,13 @@ const tokenFields = {
   cacheWrite: 'total_cache_write_tokens',
   cachePartial: 'total_cache_partial',
 } as const satisfies Record<keyof z.infer<typeof persistedTokensSchema>, string>;
+
+/** Where a run stores each total a usage report shows. */
+export const runUsageTotalFields = {
+  usd: fields.cost,
+  inputTokens: tokenFields.input,
+  outputTokens: tokenFields.output,
+} as const;
 
 export function serializeRunUsage(usage: RunUsageFigures): Record<string, unknown> {
   const metadata: Record<string, unknown> = {};
@@ -87,7 +94,7 @@ export function parseRunUsage(
   );
   const tokens = !tokensUnknown && parsedTokens.success ? parsedTokens.data : undefined;
   return {
-    costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined,
+    costUsd: reportedCostUsd(cost),
     ...(tokensUnknown ? { tokensUnknown: true } : { tokens }),
   };
 }

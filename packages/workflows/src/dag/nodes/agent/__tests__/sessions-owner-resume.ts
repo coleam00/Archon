@@ -1,7 +1,5 @@
 import { createEscalationStore } from '../../../pause-test-utils';
 import { expect, it, type Mock } from 'bun:test';
-import { mkdir, writeFile } from 'fs/promises';
-import { join } from 'path';
 import {
   createMockDeps,
   createMockStore,
@@ -11,7 +9,6 @@ import {
   persistedEvents,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
-import type { DagNode } from '../../../../schemas';
 import { dagNodeSchema } from '../../../../schemas';
 import type { IWorkflowStore } from '../../../../store';
 import { waitCompletionEvents } from '../../../../store';
@@ -20,206 +17,9 @@ import type { WorkflowEventRow } from '../../../../schemas/workflow-event';
 import type { setupAddressableTests } from './sessions-owner-branches';
 
 export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddressableTests>) {
-  it('finishes a same-body consumer after approval through an ownerless wrapper', async () => {
-    fixture.mockSameBodySessions(2);
-    const body = fixture.sameBodyWorkflow(true);
-    const group = body[0];
-    if (group?.kind !== 'loop_group') throw new Error('missing group');
-    group.loop_group.max_iterations = 1;
-    group.loop_group.until_bash = 'exit 0';
-    const nodes: DagNode[] = [
-      {
-        id: 'wrapper',
-        kind: 'loop_group',
-        provider: 'claude',
-        loop_group: {
-          max_iterations: 2,
-          until_bash: 'test $group.output = B2',
-          fresh_context: true,
-          nodes: body,
-        },
-      },
-    ];
-    const firstStore = createEscalationStore('addressable-run');
-    await fixture.runAddressableWorkflow(nodes, firstStore);
-    expect(firstStore.getState().status).toBe('paused');
-    expect(fixture.sameBodyConsumerCalls()).toEqual([['A1', true]]);
-    expect(firstStore.failWorkflowRun).not.toHaveBeenCalled();
-    expect(persistedEvents(firstStore)).not.toContainEqual(
-      expect.objectContaining({
-        event_type: 'node_completed',
-        step_name: 'wrapper',
-      })
-    );
-    const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
-    expect(metadata.approval.execution.invocation.loopPath[0]).toEqual({
-      groupId: 'wrapper',
-      iteration: 2,
-    });
-    expect(metadata.approval.bodySessionCursorAncestry[JSON.stringify(['wrapper', []])]).toEqual(
-      {}
-    );
-    metadata.approval.resolved = 'approved';
-    const resumedStore = createEscalationStore('addressable-run');
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(resumedStore),
-        cwd: fixture.testDir,
-        workflow: { name: 'addressable', nodes },
-        workflowRun: makeWorkflowRun('addressable-run', { metadata }),
-      })
-    );
-    expect(resumedStore.failWorkflowRun).not.toHaveBeenCalled();
-    expect(resumedStore.completeWorkflowRun).toHaveBeenCalled();
-    expect(persistedEvents(resumedStore)).toContainEqual(
-      expect.objectContaining({
-        event_type: 'node_completed',
-        step_name: 'wrapper.group.b',
-        data: expect.objectContaining({
-          invocation: expect.objectContaining({
-            loopPath: [
-              { groupId: 'wrapper', iteration: 2 },
-              { groupId: 'group', iteration: 1 },
-            ],
-          }),
-        }),
-      })
-    );
-    expect(fixture.sameBodyConsumerCalls()).toEqual([
-      ['A1', true],
-      ['A3', true],
-    ]);
-  });
-
-  for (const { source, feedback, nested } of [
-    { source: 'prompt', feedback: false, nested: false },
-    { source: 'prompt', feedback: true, nested: false },
-    { source: 'command', feedback: false, nested: false },
-    { source: 'command', feedback: true, nested: false },
-    { source: 'prompt', feedback: false, nested: true },
-  ] as const) {
-    it(`forks each interactive same-body ${source} source after its own approval (feedback: ${feedback}, nested: ${nested})`, async () => {
-      const body = fixture.sameBodyWorkflow(false);
-      const nodes: DagNode[] = nested
-        ? [
-            {
-              id: 'wrapper',
-              kind: 'loop_group',
-              provider: 'claude',
-              loop_group: {
-                max_iterations: 1,
-                until_bash: 'exit 0',
-                fresh_context: true,
-                nodes: body,
-              },
-            },
-          ]
-        : body;
-      const group = body[0];
-      if (group?.kind !== 'loop_group') throw new Error('missing group');
-      if (source === 'command') {
-        const commandsDir = join(fixture.testDir, '.archon', 'commands');
-        await mkdir(commandsDir, { recursive: true });
-        await writeFile(join(commandsDir, 'source.md'), 'a');
-      }
-      group.loop_group.nodes[0] = dagNodeSchema.parse({
-        id: 'a',
-        loop: {
-          ...(source === 'prompt' ? { prompt: 'a' } : { command: 'source' }),
-          max_iterations: 2,
-          until: 'DONE',
-          interactive: true,
-          gate_message: 'Continue?',
-        },
-      });
-      let aRuns = 0;
-      let bRuns = 0;
-      mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
-        const sessionId = prompt === 'b' ? `B${++bRuns}` : (session ?? `A${++aRuns}`);
-        yield { type: 'agent_message_chunk', text: prompt === 'b' ? sessionId : 'DONE' };
-        yield { type: 'result', sessionId, ...(session ? { resumed: true } : {}) };
-      });
-      const loopPath = (iteration: number) => [
-        ...(nested ? [{ groupId: 'wrapper', iteration: 1 }] : []),
-        { groupId: 'group', iteration },
-      ];
-      let store = createEscalationStore('addressable-run');
-      await fixture.runAddressableWorkflow(nodes, store);
-      async function approve(feedbackGiven = false): Promise<void> {
-        const metadata = JSON.parse(JSON.stringify(store.getState().metadata));
-        metadata.approval.resolved = 'approved';
-        metadata.loop_feedback_given = feedbackGiven;
-        metadata.loop_user_input = feedbackGiven ? 'Refine it.' : '';
-        store = createEscalationStore('addressable-run');
-        await executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(store),
-            cwd: fixture.testDir,
-            workflow: { name: 'addressable', nodes },
-            workflowRun: makeWorkflowRun('addressable-run', { metadata }),
-          })
-        );
-      }
-      expect(store.getState().status).toBe('paused');
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
-      expect(fixture.sameBodyConsumerCalls()).toEqual([]);
-      expect(persistedEvents(store)).not.toContainEqual(
-        expect.objectContaining({
-          event_type: 'node_completed',
-          step_name: nested ? 'wrapper.group' : 'group',
-        })
-      );
-      const firstApproval = store.getState().metadata.approval;
-      expect(firstApproval).toMatchObject({
-        iteration: 1,
-        sessionId: 'A1',
-        execution: { invocation: { loopPath: loopPath(1) } },
-        bodySessionCursorAncestry: nested
-          ? {
-              [JSON.stringify(['wrapper', []])]: {},
-              [JSON.stringify(['wrapper.group', [{ groupId: 'wrapper', iteration: 1 }]])]: {},
-            }
-          : { [JSON.stringify(['group', []])]: {} },
-      });
-      await approve(feedback);
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
-      expect(store.getState().status).toBe('paused');
-      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-      expect(aRuns).toBe(2);
-      expect(mockSendQueryDag.mock.calls.filter(c => c[0] !== 'b').map(c => c[2])).toEqual(
-        feedback ? [undefined, 'A1', undefined] : [undefined, undefined]
-      );
-      expect(fixture.sameBodyConsumerCalls()).toEqual([['A1', true]]);
-      expect(store.getState().metadata.approval).toMatchObject({
-        iteration: 1,
-        sessionId: 'A2',
-        execution: { invocation: { loopPath: loopPath(2) } },
-      });
-      await approve();
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
-      expect(store.completeWorkflowRun).toHaveBeenCalled();
-      expect(aRuns).toBe(2);
-      expect(fixture.sameBodyConsumerCalls()).toEqual([
-        ['A1', true],
-        ['A2', true],
-      ]);
-      expect(persistedEvents(store)).toContainEqual(
-        expect.objectContaining({
-          event_type: 'node_completed',
-          step_name: nested ? 'wrapper.group.a' : 'group.a',
-          data: expect.objectContaining({
-            invocation: expect.objectContaining({
-              loopPath: loopPath(2),
-            }),
-          }),
-        })
-      );
-    });
-  }
-
   it('restores same-body ancestry across terminal duration waits in both iterations', async () => {
     fixture.mockSameBodySessions();
-    const nodes = fixture.sameBodyWorkflow(false);
+    const nodes = fixture.sameBodyWorkflow();
     const group = nodes[0];
     if (group?.kind !== 'loop_group') throw new Error('missing group');
     group.loop_group.nodes.push(
@@ -311,11 +111,18 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
           workflow: { name: 'addressable', nodes: fixture.ownerWorkflow() },
           workflowRun: makeWorkflowRun('addressable-run', {
             metadata: {
-              approval: {
-                type: 'interactive_loop',
+              wait: {
+                owner: 'loop_group',
                 nodeId: 'corrections',
+                bodyWaitId: 'pause',
                 iteration: 1,
+                sessionId: null,
+                sessionProvider: null,
+                kind: 'attention',
+                pauseId: 'corrections-pause-1',
+                waitingSince: '2026-08-24T10:00:00.000Z',
                 message: 'Review',
+                answer: { text: 'continue' },
                 bodySessionCursors,
               },
             },
@@ -355,8 +162,10 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       }),
     ];
     let reviews = 0;
+    const turns: Record<string, number> = { a: 0, b: 0 };
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
       if (prompt === 'review') reviews++;
+      if (prompt === 'a' || prompt === 'b') turns[prompt]++;
       const output = { done: reviews === 3, skip: reviews === 1 };
       yield {
         type: 'agent_message_chunk',
@@ -365,7 +174,11 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       yield {
         type: 'result',
         sessionId:
-          prompt === 'source' ? 'S' : prompt === 'a' ? 'A' : prompt === 'b' ? 'B' : `R${reviews}`,
+          prompt === 'source'
+            ? 'S'
+            : prompt === 'a' || prompt === 'b'
+              ? `${prompt.toUpperCase()}${turns[prompt]}`
+              : `R${reviews}`,
         ...(prompt === 'review' ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -374,21 +187,23 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'a').map(c => c[2])).toEqual([
       'S',
-      'A',
+      'A1',
     ]);
     expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'b').map(c => c[2])).toEqual([
       'S',
-      'B',
-      'B',
+      'B1',
+      'B2',
     ]);
   });
 
   it('scopes nested sources and owner cursors to each enclosing invocation', async () => {
     let round = 0;
     let reviews = 0;
+    let ownerTurns = 0;
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
       if (prompt === 'local') round++;
       if (prompt === 'review') reviews++;
+      if (prompt === 'owner') ownerTurns++;
       const output = prompt === 'local' ? { round } : { done: reviews % 2 === 0 };
       yield {
         type: 'agent_message_chunk',
@@ -397,7 +212,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       yield {
         type: 'result',
         sessionId:
-          prompt === 'local' ? `L${round}` : prompt === 'owner' ? `O${round}` : `R${reviews}`,
+          prompt === 'local' ? `L${round}` : prompt === 'owner' ? `O${ownerTurns}` : `R${reviews}`,
         ...(options?.outputFormat ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -451,18 +266,26 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => [c[2], c[3]?.forkSession])
     ).toEqual([
       ['L1', true],
-      ['O1', false],
+      ['O1', true],
       ['L2', true],
-      ['O2', false],
+      ['O3', true],
     ]);
     expect(
       (
         store.upsertWorkflowRunNodeSession as Mock<IWorkflowStore['upsertWorkflowRunNodeSession']>
       ).mock.calls.map(c => c[0].node_id)
-    ).toEqual(['outer.local', 'outer.local']);
+    ).toEqual([
+      'outer.local',
+      // A resumer's session is forkable too, so each owner turn is checkpointed (#6470).
+      'outer.inner.owner',
+      'outer.inner.owner',
+      'outer.local',
+      'outer.inner.owner',
+      'outer.inner.owner',
+    ]);
   });
 
-  it('keeps the Pi work session rather than a later repair session', async () => {
+  it("re-forks a Pi owner's last completed turn for every structured-output pass", async () => {
     const nodes = fixture.ownerWorkflow('pi');
     const group = nodes[1];
     if (group?.kind !== 'loop_group') throw new Error('missing group');
@@ -475,10 +298,6 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     };
     let ownerPass = 0;
     let reviews = 0;
-    function ownerSessionId(): string {
-      if (ownerPass <= 2) return `O${ownerPass}`;
-      return ownerPass === 4 ? 'repair' : 'O2';
-    }
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
       const isOwner = prompt.startsWith('owner');
       if (isOwner) ownerPass++;
@@ -491,7 +310,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       };
       yield {
         type: 'result',
-        sessionId: prompt === 'source' ? 'S' : isOwner ? ownerSessionId() : `R${reviews}`,
+        sessionId: prompt === 'source' ? 'S' : isOwner ? `O${ownerPass}` : `R${reviews}`,
         ...(options?.outputFormat ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -505,18 +324,20 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     ).toEqual([
       ['S', true],
       ['S', true],
-      ['O2', false],
-      [undefined, false],
-      ['O2', false],
+      // The rejected pass O3 is never continued: the reask forks O2 again (#6470).
+      ['O2', true],
+      ['O2', true],
+      ['O4', true],
     ]);
   });
 
-  for (const failure of ['cold', 'missing', 'replacement']) {
-    it(`fails owner continuation on ${failure} rather than replaying the source`, async () => {
+  for (const failure of ['cold', 'missing', 'reuse']) {
+    it(`fails an owner turn on ${failure} rather than replaying the source`, async () => {
       let owners = 0;
       function ownerSessionId(): string | undefined {
         if (owners === 2 && failure === 'missing') return undefined;
-        return owners === 2 && failure === 'replacement' ? 'replacement' : 'O';
+        // A provider that hands back the session it was asked to fork did not fork it.
+        return owners === 2 && failure !== 'reuse' ? 'O2' : 'O1';
       }
       mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
         if (prompt === 'owner') owners++;
@@ -535,7 +356,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       expect(store.failWorkflowRun).toHaveBeenCalled();
       expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => c[2])).toEqual([
         'S',
-        'O',
+        'O1',
       ]);
     });
   }

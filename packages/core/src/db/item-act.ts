@@ -1,6 +1,6 @@
 /** The columns an act on an item is stored in, shared by rulings and links. */
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 export interface ActColumns {
   by_declared: string | null;
@@ -24,16 +24,10 @@ export function actColumns(act: ItemAct): unknown[] {
   ];
 }
 
-/** The stored time in ISO form; one that does not parse is left as stored, and fails the read. */
-function isoTime(value: string | Date): string {
-  const time = toHydratedTimestamp(value);
-  return Number.isNaN(time.getTime()) ? String(value) : time.toISOString();
-}
-
 /** The act as `itemActFields` reads it, unparsed; the caller's schema parses it. */
 export function actRead(row: ActColumns): Record<string, unknown> {
   return {
-    at: isoTime(row.created_at),
+    at: toIsoTimestamp(row.created_at),
     via: row.via,
     by:
       row.by_declared !== null

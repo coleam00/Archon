@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "highlight.js/styles/github-dark-dimmed.min.css";
-@import "@xyflow/react/dist/style.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -24,7 +23,6 @@
 
   /* Node type colors */
   --node-command: oklch(0.62 0.18 250);
-  --node-prompt: oklch(0.58 0.19 290);
   --node-bash: oklch(0.75 0.15 75);
   --node-loop: oklch(0.62 0.18 170);
   --node-approval: oklch(0.72 0.17 40);
@@ -86,7 +84,6 @@
   --color-warning: var(--warning);
   --color-error: var(--error);
   --color-node-command: var(--node-command);
-  --color-node-prompt: var(--node-prompt);
   --color-node-bash: var(--node-bash);
   --color-node-loop: var(--node-loop);
   --color-node-approval: var(--node-approval);
@@ -108,6 +105,17 @@
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
   --animate-slide-up: slide-up 0.25s ease-out;
+  /* A running step's stripe slides one stripe period (two 14px bands) per cycle. */
+  --animate-step-stripe: step-stripe 1.2s linear infinite;
+}
+
+@keyframes step-stripe {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 28px 0;
+  }
 }
 
 @keyframes slide-up {

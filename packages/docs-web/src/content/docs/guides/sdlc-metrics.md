@@ -9,11 +9,15 @@ sidebar:
   order: 15
 ---
 
+:::caution[Deprecated]
+The `sdlc` pack is deprecated and will be removed in a future release; every run you start of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
+:::
+
 The bundled `sdlc` pack records what its factory produced as [metrics](/guides/metrics/), for `archon metrics` and the console's Metrics page to aggregate. This page says what each metric counts. The [metrics guide](/guides/metrics/) says how records are counted, how `--compare` and `--by-model` split them, and how cost is reported.
 
 Two workflows record them. Neither holds state; each reads its pull requests again on every run, and a re-run replaces the earlier records.
 
-`archon-metrics-prs` records one window per run: the pull requests opened, merged or closed and the issues built or merged in the last seven days, or since `--input since=<date or Nd>`. The engine keeps the latest record per metric and subject, so the records of older pull requests and issues stand. A node's output is capped at 1 MiB, which every record of a long history exceeds. To record an install's history for the first time, run one slice at a time, about three days each on an install that built many issues a day, and use a shorter slice if a run fails on the output cap:
+`archon-metrics-prs` records one window per run: the pull requests opened, merged or closed and the issues built or merged in the last seven days, or since `--input since=<date or Nd>`. The engine keeps the latest record per metric and subject, so the records of older pull requests and issues stand. A node's output is capped at 64 MiB, which every record of a long history exceeds. To record an install's history for the first time, run one slice at a time, about three days each on an install that built many issues a day, and use a shorter slice if a run fails on the output cap:
 
 ```bash
 archon workflow run archon-metrics-prs --input since=2026-01-01 --input until=2026-01-04

@@ -1,16 +1,15 @@
-import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { isIncludeDirective, isLoopGroupNode } from '../schemas';
-import { buildAiProfile, isAliasRef, isLiteralSpec, resolveModelRef } from '../model-validation';
+import { userAiPrefsRefusals } from '../run-preflight';
+import type { DagNode } from '../schemas';
+import { isWorkflowScoped, readComposedMeta } from '../compiled-command';
+import { readAuthoredWorkflowModel } from '../node-model-resolution';
+import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
+import { isAliasRef, resolveModelRef } from '../model-validation';
 import type { ResolvedAiProfile } from '../model-validation';
-import type { ResourceValidation } from './context';
+import type { ResourceValidation, ValidatedWorkflow } from './context';
 import type { ValidationConfig, ValidationIssue } from './types';
 
 const MODEL_CONFIG_HINT =
   'Fix tiers/aliases in .archon/config.yaml, with `archon ai tier set`, or in the console AI Settings panel';
-
-type ValidatedWorkflow = Omit<WorkflowDefinition, 'nodes'> & {
-  readonly nodes: readonly (DagNode | IncludeDirective)[];
-};
 
 /** The tiers/aliases profile model refs resolve against; a broken config is an issue. */
 export function buildValidationAiProfile(
@@ -19,9 +18,10 @@ export function buildValidationAiProfile(
   issues: ValidationIssue[]
 ): ResolvedAiProfile | undefined {
   try {
-    return buildAiProfile(config?.assistant ?? defaultProvider, {
-      repoTiers: config?.tiers,
-      repoAliases: config?.aliases,
+    return buildBaseAiProfile(config?.userAiPrefs ?? {}, {
+      assistant: config?.assistant ?? defaultProvider,
+      tiers: config?.tiers,
+      aliases: config?.aliases,
     });
   } catch (error) {
     issues.push({
@@ -34,115 +34,96 @@ export function buildValidationAiProfile(
   }
 }
 
+/**
+ * Report each node a run would refuse because the user's preferences cannot be used. The
+ * run's own walk decides, over the collapsed definition `validateWorkflowResources` judges.
+ */
+export function validateUserAiPrefs(
+  { config, defaultProvider, aiProfile, issues }: ResourceValidation,
+  workflow: ValidatedWorkflow
+): void {
+  if (!aiProfile) return;
+  const refusals = userAiPrefsRefusals(
+    workflow,
+    { assistant: config?.assistant ?? defaultProvider, assistants: config?.assistants ?? {} },
+    aiProfile
+  );
+  for (const { nodeId, error } of refusals) {
+    issues.push({
+      level: 'error',
+      nodeId,
+      field: 'model',
+      message: error.problem,
+      hint: error.fix,
+    });
+  }
+}
+
+/** Where a model ref was written: on a node, or at the level of a named workflow. */
+type ModelRefOwner = { nodeId: string } | { workflow: string };
+
+/**
+ * Check one model ref where its author wrote it: portable when the workflow source needs
+ * that, and resolvable. A workflow-level ref is reported once, however many nodes carry it.
+ */
 function validateModelRef(
   validation: ResourceValidation,
   ref: NonNullable<DagNode['model']>,
-  nodeId?: string
+  owner: ModelRefOwner
 ): void {
+  const subject = 'nodeId' in owner ? `Node '${owner.nodeId}'` : `Workflow '${owner.workflow}'`;
+  const push = (issue: Omit<ValidationIssue, 'level' | 'field' | 'nodeId'>): void => {
+    if ('nodeId' in owner) {
+      validation.issues.push({ level: 'error', nodeId: owner.nodeId, field: 'model', ...issue });
+      return;
+    }
+    if (
+      validation.issues.some(found => found.nodeId === undefined && found.message === issue.message)
+    )
+      return;
+    validation.issues.push({ level: 'error', field: 'model', ...issue });
+  };
+  if (validation.requiresPortableModelRefs && isAliasRef(ref)) {
+    push({
+      message: `${subject} uses custom model alias '${ref}', which is not portable for ${validation.config?.workflowSource} workflows`,
+      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
+    });
+  }
   if (!validation.aiProfile) return;
   try {
     resolveModelRef(validation.aiProfile, ref);
   } catch (error) {
-    validation.issues.push({
-      level: 'error',
-      ...(nodeId !== undefined ? { nodeId } : {}),
-      field: 'model',
-      message: (error as Error).message,
+    // Whether a run needs this ref is `validateUserAiPrefs`' to say.
+    if (error instanceof UserAiPrefsError) return;
+    const message = (error as Error).message;
+    push({
+      // A workflow-level ref names its workflow: an included one is not the one validated.
+      message: 'workflow' in owner ? `${subject}: ${message}` : message,
       hint: `${MODEL_CONFIG_HINT} — or use a literal provider model string.`,
     });
   }
 }
 
-/** A tier or alias names its provider; a literal model string does not. */
-function modelProvider(
-  aiProfile: ResolvedAiProfile | undefined,
-  model: DagNode['model']
-): string | undefined {
-  if (!aiProfile || !model) return undefined;
-  try {
-    const modelSpec = resolveModelRef(aiProfile, model);
-    return isLiteralSpec(modelSpec) ? undefined : modelSpec.provider;
-  } catch {
-    // validateModelRef reports the actionable model error separately.
-    return undefined;
-  }
-}
-
-/** Check the workflow-level model; returns the provider its nodes inherit. */
+/** Check the workflow-level model ref as the author wrote it, once, at workflow level. */
 export function validateWorkflowModel(
   validation: ResourceValidation,
   workflow: ValidatedWorkflow
-): string | undefined {
-  const { config } = validation;
-  if (validation.requiresPortableModelRefs && isAliasRef(workflow.model)) {
-    validation.issues.push({
-      level: 'error',
-      field: 'model',
-      message: `Workflow '${workflow.name}' uses custom model alias '${workflow.model}', which is not portable for ${config?.workflowSource} workflows`,
-      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
-    });
-  }
-  if (workflow.model) validateModelRef(validation, workflow.model);
-  return (
-    modelProvider(validation.aiProfile, workflow.model) ??
-    workflow.provider ??
-    validation.defaultProvider
-  );
-}
-
-export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
-  if (!('model' in node) || !node.model) return;
-  if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
-    validation.issues.push({
-      level: 'error',
-      nodeId: node.id,
-      field: 'model',
-      message: `Node '${node.id}' uses custom model alias '${node.model}', which is not portable for ${validation.config?.workflowSource} workflows`,
-      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
-    });
-  }
-  validateModelRef(validation, node.model, node.id);
-}
-
-/** Get the resolved provider for a node (node-level > workflow-level > config default).
- *  Returns undefined only when no provider is set at any level. */
-function resolveProvider(
-  node: DagNode,
-  workflowProvider?: string,
-  defaultProvider?: string
-): string | undefined {
-  if ('provider' in node && node.provider) return node.provider;
-  return workflowProvider ?? defaultProvider;
-}
-
-function resolveValidationProvider(
-  node: DagNode,
-  workflowProvider: string | undefined,
-  validation: ResourceValidation
-): string | undefined {
-  const provider = resolveProvider(node, workflowProvider, validation.defaultProvider);
-  if (!('model' in node)) return provider;
-  return modelProvider(validation.aiProfile, node.model) ?? provider;
+): void {
+  const { model } = readAuthoredWorkflowModel(workflow);
+  if (model) validateModelRef(validation, model, { workflow: workflow.name });
 }
 
 /**
- * Flatten top-level nodes plus every loop_group body while carrying the provider
- * scope execution gives each group. Body nodes inherit the group's resolved
- * provider/model unless they override it themselves.
+ * Check a node's model ref where its author wrote it: on the node, or, for one the
+ * collapse pushed, at the level of the workflow that declared it. This workflow's own is
+ * checked by `validateWorkflowModel`; an included workflow's is reported under its name.
  */
-export function collectNodeProviders(
-  validation: ResourceValidation,
-  nodes: readonly (DagNode | IncludeDirective)[],
-  inheritedProvider: string | undefined
-): { node: DagNode | IncludeDirective; provider: string | undefined }[] {
-  return nodes.flatMap(node => {
-    if (isIncludeDirective(node)) return [{ node, provider: inheritedProvider }];
-    const provider = resolveValidationProvider(node, inheritedProvider, validation);
-    return [
-      { node, provider },
-      ...(isLoopGroupNode(node)
-        ? collectNodeProviders(validation, node.loop_group.nodes, provider)
-        : []),
-    ];
-  });
+export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
+  if (!('model' in node) || !node.model) return;
+  if (!isWorkflowScoped(node, 'model')) {
+    validateModelRef(validation, node.model, { nodeId: node.id });
+    return;
+  }
+  const origin = readComposedMeta(node)?.origin;
+  if (origin !== undefined) validateModelRef(validation, node.model, { workflow: origin });
 }

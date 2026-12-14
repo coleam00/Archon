@@ -154,7 +154,6 @@ describe('workflow-run adoption timestamp — real SQLite composition (#2845)', 
       codebaseKind: 'repo',
       deps: {
         getRun: sqlWorkflow.getWorkflowRun,
-        getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
         findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
         // Worktree gone; only the historical branch survives on disk.
         existsSync: () => false,
@@ -185,7 +184,6 @@ describe('workflow-run adoption timestamp — real SQLite composition (#2845)', 
       codebaseKind: 'repo',
       deps: {
         getRun: sqlWorkflow.getWorkflowRun,
-        getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
         findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
         existsSync: p => p === '/tmp/ops-client/.worktrees/run-detached',
         branchExists: async (_repoPath, branch) => branch === 'impl-env-detached',
@@ -210,7 +208,6 @@ describe('workflow-run adoption timestamp — real SQLite composition (#2845)', 
       codebaseKind: 'repo',
       deps: {
         getRun: sqlWorkflow.getWorkflowRun,
-        getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
         findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
         // Worktree gone, must checkout branch
         existsSync: () => false,

@@ -58,6 +58,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     parent_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     adopted_from_run_id: null,
     ...overrides,
@@ -140,12 +141,6 @@ describe('hydrateResumableRun', () => {
     const gate = { type: 'approval', nodeId: 'review', message: 'Ok?', pauseId: 'g-1' };
     const cases = [
       {
-        name: 'an approval gate',
-        status: 'paused',
-        metadata: { approval: gate, pause_cause: 'gate' },
-        cause: 'continue_after_wait',
-      },
-      {
         name: 'a time wait',
         status: 'paused',
         metadata: {
@@ -182,7 +177,14 @@ describe('hydrateResumableRun', () => {
         name: 'a child workflow',
         status: 'paused',
         metadata: {
-          approval: { type: 'child_workflow', nodeId: 'sub', message: 'child', childRunId: 'c-1' },
+          wait: {
+            owner: 'node',
+            nodeId: 'sub',
+            kind: 'children',
+            pauseId: 'c-1',
+            waitingSince: since,
+            childRunIds: ['child-1'],
+          },
           pause_cause: 'child',
         },
         cause: 'continue_after_wait',
@@ -205,6 +207,7 @@ describe('hydrateResumableRun', () => {
             sessionId: null,
             sessionProvider: null,
             kind: 'attention',
+            pauseId: 'a-1',
             waitingSince: since,
             message: 'Ok?',
           },
@@ -220,7 +223,11 @@ describe('hydrateResumableRun', () => {
         status: 'paused',
         metadata: {
           approval: { ...gate, resolved: 'approved' },
-          source_release: { nodeId: 'check', releaseId: 'r-1', releasedAt: since },
+          source_release: {
+            nodeId: 'check',
+            releaseId: '0b5f7a2e-0000-4000-8000-000000000001',
+            releasedAt: since,
+          },
           pause_cause: 'source_release',
         },
         cause: 'retry_failed',
@@ -244,7 +251,7 @@ describe('hydrateResumableRun', () => {
       {
         name: 'a pause with no recorded cause',
         status: 'paused',
-        metadata: { approval: gate },
+        metadata: {},
         cause: 'retry_failed',
       },
       { name: 'a failed run', status: 'failed', metadata: {}, cause: 'retry_failed' },
@@ -291,7 +298,7 @@ describe('hydrateResumableRun', () => {
           workflow_run_id: 'prior-failed',
           node_id: 'not-completed',
           provider: 'claude',
-          provider_session_id: 'must-be-filtered',
+          provider_session_id: 'restore-drops-it',
           created_at: '2026-08-19T00:00:00Z',
           updated_at: '2026-08-19T00:00:00Z',
         },
@@ -303,9 +310,10 @@ describe('hydrateResumableRun', () => {
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes).toBe(priorNodes);
     expect(result.priorUsage).toBe(snapshot);
-    expect(result.priorNodeSessions.map(row => row.node_id)).toEqual(['n1']);
+    // Forwarded whole: restoreRunState keeps only rows whose node or group completed.
+    expect(result.priorNodeSessions.map(row => row.node_id)).toEqual(['n1', 'not-completed']);
     expect(store.listWorkflowRunNodeSessions).toHaveBeenCalledWith('prior-failed');
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('prior-failed');
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('prior-failed', undefined, undefined);
   });
 
   it('claims a failed run with no completed nodes so it runs again from its first node', async () => {
@@ -326,7 +334,7 @@ describe('hydrateResumableRun', () => {
     const result = await hydrateResumableRun(makeDeps(store), candidate);
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes.size).toBe(0);
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior');
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior', undefined, undefined);
   });
 
   it('#2707 new-mode gate needs no carve-out: resolving it writes node_completed, so priorCompletedNodes already covers resume', async () => {

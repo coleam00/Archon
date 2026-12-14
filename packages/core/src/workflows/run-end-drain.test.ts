@@ -18,7 +18,6 @@ function terminalStore(wins: boolean, closes: ItemAskCloseResult[] = []): Termin
     failWorkflowRun: async () => ({ failed: wins }),
     cancelWorkflowRun: async () => ({ cancelled: wins }),
     cancelFanOutRun: async () => ({ cancelled: wins }),
-    resolveAndCancelApprovalGate: async () => ({ resolved: wins }),
     cancelResumableRunsForConversation: async () => [],
     answerItemAsk: nextClose,
     withdrawItemAsk: nextClose,
@@ -96,6 +95,19 @@ describe('the drain after a run ends', () => {
     await wrapped.withdrawItemAsk(input);
     await wrapped.answerItemAsk({ ...input, answer: { text: '' } });
     expect(followed).toEqual([['asking-run', [CAUSED]]]);
+  });
+
+  test('a failure that won hands on the starts it wrote', async () => {
+    const followed: [string, readonly SourceReceiptAcceptance[]][] = [];
+    const store: TerminalWriters = {
+      ...terminalStore(true),
+      failWorkflowRun: async () => ({ failed: true, startReceipts: [CAUSED] }),
+    };
+    const wrapped = drainAfterRunEnds(store, async (runId, receipts) => {
+      followed.push([runId, receipts]);
+    });
+    await wrapped.failWorkflowRun('failed-run', 'boom');
+    expect(followed).toEqual([['failed-run', [CAUSED]]]);
   });
 
   test('a run ended inside a drain schedules one more pass instead of a nested one', async () => {

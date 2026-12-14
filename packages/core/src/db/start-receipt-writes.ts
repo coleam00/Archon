@@ -8,6 +8,7 @@ import { getDatabase } from './connection';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
+import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -51,13 +52,23 @@ export async function acceptStartReceipt(
         ? undefined
         : claimed => resolveWakes(query, claimed, prepared, wakes?.start)
     );
-    // Only the acceptance that claims the delivery gives priority; a replay changes nothing.
-    if (!accepted.replay)
+    // Only the acceptance that claims the delivery gives priority or records a stop; a
+    // replay changes nothing.
+    if (!accepted.replay) {
       for (const target of priority)
         await giveItemPriority(
           query,
           await ensureItemInProject(query, target.projectKey, target.key)
         );
+      // A retry (`retry-start.ts`) replaces the refusal it retries on its causing run's stop:
+      // refused again at the hand-off, its own refusal shows there, as the write that
+      // completes a run or settles asks records one.
+      const { retries } = input.receipt;
+      if (retries !== undefined)
+        for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
+          await dropRetriedRefusal(query, { receiptId: retries, bindingId });
+      await recordRefusedHandoffStops(query, [input]);
+    }
     return accepted;
   });
 }
@@ -87,8 +98,22 @@ async function priorityTargets(
 }
 
 /**
+ * The starts a run's end causes, accepted inside the write that ends it: those this write
+ * recorded, not the replays.
+ */
+export async function insertCausedStarts(
+  query: Query,
+  receipts: readonly SourceReceiptAcceptance[]
+): Promise<SourceReceiptAcceptance[]> {
+  const written: SourceReceiptAcceptance[] = [];
+  for (const receipt of receipts)
+    if (!(await insertStartReceipt(query, receipt)).replay) written.push(receipt);
+  return written;
+}
+
+/**
  * Accept one receipt inside the caller's transaction: the one body behind
- * `acceptStartReceipt` and the run completion that causes starts, so the two cannot
+ * `acceptStartReceipt` and the run end that causes starts, so the two cannot
  * write a receipt differently. A delivery already recorded is a replay, or a conflict
  * when its content differs. `resolve`, when given, runs only once this write has claimed
  * the delivery and decides the bindings and outcome actually recorded.
@@ -100,8 +125,8 @@ export async function insertStartReceipt(
 ): Promise<{ receiptId: string; replay: boolean }> {
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
-     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      ON CONFLICT DO NOTHING`,
     [
       input.receipt.id,
@@ -114,6 +139,7 @@ export async function insertStartReceipt(
       input.outcome,
       input.reason ?? null,
       input.receipt.itemKey ?? null,
+      input.receipt.retries ?? null,
     ]
   );
   if (inserted.rowCount === 0) {
@@ -151,8 +177,8 @@ async function insertReceiptBindings(
   for (const binding of recorded.bindings) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,event_input_names,checkout_from,item_key,start_limit,grants_limit,preparation_status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending')`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,event_input_names,checkout_from,checkout_pr,item_key,start_limit,grants_limit,start_overrides,preparation_status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending')`,
       [
         recorded.receipt.id,
         binding.bindingId,
@@ -162,28 +188,62 @@ async function insertReceiptBindings(
         binding.itemKey ?? null,
         binding.limit ? JSON.stringify(binding.limit) : null,
         binding.grants ?? null,
+        binding.startOverrides ? JSON.stringify(binding.startOverrides) : null,
       ]
     );
   }
   for (const evaluated of recorded.evaluatedBindings ?? []) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key)
-       VALUES ($1,$2,$3,NULL,NULL,$4,$5,$6,$7)`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
+       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7,$9,$10,$11)`,
       [
         recorded.receipt.id,
         evaluated.bindingId,
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        // An unmatched binding was not refused; a rejection is the hand-off's or the source's.
-        evaluated.status !== 'rejected'
-          ? null
-          : storedBindingRefusal(evaluated.refused?.reason ?? 'rejected_by_source'),
+        evaluatedRefusal(evaluated, recorded.route),
         evaluated.itemKey ?? null,
+        evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
+        recordedInputNames(evaluated.intent),
+        // Kept as a start's are, so a retry admits it under its binding's limit and grant.
+        evaluated.intent?.limit ? JSON.stringify(evaluated.intent.limit) : null,
+        evaluated.intent?.grants ?? null,
       ]
     );
   }
+}
+
+/**
+ * The names of the inputs a refused binding mapped before it was refused, recorded even when
+ * there are none, so a retry reads that its inputs were frozen (`refusedAcceptance`). An older
+ * binary reads the inputs where it always did: merged into `launch.inputs`.
+ */
+function recordedInputNames(intent: ResourceStartBindingIntent | undefined): string | null {
+  const inputs = intent?.eventInputs;
+  return inputs === undefined ? null : JSON.stringify(Object.keys(inputs));
+}
+
+/**
+ * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
+ * rejection is the hand-off's, with the binding's own report when it cannot start. Any other
+ * was made before a start was recorded, by the source while mapping the event or by the wake's
+ * resolution here (`rejected_by_source`): only the event coming back starts it, so it records
+ * the route its source named for that (`refusalRedelivers`).
+ */
+function evaluatedRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  route: SourceReceiptAcceptance['route']
+): string | null {
+  if (evaluated.status !== 'rejected') return null;
+  const { refused } = evaluated;
+  if (refused !== undefined)
+    return storedBindingRefusal(
+      refused.reason,
+      refused.binding === undefined ? {} : { binding: refused.binding }
+    );
+  return storedBindingRefusal('rejected_by_source', route === undefined ? {} : { route });
 }
 
 /**
@@ -191,27 +251,33 @@ async function insertReceiptBindings(
  * inputs are merged into `launch.inputs` (an older binary passes them through, as it
  * always did) and their names go to `event_input_names`. A checkout hand-off goes to
  * `checkout_from`; `launch.isolation` already names its branch, so an older binary starts
- * the stage on that branch without the commit pin or a read-only copy. The binding's item
+ * the stage on that branch without the commit pin or a read-only copy. The pull request a
+ * `checkout: pr-head` binding starts on goes to `checkout_pr`; an older binary that prepares
+ * such a receipt starts the stage from the base branch instead. The binding's item
  * key goes to its own `item_key` column, and a start limit and the limit it grants to
  * `start_limit` and `grants_limit`; an older binary admits such a start without counting
- * it. `readStoredIntent` reverses it.
+ * it. A fire's or a restart's `startOverrides` go to `start_overrides`, so an older binary runs the start
+ * on the config it would have chosen; `readStoredIntent` reverses them.
  */
 export function storableIntent(
   binding: ResourceStartBindingIntent
-): [string, string | null, string | null] {
+): [string, string | null, string | null, string | null] {
   // A wake is resolved before a binding is written (`resolveWakes`); none is ever stored.
   const {
     eventInputs,
     checkoutFrom,
+    checkoutPr,
     itemKey: _itemKey,
     wake: _wake,
     limit: _limit,
     grants: _grants,
+    startOverrides: _startOverrides,
     ...intent
   } = binding;
   const handoff = checkoutFrom ? JSON.stringify(checkoutFrom) : null;
+  const pr = checkoutPr ? JSON.stringify(checkoutPr) : null;
   if (!eventInputs || Object.keys(eventInputs).length === 0)
-    return [JSON.stringify(intent), null, handoff];
+    return [JSON.stringify(intent), null, handoff, pr];
   return [
     JSON.stringify({
       ...intent,
@@ -219,5 +285,6 @@ export function storableIntent(
     }),
     JSON.stringify(Object.keys(eventInputs)),
     handoff,
+    pr,
   ];
 }

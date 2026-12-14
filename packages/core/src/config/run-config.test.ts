@@ -1,6 +1,11 @@
 // @archon-test-isolated
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import {
+  registerBuiltinProviders,
+  registerCommunityProviders,
+  registerProvider,
+} from '@archon/providers/in-process';
+import { getRegistration } from '@archon/providers';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +19,7 @@ import {
 } from './run-config';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
 import { decodeWorkflowRunConfigHandoff } from './run-config-handoff';
+import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 
 const TEST_KEY = 'ab'.repeat(32);
 let previousKey: string | undefined;
@@ -21,6 +27,13 @@ let previousKey: string | undefined;
 beforeAll(() => {
   registerBuiltinProviders();
   registerCommunityProviders();
+  // A provider with no reasoning control, as a community plugin may declare.
+  const claude = getRegistration('claude');
+  registerProvider({
+    ...claude,
+    id: 'no-effort',
+    capabilities: { ...claude.capabilities, effortControl: false },
+  });
 });
 
 beforeEach(() => {
@@ -41,7 +54,7 @@ describe('workflow run config', () => {
         assistants: { pi: { model: 'minimax/MiniMax-M3', enableExtensions: false } },
         tiers: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
         aliases: { '@planner': { provider: 'claude', model: 'opus' } },
-        workflows: { quotaMaxAttempts: 3, toolCallAttentionMs: 60000 },
+        workflows: { toolCallAttentionMs: 60000 },
         docs: { path: 'handbook' },
         env: { BENCH_TOKEN: 'top-secret' },
       },
@@ -55,7 +68,7 @@ describe('workflow run config', () => {
         assistants: { pi: { model: 'minimax/MiniMax-M3', enableExtensions: false } },
         tiers: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
         aliases: { '@planner': { provider: 'claude', model: 'opus' } },
-        workflows: { quotaMaxAttempts: 3, toolCallAttentionMs: 60000 },
+        workflows: { toolCallAttentionMs: 60000 },
         docsPath: 'handbook',
         envVars: { BENCH_TOKEN: 'top-secret' },
       },
@@ -135,10 +148,18 @@ describe('workflow run config', () => {
     ).toThrow("both 'assistant' and 'defaultAssistant'");
     expect(() =>
       parseWorkflowRunConfig(
-        { workflows: { quotaMaxAttempts: 2, mystery: true } },
+        { workflows: { autoResumeOnQuotaReset: true, mystery: true } },
         { kind: 'http', label: 'inline' }
       )
     ).toThrow("Invalid run config at 'workflows'");
+    expect(() =>
+      parseWorkflowRunConfig(
+        { workflows: { quotaDeadlineMs: 60_000 } },
+        { kind: 'http', label: 'inline' }
+      )
+    ).toThrow(
+      "Invalid run config at 'workflows': workflows.quotaDeadlineMs has been removed. A run that hits a provider usage limit waits until the reset time the provider reports"
+    );
 
     // Install and repository config only: a sealed run layer is read by older binaries,
     // whose strict schema refuses keys they do not know.
@@ -169,12 +190,17 @@ describe('workflow run config', () => {
     expect(() =>
       parseWorkflowRunConfig({ assistant: 'not-registered' }, { kind: 'http', label: 'inline' })
     ).toThrow("Invalid run config at 'assistant': Unknown provider: 'not-registered'");
-    expect(() =>
-      parseWorkflowRunConfig(
-        { aliases: { planner: { provider: 'claude', model: 'opus' } } },
-        { kind: 'http', label: 'inline' }
-      )
-    ).toThrow("Invalid run config at 'aliases.planner'");
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+    ]) {
+      expect(() =>
+        parseWorkflowRunConfig(
+          { aliases: { [name]: { provider: 'claude', model: 'opus' } } },
+          { kind: 'http', label: 'inline' }
+        )
+      ).toThrow(`Invalid run config at 'aliases.${name}': ${error}`);
+    }
     expect(() =>
       parseWorkflowRunConfig(
         {
@@ -195,14 +221,12 @@ describe('workflow run config', () => {
         { kind: 'http', label: 'inline' }
       )
     ).toThrow("Invalid run config at 'tiers.large'");
-    for (const provider of ['pi', 'opencode']) {
-      expect(() =>
-        parseWorkflowRunConfig(
-          { aliases: { '@bad': { provider, model: 'banana' } } },
-          { kind: 'http', label: 'inline' }
-        )
-      ).toThrow("Invalid run config at 'aliases.@bad.model'");
-    }
+    expect(() =>
+      parseWorkflowRunConfig(
+        { aliases: { '@bad': { provider: 'pi', model: 'banana' } } },
+        { kind: 'http', label: 'inline' }
+      )
+    ).toThrow("Invalid run config at 'aliases.@bad.model'");
     for (const value of ['', '   ']) {
       expect(() =>
         parseWorkflowRunConfig(
@@ -221,7 +245,7 @@ describe('workflow run config', () => {
       parseWorkflowRunConfig(
         {
           aliases: {
-            '@unsupported': { provider: 'opencode', model: 'openai/gpt-5', effort: 'high' },
+            '@unsupported': { provider: 'no-effort', model: 'some-model', effort: 'high' },
           },
         },
         { kind: 'http', label: 'inline' }
@@ -261,13 +285,8 @@ describe('workflow run config', () => {
       ['claude', { settingSources: 'project' }, 'assistants.claude.settingSources'],
       ['claude', { claudeBinaryPath: '   ' }, 'assistants.claude.claudeBinaryPath'],
       ['codex', { codexBinaryPath: '' }, 'assistants.codex.codexBinaryPath'],
-      ['copilot', { copilotCliPath: '   ' }, 'assistants.copilot.copilotCliPath'],
-      ['copilot', { configDir: '' }, 'assistants.copilot.configDir'],
       ['pi', { apiKey: 'secret' }, 'assistants.pi.apiKey'],
       ['pi', { model: 'banana' }, 'assistants.pi.model'],
-      ['opencode', { model: 'gpt-5' }, 'assistants.opencode.model'],
-      ['opencode', { baseUrl: 'http://localhost:4096' }, 'assistants.opencode.baseUrl'],
-      ['opencode', { agent: 'general' }, 'assistants.opencode.agent'],
     ] as const) {
       expect(() =>
         parseWorkflowRunConfig(
@@ -279,7 +298,7 @@ describe('workflow run config', () => {
   });
 
   it('rejects retired thinking presets for every provider and names effort', () => {
-    for (const provider of ['pi', 'copilot']) {
+    for (const provider of ['pi', 'codex']) {
       expect(() =>
         parseWorkflowRunConfig(
           {
@@ -295,27 +314,11 @@ describe('workflow run config', () => {
 
   it('persists the provider-normalized value consumed by execution', () => {
     const parsed = parseWorkflowRunConfig(
-      { assistants: { copilot: { modelReasoningEffort: 'max' } } },
+      { assistants: { codex: { modelReasoningEffort: 'max' } } },
       { kind: 'http', label: 'inline' }
     );
 
-    expect(parsed.layer.assistants?.copilot).toEqual({ modelReasoningEffort: 'max' });
-    expect(
-      parseWorkflowRunConfig(
-        { assistants: { opencode: { model: ' anthropic / claude-sonnet-4-5 ' } } },
-        { kind: 'http', label: 'inline' }
-      ).layer.assistants?.opencode
-    ).toEqual({ model: 'anthropic/claude-sonnet-4-5' });
-    expect(
-      parseWorkflowRunConfig(
-        {
-          aliases: {
-            '@open': { provider: 'opencode', model: ' openai / gpt-5.6 ' },
-          },
-        },
-        { kind: 'http', label: 'inline' }
-      ).layer.aliases?.['@open']
-    ).toEqual({ provider: 'opencode', model: 'openai/gpt-5.6' });
+    expect(parsed.layer.assistants?.codex).toEqual({ modelReasoningEffort: 'max' });
     expect(
       parseWorkflowRunConfig(
         {
@@ -369,6 +372,34 @@ describe('workflow run config', () => {
     expect(() =>
       unsealWorkflowRunConfig({ ...metadata, ciphertext: `${metadata.ciphertext.slice(0, -2)}xx` })
     ).toThrow('could not be decrypted');
+  });
+
+  it('reads a run config sealed before the quota keys were removed, without them', () => {
+    // Written as an older binary sealed it: the layer carries keys this schema no longer has.
+    const metadata = {
+      version: 1 as const,
+      ciphertext: encryptToken(
+        JSON.stringify({
+          workflows: {
+            quotaFallbackDelayMs: 60_000,
+            quotaMaxAttempts: 3,
+            quotaDeadlineMs: 3_600_000,
+            autoResumeOnQuotaReset: false,
+          },
+        }),
+        getEncryptionKey()
+      ),
+      source: { kind: 'cli' as const, label: 'config.yaml' },
+      keys: [
+        'workflows.quotaFallbackDelayMs',
+        'workflows.quotaMaxAttempts',
+        'workflows.quotaDeadlineMs',
+        'workflows.autoResumeOnQuotaReset',
+      ],
+    };
+    expect(unsealWorkflowRunConfig(metadata)).toEqual({
+      workflows: { autoResumeOnQuotaReset: false },
+    });
   });
 
   it('decodes a detached handoff before provider-dependent normalization', () => {

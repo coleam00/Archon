@@ -102,7 +102,7 @@ describe('workflow end-turn', () => {
         action: 'end_turn',
         error:
           failure === 'resolution'
-            ? expect.stringContaining('matches more than one run')
+            ? expect.stringContaining('matches 2 runs in this project')
             : `${failure} failed`,
       });
       if (failure !== 'update') expect(h.updateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();

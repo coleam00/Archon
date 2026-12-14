@@ -7,13 +7,15 @@ export {
 export {
   assertWorkflowClaimRace,
   assertWorkflowEventFeedRace,
-  assertWorkflowGateRace,
 } from './store-conformance/races';
 import { afterEach, beforeEach, describe } from 'bun:test';
 import { describeForeignCheckoutAdmission } from './resource-start-conformance';
 import type { IWorkflowStore } from './store';
 import { describeAdmissionConformance } from './store-conformance/admission';
 import { describeAttentionConformance } from './store-conformance/attention';
+import { describeCapacityConformance } from './store-conformance/capacity';
+import { describeCheckoutConformance } from './store-conformance/checkout';
+import { describeStalledAttentionConformance } from './store-conformance/stalled-attention';
 import { describeEventFeedConformance } from './store-conformance/event-feed';
 import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-conformance/fixtures';
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
@@ -38,6 +40,7 @@ export interface WorkflowStoreHarness {
       started_at?: Date;
       active_phase_started_at?: Date | null;
       last_activity_at?: Date | null;
+      completed_at?: Date | null;
     }
   ): Promise<void>;
   /** A snapshot: tests compare it with a later call to prove no report was emitted. */
@@ -67,12 +70,15 @@ export function describeWorkflowStoreConformance(
 
     describeRunsAndClaimsConformance(current);
     describeAdmissionConformance(current);
+    describeCapacityConformance(current);
+    describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);
     describeOperatorPauseConformance(() => harness.store);
     describeAttentionConformance(current);
+    describeStalledAttentionConformance(current);
     describeGatesAndTerminalsConformance(current);
     describeResumeReductionConformance(current);
     describeListingConformance(current);

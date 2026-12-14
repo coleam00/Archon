@@ -42,6 +42,7 @@ describe.skipIf(process.platform === 'win32')('setup owner stop', () => {
           {
             detached: true,
             stdio: ['ignore', 'ignore', 'pipe'],
+            windowsHide: true,
             env: {
               ...process.env,
               ARCHON_HOME: join(root, 'home'),

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { ProviderEvent } from '@archon/provider-contract';
 import {
   FAN_OUT_CANCEL_REASONS,
   WorkflowEventCursorError,
@@ -8,13 +9,13 @@ import {
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CONVERSATION_ID,
-  approval,
+  attentionAnswer,
+  pauseAtAttention,
   wait,
   create,
   running,
   types,
   rejection,
-  gateEvents,
 } from './fixtures';
 import { assertWorkflowEventFeedRace } from './races';
 
@@ -64,7 +65,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
           .events
       ).toEqual([]);
     });
-    test('feed keeps gate events adjacent and advances past filtered rows', async () => {
+    test('feed advances past filtered rows', async () => {
       const run = await running(store);
       const head = await store.getWorkflowEventHead();
       for (let index = 0; index < 3; index++)
@@ -72,24 +73,20 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
           workflow_run_id: run.id,
           event_type: 'workflow_started',
         });
-      await store.pauseWorkflowRun(run.id, approval);
-      await store.resolveApprovalGate(
-        run.id,
-        { approval: { ...approval, resolved: 'approved' } },
-        gateEvents(0)
-      );
+      await pauseAtAttention(store, run.id);
+      await store.answerAttentionWait(run.id, attentionAnswer('use-main'));
       const page = await store.readWorkflowEventsAfter(head, {
         limit: 10,
-        eventTypes: ['approval_received', 'node_completed'],
+        eventTypes: ['wait_started', 'wait_answered'],
       });
       expect(page.events.map(({ event }) => event.event_type)).toEqual([
-        'approval_received',
-        'node_completed',
+        'wait_started',
+        'wait_answered',
       ]);
       expect((await store.readWorkflowEventsAfter(page.next, { limit: 10 })).events).toEqual([]);
       const skipped = await store.readWorkflowEventsAfter(head, {
         limit: 3,
-        eventTypes: ['node_completed'],
+        eventTypes: ['wait_answered'],
       });
       expect(skipped.events).toEqual([]);
       expect(skipped.next).not.toBe(head);
@@ -97,7 +94,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
         (await store.readWorkflowEventsAfter(skipped.next, { limit: 10 })).events.map(
           ({ event }) => event.event_type
         )
-      ).toEqual(['approval_received', 'node_completed']);
+      ).toEqual(['wait_started', 'wait_answered']);
     });
     test('feed pages a single commit spanning multiple runs without overlapping positions', async () => {
       const first = await running(store, {
@@ -106,8 +103,8 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       const second = await running(store, {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
-      await store.pauseWorkflowRun(first.id, approval);
-      await store.pauseWorkflowRun(second.id, approval);
+      await pauseAtAttention(store, first.id);
+      await pauseAtAttention(store, second.id);
       const head = await store.getWorkflowEventHead();
       await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       const a = await store.readWorkflowEventsAfter(head, { limit: 1 });
@@ -234,6 +231,17 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       );
       expect(await store.listEventsForRuns([], ['workflow_artifact'])).toEqual(new Map());
       expect(await store.listEventsForRuns([first.id], [])).toEqual(new Map([[first.id, []]]));
+      // The usage read returns data as stored: text from a text column, an object otherwise.
+      const usage = await store.listUsageHistories([second.id, first.id], ['workflow_artifact']);
+      const index = (data: unknown): unknown =>
+        (typeof data === 'string' ? JSON.parse(data) : data)?.index;
+      expect(usage.get(first.id)?.map(row => index(row.data))).toEqual(
+        rows.map(row => row.data.index)
+      );
+      expect(usage.get(second.id)?.map(row => index(row.data))).toEqual(
+        grouped.get(second.id)?.map(row => row.data.index)
+      );
+      expect(await store.listUsageHistories([first.id], [])).toEqual(new Map([[first.id, []]]));
     });
     test('unawaited event writes for a run read back in issue order', async () => {
       // The executor fires workflow_started without awaiting it and then writes node
@@ -272,6 +280,13 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
     });
     test('provider events follow emission order within attempts and honor the node cursor', async () => {
       const run = await create(store);
+      const refusal: ProviderEvent = {
+        type: 'tool_call_update',
+        toolCallId: 'denied-call',
+        status: 'failed',
+        refused: true,
+        output: 'Provider policy denied this call',
+      };
       for (const [stepName, attemptId, seq] of [
         ['build', 'first', 1],
         ['build', 'first', 0],
@@ -286,11 +301,12 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
             attemptId,
             seq,
             observedAt: wait.waitingSince,
-            event: { type: 'agent_message_chunk', text: 'hello' },
+            event: seq === 1 ? refusal : { type: 'agent_message_chunk', text: 'hello' },
           },
         });
       }
       const records = await store.listProviderEvents(run.id, { stepName: 'build' });
+      expect(records[1]?.event).toEqual(refusal);
       expect(records.map(row => [row.attemptId, row.seq])).toEqual([
         ['first', 0],
         ['first', 1],

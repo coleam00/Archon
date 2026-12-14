@@ -6,31 +6,18 @@ import type {
   SendQueryOptions,
   TokenUsage,
 } from '@archon/provider-contract';
-import { finishNodeExecution } from '../../../node-execution';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
+import {
+  serializeDeferredNodeUsage,
+  type NodeExecutionResult,
+} from '../../../node-record-serialization';
 import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
-import type { ApprovalContext, LoopNode } from '../../../schemas';
+import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
+import type { LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
 import type { getEffectiveNodeRetryConfig } from '../../retry';
 import { getLog } from '../../log';
 import type { RunLayersContext, SessionCheckpoint } from '../../run-context';
-
-/** Where a loop node starts: fresh, or resuming the interactive gate it paused at. */
-export interface LoopResume {
-  /** The gate this node paused at, when this execution resumes one; undefined on a fresh start. */
-  gate: ApprovalContext | undefined;
-  startIteration: number;
-  /** $LOOP_USER_INPUT for the first resumed iteration; '' otherwise. */
-  userInput: string;
-  feedbackGiven: boolean;
-  iterationLimit: number;
-  /** Usage consumed through the gate, which the resumed loop's totals start from. */
-  costUsd: number | undefined;
-  /** The gate recorded `costUsd` as complete; otherwise it is only a floor. A fresh start carries nothing in. */
-  priorCostKnown: boolean;
-  tokens: TokenUsage | undefined;
-}
 
 /** What one loop node execution holds fixed across its iterations. */
 export interface LoopRun {
@@ -47,15 +34,18 @@ export interface LoopRun {
   /** Iterations share the loop's attempt, so they share its provider-event sequence. */
   attemptEvents: AttemptEventSequence;
   promptTemplate: string;
-  resume: LoopResume;
   retryConfig: ReturnType<typeof getEffectiveNodeRetryConfig>;
   checkpointSession: SessionCheckpoint | undefined;
+  /** When run activity was last written; every iteration's turn shares it. */
+  activity: { at: number };
 }
 
-/** What a loop node accumulates across iterations; its failure, gate and completion records read it. */
+/** What a loop node accumulates across iterations; its failure and completion records read it. */
 export interface LoopState {
   execution: NodeExecutionRecord;
   lastStartedIteration: number;
+  /** Whether this invocation dispatched a call. */
+  providerCalled: boolean;
   sessionId: string | undefined;
   stopReason: string | undefined;
   numTurns: number | undefined;
@@ -66,7 +56,7 @@ export interface LoopState {
    */
   resolvedModel: ResolvedModel | undefined;
   costUsd: number | undefined;
-  /** Every consumed attempt and result, including carried-in gate spend, reported finite nonnegative cost. */
+  /** Every consumed attempt and result reported finite nonnegative cost. */
   costKnown: boolean;
   tokens: TokenUsage | undefined;
   tokensUnknown: boolean;
@@ -103,6 +93,40 @@ export interface LoopFailureExtras {
   >;
 }
 
+/** The loop's failed execution record, with the spend it has consumed so far. */
+export function loopFailureRecord(
+  state: LoopState,
+  error: string,
+  extras: LoopFailureExtras
+): NodeExecutionRecord {
+  const { execution } = state;
+  return finishNodeExecution(
+    execution,
+    {
+      status: 'failed',
+      error,
+      failureKind: extras.failureKind,
+      ...(extras.providerFailure !== undefined ? { providerFailure: extras.providerFailure } : {}),
+    },
+    {
+      output: { text: extras.output ?? '' },
+      tokens: extras.tokens,
+      tokensUnknown:
+        (execution.spend.tokens.source === 'unavailable' &&
+          execution.spend.tokens.reason === 'incomplete') ||
+        extras.tokensUnknown,
+      costUsd: extras.costUsd,
+      costPartial: !state.costKnown,
+      stopReason: state.stopReason,
+      numTurns: state.numTurns,
+      resolvedModel: state.resolvedModel?.id,
+      sessionId: state.sessionId,
+      providerNotCalled: !state.providerCalled,
+      diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
+    }
+  );
+}
+
 export async function failLoopNode(
   ctx: RunLayersContext,
   nodeId: string,
@@ -111,36 +135,38 @@ export async function failLoopNode(
   extras: LoopFailureExtras
 ): Promise<NodeExecutionResult> {
   getLog().error({ nodeId, error, ...extras.data }, 'loop_node.failed');
-  const { execution } = state;
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
-    finishNodeExecution(
-      execution,
-      {
-        status: 'failed',
-        error,
-        failureKind: extras.failureKind,
-        ...(extras.providerFailure !== undefined
-          ? { providerFailure: extras.providerFailure }
-          : {}),
-      },
-      {
-        output: { text: extras.output ?? '' },
-        tokens: extras.tokens,
-        tokensUnknown:
-          (execution.spend.tokens.source === 'unavailable' &&
-            execution.spend.tokens.reason === 'incomplete') ||
-          extras.tokensUnknown,
-        costUsd: extras.costUsd,
-        costPartial: !state.costKnown,
-        stopReason: state.stopReason,
-        numTurns: state.numTurns,
-        resolvedModel: state.resolvedModel?.id,
-        sessionId: state.sessionId,
-        diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
-      }
-    )
+    loopFailureRecord(state, error, extras)
   );
+}
+
+/**
+ * Keep the spend of a loop that stops without a terminal row, as a usage-only row
+ * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
+ * failed status read, and one stopped during an iteration's retry backoff, end this way:
+ * the node stays unresolved, as an agent node between attempts does.
+ */
+export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
+  const { ctx } = run;
+  try {
+    await persistNodeEvent(
+      ctx.deps.store,
+      serializeDeferredNodeUsage({
+        ...state.execution,
+        spend: observeExecutionSpend(state.execution.spend, {
+          ...loopSpend(state),
+          tokensUnknown: state.tokensUnknown,
+          costPartial: !state.costKnown,
+        }),
+      })
+    );
+  } catch (usageError) {
+    getLog().error(
+      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
+      'loop_node.interrupted_usage_write_failed'
+    );
+  }
 }
 
 /** The usage the loop has consumed so far, as a failure record reports it. */

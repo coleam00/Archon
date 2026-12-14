@@ -5,11 +5,20 @@ import {
   resolvePackageTestConcurrency,
   resolvePackageTestGroups,
   discoverPackageTestFiles,
-  selectWindowsTestFiles,
+  selectTestSetFiles,
+  testSetFlag,
+  withoutTestFiles,
+  type TestSet,
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import { parseTestArguments, resolveRequestedTestGroups } from './package-test-requests';
-import { runReportedGroup, writeCombinedReport, type TestReport } from './package-test-reports';
+import {
+  describeGroupOutcome,
+  runReportedGroup,
+  writeCombinedReport,
+  type GroupOutcome,
+  type TestReport,
+} from './package-test-reports';
 
 /**
  * Runs one package's tests, from that package's directory.
@@ -31,31 +40,51 @@ import { runReportedGroup, writeCombinedReport, type TestReport } from './packag
  * `ARCHON_TEST_PART=<index>/<count>` runs one of `count` parts of the package's groups, split
  * by the measured group times in `test-weights.json` (see `partitionTestGroups`). CI uses it to
  * spread one shard across runners. Each group ends with a
- * `◀ <package> <first selector> <seconds>s` line, which `update-test-weights.ts` reads back
- * from a CI run to refresh the weights.
+ * `◀ <package> <first selector> <seconds>s cpu <seconds>s rss <megabytes>MB` line.
+ * `update-test-weights.ts` reads the wall time back from a CI run to refresh the weights. Wall
+ * time moves with machine load; the group process's CPU time (user plus system, its own
+ * children included) and peak resident memory do not, so those are what runs compare.
+ *
+ * Every group writes Bun's JUnit report to a private file (`runReportedGroup`), unless the
+ * request names a console reporter, which Bun's last-wins `--reporter` would lose. When a group
+ * fails, a `✖ <package> <file> > <test>: <message>` line per failing test follows its `◀`
+ * line, or one `✖` line saying the report names no failing test or was never written. On
+ * Windows the end of `bun test`'s console output, its `(fail)` lines and summary included,
+ * can be missing from the CI log while the runner's own lines arrive (#7539).
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
+ * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`. A run without arguments, whole or
+ * one `ARCHON_TEST_PART`, leaves the scheduled-only files out and prints how many; a requested
+ * run selects them like any other file.
  */
 
 const packageDir = process.cwd();
 const manifestPath = join(packageDir, 'package.json');
 const manifest: unknown = await Bun.file(manifestPath).json();
 
-const run = async (args: string[]): Promise<number> => {
+type ResourceUsage = NonNullable<ReturnType<Bun.Subprocess['resourceUsage']>>;
+/** Runs one group's process; `exited` receives its resource use once it has exited. */
+type GroupRunner = (
+  args: string[],
+  exited: (usage: ResourceUsage | undefined) => void
+) => Promise<number>;
+
+const run: GroupRunner = async (args, exited) => {
   const child = Bun.spawn(bunTestCommand(args), {
     cwd: packageDir,
     env: bunTestEnv(),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
-  return await child.exited;
+  const code = await child.exited;
+  exited(child.resourceUsage());
+  return code;
 };
 
 const requested = Bun.argv.slice(2);
-const windowsSet = requested.length === 1 && requested[0] === '--windows';
+const testSet = testSetFlag(requested);
 
-const part =
-  requested.length === 0 && !windowsSet ? parseTestPart(process.env.ARCHON_TEST_PART) : undefined;
+const part = requested.length === 0 ? parseTestPart(process.env.ARCHON_TEST_PART) : undefined;
 const packageName =
   typeof manifest === 'object' && manifest !== null && 'name' in manifest
     ? String(manifest.name)
@@ -64,32 +93,43 @@ const weights: Record<string, Record<string, number>> = await Bun.file(
   join(import.meta.dir, 'test-weights.json')
 ).json();
 const request =
-  requested.length > 0 && !windowsSet
+  requested.length > 0 && testSet === undefined
     ? resolveRequestedTestGroups(packageDir, manifest, requested)
     : undefined;
 /**
  * The marked files, as `./` paths: Bun reads a `./` argument as that one file, where a bare
  * path is a substring filter that also runs any file whose path ends the same way.
  */
-const windowsGroups = (): string[][] => {
-  const marked = selectWindowsTestFiles(packageDir, discoverPackageTestFiles(packageDir));
+const testSetGroups = (set: TestSet): string[][] => {
+  const marked = selectTestSetFiles(packageDir, discoverPackageTestFiles(packageDir), set);
   if (marked.length === 0) return [];
   return resolvePackageTestGroups(packageDir, manifest, marked)
     .filter(group => group.length > 0)
     .map(group => group.map(file => `./${file}`));
 };
+/** A normal run's groups: every group without the scheduled-only files, which it reports. */
+const normalGroups = (): string[][] => {
+  const files = discoverPackageTestFiles(packageDir);
+  const scheduled = selectTestSetFiles(packageDir, files, 'scheduled');
+  if (scheduled.length > 0) {
+    console.log(
+      `${packageName}: skipped ${String(scheduled.length)} scheduled-only test file${scheduled.length === 1 ? '' : 's'} (\`bun run test --scheduled\` runs the scheduled set)`
+    );
+  }
+  return withoutTestFiles(resolvePackageTestGroups(packageDir, manifest), files, scheduled);
+};
 /** Whether every selected group runs even after one fails, as a requested run does. */
-const finishEveryGroup = request !== undefined || windowsSet;
+const finishEveryGroup = request !== undefined || testSet !== undefined;
 const groups =
-  (windowsSet ? windowsGroups() : undefined) ??
+  (testSet !== undefined ? testSetGroups(testSet) : undefined) ??
   request?.groups ??
-  partitionTestGroups(
-    resolvePackageTestGroups(packageDir, manifest),
-    weights[packageName] ?? {},
-    part?.count ?? 1
-  )[(part?.index ?? 1) - 1];
+  partitionTestGroups(normalGroups(), weights[packageName] ?? {}, part?.count ?? 1)[
+    (part?.index ?? 1) - 1
+  ];
 const concurrency = resolvePackageTestConcurrency(manifest);
-if (windowsSet && groups.length === 0) console.log(`${packageName}: no file in the Windows set`);
+if (testSet !== undefined && groups.length === 0) {
+  console.log(`${packageName}: no file in the ${testSet} set`);
+}
 if (part !== undefined) {
   console.log(`Part ${String(part.index)}/${String(part.count)}: ${String(groups.length)} groups`);
 }
@@ -110,24 +150,44 @@ if (groups.length > 1 && singleGroupOption !== undefined) {
 }
 const reports: TestReport[] = [];
 
-/** Runs one group and reports how long it took, for `update-test-weights.ts`. */
-const timed = async (group: string[], runGroup: (group: string[]) => Promise<number>) => {
+/** ` cpu <s>s rss <MB>MB`, or nothing when Bun could not read the process's usage. */
+function formatResourceUsage(usage: ResourceUsage | undefined): string {
+  if (usage === undefined) return '';
+  const cpuSeconds = Number(usage.cpuTime.user + usage.cpuTime.system) / 1e6;
+  return ` cpu ${cpuSeconds.toFixed(1)}s rss ${Math.round(usage.maxRSS / 2 ** 20)}MB`;
+}
+
+/**
+ * Runs one group and reports how long it took, for `update-test-weights.ts`, the CPU time and
+ * peak memory its process used, and, when it failed, its failing tests from Bun's report.
+ */
+const timed = async (group: string[], runGroup: GroupRunner) => {
   const startedAt = performance.now();
-  let result: number;
-  if (request?.reporterOutfile !== undefined) {
-    const reported = await runReportedGroup(group, runGroup);
-    reports.push(reported.report);
-    result = reported.code;
+  let usage: ResourceUsage | undefined;
+  const runOnce = (args: string[]) =>
+    runGroup(args, exitedUsage => {
+      usage = exitedUsage;
+    });
+  let exitCode: number;
+  let outcome: GroupOutcome | undefined;
+  if (request?.consoleReporter) {
+    exitCode = await runOnce(group);
   } else {
-    result = await runGroup(group);
+    const reported = await runReportedGroup(group, runOnce);
+    if (request?.reporterOutfile !== undefined) reports.push(reported.report);
+    ({ code: exitCode, outcome } = reported);
   }
+  const groupName = selectedFiles(group)[0] ?? 'Test process';
   console.log(
-    `◀ ${packageName} ${selectedFiles(group)[0] ?? 'Test process'} ${((performance.now() - startedAt) / 1000).toFixed(1)}s`
+    `◀ ${packageName} ${groupName} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(usage)}`
   );
-  return result;
+  if (outcome !== undefined) {
+    for (const line of describeGroupOutcome(outcome, packageName, groupName)) console.log(line);
+  }
+  return exitCode;
 };
 
-const runBuffered = async (group: string[]): Promise<number> => {
+const runBuffered: GroupRunner = async (group, exited) => {
   console.log(`▶ ${selectedFiles(group)[0] ?? 'Test process'}`);
   const child = Bun.spawn(bunTestCommand(group), {
     cwd: packageDir,
@@ -143,6 +203,7 @@ const runBuffered = async (group: string[]): Promise<number> => {
   ]);
   process.stdout.write(stdout);
   process.stderr.write(stderr);
+  exited(child.resourceUsage());
   return code;
 };
 

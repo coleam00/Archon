@@ -83,19 +83,19 @@ class ProviderSlot {
         throw new ProviderAdmissionAbortedError(this.provider);
       }
       const capacity = (await loadProviderConcurrencyCaps()).get(this.provider);
-      if (capacity === undefined) return false;
+      if (capacity === undefined) {
+        // A cap removed mid-wait lets the attempt proceed uncapped. Report that it proceeds so
+        // an observer holding for the wait (the node idle watchdog) lets go; no slot is held.
+        if (waiting) this.emit('admitted', attemptId);
+        return false;
+      }
       this.capacity = capacity;
       const { admitted, live } = await tryAdmitProviderAttempt({
         provider: this.provider,
         capacity,
         attemptId,
       });
-      if (admitted) {
-        this.attemptId = attemptId;
-        getLog().debug({ provider: this.provider, attemptId, live }, 'provider_admission.admitted');
-        this.emit('admitted', attemptId);
-        return true;
-      }
+      if (admitted) return this.hold(attemptId, live);
       if (!waiting) {
         waiting = true;
         getLog().info(
@@ -106,6 +106,21 @@ class ProviderSlot {
       }
       await sleep(this.pollMs, signal);
     }
+  }
+
+  /**
+   * Hold the slot just taken. A cancel that landed while the admission was in flight gives it
+   * straight back, so a cancelled waiter never starts its provider.
+   */
+  private async hold(attemptId: string, live: number): Promise<true> {
+    this.attemptId = attemptId;
+    if (this.options?.abortSignal?.aborted) {
+      await this.release();
+      throw new ProviderAdmissionAbortedError(this.provider);
+    }
+    getLog().debug({ provider: this.provider, attemptId, live }, 'provider_admission.admitted');
+    this.emit('admitted', attemptId);
+    return true;
   }
 
   async release(): Promise<void> {
@@ -158,12 +173,11 @@ export function getAgentProvider(id: string, pollMs = DEFAULT_POLL_MS): IAgentPr
   const provider = getRegisteredAgentProvider(id);
   const resolveCredentialModel = provider.resolveCredentialModel?.bind(provider);
   const diagnose = provider.diagnose?.bind(provider);
-  const listModels = provider.listModels?.bind(provider);
   const adapter = {
     checkCredential: request => provider.checkCredential(request),
+    listModels: request => provider.listModels(request),
     ...(resolveCredentialModel ? { resolveCredentialModel } : {}),
     ...(diagnose ? { diagnose } : {}),
-    ...(listModels ? { listModels } : {}),
     getType: () => provider.getType(),
     getCapabilities: () => provider.getCapabilities(),
     sendQuery: (prompt, cwd, resumeSessionId, options) =>

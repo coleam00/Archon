@@ -1,21 +1,20 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
-import type {
-  SafeConfig,
-  PiModelInfo,
-  ProviderInfo,
-  ProviderKeyList,
-  AssistantConfigForm,
-  UserAiPrefs,
-} from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import type { SafeConfig, ProviderInfo, AssistantConfigForm, UserAiPrefs } from '../skills';
+import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { useStoredForm } from '../lib/use-stored-form';
+import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
-import { SELECT_CLASS_COMPACT, SelectShell } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import {
+  SELECT_CLASS_COMPACT,
+  SelectShell,
+  UninstalledProviderOption,
+} from './SettingsFormPrimitives';
+import { ModelPickerField, type EffortField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
 
 const WEB_SEARCH_MODES = ['disabled', 'cached', 'live'] as const;
@@ -41,10 +40,9 @@ function seedForm(config: SafeConfig, providers: ProviderInfo[]): AssistantConfi
 
 /**
  * Editor for the global default assistant + per-provider model (and Codex
- * reasoning/web-search). The model field is agent-aware (ModelPickerField,
- * #1957) but never blocks free text — Archon does not validate model strings
- * (the SDK is the source of truth and ships models faster than we can
- * enumerate them). Saves via PATCH /api/config/assistants
+ * reasoning/web-search). Each model field (ModelPickerField) suggests the models
+ * the provider's connection offers for the row's scope, and saves any typed ID:
+ * Archon does not validate model strings. Saves via PATCH /api/config/assistants
  * → ~/.archon/config.yaml, then invalidates K.config so the form re-seeds from the
  * persisted values (which also clears the dirty state).
  */
@@ -58,14 +56,6 @@ export function AssistantConfigPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Agents matrix + Pi catalog for the agent-aware model pickers (#1957).
-  // Both share cache keys with other Settings panels (one fetch per page);
-  // undefined (401/error) just means pickers render without readiness data.
-  const { data: keyData } = useEntity<ProviderKeyList>(
-    K.providerConnections,
-    skill.listProviderKeys
-  );
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
   const userScope = userScopeStatus(userPrefsError);
   const [savingUserDefault, setSavingUserDefault] = useState(false);
   const [userDefaultError, setUserDefaultError] = useState<string | null>(null);
@@ -76,30 +66,27 @@ export function AssistantConfigPanel(): ReactElement {
   // "Just me" chat default: provider + optional model pin (#1998), edited as a
   // draft and saved atomically (the server clears any model pin not sent with
   // the provider, so a stale pin can never ride a provider switch).
-  const [userDraft, setUserDraft] = useState<{ provider: string; model: string } | null>(null);
-  const userBaselineRef = useRef('');
-  useEffect(() => {
-    if (userPrefs === undefined) return;
-    const seeded = {
+  const {
+    form: userDraft,
+    setForm: setUserDraft,
+    dirty: userDirty,
+  } = useStoredForm(
+    userPrefs && {
       provider: userPrefs.defaultProvider ?? '',
       model: userPrefs.defaultModel ?? '',
-    };
-    setUserDraft(seeded);
-    userBaselineRef.current = JSON.stringify(seeded);
-  }, [userPrefs]);
-  const userDirty = userDraft !== null && JSON.stringify(userDraft) !== userBaselineRef.current;
+    }
+  );
 
-  const onUserDefaultSave = async (): Promise<void> => {
-    if (userDraft === null) return;
+  const saveUserDefault = async (provider: string, model: string): Promise<void> => {
     setSavingUserDefault(true);
     setUserDefaultError(null);
     try {
       await skill.updateUserDefault(
-        userDraft.provider === '' ? null : userDraft.provider,
-        userDraft.provider === '' || userDraft.model === '' ? null : userDraft.model
+        provider === '' ? null : provider,
+        provider === '' || model === '' ? null : model
       );
       if (cancelledRef.current) return;
-      invalidate(K.userAiPrefs); // refetch re-seeds the draft and clears dirty
+      invalidate(K.userAiPrefs); // the changed default loads the draft again and clears dirty
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setUserDefaultError(e instanceof Error ? e.message : 'Failed to save your default.');
@@ -108,14 +95,9 @@ export function AssistantConfigPanel(): ReactElement {
     }
   };
 
-  const [form, setForm] = useState<AssistantConfigForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined || providers === undefined) return;
-    const seeded = seedForm(config.config, providers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, providers]);
+  const { form, setForm, dirty, reset } = useStoredForm(
+    config && providers && seedForm(config.config, providers)
+  );
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -128,7 +110,7 @@ export function AssistantConfigPanel(): ReactElement {
       </SettingsSection>
     );
   }
-  if (form === null || providers === undefined) {
+  if (form === null || providers === undefined || config === undefined) {
     return (
       <SettingsSection title="Defaults">
         <p className="font-mono text-console-11 text-text-tertiary">Loading…</p>
@@ -136,21 +118,34 @@ export function AssistantConfigPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(form) !== baselineRef.current;
-
   const setModel = (id: string, value: string): void => {
-    setForm(f => (f === null ? f : { ...f, models: { ...f.models, [id]: value } }));
+    setForm(f => ({ ...f, models: { ...f.models, [id]: value } }));
   };
   const patch = (partial: Partial<AssistantConfigForm>): void => {
-    setForm(f => (f === null ? f : { ...f, ...partial }));
+    setForm(f => ({ ...f, ...partial }));
   };
 
+  // The effort an install default model goes with: Codex's, edited by every picker of that model.
+  const installEffort = (providerId: string): EffortField | null =>
+    providerId === 'codex'
+      ? {
+          value: form.modelReasoningEffort,
+          onChange: modelReasoningEffort => {
+            patch({ modelReasoningEffort });
+          },
+          ladder: effortOptionsForAgent('codex', providers),
+          ariaLabel: 'Codex reasoning effort',
+        }
+      : null;
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
     try {
-      await skill.updateAssistantConfig(skill.buildAssistantUpdate(form));
-      invalidate(K.config); // refetch re-seeds the form and clears `dirty`
+      // A field the form cleared is sent as `null`, which removes it on disk.
+      const stored = seedForm(config.config, providers);
+      await skill.updateAssistantConfig(skill.buildAssistantUpdate(form, stored));
+      await reload(K.config, skill.getConfig);
+      reset();
     } catch (e: unknown) {
       setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save settings.');
     } finally {
@@ -165,6 +160,14 @@ export function AssistantConfigPanel(): ReactElement {
           <UserPrefsLoadFailed error={userScope.error} />
         </div>
       ) : null}
+      <UnusablePrefsNotice
+        part="default"
+        status={userScope}
+        prefs={userPrefs}
+        scope="user"
+        disabled={savingUserDefault}
+        onRemove={() => void saveUserDefault('', '')}
+      />
       {userScope.kind === 'available' && userDraft !== null ? (
         <div className="mb-5 flex flex-wrap items-center gap-4.5">
           <span className="w-37.5 shrink-0 text-console-14 font-semibold text-text-secondary">
@@ -180,13 +183,14 @@ export function AssistantConfigPanel(): ReactElement {
                 // Model pin belongs to the provider it was set with — clear it
                 // on a switch (mirrors the atomic server write).
                 const provider = e.target.value;
-                setUserDraft({ provider, model: '' });
+                setUserDraft(() => ({ provider, model: '' }));
               }}
               disabled={savingUserDefault}
               aria-label="Your default assistant"
               className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
             >
               <option value="">Inherit (this install)</option>
+              <UninstalledProviderOption provider={userDraft.provider} providers={providers} />
               {providers.map(p => (
                 <option key={p.id} value={p.id}>
                   {p.displayName}
@@ -195,26 +199,25 @@ export function AssistantConfigPanel(): ReactElement {
             </select>
           </SelectShell>
           <ModelPickerField
-            key={userDraft.provider}
-            agentId={userDraft.provider}
+            providerId={userDraft.provider}
+            scope="user"
             value={userDraft.model}
             onChange={v => {
-              setUserDraft(d => (d === null ? d : { ...d, model: v }));
+              setUserDraft(d => ({ ...d, model: v }));
             }}
             disabled={savingUserDefault || userDraft.provider === ''}
             placeholder={
               userDraft.provider === '' ? 'inherit (this install)' : 'model — blank = tier default'
             }
-            selectEmptyLabel="tier default"
             ariaLabel="Your default chat model"
             className="min-w-40 flex-1"
-            agents={keyData?.agents}
-            piModels={piModels}
+            // A personal default stores no effort.
+            effort={null}
           />
           {userDirty ? (
             <button
               type="button"
-              onClick={() => void onUserDefaultSave()}
+              onClick={() => void saveUserDefault(userDraft.provider, userDraft.model)}
               disabled={savingUserDefault}
               className="rounded-lg border border-border px-3.5 py-2 text-console-13 font-bold text-text-primary transition-colors hover:bg-surface-elevated disabled:opacity-40"
             >
@@ -230,7 +233,7 @@ export function AssistantConfigPanel(): ReactElement {
   );
 
   return (
-    <SettingsSection title="Defaults">
+    <SettingsSection title="Defaults" saving={saving}>
       {/* Lead combo (#1998): "chat runs on [provider][model]" — the install
           row edits the default assistant + its default model
           (assistants.<p>.model, shared state with the grid row below); saved
@@ -264,19 +267,16 @@ export function AssistantConfigPanel(): ReactElement {
         </SelectShell>
         {form.assistant !== '' && (
           <ModelPickerField
-            // Re-key per agent so picker-internal state never bleeds across a switch.
-            key={form.assistant}
-            agentId={form.assistant}
+            providerId={form.assistant}
+            scope="install"
             value={form.models[form.assistant] ?? ''}
             onChange={v => {
               setModel(form.assistant, v);
             }}
             placeholder="model — blank = tier default"
-            selectEmptyLabel="tier default"
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
-            agents={keyData?.agents}
-            piModels={piModels}
+            effort={installEffort(form.assistant)}
           />
         )}
       </label>
@@ -318,39 +318,19 @@ export function AssistantConfigPanel(): ReactElement {
               </div>
               <div className="w-full min-w-0 flex-1">
                 <ModelPickerField
-                  agentId={p.id}
+                  providerId={p.id}
+                  scope="install"
                   value={form.models[p.id] ?? ''}
                   onChange={v => {
                     setModel(p.id, v);
                   }}
-                  placeholder="model (e.g. sonnet, gpt-6.1-sol) — blank = inherit"
-                  selectEmptyLabel="inherit"
+                  placeholder="model ID, blank = inherit"
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
-                  agents={keyData?.agents}
-                  piModels={piModels}
+                  effort={installEffort(p.id)}
                 />
                 {p.id === 'codex' ? (
                   <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
-                    <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
-                      <span>effort</span>
-                      <SelectShell>
-                        <select
-                          value={form.modelReasoningEffort}
-                          onChange={e => {
-                            patch({ modelReasoningEffort: e.target.value });
-                          }}
-                          className={SELECT_CLASS_COMPACT}
-                        >
-                          <option value="">inherit</option>
-                          {effortOptionsForAgent('codex', providers)?.map(o => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </SelectShell>
-                    </label>
                     <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
                       <span>web search</span>
                       <SelectShell>

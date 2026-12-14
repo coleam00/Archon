@@ -64,19 +64,20 @@ nodes:
 
 A loop node iterates its prompt until one of these conditions is met:
 
-1. **LLM completion signal** — the AI outputs `<promise>SIGNAL</promise>` where
-   SIGNAL matches the `until` value
-2. **Deterministic bash check** — an `until_bash` script exits with code 0
-3. **Structured field** — the iteration's validated `output_format` payload has the
+1. **Deterministic bash check** — an `until_bash` script exits with code 0
+2. **Structured field** — the iteration's validated `output_format` payload has the
    `until_field` property set to `true`
-4. **Max iterations reached** — the node fails with a clear error, unless it sets
+3. **Max iterations reached** — the node fails with a clear error, unless it sets
    [`on_exhausted: complete`](#on_exhausted)
 
-A loop must declare **at least one** of `until` / `until_bash` / `until_field` — none
-is required on its own. They are OR'd: whichever fires first ends the loop, and the
-cheap channels are checked before `until_bash`, which is skipped once another one
-fired (it cannot change the outcome, and skipping it avoids an extra run of a
-side-effecting script).
+A loop must declare **at least one** of `until_bash` / `until_field` — neither is
+required on its own. They are OR'd: whichever fires first ends the loop. `until_field`
+is checked first, and `until_bash` is skipped once it fired (it cannot change the
+outcome, and skipping it avoids an extra run of a side-effecting script).
+
+The prose `until:` signal (a string such as `COMPLETE` the model printed) has been
+removed. A loop that still declares it fails to load, with an error naming
+`until_bash` and `until_field`.
 
 Each iteration is a full AI agent invocation with tool access. Between iterations,
 the executor checks for workflow cancellation.
@@ -85,7 +86,7 @@ the executor checks for workflow cancellation.
 
 | Your completion condition | Declare |
 |---|---|
-| Externally checkable — tests pass, a file exists, a state field flipped | `until_bash` **only**. No prose is matched, so a sentinel the model happens to emit while reasoning about the criteria cannot end the loop early. |
+| Externally checkable — tests pass, a file exists, a state field flipped | `until_bash` **only**. |
 | A judgment the model makes, with no answer asked for | `output_format` + `until_field`. The decision becomes a schema-validated boolean instead of a string match — the model cannot end the loop by mentioning a word. |
 | An answer the run asks for between iterations | A `loop_group` whose body ends in a `wait: attention` node, with `until_bash` reading the answer. See [Pausing to ask inside the body](#pausing-to-ask-inside-the-body). |
 
@@ -100,7 +101,6 @@ Declaring more than one is fine and means "whichever fires first ends it".
     # command: <name>       # Alternative to `prompt`: package-local or shared command name,
     #                       # loaded once per run and reused for every iteration.
     #                       # Never combine with `prompt` — the loader rejects both together.
-    until: COMPLETE         # Deprecated prose completion signal.
     max_iterations: 10      # Required. Bounds autonomous iterations; reaching it unmet fails the node.
     on_exhausted: fail      # Optional. `complete` ends an exhausted loop with its last output.
     fresh_context: true     # Optional. Default: false.
@@ -108,12 +108,12 @@ Declaring more than one is fine and means "whichever fires first ends it".
     until_field: done       # Property in this node's `output_format` whose validated
                             # value `true` ends the loop.
                             #
-                            # At least ONE completion channel is required — any of
-                            # until / until_bash / until_field. None is required alone.
+                            # At least ONE completion channel is required —
+                            # until_bash or until_field. Neither is required alone.
 ```
 
-`interactive`, `gate_message`, and `signal_completes` still load but are deprecated;
-see [Legacy interactive loops](#legacy-interactive-loops-deprecated).
+`interactive` was removed in 0.20, and a loop that sets it fails to load; see
+[Interactive loops were removed](#interactive-loops-were-removed).
 
 ### `prompt`
 
@@ -128,7 +128,6 @@ substitution:
 | `$DOCS_DIR` | Documentation directory path (default: `docs/`) |
 | `$WORKFLOW_ID` | Current workflow run ID |
 | `$nodeId.output` | Output from upstream nodes |
-| `$LOOP_USER_INPUT` | Deprecated. The approve comment from a [legacy interactive loop](#legacy-interactive-loops-deprecated) gate, on the first iteration after the resume only. In a `loop_group`, read the answer to a terminal attention wait as `$LOOP_PREV.<wait-id>.output.text` instead. |
 | `$LOOP_PREV_OUTPUT` | Cleaned output of the previous loop iteration. Empty string on the first iteration. Useful for `fresh_context: true` loops that need to reference what the previous pass produced or why it failed. |
 
 `$USER_MESSAGE` is particularly important for `fresh_context: true` loops —
@@ -145,8 +144,9 @@ whose body is loaded as the iteration prompt. **Exactly one of `prompt` or
 load time with a clear error.
 
 The named command resolves exactly like a [`command:` node](/guides/authoring-commands/).
-In a packaged workflow it resolves only from that workflow's `commands/`
-directory, including after `include:` expansion. In a legacy workflow it uses
+In a packaged workflow it resolves from that workflow's `commands/`
+directory, then from the pack's `.shared/commands/`, including after `include:`
+expansion. In a legacy workflow it uses
 repo → home → bundled precedence. The same command-name safety
 rules apply — no path separators, no `..`, no leading `.` — and unsafe names
 are rejected at parse time. Static workflow validation also flags a
@@ -166,7 +166,7 @@ it for source continuation; a later host that can read the capture can resume it
 
 Once loaded, the text behaves identically to an inline `prompt`: all the
 variable substitution above applies unchanged (including `$LOOP_PREV_OUTPUT`),
-as do all the iteration semantics (`until`, `until_bash`, `max_iterations`,
+as do all the iteration semantics (`until_bash`, `until_field`, `max_iterations`,
 `fresh_context`).
 
 ```yaml
@@ -190,30 +190,6 @@ obscures the shape of the pipeline — Ralph-style implement/build loops and
 iterate-until-valid loops are the typical case. It is the loop-node parallel
 of moving a `prompt:` node to a `command:` node.
 
-### `until`
-
-Deprecated prose completion signal. See
-[deprecated node fields](/reference/workflow-language/#deprecated-node-fields)
-for release and migration guidance. Prefer `until_bash` for deterministic checks or
-`until_field` for model judgment. While `until` remains supported, the executor checks
-each iteration's output for:
-
-1. **Tag format (recommended):** `<promise>COMPLETE</promise>` — case-insensitive
-   match (both tags and signal value), whitespace-tolerant. Prevents false
-   positives from the AI mentioning the signal word in discussion.
-2. **Plain signal (fallback):** A final line containing only `COMPLETE`, with
-   surrounding line whitespace allowed. Inline mentions, including a final sentence
-   ending in `COMPLETE`, do not complete the loop.
-
-The `<promise>` tags are automatically stripped from output sent to the user
-and to downstream nodes.
-
-**Optional, like every completion channel.** Omit `until` entirely whenever another
-channel decides completion — the executor then never matches prose at all, so the
-signal cannot false-positive on a model that mentions its own exit criterion. What
-the loader requires is that *at least one* channel is declared; a loop with none is
-rejected at load.
-
 ### `max_iterations`
 
 Bounds autonomous iterations. If the loop reaches this count without meeting any
@@ -221,9 +197,8 @@ declared completion channel, the node **fails** (not succeeds), unless it sets
 [`on_exhausted: complete`](#on_exhausted). Either way the bound prevents runaway loops
 from burning tokens indefinitely.
 
-Only an explicit answer runs an iteration past the bound: a comment on a legacy
-[interactive gate](#interactive-and-gate_message), or an accepted answer to a `loop_group`'s
-[terminal attention wait](#pausing-to-ask-inside-the-body).
+Only an explicit answer runs an iteration past the bound: an accepted answer to a
+`loop_group`'s [terminal attention wait](#pausing-to-ask-inside-the-body).
 Each accepted answer permits one more iteration, and each further iteration needs
 another accepted answer. A changed question can pause again in the same iteration.
 
@@ -238,9 +213,7 @@ rounds is a normal ending of the work, not a crash.
 The node's output carries no extra flag. Tell an exhausted loop apart by its own
 completion field: when the loop ran out, the field its completion channel tests
 (`until_field`, or the value `until_bash` reads) is not met, so a downstream node can
-branch on it. A loop whose only channel is a prose `until` signal has no such field, so
-its downstream cannot tell exhaustion from completion; give it an `until_field` or an
-`until_bash` over a typed output when that matters. In a `loop_group`, the group's output
+branch on it. In a `loop_group`, the group's output
 is its terminal body node's output, so that node must declare `output_format` with the
 field for `$group.output.<field>` to resolve:
 
@@ -287,36 +260,44 @@ Controls session continuity between iterations:
 | `true` | Each iteration starts a fresh AI session. No memory of prior iterations. | Work state lives on disk (files, git). Prevents context window exhaustion on long loops. |
 | `false` (default) | Sessions thread — each iteration resumes the prior conversation. | Iterative refinement where the agent needs to remember what it tried before. |
 
-The first iteration is always fresh regardless of this setting.
+The first iteration is always fresh regardless of this setting. With `fresh_context: true`
+every iteration starts a new session and nothing is resumed. With `fresh_context: false`,
+each later iteration resumes a fork of the previous iteration's session, so a failed attempt
+never changes the session the iteration started from. A provider that cannot fork
+(`capabilities.sessionFork` is not set) may resume that session in place instead.
 
 A structured-output re-ask (see [`until_field`](#until_field)) does **not** disturb
-threading. On Pi and Copilot it runs in its own throwaway session so an invalid turn is
+threading. On Pi it runs in its own throwaway session so an invalid turn is
 not carried forward as context, and that session is discarded — the next iteration still
 resumes the conversation the loop was already threading. The repaired answer still
 reaches it through `$LOOP_PREV_OUTPUT`. On Codex the correction continues the
 iteration's own thread with only the schema errors, so that thread stays the one the
-next iteration resumes.
+next iteration resumes. A retry after a failed attempt starts the iteration again from its
+prompt, never inside an earlier attempt's work or correction: in a new session with
+`fresh_context: true`, and in the previous iteration's session with `fresh_context: false`.
+On a provider that resumes in place, that retry continues after the failed attempt.
 
 ### `until_bash`
 
 Bash script executed after each iteration. If it exits with code 0, the loop
-completes — even if the AI didn't output the completion signal. Optional when
-`until` is set; **on its own it is the whole completion channel**, which is the
-preferred shape whenever the condition is externally checkable:
+completes. Optional when `until_field` is set; **on its own it is the whole
+completion channel**, which is the preferred shape whenever the condition is
+externally checkable:
 
 ```yaml
 loop:
   prompt: "Fix the failing tests"
   max_iterations: 5
-  until_bash: "bun run test"  # Loop ends when tests pass. No `until:` — nothing to
-                              # false-positive on, and no dead field to invent.
+  until_bash: "bun run test"  # Loop ends when tests pass.
 ```
 
 `until_bash` runs only on iterations that no other completion channel already
 ended, so a loop declaring more than one never pays for a redundant check.
 
 The check uses the node's `timeout`: a positive, finite number of milliseconds,
-with no limit when omitted. This applies to `loop:` and `loop_group:`, including the
+with no limit when omitted in live runs. Executed dry-run and fixture probes default
+to 300000 ms (five minutes); set `timeout` explicitly for a longer check. This applies
+to `loop:` and `loop_group:`, including the
 completion recheck after a group continues past a terminal pause. It limits each check,
 not the AI iteration or the group's body nodes. To bound a check, declare the budget on
 the node:
@@ -335,9 +316,7 @@ The skip means the script does not run on an iteration another channel already
 completed, so a check that *mutates* state each time it runs — a counter, an append,
 a cursor — advances once fewer than it would have. The completion verdict is unaffected either way (the
 channels are OR'd), and the loop ends on that same iteration, so
-nothing observable differs. A [legacy interactive loop](#legacy-interactive-loops-deprecated)
-is the exception: it can gate on a completed iteration and run another one when
-approved with text, and that iteration's `until_bash` then sees state one increment behind.
+nothing observable differs.
 
 Prefer a `until_bash` that only *reads* state — `test`, `grep`, a test suite — and
 let a `bash:` node inside the loop own any mutation.
@@ -377,8 +356,8 @@ set to exactly `true`.
 ```
 
 Use this when completion is a **judgment the model makes** and there is nothing on
-disk to test. It replaces a prose sentinel with a schema-validated boolean, so the
-model cannot end the loop by mentioning a word while reasoning about its criteria.
+disk to test. The decision is a schema-validated boolean, so the model cannot end
+the loop by mentioning a word while reasoning about its criteria.
 
 The loader checks the following declarations at load time. These checks do not
 prove that a composed schema is satisfiable:
@@ -414,9 +393,9 @@ the same strict field access every other producer enforces, and `$LOOP_PREV_OUTP
 carries the same value.
 
 **Per-provider behavior is the same as any other node.** On a provider with
-*enforced* structured output (Claude, Codex, OpenCode) the schema constrains
+*enforced* structured output (Claude, Codex) the schema constrains
 decoding. On a *best-effort* provider the model is asked for the schema (Pi through
-a `structured_output` tool call, Copilot through the prompt). On Pi, Copilot and Codex
+a `structured_output` tool call). On Pi and Codex
 a payload that fails validation is re-asked up to three times **within the same
 iteration** — a reask does not consume a loop iteration. If those are
 exhausted, the node **fails** with the validation errors; it is never treated as an
@@ -527,6 +506,38 @@ where the agent needs to remember what it already tried.
 
 ### Deterministic exit with `until_bash`
 
+#### Dry-run loop fixtures
+
+Prove a refusal/revision/acceptance route without an AI call. This minimal workflow reads the current review's typed verdict in its own completion probe:
+
+```yaml
+name: review-rounds
+description: Revise until the review accepts
+nodes:
+  - id: rounds
+    loop_group:
+      max_iterations: 4
+      until_bash: 'done=$verdict.output.done; test "$done" = true'
+      nodes:
+        - id: verdict
+          prompt: Review the revision
+          output_format:
+            type: object
+            properties:
+              done: { type: boolean }
+              note: { type: string }
+            required: [done, note]
+  - id: after
+    depends_on: [rounds]
+    prompt: Report $rounds.output
+```
+
+Place the [two-entry fixture](/reference/cli/#workflow-test) beside this workflow in `fixtures/`. `exec-code: true` runs the probe: a false verdict continues, a true verdict completes, and `after` reads the accepted result. The same sequence facility applies to `loop:`; its probe receives the previous iteration's text in `LOOP_PREV_OUTPUT`, while current structured judgment uses `until_field`. A group's probe reads current body outputs as `$verdict.output` and the prior body snapshot as `$LOOP_PREV.verdict.output`.
+
+False or omitted `exec-code` never runs probes and retains the first-iteration assumption. Enabled probes short-circuit when an output field already completes the loop. A short sequence repeats its last value; a never-true condition fails at `max_iterations`, or completes with the last output when `on_exhausted: complete` is declared. Body/probe failures never become exhaustion success. Static stubs still repeat verbatim, and an ordinary array remains one output.
+
+Fixture probes and unstubbed executable bodies run in a scratch checkout, including reads and writes through `$DOCS_DIR`. Dry runs currently use `docs/` under that checkout regardless of configured `docs.path` (see the [variable reference](/reference/variables/#workflow-variables)); they are trusted host code, not sandboxed code. Enabled probes require authored or executed verdicts and refuse generated placeholders, including tolerated missing stubs. A deadline remains fatal even when a shell cleanup handler exits successfully. The [CLI reference](/reference/cli/#workflow-test) covers local indexing, nesting, schema validation, strict probe references and observation files.
+
 Combine LLM work with a deterministic completion check:
 
 ```yaml
@@ -581,7 +592,7 @@ Now the only way out is a passing suite.
 
 ### Asking for an answer between iterations
 
-Apart from the deprecated `interactive` mode, a `loop:` node does not pause. To ask a
+A `loop:` node does not pause. To ask a
 question after each pass and feed the answer into the next one, use a [`loop_group`](#cross-node-loops-with-loop_group) whose body
 ends in a `wait: attention` node. See
 [Pausing to ask inside the body](#pausing-to-ask-inside-the-body).
@@ -674,15 +685,6 @@ nodes:
           depends_on: [test]
 ```
 
-The legacy prose `until:` channel cannot detect a signal when the node the
-group's output is read from (see below) produces non-string structured output. The
-loader rejects that combination when `until:` is the only completion channel, for
-every node the output can be read from. Use `until_bash` to read that node's
-structured field instead. Nodes without `output_format`, or with a string schema,
-keep loading. Declaring `until_bash`
-alongside `until:` also keeps loading, with the existing prose-channel deprecation
-warning.
-
 ### How it works
 
 - From the **outer DAG's** perspective, `fix-loop` is one node. The cycle is
@@ -702,7 +704,7 @@ warning.
 - A body node that **fails** fails the whole group immediately with that node's
   error (no further iterations run) — same semantics as a failed node in a
   top-level DAG. Runnable cleanup still runs, including independent branches inside
-  nested groups. After a body failure, gates, waits, and interactive loops are
+  nested groups. After a body failure, waits are
   skipped, even with `trigger_rule: all_done`. Nested groups containing interactions
   run their body once, then skip their interaction and further iterations. This applies at any depth
   and preserves the original failure without creating an attention item.
@@ -764,9 +766,7 @@ resuming in the middle of an iteration would replay or skip sibling work. The gr
 compares the question on the first answer, with the one-reask bound described above.
 If it asks again, the iteration stays paused; otherwise, if `until_bash` does not
 pass, the next iteration
-starts with the accepted answer available. A deprecated `approval:` gate is accepted
-in the same place; see
-[Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates).
+starts with the accepted answer available.
 
 A pause asks about the work; it is not the work. When the sink is an attention wait,
 the iteration's output is read from the nodes the wait depends on, so `$group.output`
@@ -836,8 +836,7 @@ for structured output):
 nodes:
   - id: fix-loop
     loop_group:
-      # The terminal node's own verdict ends the loop; nothing here emits a
-      # prose sentinel, so `until:` would run to max_iterations on a green run.
+      # The terminal node's own verdict ends the loop.
       until_bash: 'result=$test.output; [ "$result" = green ]'
       max_iterations: 5
       nodes:
@@ -903,9 +902,9 @@ loader rejects that at load and names the string form instead.
 ### Configuration fields
 
 `loop_group` shares the same iteration-control fields as `loop`:
-[`until`](#until), [`max_iterations`](#max_iterations),
-[`fresh_context`](#fresh_context), and [`until_bash`](#until_bash), including the
-at-least-one-of `until` / `until_bash` rule and the short-circuit between them. The
+[`max_iterations`](#max_iterations), [`on_exhausted`](#on_exhausted),
+[`fresh_context`](#fresh_context), and [`until_bash`](#until_bash), which a group
+requires: `until_field` is `loop:` only (see below). The
 difference is the body: `loop` takes a single `prompt`; `loop_group` takes a
 `nodes` array.
 
@@ -946,8 +945,16 @@ nodes:
             additionalProperties: false
 ```
 
-The owner's first executed turn immutably forks `implement`, preserving the source.
-Subsequent iterations continue that private branch with the same session ID. Reviewers
+The owner's first executed turn immutably forks `implement`, preserving the source. When
+a node upstream of the group also resumed `implement`, such as a `fix` step between them,
+the owner forks the newest such node instead, so it carries that node's turns too (see
+[Chains of resumers](/reference/workflow-language/#chains-of-resumers)).
+Each later owner turn forks the owner's own last completed turn, so the branch keeps every
+completed turn and never a failed or rejected attempt. Once the
+group completes, a node after it that resumes `implement` continues the latest session the
+group's owners of `implement` continued, an owner in a nested group included. When owners
+diverged, it continues their last shared session and the group's node record names the
+branches it gave up. Reviewers
 start fresh and cannot replace the owner's cursor. Explicit named ownership also wins
 over `fresh_context` and parallel-layer resets. Multiple owners fork separate branches;
 a skipped owner keeps its cursor, or waits to fork until its first executed turn.
@@ -963,8 +970,8 @@ as is an include with `fan_out:`, which has no single session. A source in the s
 cursors for each enclosing invocation. Nested pauses retain every enclosing
 owner cursor and resume within the paused enclosing iteration before advancing.
 The resolved provider must match the source and
-support session resume and immutable forks. Missing context or a replacement owner
-session ID fails the node rather than starting a new conversation.
+support session resume and immutable forks. Missing context, or a provider that hands back
+the session it was asked to fork, fails the node rather than starting a new conversation.
 
 ### One node across rounds: `context: same`
 
@@ -1061,19 +1068,17 @@ Suspension and failure have different recovery rules:
   iteration resolve to the prior iteration's real body outputs, restored from
   the persisted run history — the same as an un-paused next iteration would
   have seen.
-- **Named owners after suspension**: terminal body waits and the deprecated
-  interactive and approval gates persist private owner cursors independently of the ambient
+- **Named owners after suspension**: terminal body waits persist private owner cursors independently of the ambient
   cursor. The next iteration continues each owner even with `fresh_context: true`.
   Missing or invalid owner state fails restoration. A wait that suspends again retains
   the same snapshot.
 - **Same-iteration sessions after a nested pause**: a nested group's pause between a
   same-body source and its consumer resumes within the paused iteration, which re-runs
   the source. The consumer forks the re-run, matching the `$source.output` it reads.
-- **Failure resume** (`/workflow resume <id>` after a crash/failure): the group
+- **Failure resume** (`archon workflow resume --run <id>` after a crash/failure): the group
   resumes in the iteration it stopped in, read from the run's body-node history. An
   iteration whose body did not finish re-runs in full. One whose body finished re-runs
-  only its completion check, then the group goes on to the next iteration; in an
-  interactive group it re-runs in full, because its gate was never reached. Earlier
+  only its completion check, then the group goes on to the next iteration. Earlier
   iterations stay done, and `$LOOP_PREV.*` reads the last completed one, restored the
   same way as after a pause; if its history or full output cannot be restored, the
   resume fails. Iterations already used count
@@ -1100,64 +1105,23 @@ Suspension and failure have different recovery rules:
 Nested `loop_group` inside a `loop_group` body is supported by construction
 (the body is a normal `nodes` array), but is not hardened in v1.
 
-## Legacy interactive loops (deprecated)
+## Interactive loops were removed
 
-`interactive: true` with `gate_message` on a `loop:` or `loop_group:`, the
-`$LOOP_USER_INPUT` variable, and `signal_completes` still load and run unchanged, but the
-loader warns once per workflow file, naming every node that uses them. Rewrite each one as
-a `loop_group` whose body ends in a `wait: attention` node:
+`interactive: true` on a `loop:` or `loop_group:`, with `gate_message`,
+`signal_completes` and the `$LOOP_USER_INPUT` variable, was removed in 0.20. A loop
+that sets `interactive` fails to load, and the error names the replacement: a
+`loop_group` whose body ends in a `wait: attention` node.
 
-| Legacy | Replacement |
+| Removed | Replacement |
 |---|---|
 | `interactive: true` + `gate_message` | a terminal `wait: { attention: <message>, form: approval }` in the body (or another [form](/reference/workflow-language/#attention-waits)) |
 | `$LOOP_USER_INPUT` | `$LOOP_PREV.<wait-id>.output.text` |
 | approve with no comment to finalize | `until_bash` that checks the answer, e.g. `decision=$ask.output.decision; [ "$decision" = "approve" ]` |
 | `signal_completes: true` | a `when:` on the wait so it pauses only when the work needs an answer, with `until_bash` deciding completion from the work |
 
-See [Pausing to ask inside the body](#pausing-to-ask-inside-the-body) for both patterns and
-[Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates) for
-the other legacy pauses.
-
-### `interactive` and `gate_message`
-
-Runs already paused at a legacy loop gate stay answerable as before. The gate message
-starts with a status line naming the completion channel that ended the iteration
-(`✅ Completion condition met via ...`), or `⚠️ No completion condition met in this
-iteration`, followed by an excerpt of the output and the `gate_message`.
-
-- On a completed iteration, approving with no comment finalizes the node from the
-  output already computed, with no re-run. Approving with a comment runs another
-  iteration with the comment as `$LOOP_USER_INPUT`.
-- On an iteration that did not complete, both forms run another iteration. On the final
-  iteration (`max_iterations`), only a comment runs one more; approving with no comment
-  fails the node with `max_iterations`, or under `on_exhausted: complete` completes it
-  with the paused iteration's text output. A structured payload from that iteration is
-  not kept on this path, so `$loop.output.<field>` is empty.
-
-The rule is the same on every surface: chat `/workflow approve <id> [comment]`,
-`archon workflow approve <id> [comment]`, the HTTP endpoint (omit `comment` to
-finalize), the console, and the `manage_run` chat tool (`accept: true` finalizes). A chat
-message that asks the agent to approve passes your words as the comment, so it iterates;
-see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
-`.metadata.approval.completionSignaled` from `archon workflow get <id> --json` before it
-decides. `--json` records the decision without resuming; `archon serve`,
-`archon workflow wake`, or `archon workflow resume` then continues the run.
-
-A paused interactive loop resumes from the prompt template captured at the gate, so
-editing the YAML or command file does not change a run that is already paused. The first
-iteration after the resume sees the gated iteration's output as `$LOOP_PREV_OUTPUT`, and
-`until_bash` sees it as `LOOP_PREV_OUTPUT`. A `loop:` node paused by an earlier Archon
-release did not record that output, so its first resumed iteration sees both as empty.
-
-### `signal_completes` — autonomous completion
-
-By default a legacy interactive loop gates even on an iteration that met its completion
-condition. `signal_completes: true` completes the node on that iteration instead, so the
-gate appears only on iterations that did not complete. Without `interactive: true` the
-flag has no effect, and the load warnings (`archon validate`) say to remove it. Replace
-the interactive shape with a terminal wait whose `when:` skips it on success, as in the
-second example under
-[Pausing to ask inside the body](#pausing-to-ask-inside-the-body).
+See [Pausing to ask inside the body](#pausing-to-ask-inside-the-body)
+for both patterns. A run an older version paused at an interactive loop gate is not
+continued; see [The removed approval gate](/guides/approval-nodes/#the-removed-approval-gate).
 
 ## See Also
 

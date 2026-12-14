@@ -1,10 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
-import {
-  WorkflowNotResumableError,
-  deadlineWaitCursor,
-  resumeCursorMatches,
-} from '@archon/workflows/store';
+import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
   workflowWaitStepName,
@@ -44,7 +40,7 @@ export interface PendingWaitContinuation {
  * Read the wait this process owns off a run row, if any.
  *
  * `undefined` means the run is not paused on a time, event or usage-limit wait — a terminal
- * run, a gate, or an `attention` wait, none of which has a deadline to enforce.
+ * run, or an `attention` wait, which has no deadline to enforce.
  */
 export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefined {
   const wait = pendingWorkflowWaitDeadline(run);
@@ -102,7 +98,7 @@ export interface WaitResumeAttempt {
   options: WorkflowRunOptions;
 }
 
-/** Mirror `workflowResumeCommand`'s continuation options for a run this process owns. */
+/** Mirror `continueResumedRun`'s continuation options for a run this process owns. */
 export async function buildWaitResumeAttempt(
   host: WorkflowHost,
   run: WorkflowRun,
@@ -116,7 +112,7 @@ export async function buildWaitResumeAttempt(
     );
   }
   const discoveryCwd = run.codebase_id
-    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id, 'resume')
+    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id)
     : undefined;
   return {
     cwd: run.working_path,
@@ -136,25 +132,35 @@ export async function buildWaitResumeAttempt(
 }
 
 /**
- * True when a resume attempt lost the run to another owner rather than failing.
+ * The refusal in a resume attempt's cause chain that means another actor took the run, so
+ * this process says so and stops instead of reporting a failure.
  *
- * Both signals mean another process is executing the run — it won the claim (the
- * compare-and-swap left the row `running`) or still holds its endpoint — so this
- * process should say so and stop instead of reporting a failure. A claim lost to a
- * cancel, failure or completion is not that: nothing continues the run, so it stays
- * an error.
+ * `already_continuing` always counts: another process won the claim or holds the endpoint.
+ *
+ * `ownWaitRunId` names the run whose durable wait this process's own loop is continuing (none
+ * on the first attempt). For that continuation, a lost compare-and-swap on that run at any
+ * status also counts: another actor completed, failed, cancelled or re-paused the run after
+ * this loop's last poll. The poll returns `'stop'` for the same moved row, and the loop must
+ * exit the same way whichever of the two notices first. An attempt the operator asked for
+ * (a fresh run, a hand `workflow resume`, an approve) has no own wait: a claim lost to a
+ * cancel, failure or completion leaves nothing continuing it, so it stays an error.
  */
-export function isResumeSuperseded(error: unknown): boolean {
+export function supersedingRefusal(
+  error: unknown,
+  ownWaitRunId?: string
+): ResumeRefusal | undefined {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
+    const refusal = resumeRefusalOf(current);
+    if (refusal?.kind === 'already_continuing') return refusal;
     if (
-      (current instanceof WorkflowNotResumableError && current.currentStatus === 'running') ||
-      current instanceof RunLiveOwnerAlreadyOwnedError
-    ) {
-      return true;
-    }
-    if (depth >= MAX_CAUSE_DEPTH) return false;
+      ownWaitRunId !== undefined &&
+      refusal?.kind === 'not_resumable' &&
+      refusal.lostClaim?.runId === ownWaitRunId
+    )
+      return refusal;
+    if (depth >= MAX_CAUSE_DEPTH) return undefined;
     current = current.cause;
   }
-  return false;
+  return undefined;
 }

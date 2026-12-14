@@ -1,47 +1,150 @@
-import { describe, it, expect } from 'bun:test';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import { afterEach, beforeAll, describe, it, expect } from 'bun:test';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
-import { checkConfigFiles, checkCwdEnvIsolation, checkProviderDeprecation } from './doctor-config';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { captureCommand } from '../test-support/command';
+import { doctorCommand } from './doctor';
+import { listPlugins } from './plugin-installed';
+import {
+  checkChatConfig,
+  checkConfigFiles,
+  checkCwdEnvIsolation,
+  checkForgeConfig,
+} from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
-    const result = await checkConfigFiles('/repo', async () => ({ assistant: 'codex' }));
+    const result = await checkConfigFiles('/repo', async () => ({
+      assistant: 'codex',
+      ignored: [],
+      errors: [],
+    }));
     expect(result.status).toBe('pass');
     expect(result.message).toContain('codex');
   });
 
-  it('fails with the loader message when assistants config is invalid', async () => {
-    const result = await checkConfigFiles('/repo', async () => {
-      throw new Error(
-        "Invalid assistants config in '/repo/.archon/config.yaml': " +
-          "'assistants.codex.modelReasoningEffort': expected minimal, low, medium, high, xhigh, max."
-      );
-    });
+  it('warns, listing every ignored key', async () => {
+    const result = await checkConfigFiles('/repo', async () => ({
+      assistant: 'codex',
+      ignored: ['/home/config.yaml: first-ignored-key', '/repo/config.yaml: second-ignored-key'],
+      errors: [],
+    }));
+    expect(result.status).toBe('warn');
+    expect(result.message).toContain('first-ignored-key');
+    expect(result.message).toContain('second-ignored-key');
+  });
+
+  it('fails with the loader message, still listing the ignored keys of the file that loaded', async () => {
+    const result = await checkConfigFiles('/repo', async () => ({
+      ignored: ['/home/config.yaml: global-ignored-key'],
+      errors: ["Invalid env config in '/repo/.archon/config.yaml': env.PORT: must be a string"],
+    }));
     expect(result.status).toBe('fail');
-    expect(result.message).toContain('assistants.codex.modelReasoningEffort');
+    expect(result.message).toContain('env.PORT');
+    expect(result.message).toContain('global-ignored-key');
+  });
+
+  describe('reading real files', () => {
+    const roots = trackTempRoots();
+    const priorHome = process.env.ARCHON_HOME;
+    // The merge reads platform streaming defaults; these files configure none.
+    beforeAll(() => setPlatformPolicies([]));
+    afterEach(() => {
+      if (priorHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = priorHome;
+    });
+
+    function files(global: string, repo: string): string {
+      const home = roots(mkdtempSync(join(tmpdir(), 'doctor-config-home-')));
+      const project = roots(mkdtempSync(join(tmpdir(), 'doctor-config-repo-')));
+      process.env.ARCHON_HOME = home;
+      writeFileSync(join(home, 'config.yaml'), global);
+      mkdirSync(join(project, '.archon'));
+      writeFileSync(join(project, '.archon', 'config.yaml'), repo);
+      return project;
+    }
+
+    it('lists the ignored keys of both files on every run', async () => {
+      const project = files('globalTypoKey: 1\n', 'repoTypoKey: 1\n');
+      for (const run of [1, 2]) {
+        const result = await checkConfigFiles(project);
+        expect({ run, status: result.status }).toEqual({ run, status: 'warn' });
+        expect(result.message).toContain('globalTypoKey');
+        expect(result.message).toContain('repoTypoKey');
+      }
+    });
+
+    it("keeps a loaded file's ignored keys when the other file fails", async () => {
+      const project = files('globalTypoKey: 1\n', 'env:\n  PORT: 3000\n');
+      const result = await checkConfigFiles(project);
+      expect(result.status).toBe('fail');
+      expect(result.message).toContain('env.PORT');
+      expect(result.message).toContain('globalTypoKey');
+    });
   });
 });
 
-describe('checkProviderDeprecation', () => {
-  it('warns with the registry notice when the default assistant is deprecated', async () => {
-    registerBuiltinProviders();
-    registerCommunityProviders();
-    const result = await checkProviderDeprecation('/repo', async () => ({ assistant: 'copilot' }));
-    expect(result.status).toBe('warn');
-    expect(result.message).toContain('Copilot is deprecated');
+describe('checkForgeConfig', () => {
+  const roots = trackTempRoots();
+  function home(config: string): string {
+    const dir = roots(mkdtempSync(join(tmpdir(), 'doctor-forge-home-')));
+    writeFileSync(join(dir, 'config.yaml'), config);
+    return dir;
+  }
+
+  it('fails with the file and key of a forge setting every forge use refuses', async () => {
+    const dir = home('forge:\n  hosts:\n    forge.example/git: github\n');
+    const result = await checkForgeConfig({ ARCHON_HOME: dir });
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain(join(dir, 'config.yaml'));
+    expect(result.message).toContain('forge.hosts.forge.example/git: ');
   });
 
-  it('passes when the default assistant carries no notice', async () => {
-    registerBuiltinProviders();
-    const result = await checkProviderDeprecation('/repo', async () => ({ assistant: 'claude' }));
-    expect(result.status).toBe('pass');
+  it('passes a plain host key', async () => {
+    const dir = home('forge:\n  hosts:\n    forge.example:8443: github\n');
+    expect((await checkForgeConfig({ ARCHON_HOME: dir })).status).toBe('pass');
   });
+});
 
-  it('skips when the config does not load, leaving the failure to Config files', async () => {
-    const result = await checkProviderDeprecation('/repo', async () => {
-      throw new Error('bad config');
-    });
-    expect(result.status).toBe('skip');
+describe('plugins the config runs, in doctor and plugin list', () => {
+  const roots = trackTempRoots();
+
+  it('are named with their command, and their arguments are never printed', async () => {
+    const home = roots(mkdtempSync(join(tmpdir(), 'doctor-configured-plugins-')));
+    const marker = 'marker-6956-s3cret';
+    const command = process.execPath;
+    const args = [`--token=${marker}`];
+    writeFileSync(
+      join(home, 'config.yaml'),
+      JSON.stringify({
+        forge: {
+          plugins: [{ plugin: 'gitea', command, args }],
+          hosts: { [`me:${marker}@b.example`]: { plugin: 'other', command, args } },
+        },
+        chat: {
+          plugins: [
+            { plugin: 'matrix', command, args },
+            { plugin: 'bad', command: 'x' },
+          ],
+        },
+      })
+    );
+    const env = { ARCHON_HOME: home };
+    const results = [
+      await captureCommand(env, () =>
+        doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
+      ),
+      await captureCommand(env, () =>
+        listPlugins({ configPath: join(home, 'config.yaml'), pluginsDir: join(home, 'plugins') })
+      ),
+    ];
+    for (const { stdout, output } of results) {
+      for (const identity of ['gitea', 'other', 'matrix', 'chat.plugins.1', command])
+        expect(stdout).toContain(identity);
+      expect(output).not.toContain(marker);
+    }
   });
 });
 

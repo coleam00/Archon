@@ -6,8 +6,9 @@ import { readRunDispatchMetadata } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /**
- * `key` is the pack key the run recorded at dispatch, as `.archon/packs/<key>.yaml` names
- * it: the folder name for a pack in the project, `owner.plugin` for an installed one.
+ * `key` is the pack key the run recorded at dispatch (`WorkflowPack.key`): the folder name
+ * for a pack in the project, the manifest name for a pack folder given as the source,
+ * `owner.plugin` for an installed one.
  * `workflow` is the workflow's authored `name:`, as the pack's own files and bindings name
  * it, so a project copy and an installed copy of the same pack read the same value.
  * `workflow` alone is local to a pack: another pack may have a workflow of the same name.

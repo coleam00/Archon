@@ -243,7 +243,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog */
+        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -322,15 +322,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     post?: never;
@@ -357,15 +348,6 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -428,15 +410,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     delete?: never;
@@ -488,15 +461,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     delete?: never;
@@ -522,13 +486,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description The user’s stored prefs (raw per-user layer, not merged with config) */
+        /** @description The user’s stored prefs (raw per-user layer, not merged with config), and each one that cannot be used */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UserAiPrefsWithProblems'];
           };
         };
         /** @description Web auth required */
@@ -592,7 +556,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UpdatedUserAiPrefs'];
           };
         };
         /** @description Unknown provider or invalid effort */
@@ -659,7 +623,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UpdatedUserAiPrefs'];
           };
         };
         /** @description Invalid alias name, unknown provider, or invalid effort */
@@ -1101,7 +1065,8 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          limit?: string;
+          /** @description Page size, 1 to 500, default 200. */
+          limit?: number;
         };
         header?: never;
         path: {
@@ -1118,6 +1083,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['MessageListResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -1426,6 +1400,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The path is in no git repository and the request did not set "folder": true */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -1493,56 +1476,7 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    /** Delete a codebase and clean up associated resources */
-    delete: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteCodebaseResponse'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Active container environments or newly registered worktrees require cleanup */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    delete?: never;
     options?: never;
     head?: never;
     /**
@@ -1811,8 +1745,9 @@ export interface paths {
     /** List available workflows */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -1835,7 +1770,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -1868,7 +1803,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch on the definition it will run and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If dispatch would continue an existing run, either declaration is refused before continuation or its fresh fallback. Execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing run: resume it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -1886,22 +1821,22 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Accepted */
+        /** @description Started, continued, or queued behind another turn */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['DispatchResponse'];
+            'application/json': components['schemas']['WorkflowRunLaunchResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a start the dispatch refused */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
           };
         };
         /** @description Authentication required */
@@ -1922,13 +1857,22 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description A start that conflicts with runs the conversation holds */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
+          };
+        };
+        /** @description Server error, or a start that failed before its run existed */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
           };
         };
         /** @description Identity backend unavailable */
@@ -2000,6 +1944,89 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/item': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the open attention item a ref names */
+    get: {
+      parameters: {
+        query: {
+          ref: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['GetAttentionItemResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     put?: never;
@@ -2027,41 +2054,59 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['AnswerAttentionItemBody'];
         };
       };
       responses: {
-        /** @description Answered, or the item already had this answer */
+        /** @description Done, or nothing changed because it already was */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AttentionItemActionResponse'];
+            'application/json': components['schemas']['AnswerAttentionItemResponse'];
           };
         };
-        /** @description Bad request: the answer does not fit the item */
+        /** @description The request does not fit the item */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing the caller may answer has this ref */
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item is closed, moved, takes no answer, or was answered differently */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
           headers: {
             [name: string]: unknown;
           };
@@ -2071,6 +2116,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -2103,32 +2157,59 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['WithdrawAttentionItemBody'];
         };
       };
       responses: {
-        /** @description Withdrawn, or already withdrawn */
+        /** @description Done, or nothing changed because it already was */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AttentionItemActionResponse'];
+            'application/json': components['schemas']['WithdrawAttentionItemResponse'];
           };
         };
-        /** @description The ref names an item a paused run holds, which is answered, not withdrawn */
+        /** @description The request does not fit the item */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description Nothing the caller may withdraw has this ref */
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
         404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
           headers: {
             [name: string]: unknown;
           };
@@ -2136,8 +2217,187 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The ask was already answered or replaced, or the waits met or replaced */
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/label': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or remove labels on the attention wait a ref names */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LabelAttentionItemBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LabelAttentionItemResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/feed': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionFeedBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedResponse'];
+          };
+        };
+        /** @description The cursor is not one this install signed, or the request does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedRefusalError'];
+          };
+        };
+        /** @description No project matches the spec */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionFeedRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
           headers: {
             [name: string]: unknown;
           };
@@ -2162,41 +2422,1064 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/runs/{runId}/attention': {
+  '/api/waits/signal': {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
-    /** Read the attention queue item a run stands for */
-    get: {
+    get?: never;
+    put?: never;
+    /** Signal the event wait a ref names, with optional event data */
+    post: {
       parameters: {
         query?: never;
         header?: never;
-        path: {
-          runId: string;
-        };
+        path?: never;
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SignalEventWaitBody'];
+        };
+      };
       responses: {
-        /** @description The item, or null when the run needs no one now */
+        /** @description Done, or nothing changed because it already was */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['AttentionQueueItemResponse'];
+            'application/json': components['schemas']['SignalEventWaitResponse'];
           };
         };
-        /** @description Not found */
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/base-branch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set a registered project's base branch, or let it follow the remote default */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetProjectBaseBranchBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetProjectBaseBranchResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/remove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a project: its worktrees, its registration, and its managed clone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RemoveProjectBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RemoveProjectResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/triggers/retry': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerRetryBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryResponse'];
+          };
+        };
+        /** @description The request does not name one refused start or one stopped item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may retry a refused start */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryRefusalError'];
+          };
+        };
+        /** @description No receipt has this id, or the ref names no stopped item */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryRefusalError'];
+          };
+        };
+        /** @description The binding was not refused, cannot be retried, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRetryRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel a pending or running run, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CancelRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CancelRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunCancelRefusalError'];
+          };
+        };
+        /** @description The caller may not cancel the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunCancelRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunCancelRefusalError'];
+          };
+        };
+        /** @description A run is not pending or running, is starting, has no owner that answered or could be stopped, or the item names no one run to cancel */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunCancelRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/abandon': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Abandon a run: stop a live owner, record it cancelled, and release its worktrees, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AbandonRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AbandonRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description The caller may not abandon the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Request a pause of a running run at its next node boundary, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['PauseRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PauseRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description The caller may not pause the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/resume': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ResumeRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ResumeRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description The caller may not resume the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description The run's state refuses the resume, and `final` says whether resuming again can work without something else changing the run first; or the item names no one run to resume */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/restart': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a stopped run again from its record, by run id or by item: its workflow, message, inputs, definitions, item, base branch and checkout hand-off */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RestartRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RestartRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The caller may not restart the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/items/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set the run config one item, or every open item of a project, runs on from its next start */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetItemConfigBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetItemConfigResponse'];
+          };
+        };
+        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change the config items run on */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description No project, or no item in it, matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/capacity': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List each resource's limit, where it comes from, its holders and its queue */
+    get: {
+      parameters: {
+        query?: {
+          resource?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListCapacityResponse'];
+          };
+        };
+        /** @description The input does not fit: a resource name and a positive whole number */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description The install config does not read, or cannot take the change; nothing was written */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
         /** @description Server error */
@@ -2218,7 +3501,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/runs/{runId}/attention/labels': {
+  '/api/capacity/set': {
     parameters: {
       query?: never;
       header?: never;
@@ -2227,60 +3510,58 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Set or remove labels on the attention wait a run is paused at */
+    /** Set how many runs a resource admits at once, and admit the starts that now fit */
     post: {
       parameters: {
         query?: never;
         header?: never;
-        path: {
-          runId: string;
-        };
+        path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
-          'application/json': components['schemas']['LabelAttentionBody'];
+          'application/json': components['schemas']['SetCapacityBody'];
         };
       };
       responses: {
-        /** @description Labeled */
+        /** @description Done, or nothing changed because it already was */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LabelAttentionResponse'];
+            'application/json': components['schemas']['SetCapacityResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description The input does not fit: a resource name and a positive whole number */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description Run action forbidden */
+        /** @description Only the operator or an admin may change capacity */
         403: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description Not found */
-        404: {
+        /** @description The install config does not read, or cannot take the change; nothing was written */
+        409: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['CapacityRefusalError'];
           };
         };
-        /** @description The write names an occurrence the run is no longer paused at */
-        409: {
+        /** @description The body is not a JSON document */
+        415: {
           headers: {
             [name: string]: unknown;
           };
@@ -2297,8 +3578,872 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/environments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List every project's active worktrees and the container environments */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListIsolationEnvironmentsResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/cleanup/stale': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove eligible worktrees inactive for a number of days, and containers created that long ago */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CleanupStaleEnvironmentsBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CleanupStaleEnvironmentsResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/cleanup/merged': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CleanupMergedWorktreesBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CleanupMergedWorktreesResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/home/backups': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the backups of the install in a directory */
+    get: {
+      parameters: {
+        query: {
+          from: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListBackupsResponse'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The directory to list, or the backup to restore, does not exist */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    /** Back up the install's database and operator files to a directory */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['BackupHomeBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['BackupHomeResponse'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/home/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Restore the install from a backup (refused while a server holds the store) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RestoreHomeBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RestoreHomeResponse'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The directory to list, or the backup to restore, does not exist */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds/set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Hold new runs on the install, a project or an item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds/allow': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Allow a project or an item through every broader hold that keeps it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AllowHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AllowHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds/lift': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Lift the hold, or the allows, set on the install, a project or an item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LiftHoldBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LiftHoldResponse'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set, allow or lift a hold */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description No registered project matches the project named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Every hold on the install, a project or an item, and every allow through one */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Holds'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HoldRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2378,7 +4523,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A page of a project's items with a run started in a window, each read whole */
+    /** A page of a project's items with a run started in a window, each read without usage coverage */
     get: {
       parameters: {
         query: {
@@ -2391,6 +4536,8 @@ export interface paths {
           states?: string;
           /** @description Keep only the items that count for this pack (standing.pack), by pack key. Ordered and counted as with states. Name it on every page. */
           pack?: string;
+          /** @description true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit. */
+          all?: 'true' | 'false';
         };
         header?: never;
         path?: never;
@@ -2737,13 +4884,14 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
           search?: string;
           after?: string;
           before?: string;
-          limit?: string;
-          offset?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
+          offset?: number | null;
         };
         header?: never;
         path?: never;
@@ -2758,6 +4906,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['DashboardRunsResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -2818,7 +4975,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/runs/{runId}/cancel': {
+  '/api/workflows/runs/{runId}/end-turn': {
     parameters: {
       query?: never;
       header?: never;
@@ -2827,173 +4984,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Cancel a workflow run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Cancelled */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['CancelWorkflowRunResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description No live owner answered, or the owner could not be stopped; the run was not changed */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/resume': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Resume a failed workflow run (dispatches resume on the parent web conversation) */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Resumed */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Resource busy; the run keeps its state */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/signal': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Signal an external event awaited by a paused workflow run; use occurrence for an exact match */
+    /** Record a request to end stalled tool turns without cancelling the run */
     post: {
       parameters: {
         query?: never;
@@ -3005,25 +4996,18 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json':
-            | {
-                event: string;
-                occurrence: string;
-                /** Format: date-time */
-                resumeAt?: string;
-                payload?: unknown;
-              }
-            | {
-                event: string;
-                occurrence?: string;
-                /** Format: date-time */
-                resumeAt: string;
-                payload?: unknown;
-              };
+          'application/json': {
+            stalls: {
+              streamId: string;
+              toolCallId: string;
+              /** Format: date-time */
+              raisedAt: string;
+            }[];
+          };
         };
       };
       responses: {
-        /** @description Signal accepted; the scheduler will resume the workflow shortly */
+        /** @description End-turn request recorded */
         200: {
           headers: {
             [name: string]: unknown;
@@ -3032,7 +5016,7 @@ export interface paths {
             'application/json': components['schemas']['WorkflowRunActionResponse'];
           };
         };
-        /** @description Run is not waiting on this event */
+        /** @description Run has no stalled tools or background work to end */
         400: {
           headers: {
             [name: string]: unknown;
@@ -3059,81 +5043,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/abandon': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Abandon a workflow run (mark as cancelled) */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Abandoned */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Abandonment or worktree release refused; inspect the reported reason */
+        /** @description The run stopped, its stalls changed, or its attention became unreadable */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3154,468 +5064,6 @@ export interface paths {
       };
     };
     delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/approve': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Approve a paused workflow run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['ApproveWorkflowRunBody'];
-        };
-      };
-      responses: {
-        /** @description Approved */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['GateRefusal'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The answer names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/reject': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Reject a paused workflow run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RejectWorkflowRunBody'];
-        };
-      };
-      responses: {
-        /** @description Rejected */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['GateRefusal'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The answer names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/respond': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Resolve a paused workflow run with any of the gate's declared decisions */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RespondWorkflowRunBody'];
-        };
-      };
-      responses: {
-        /** @description Responded */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['GateRefusal'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The answer names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/answer': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Answer a paused attention wait in its declared form */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['AnswerWorkflowRunBody'];
-        };
-      };
-      responses: {
-        /** @description Answered */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The answer names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Get workflow run details with events */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Workflow run detail */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunDetail'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    /** Delete a workflow run, its events and its files */
-    delete: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted; files lists any of its paths still on disk */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteWorkflowRunResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     options?: never;
     head?: never;
     patch?: never;
@@ -3729,9 +5177,10 @@ export interface paths {
       parameters: {
         query?: {
           conversationId?: string;
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
-          limit?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
           mine?: 'true' | 'false';
           open?: 'true' | 'false';
         };
@@ -3750,55 +5199,8 @@ export interface paths {
             'application/json': components['schemas']['WorkflowRunListResponse'];
           };
         };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/by-worker/{platformId}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Look up a workflow run by its worker conversation platform ID */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          platformId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Workflow run */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunByWorkerResponse'];
-          };
-        };
-        /** @description Not found */
-        404: {
+        /** @description Bad request */
+        400: {
           headers: {
             [name: string]: unknown;
           };
@@ -3863,6 +5265,62 @@ export interface paths {
         };
         /** @description Invalid query */
         400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/{runId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get workflow run details with events */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          runId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Workflow run detail */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowRunDetail'];
+          };
+        };
+        /** @description Not found */
+        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -4266,288 +5724,8 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description A trigger file in the install cannot be read, or the store cannot hold run-ended bindings; the error names the file */
+        /** @description The store cannot hold run-ended bindings; the error names the trigger files */
         422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/validate': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Validate a workflow definition without saving */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['ValidateWorkflowBody'];
-        };
-      };
-      responses: {
-        /** @description Validation result */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ValidateWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/{name}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Fetch a single workflow definition */
-    get: {
-      parameters: {
-        query?: {
-          cwd?: string;
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Workflow definition */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['GetWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    /** Save (create or update) a workflow */
-    put: {
-      parameters: {
-        query?: {
-          cwd?: string;
-          source?: 'project' | 'global';
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['SaveWorkflowBody'];
-        };
-      };
-      responses: {
-        /** @description Saved workflow */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['GetWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    post?: never;
-    /** Delete a user-defined workflow */
-    delete: {
-      parameters: {
-        query?: {
-          cwd?: string;
-          source?: 'project' | 'global';
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteWorkflowResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/commands': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** List available command names for the workflow node palette */
-    get: {
-      parameters: {
-        query?: {
-          cwd?: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['CommandListResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
           headers: {
             [name: string]: unknown;
           };
@@ -5039,7 +6217,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/providers/pi/models': {
+  '/api/providers/{id}/models': {
     parameters: {
       query?: never;
       header?: never;
@@ -5047,67 +6225,50 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List Pi's model catalog (cost/reasoning metadata for the tier picker)
-     * @description Best-effort hint surface: returns `{ models: [] }` when the Pi catalog cannot be loaded, never an error — tier/alias saves must not depend on it.
+     * List the models a provider connection offers
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the calling user's connected credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
      */
     get: {
       parameters: {
-        query?: never;
+        query: {
+          scope: components['schemas']['ModelCatalogScope'];
+        };
         header?: never;
-        path?: never;
+        path: {
+          id: string;
+        };
         cookie?: never;
       };
       requestBody?: never;
       responses: {
-        /** @description Pi model catalog (metadata only) */
+        /** @description The provider's answer for the scope; never a credential value */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['PiModelListResponse'];
+            'application/json': components['schemas']['ProviderModelCatalog'];
           };
         };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/providers/opencode/credentials': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Introspect OpenCode's backend providers and auth state
-     * @description Proxies the embedded OpenCode server's provider introspection (catalog, env var names, install-wide connected state). Heavyweight: starts the embedded server when not already running — call on demand from the settings card, never on passive page load (#1955).
-     */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OpenCode backend providers (metadata only, no secrets) */
-        200: {
+        /** @description Web authentication required for the user scope */
+        401: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OpencodeCredentialListResponse'];
+            'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Embedded OpenCode runtime unavailable */
+        /** @description No registered provider has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The web identity could not be resolved */
         503: {
           headers: {
             [name: string]: unknown;
@@ -5120,6 +6281,56 @@ export interface paths {
     };
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/providers/{id}/credential-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check an agent's own login on this machine
+     * @description Runs the provider's native credential check (its CLI login, auth file or environment), which can start the provider process. GET /api/auth/providers never runs it, and reports an agent with no credential Archon can see as `not_checked`.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The provider's answer; never a credential value */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialStatus'];
+          };
+        };
+        /** @description No registered provider has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -5165,6 +6376,83 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/codebases/{id}/forge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A project's repository on its forge: facts, counts and the newest open items */
+    get: {
+      parameters: {
+        query?: {
+          /** @description 'true' reads the forge again instead of answering from a read of the last minute, and later requests get the new answer. */
+          refresh?: 'true' | 'false';
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The forge state. A project with no forge and a failed forge read are states of this resource, not errors. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectForge'];
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Codebase not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be identified */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -5785,6 +7073,7 @@ export interface components {
                 resetAt?: string;
                 evidence: string;
               };
+              failureProvider?: string;
               exitCode?: number;
             }
           | {
@@ -5905,12 +7194,95 @@ export interface components {
             workflow: string;
           };
         };
-    WebPushPayload: {
-      runId: string;
-      workflowName: string;
-      /** @enum {string} */
-      kind: 'gate' | 'attention' | 'terminal';
-    };
+    /** @enum {string} */
+    WorkflowEventType:
+      | 'run_attention_changed'
+      | 'attention_notice_sent'
+      | 'workflow_started'
+      | 'workflow_completed'
+      | 'workflow_failed'
+      | 'workflow_cancelled'
+      | 'workflow_resumed'
+      | 'workflow_unpaused'
+      | 'workflow.run_adopted'
+      | 'workflow.checkout_shared'
+      | 'node_started'
+      | 'node_suspended'
+      | 'node_completed'
+      | 'node_failed'
+      | 'node_skipped'
+      | 'node_skipped_prior_success'
+      | 'node_prior_cache_invalidated'
+      | 'node_always_run_reset'
+      | 'node_retry_scheduled'
+      | 'worktree_setup_started'
+      | 'worktree_setup_completed'
+      | 'worktree_setup_failed'
+      | 'node_deferred_usage'
+      | 'run_budget_work_unit'
+      | 'provider_slot_wait'
+      | 'script_tool_call'
+      | 'loop_iteration_started'
+      | 'loop_iteration_completed'
+      | 'loop_iteration_failed'
+      | 'provider_event'
+      | 'ralph_story_started'
+      | 'ralph_story_completed'
+      | 'approval_requested'
+      | 'approval_received'
+      | 'pause_notice_undelivered'
+      | 'wait_started'
+      | 'wait_continued'
+      | 'wait_signaled'
+      | 'wait_answered'
+      | 'attention_labeled'
+      | 'ask_answered'
+      | 'ask_withdrawn'
+      | 'asks_settled'
+      | 'wait_completed'
+      | 'wait_expired'
+      | 'quota_resume_scheduled'
+      | 'quota_resume_triggered'
+      | 'quota_resume_exhausted'
+      | 'quota_resume_skipped'
+      | 'source_released'
+      | 'operator_paused'
+      | 'workflow_artifact'
+      | 'integration_operation'
+      | 'item_merge_observed'
+      | 'node_session_resumed'
+      | 'node_session_not_continued'
+      | 'container_created'
+      | 'container_stopped'
+      | 'container_resumed'
+      | 'container_destroyed'
+      | 'writeback_requested'
+      | 'writeback_applied'
+      | 'writeback_discarded'
+      | 'evidence_validation_failed'
+      | 'run_budget_refused'
+      | 'workflow_parse_warnings'
+      | 'credential_check_inconclusive'
+      | 'workflow_cleanup_warning'
+      | 'workflow_deprecation_notice'
+      | 'workflow_notice'
+      | 'stall_message'
+      | 'fan_out_instances';
+    WebPushPayload:
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'attention' | 'terminal';
+        }
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'stalled';
+          nodeId: string;
+          tools: string[];
+        };
     RunAttention:
       | {
           /** @enum {string} */
@@ -5938,22 +7310,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          kind: 'awaiting_response';
-          runId: string;
-          respondTo: {
-            runId: string;
-            nodeId: string;
-          };
-          message: string;
-          occurrence: string;
-        }
-      | {
-          /** @enum {string} */
           kind: 'attention';
           runId: string;
           nodeId: string;
           message: string;
           occurrence: string;
+          ref: string;
           /** @enum {string} */
           form: 'message' | 'approval' | 'select' | 'multi_select';
           options: {
@@ -5981,13 +7343,6 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          kind: 'blocked_on_child';
-          runId: string;
-          childRunId: string;
-          nodeId: string;
-        }
-      | {
-          /** @enum {string} */
           kind: 'blocked_on_children';
           runId: string;
           nodeId: string;
@@ -6001,8 +7356,8 @@ export interface components {
           reason:
             | 'malformed_tool_call_attention'
             | 'malformed_gate'
-            | 'unrecognized_gate_type'
-            | 'child_pointer_missing'
+            | 'removed_approval_gate'
+            | 'wait_without_pause_id'
             | 'child_run_missing'
             | 'child_chain_too_deep'
             | 'source_release_not_continued'
@@ -6018,6 +7373,41 @@ export interface components {
           /** Format: date-time */
           at: string | null;
         };
+    StartCause:
+      | {
+          /** @enum {string} */
+          kind: 'run_ended';
+          runId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'run_failed';
+          runId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'asks_settled';
+          runId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'run_fired';
+          runId: string;
+          node: string | null;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'restart';
+          runId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'receipt';
+          receiptId: string;
+          sourceInstanceId: string;
+        };
     AuthStatusResponse: {
       enabled: boolean;
       /** @enum {string} */
@@ -6032,6 +7422,7 @@ export interface components {
     };
     Error: {
       error: string;
+      detail?: string;
     };
     GithubDevicePollResponse: {
       /** @enum {string} */
@@ -6062,14 +7453,23 @@ export interface components {
       kind: 'api_key' | 'oauth';
       label: string | null;
     };
-    AgentCredentials: {
-      id: string;
-      displayName: string;
-      /** @enum {string} */
-      catalog: 'static' | 'dynamic';
-      ready: boolean;
-      credentials: components['schemas']['AgentCredentialStatus'][];
-    };
+    AgentCredentials:
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'static';
+          /** @enum {string} */
+          readiness: 'ready' | 'not_checked';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        }
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'dynamic';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        };
     AgentCredentialStatus: {
       vendor: string;
       displayName: string;
@@ -6119,13 +7519,14 @@ export interface components {
       sessionId: string;
       code?: string;
     };
-    UserAiPrefs: {
+    UserAiPrefsWithProblems: {
       tiers?: components['schemas']['UserTiersConfig'];
       aliases?: {
         [key: string]: components['schemas']['TierEntry'];
       };
       defaultProvider?: string;
       defaultModel?: string;
+      problems?: components['schemas']['UserAiPrefProblem'][];
     };
     UserTiersConfig: {
       small?: components['schemas']['TierEntry'];
@@ -6137,6 +7538,30 @@ export interface components {
       model: string;
       /** @enum {string} */
       effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+    };
+    UserAiPrefProblem: {
+      /** @enum {string} */
+      part: 'tiers' | 'aliases' | 'default';
+      name?: string;
+      problem: string;
+    };
+    UpdatedUserAiPrefs: {
+      tiers?: components['schemas']['UserTiersConfig'];
+      aliases?: {
+        [key: string]: components['schemas']['TierEntry'];
+      };
+      defaultProvider?: string;
+      defaultModel?: string;
+      dropped?:
+        | {
+            /** @enum {string} */
+            kind: 'entries';
+            names: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'all';
+          };
     };
     UpdateUserTiersBody: {
       tiers: {
@@ -6169,6 +7594,14 @@ export interface components {
           effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
         } | null;
       };
+    };
+    UserAiPrefs: {
+      tiers?: components['schemas']['UserTiersConfig'];
+      aliases?: {
+        [key: string]: components['schemas']['TierEntry'];
+      };
+      defaultProvider?: string;
+      defaultModel?: string;
     };
     UpdateUserDefaultBody: {
       provider: string | null;
@@ -6269,6 +7702,10 @@ export interface components {
     InspectBaseBranchResponse:
       | {
           /** @enum {string} */
+          kind: 'registered';
+        }
+      | {
+          /** @enum {string} */
           kind: 'folder';
         }
       | {
@@ -6298,9 +7735,6 @@ export interface components {
     RenameCodebaseBody: {
       name: string;
     };
-    DeleteCodebaseResponse: {
-      success: boolean;
-    };
     CodebaseEnvVarsResponse: {
       keys: string[];
     };
@@ -6317,25 +7751,15 @@ export interface components {
       errors?: components['schemas']['WorkflowLoadError'][];
     };
     WorkflowListEntry: {
-      workflow: components['schemas']['WorkflowDefinition'];
+      workflow: components['schemas']['WorkflowListDefinition'];
       source: components['schemas']['WorkflowSource'];
       parseWarnings?: string[];
     };
-    WorkflowDefinition: {
+    WorkflowListDefinition: {
       name: string;
       description: string;
       provider?: string;
       model?: string | string[];
-      /** @enum {string} */
-      modelReasoningEffort?:
-        | 'minimal'
-        | 'low'
-        | 'medium'
-        | 'high'
-        | 'xhigh'
-        | 'max'
-        | 'ultra'
-        | 'persistent';
       /** @enum {string} */
       webSearchMode?: 'disabled' | 'cached' | 'live';
       /** @enum {string} */
@@ -6407,6 +7831,8 @@ export interface components {
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
         };
       };
       returns?: string;
@@ -6468,7 +7894,7 @@ export interface components {
           };
         }[];
       };
-      nodes: components['schemas']['DagNode'][];
+      nodes: components['schemas']['WorkflowListNode'][];
       result?: {
         outcome?: string;
         asks?: string;
@@ -6486,403 +7912,31 @@ export interface components {
         summary?: string;
       };
     };
-    DagNode: {
+    WorkflowListNode: {
       id: string;
-      description?: string;
-      display?: {
-        label: string;
-        text?: string;
-      };
+      kind: components['schemas']['WorkflowNodeKind'];
       depends_on?: string[];
-      when?: string;
-      /** @enum {string} */
-      trigger_rule?: 'all_success' | 'one_success' | 'none_failed_min_one_success' | 'all_done';
-      model?: string | string[];
-      provider?: string;
-      context?:
-        | ('fresh' | 'shared' | 'same')
-        | {
-            resume: string;
-          };
-      output_format?: {
-        [key: string]: unknown;
-      };
-      allowed_tools?: string[];
-      denied_tools?: string[];
-      idle_timeout?: number;
-      retry?: {
-        max_attempts: number;
-        delay_ms?: number;
-        /** @enum {string} */
-        on_error?: 'transient' | 'schema_unmet' | 'all';
-      };
-      hooks?: {
-        PreToolUse?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PostToolUse?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PostToolUseFailure?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Notification?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        UserPromptSubmit?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SessionStart?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SessionEnd?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Stop?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SubagentStart?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SubagentStop?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PreCompact?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PermissionRequest?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Setup?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        TeammateIdle?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        TaskCompleted?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Elicitation?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        ElicitationResult?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        ConfigChange?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        WorktreeCreate?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        WorktreeRemove?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        InstructionsLoaded?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-      };
-      mcp?:
-        | string
-        | {
-            path: string;
-            optional?: boolean;
-          };
-      skills?: (
-        | string
-        | {
-            name: string;
-            optional?: boolean;
-          }
-      )[];
-      plugins?: string[];
-      agents?: {
-        [key: string]: {
-          description: string;
-          prompt: string;
-          model?: string;
-          tools?: string[];
-          disallowedTools?: string[];
-          skills?: string[];
-          maxTurns?: number;
-        };
-      };
-      tools?: {
-        [key: string]: {
-          description: string;
-          script: string;
-          input_schema: {
-            [key: string]: unknown;
-          };
-          output_schema: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-          deps?: string[];
-        };
-      };
-      pi?: {
-        enableExtensions?: boolean;
-        interactive?: boolean;
-        extensionFlags?: {
-          [key: string]: boolean | string;
-        };
-      };
-      /** @enum {string} */
-      effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-      maxBudgetUsd?: number;
-      systemPrompt?: string;
-      fallbackModel?: string;
-      settingSources?: ('project' | 'user')[];
-      betas?: string[];
-      sandbox?: {
-        enabled?: boolean;
-        autoAllowBashIfSandboxed?: boolean;
-        allowUnsandboxedCommands?: boolean;
-        network?: {
-          allowedDomains?: string[];
-          allowManagedDomainsOnly?: boolean;
-          allowUnixSockets?: string[];
-          allowAllUnixSockets?: boolean;
-          allowLocalBinding?: boolean;
-          httpProxyPort?: number;
-          socksProxyPort?: number;
-        } & {
-          [key: string]: unknown;
-        };
-        filesystem?: {
-          allowWrite?: string[];
-          denyWrite?: string[];
-          denyRead?: string[];
-        } & {
-          [key: string]: unknown;
-        };
-        ignoreViolations?: {
-          [key: string]: string[];
-        };
-        enableWeakerNestedSandbox?: boolean;
-        enableWeakerNetworkIsolation?: boolean;
-        excludedCommands?: string[];
-        ripgrep?: {
-          command: string;
-          args?: string[];
-        } & {
-          [key: string]: unknown;
-        };
+      loop_group?: {
+        nodes: components['schemas']['WorkflowListNode'][];
       } & {
         [key: string]: unknown;
       };
-      always_run?: boolean;
-      mutates_checkout?: boolean;
-      persist_session?: boolean;
-      output_type?: string;
-      command?: string;
-      with?: unknown;
-      prompt?: string;
-      bash?: string;
-      timeout?: number;
-      /** @enum {string} */
-      on_timeout?: 'skip';
-      loop?: {
-        until?: string;
-        max_iterations: number;
-        /** @enum {string} */
-        on_exhausted?: 'fail' | 'complete';
-        /** @default false */
-        fresh_context: boolean;
-        until_bash?: string;
-        interactive?: boolean;
-        gate_message?: string;
-        signal_completes?: boolean;
-        prompt?: string;
-        command?: string;
-        until_field?: string;
-      };
-      loop_group?: {
-        until?: string;
-        max_iterations: number;
-        /** @enum {string} */
-        on_exhausted?: 'fail' | 'complete';
-        /** @default false */
-        fresh_context: boolean;
-        until_bash?: string;
-        interactive?: boolean;
-        gate_message?: string;
-        signal_completes?: boolean;
-        nodes: components['schemas']['DagNode'][];
-      };
-      approval?: {
-        message: string;
-        decisions?: {
-          id: string;
-          label?: string;
-        }[];
-        capture_response?: boolean;
-        on_reject?: {
-          prompt: string;
-          max_attempts?: number;
-        };
-      };
-      wait?:
-        | {
-            duration_ms: number;
-          }
-        | {
-            until: string;
-          }
-        | {
-            event: string;
-            deadline_ms: number;
-          }
-        | {
-            attention: string;
-            /** @enum {string} */
-            form?: 'message' | 'approval' | 'select' | 'multi_select';
-            options?:
-              | {
-                  id: string;
-                  label?: string;
-                  does?: string;
-                  value?: unknown;
-                }[]
-              | string;
-            recommendation?:
-              | {
-                  option: string;
-                  why: string;
-                  /** @enum {string} */
-                  confidence?: 'low' | 'medium' | 'high';
-                }
-              | string;
-            labels?: {
-              [key: string]: string;
-            };
-            other?: boolean;
-          };
-      cancel?: string;
-      script?: string;
-      /** @enum {string} */
-      runtime?: 'bun' | 'uv';
-      deps?: string[];
-      include?: string;
-      fan_out?: {
-        items: string;
-        as?: string;
-        /** @default 5 */
-        max_parallel: number | 'all';
-        /**
-         * @default all_done
-         * @enum {string}
-         */
-        join: 'all_success' | 'all_done' | 'first_success';
-      };
-      workflow?: string;
-      input?: string;
-      /** @enum {string} */
-      isolation?: 'inherit' | 'worktree';
-    } & (
-      | {
-          /** @enum {string} */
-          include?: never;
-        }
-      | {
-          include: string;
-          fan_out?: {
-            items: string;
-            as: string;
-            /** @default 5 */
-            max_parallel: number;
-            /**
-             * @default all_done
-             * @enum {string}
-             */
-            join: 'all_success' | 'all_done' | 'first_success';
-          };
-        }
-    );
+    } & {
+      [key: string]: unknown;
+    };
+    /** @enum {string} */
+    WorkflowNodeKind:
+      | 'command'
+      | 'prompt'
+      | 'bash'
+      | 'script'
+      | 'loop'
+      | 'loop_group'
+      | 'approval'
+      | 'wait'
+      | 'workflow'
+      | 'cancel'
+      | 'compose_fan_out';
     /** @enum {string} */
     WorkflowSource: 'project' | 'bundled' | 'global' | 'installed';
     WorkflowLoadError: {
@@ -6892,6 +7946,39 @@ export interface components {
       /** @enum {string} */
       errorType: 'read_error' | 'parse_error' | 'validation_error';
     };
+    WorkflowBadRequest: components['schemas']['Error'] & {
+      /**
+       * @description Why the cwd was refused: missing, or in no registered project
+       * @enum {string}
+       */
+      code?: 'CWD_REQUIRED' | 'INVALID_CWD';
+    };
+    WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
+      runId?: string;
+    };
+    WorkflowRunLaunchError: {
+      error: string;
+      detail?: string;
+      refusal?: components['schemas']['StartRefusal'];
+    };
+    StartRefusal:
+      | {
+          /** @enum {string} */
+          kind: 'missing_inputs';
+          inputs: string[];
+        }
+      | {
+          /** @enum {string} */
+          kind:
+            | 'no_project'
+            | 'workflow_unavailable'
+            | 'gate_refused'
+            | 'continuation_refused'
+            | 'resume_offered'
+            | 'access_refused'
+            | 'source_unavailable'
+            | 'start_failed';
+        };
     /** @description Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive. */
     WorkflowRunLaunchJson: {
       conversationId: string;
@@ -6910,6 +7997,11 @@ export interface components {
       config?: components['schemas']['WorkflowRunLaunchConfig'];
       adopt_run_id?: string;
       supersedes_run_id?: string;
+      /**
+       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
+       * @enum {string}
+       */
+      configPath?: never;
     };
     /** @description Sparse raw run configuration. Use assistant or defaultAssistant, never both. Provider names, model presets and assistants settings are validated against the live provider registry. */
     WorkflowRunLaunchConfig: {
@@ -6950,9 +8042,6 @@ export interface components {
       workflows?: {
         toolCallAttentionMs?: number;
         autoResumeOnQuotaReset?: boolean;
-        quotaFallbackDelayMs?: number;
-        quotaMaxAttempts?: number;
-        quotaDeadlineMs?: number;
       };
       defaultAssistant?: string;
       docs?: {
@@ -6962,6 +8051,7 @@ export interface components {
         [key: string]: string;
       };
     };
+    /** @description Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive. */
     WorkflowRunLaunchMultipart: {
       conversationId: string;
       message: string;
@@ -6973,6 +8063,13 @@ export interface components {
       aliases?: string;
       /** @description JSON encoding of WorkflowRunLaunchConfig. */
       config?: string;
+      adopt_run_id?: string;
+      supersedes_run_id?: string;
+      /**
+       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
+       * @enum {string}
+       */
+      configPath?: never;
       /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
       files?: string[];
     };
@@ -6981,6 +8078,9 @@ export interface components {
       items: components['schemas']['AttentionQueueItem'][];
       answerRefusals: {
         [key: string]: string;
+      };
+      lines: {
+        [key: string]: string[];
       };
       degraded?: {
         /** @enum {string} */
@@ -7067,18 +8167,19 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       codebase_name: string | null;
+      item_key: string | null;
+      item_title: string | null;
       platform_type: string | null;
       worker_platform_id: string | null;
       parent_platform_id: string | null;
       active_nodes: string[];
-      current_step_name: string | null;
-      total_steps: number | null;
-      /** @enum {string|null} */
-      current_step_status: 'running' | 'completed' | 'failed' | null;
-      agents_completed: number | null;
-      agents_failed: number | null;
-      agents_total: number | null;
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -7108,11 +8209,14 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
        */
       owner_observation: 'reachable' | 'unreachable' | 'unknown' | null;
+      progress: components['schemas']['RunProgress'];
     };
     WorkflowRunMetadata: {
       tool_call_attention?: {
@@ -7130,573 +8234,10 @@ export interface components {
         raisedAt: string;
         thresholdMs: number;
       }[];
-      approval?: {
-        nodeId: string;
-        pauseId?: string;
-        message: string;
-        /** @enum {string} */
-        type?: 'approval' | 'interactive_loop' | 'writeback' | 'child_workflow' | 'fan_out';
-        childRunId?: string;
-        childRunIds?: string[];
-        unspawnedItems?: number;
-        bodyGateId?: string;
-        iteration?: number;
-        sessionId?: string | null;
-        sessionProvider?: string | null;
-        bodySessionCursors?: {
-          [key: string]: {
-            sessionId: string;
-            provider: string;
-            model?: string;
-          };
-        };
-        bodySessionCursorAncestry?: {
-          [key: string]: {
-            [key: string]: {
-              sessionId: string;
-              provider: string;
-              model?: string;
-            };
-          };
-        };
-        captureResponse?: boolean;
-        onRejectPrompt?: string;
-        onRejectMaxAttempts?: number;
-        /** @enum {string|null} */
-        resolved?: 'approved' | 'rejected' | null;
-        answeredVia?: string;
-        answeredAt?: string;
-        completionSignaled?: boolean | null;
-        signaledOutput?: string | null;
-        signaledStructuredOutput?: unknown;
-        iterationOutput?: string;
-        signaledTokens?: {
-          input: number;
-          output: number;
-          cacheRead?: number;
-          cacheWrite?: number;
-          /** @enum {boolean} */
-          cachePartial?: true;
-          total?: number;
-          cost?: number;
-          calls?: {
-            responseId?: string;
-            provider?: string;
-            model?: string;
-            input: number;
-            output: number;
-            cacheRead?: number;
-            cacheWrite?: number;
-          }[];
-          /** @enum {boolean} */
-          callsPartial?: true;
-        } | null;
-        signaledCostUsd?: number | null;
-        execution?: {
-          runId: string;
-          path: string;
-          node:
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'agent';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-                source:
-                  | {
-                      /** @enum {string} */
-                      kind: 'inline';
-                    }
-                  | {
-                      /** @enum {string} */
-                      kind: 'command';
-                      name: string;
-                    };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'exec';
-                /** @enum {string} */
-                runtime: 'sh' | 'bun' | 'uv';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'loop';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-                command?: string;
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'loop_group';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'gate';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'halt';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'wait';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'workflow';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-                /** @enum {boolean} */
-                fanOut?: true;
-              }
-            | {
-                id: string;
-                /** @enum {string} */
-                kind: 'compose_fan_out';
-                composed?: {
-                  nodeId: string;
-                  workflow: string;
-                  includes: string[];
-                };
-              }
-            | {
-                /** @enum {string} */
-                kind: 'compose_fan_out_instance';
-                id: string;
-              };
-          invocation: {
-            id: string;
-            /** Format: date-time */
-            startedAt: string;
-            loopPath: {
-              groupId: string;
-              iteration: number;
-            }[];
-            fanOutPath?: {
-              scope: string;
-              identity: string;
-            }[];
-            checkoutStart?:
-              | {
-                  /** @enum {string} */
-                  kind: 'git';
-                  /** Format: date-time */
-                  sampledAt: string;
-                  commit: string | null;
-                  tree: string | null;
-                  worktree:
-                    | {
-                        /** @enum {string} */
-                        status: 'clean';
-                      }
-                    | {
-                        /** @enum {string} */
-                        status: 'dirty';
-                        /** @enum {string} */
-                        content: 'complete' | 'incomplete';
-                        staged: number;
-                        unstaged: number;
-                        untracked: number;
-                        manifest: {
-                          pointer: {
-                            /** @enum {string} */
-                            type: 'archon_artifact';
-                            run_id: string;
-                            path: string;
-                          };
-                          sha256: string;
-                          entries: number;
-                        };
-                      };
-                  cutFromCommit?: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'not_git';
-                  /** Format: date-time */
-                  sampledAt: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'unavailable';
-                  /** Format: date-time */
-                  sampledAt: string;
-                  /** @enum {string} */
-                  reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
-                };
-          };
-          attempt: {
-            id: string;
-            /** Format: date-time */
-            startedAt: string;
-            checkoutStart?:
-              | {
-                  /** @enum {string} */
-                  kind: 'git';
-                  /** Format: date-time */
-                  sampledAt: string;
-                  commit: string | null;
-                  tree: string | null;
-                  worktree:
-                    | {
-                        /** @enum {string} */
-                        status: 'clean';
-                      }
-                    | {
-                        /** @enum {string} */
-                        status: 'dirty';
-                        /** @enum {string} */
-                        content: 'complete' | 'incomplete';
-                        staged: number;
-                        unstaged: number;
-                        untracked: number;
-                        manifest: {
-                          pointer: {
-                            /** @enum {string} */
-                            type: 'archon_artifact';
-                            run_id: string;
-                            path: string;
-                          };
-                          sha256: string;
-                          entries: number;
-                        };
-                      };
-                  cutFromCommit?: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'not_git';
-                  /** Format: date-time */
-                  sampledAt: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'unavailable';
-                  /** Format: date-time */
-                  sampledAt: string;
-                  /** @enum {string} */
-                  reason: 'git_failed' | 'unsupported_backend' | 'probe_failed';
-                };
-          };
-          binding: {
-            provider?: string;
-            model?: {
-              requested?: string;
-              resolved:
-                | {
-                    /** @enum {string} */
-                    source: 'provider';
-                    value: string;
-                  }
-                | {
-                    /** @enum {string} */
-                    source: 'unavailable';
-                    /** @enum {string} */
-                    reason:
-                      | 'unsupported'
-                      | 'not_reported'
-                      | 'unknown'
-                      | 'not_applicable'
-                      | 'invalid'
-                      | 'incomplete';
-                  };
-            };
-            /** @enum {string} */
-            tier?: 'small' | 'medium' | 'large';
-            /** @enum {string} */
-            effort?:
-              | 'minimal'
-              | 'low'
-              | 'medium'
-              | 'high'
-              | 'xhigh'
-              | 'max'
-              | 'ultra'
-              | 'persistent';
-            sessionPreview?: string;
-            /** @enum {string} */
-            sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
-          };
-          timing: {
-            /** Format: date-time */
-            startedAt: string;
-            durationMs?: number;
-          };
-          spend: {
-            tokens:
-              | {
-                  /** @enum {string} */
-                  source: 'provider';
-                  value: {
-                    input: number;
-                    output: number;
-                    cacheRead?: number;
-                    cacheWrite?: number;
-                    /** @enum {boolean} */
-                    cachePartial?: true;
-                    total?: number;
-                    cost?: number;
-                    calls?: {
-                      responseId?: string;
-                      provider?: string;
-                      model?: string;
-                      input: number;
-                      output: number;
-                      cacheRead?: number;
-                      cacheWrite?: number;
-                    }[];
-                    /** @enum {boolean} */
-                    callsPartial?: true;
-                  };
-                }
-              | {
-                  /** @enum {string} */
-                  source: 'unavailable';
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete';
-                };
-            costUsd:
-              | {
-                  /** @enum {string} */
-                  source: 'provider';
-                  value: number;
-                  /** @enum {boolean} */
-                  partial?: true;
-                }
-              | {
-                  /** @enum {string} */
-                  source: 'unavailable';
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete';
-                };
-            stopReason:
-              | {
-                  /** @enum {string} */
-                  source: 'provider';
-                  value: string;
-                }
-              | {
-                  /** @enum {string} */
-                  source: 'unavailable';
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete';
-                };
-            numTurns:
-              | {
-                  /** @enum {string} */
-                  source: 'provider';
-                  value: number;
-                }
-              | {
-                  /** @enum {string} */
-                  source: 'unavailable';
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete';
-                };
-          };
-          /** @enum {string} */
-          accounting: 'node' | 'aggregate' | 'instance' | 'amendment';
-          lifecycle:
-            | {
-                /** @enum {string} */
-                status: 'started';
-              }
-            | {
-                /** @enum {string} */
-                status: 'completed';
-              }
-            | {
-                /** @enum {string} */
-                status: 'failed';
-                error: string;
-                /** @enum {boolean} */
-                retryable?: false;
-                /** @enum {string} */
-                failureKind?:
-                  | 'fatal'
-                  | 'transient'
-                  | 'unknown'
-                  | 'rate_limited'
-                  | 'overloaded'
-                  | 'timeout'
-                  | 'exec_failed'
-                  | 'output_contract'
-                  | 'schema_unmet'
-                  | 'max_iterations'
-                  | 'child_failed'
-                  | 'cancelled'
-                  | 'config'
-                  | 'outcome_unknown';
-                providerFailure?: {
-                  /** @enum {string} */
-                  class:
-                    | 'auth'
-                    | 'quota_exhausted'
-                    | 'budget_exceeded'
-                    | 'misconfigured'
-                    | 'rate_limited'
-                    | 'overloaded'
-                    | 'transient'
-                    | 'schema_unmet'
-                    | 'unknown';
-                  retryAfterMs?: number;
-                  /** Format: date-time */
-                  resetAt?: string;
-                  evidence: string;
-                };
-                exitCode?: number;
-              }
-            | {
-                /** @enum {string} */
-                status: 'skipped';
-                /** @enum {string} */
-                reason:
-                  | 'prior_success'
-                  | 'when_condition'
-                  | 'when_condition_parse_error'
-                  | 'trigger_rule'
-                  | 'timeout';
-                cause:
-                  | {
-                      /** @enum {string} */
-                      kind: 'condition';
-                      expr: string;
-                      boundary?: {
-                        includeId: string;
-                        workflow: string;
-                      };
-                    }
-                  | {
-                      /** @enum {string} */
-                      kind: 'condition_parse_error';
-                      expr: string;
-                      boundary?: {
-                        includeId: string;
-                        workflow: string;
-                      };
-                    }
-                  | {
-                      /** @enum {string} */
-                      kind: 'timeout';
-                      boundary?: {
-                        includeId: string;
-                        workflow: string;
-                      };
-                    }
-                  | {
-                      /** @enum {string} */
-                      kind: 'upstream_failed';
-                      origin: string;
-                      boundary?: {
-                        includeId: string;
-                        workflow: string;
-                      };
-                    }
-                  | {
-                      /** @enum {string} */
-                      kind: 'upstream_skipped';
-                      origin: string;
-                      boundary?: {
-                        includeId: string;
-                        workflow: string;
-                      };
-                    };
-              }
-            | {
-                /** @enum {string} */
-                status: 'suspended';
-                point:
-                  | ('approval' | 'interactive_loop' | 'writeback' | 'child_workflow' | 'fan_out')
-                  | 'wait';
-              };
-        };
-        commandSnapshot?: string | null;
-      } & (
-        | {
-            /** @enum {boolean} */
-            decisionsAuthored: true;
-            decisions: {
-              id: string;
-              label?: string;
-            }[];
-          }
-        | {
-            /** @enum {boolean} */
-            decisionsAuthored?: false;
-            decisions?: {
-              id: string;
-              label?: string;
-            }[];
-          }
-      );
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
     } & {
       [key: string]: unknown;
@@ -7801,6 +8342,18 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          owner: 'node';
+          nodeId: string;
+          /** @enum {string} */
+          kind: 'children';
+          pauseId: string;
+          /** Format: date-time */
+          waitingSince: string;
+          childRunIds: string[];
+          unspawnedItems?: number;
+        }
+      | {
+          /** @enum {string} */
           owner: 'loop_group';
           nodeId: string;
           bodyWaitId: string;
@@ -7812,6 +8365,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -7820,6 +8380,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -7844,6 +8411,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -7852,6 +8426,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -7880,6 +8461,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -7888,6 +8476,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -7961,460 +8556,755 @@ export interface components {
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
     };
+    CancelledByNodeMetadata: {
+      node_id: string;
+      reason: string;
+    };
+    /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
+    StartWait: {
+      /** @enum {string} */
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+      heldBy?: string;
+      /** Format: date-time */
+      since: string;
+    };
+    /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
+    RunProgress: {
+      steps: {
+        node_id: string;
+        /** @enum {string} */
+        state: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+        /** Format: date-time */
+        started_at?: string;
+        duration_ms?: number;
+        /** @enum {boolean} */
+        command?: true;
+        provider?: string;
+        model?: string;
+        /** @enum {string} */
+        tier?: 'small' | 'medium' | 'large';
+        /** @enum {string} */
+        effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+      }[];
+      last_observed_at: string | null;
+      silent_by_design: boolean;
+      last_message: {
+        node_id: string;
+        at: string;
+        text: string;
+        /** @enum {boolean} */
+        truncated?: true;
+      } | null;
+      branch: string | null;
+      base_branch: string | null;
+    } | null;
     AttentionQueueItem:
-      | {
-          /** @enum {string} */
-          kind: 'attention';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run?: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-            occurrence: string;
-          };
-          message: string;
-          /** @enum {string} */
-          form: 'message' | 'approval' | 'select' | 'multi_select';
-          options: {
-            id: string;
-            label?: string;
-            does?: string;
-            value?: unknown;
-            cost?: string;
-          }[];
-          /** @enum {boolean} */
-          other?: true;
-          recommendation?: {
-            option: string;
-            why: string;
-            /** @enum {string} */
-            confidence?: 'low' | 'medium' | 'high';
-          };
-          noRecommendation?: string;
-          context?: string;
-          artifacts?: {
-            /** @enum {string} */
-            type: 'archon_artifact';
-            run_id: string;
-            path: string;
-          }[];
-          askedIn?: {
-            runId: string;
-            workflow: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'awaiting_response';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-            occurrence: string;
-          };
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'usage_limit';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-          };
-          /** Format: date-time */
-          resetAt: string;
-          provider?: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'unreadable';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-          };
-          /** @enum {string} */
-          reason:
-            | 'malformed_tool_call_attention'
-            | 'malformed_gate'
-            | 'unrecognized_gate_type'
-            | 'child_pointer_missing'
-            | 'child_run_missing'
-            | 'child_chain_too_deep'
-            | 'source_release_not_continued'
-            | 'continuation_given_up';
-          detail: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'owner_lost';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-          };
-          /** @enum {string} */
-          observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          start?: {
-            requestId: string;
-            hostId: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'overdue_wait';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          waitingIn: {
-            runId: string;
-            workflow: string;
-          };
-          waits: {
-            event: string;
-            about: string;
-          }[];
-          /** Format: date-time */
-          deadline: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'stopped';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          stoppedIn: {
-            runId: string;
-            workflow: string;
-            outcome: string | null;
-          };
-          summary: string | null;
-          limit?: {
-            name: string;
-            starts: number;
-            granted: number;
-            used: number;
-            bindingId: string;
-            workflow: string;
-          };
-          refused?: {
-            receiptId: string;
-            bindingId: string;
-            workflow: string;
-            /** @enum {string} */
-            reason:
-              | 'checkout_refused'
-              | 'inputs_unmapped'
-              | 'link_refused'
-              | 'no_default_provider'
-              | 'file_setting_missing'
-              | 'run_as_user_failed'
-              | 'run_configuration_failed'
-              | 'launch_preparation_failed';
-            refusedAt: string;
-            fileSetting?: {
-              setting: string;
-              path: string;
-              /** @enum {string} */
-              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-            };
-          }[];
-          failed?: {
-            error: string | null;
-            outcomeUnknown?: string[];
-          };
-          checkout: string | null;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'refused_start';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            receiptId: string;
-            bindingId: string;
-            hostId: string | null;
-            workflow: string | null;
-            itemKey: string;
-            reason: string;
-            limit?: {
-              name: string;
-              starts: number;
-              granted: number;
-              used: number;
-              bindingId: string;
-              workflow: string;
-            };
-            fileSetting?: {
-              setting: string;
-              path: string;
-              /** @enum {string} */
-              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-            };
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'preparation_lost';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            receiptId: string;
-            bindingId: string;
-            hostId: string | null;
-            workflow: string | null;
-            itemKey: string | null;
-            ownerId: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'unreadable_start';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            requestId: string;
-            resource: string;
-            hostId: string;
-            behind: number;
-          };
+      | components['schemas']['AttentionQueueAttentionItem']
+      | components['schemas']['AttentionQueueUsageLimitItem']
+      | components['schemas']['AttentionQueueStalledItem']
+      | components['schemas']['AttentionQueueUnreadableItem']
+      | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueOverdueWaitItem']
+      | components['schemas']['AttentionQueueStoppedItem']
+      | components['schemas']['AttentionQueueRunFailedItem']
+      | components['schemas']['AttentionQueueRefusedStartItem']
+      | components['schemas']['AttentionQueuePreparationLostItem']
+      | components['schemas']['AttentionQueueUnreadableStartItem']
+      | components['schemas']['AttentionQueueUsageLimitedStartItem']
+      | components['schemas']['AttentionQueueNoWakerItem']
+      | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
+    AttentionQueueAttentionItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attention';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run?: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
         };
+        node: string;
+        occurrence: string;
+      };
+      message: string;
+      /** @enum {string} */
+      form: 'message' | 'approval' | 'select' | 'multi_select';
+      options: {
+        id: string;
+        label?: string;
+        does?: string;
+        value?: unknown;
+        cost?: string;
+      }[];
+      /** @enum {boolean} */
+      other?: true;
+      recommendation?: {
+        option: string;
+        why: string;
+        /** @enum {string} */
+        confidence?: 'low' | 'medium' | 'high';
+      };
+      noRecommendation?: string;
+      context?: string;
+      artifacts?: {
+        /** @enum {string} */
+        type: 'archon_artifact';
+        run_id: string;
+        path: string;
+      }[];
+      askedIn?: {
+        runId: string;
+        workflow: string;
+      };
+    };
+    AttentionQueueUsageLimitItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'usage_limit';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+        node: string;
+      };
+      /** Format: date-time */
+      resetAt: string;
+      provider?: string;
+    };
+    AttentionQueueStalledItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stalled';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+        node: string;
+      };
+      provider?: string;
+      /** Format: date-time */
+      quietSince: string;
+      calls: {
+        toolCallId: string;
+        name: string;
+        title?: string;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        lastProgressAt: string;
+      }[];
+    };
+    AttentionQueueUnreadableItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unreadable';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      /** @enum {string} */
+      reason:
+        | 'malformed_tool_call_attention'
+        | 'malformed_gate'
+        | 'removed_approval_gate'
+        | 'wait_without_pause_id'
+        | 'child_run_missing'
+        | 'child_chain_too_deep'
+        | 'source_release_not_continued'
+        | 'continuation_given_up';
+      detail: string;
+    };
+    AttentionQueueOwnerLostItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'owner_lost';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      /** @enum {string} */
+      observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      start?: {
+        requestId: string;
+        hostId: string;
+      };
+    };
+    AttentionQueueOverdueWaitItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'overdue_wait';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      waitingIn: {
+        runId: string;
+        workflow: string;
+      };
+      waits: {
+        event: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
+      }[];
+      /** Format: date-time */
+      deadline: string;
+    };
+    AttentionQueueStoppedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stopped';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      stoppedIn: {
+        runId: string;
+        workflow: string;
+        outcome: string | null;
+      };
+      summary: string | null;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+        receiptId?: string;
+      };
+      refused?: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string;
+        /** @enum {string} */
+        reason:
+          | 'checkout_refused'
+          | 'inputs_unmapped'
+          | 'link_refused'
+          | 'no_default_provider'
+          | 'file_setting_missing'
+          | 'run_as_user_failed'
+          | 'run_configuration_failed'
+          | 'launch_preparation_failed';
+        refusedAt: string;
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+      }[];
+      handOffIncomplete?: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+      cause?: string;
+      failed?: {
+        error: string | null;
+        outcomeUnknown?: string[];
+      };
+      /** @enum {boolean} */
+      cancelled?: true;
+      checkout: string | null;
+    };
+    AttentionQueueRunFailedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'run_failed';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      failedIn: {
+        runId: string;
+        workflow: string;
+      };
+      failed: {
+        error: string | null;
+        outcomeUnknown?: string[];
+      };
+      checkout: string | null;
+      /** @enum {string} */
+      restart: 'record' | 'binding';
+      resumable: boolean;
+    };
+    AttentionQueueRefusedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'refused_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+          receiptId?: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        binding?: {
+          file: string;
+          reason: string;
+          fix: string;
+        };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            };
+        problem?: string;
+        reasonText: string;
+        causedBy?: {
+          runId: string;
+          workflow: string;
+        };
+        restartOf?: string;
+        retryable: boolean;
+      };
+    };
+    AttentionQueuePreparationLostItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'preparation_lost';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        ownerId: string;
+      };
+    };
+    AttentionQueueUnreadableStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unreadable_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        behind: number;
+      };
+    };
+    AttentionQueueUsageLimitedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'usage_limited_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        workflow: string;
+      };
+      provider: string;
+      /** Format: date-time */
+      resetAt: string;
+      heldBy: string;
+    };
+    AttentionQueueNoWakerItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'no_waker';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      continuations: {
+        runId: string;
+        workflow: string;
+        project: {
+          key: string;
+          codebaseId: string | null;
+          name: string;
+        } | null;
+      }[];
+      lastPass: string | null;
+      wakeWith: string[];
+    };
+    AttentionQueueUnreadTriggerFilesItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unread_trigger_files';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      files: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
+    };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
       degraded?: {
@@ -8457,18 +9347,131 @@ export interface components {
             };
           }[];
         };
-    AttentionItemActionResponse: {
-      ref: string;
-      /** @enum {string} */
-      action: 'answer' | 'withdraw';
-      unchanged: boolean;
-      settled?: boolean;
-      /** @enum {boolean} */
-      nothingStarted?: true;
-      runId?: string;
-      continues?: boolean;
-      cancelled?: boolean;
+    GetAttentionItemResponse: {
+      item: components['schemas']['AttentionQueueItem'];
     };
+    AttentionRefusalError: {
+      error: string;
+      refusal: components['schemas']['AttentionRefusal'];
+    };
+    AttentionRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_ref';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_deleted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_closed';
+          message: string;
+          /** @enum {string} */
+          closedAs?: 'answered' | 'withdrawn' | 'replaced' | 'met';
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_moved';
+          message: string;
+          movedTo: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'takes_no_answer';
+          message: string;
+          item:
+            | components['schemas']['AttentionQueueUsageLimitItem']
+            | components['schemas']['AttentionQueueStalledItem']
+            | components['schemas']['AttentionQueueUnreadableItem']
+            | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueOverdueWaitItem']
+            | components['schemas']['AttentionQueueStoppedItem']
+            | components['schemas']['AttentionQueueRunFailedItem']
+            | components['schemas']['AttentionQueueRefusedStartItem']
+            | components['schemas']['AttentionQueuePreparationLostItem']
+            | components['schemas']['AttentionQueueUnreadableStartItem']
+            | components['schemas']['AttentionQueueUsageLimitedStartItem']
+            | components['schemas']['AttentionQueueNoWakerItem']
+            | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_withdrawable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_event_wait';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_labelable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_answered';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'answer_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    AnswerAttentionItemResponse:
+      | {
+          ref: string;
+          unchanged: boolean;
+          settled?: boolean;
+          /** @enum {boolean} */
+          nothingStarted?: true;
+          starts: {
+            receiptId: string;
+            /** @enum {string} */
+            outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+            reason?: string;
+            bindings: {
+              bindingId: string;
+              hostId: string | null;
+              workflow: string | null;
+              /** @enum {string} */
+              status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+              error: string | null;
+              retryable: boolean;
+            }[];
+            unread?: string;
+          }[];
+          /** @enum {string} */
+          answered: 'ask';
+          /** @enum {string} */
+          action: 'answer';
+          item: components['schemas']['AttentionQueueAttentionItem'];
+        }
+      | {
+          ref: string;
+          /** @enum {string} */
+          answered: 'run';
+          /** @enum {string} */
+          action: 'answer';
+          item: components['schemas']['AttentionQueueAttentionItem'];
+          runId: string;
+          continues: boolean;
+          resumeCommand?: string;
+        };
     AnswerAttentionItemBody: {
       ref: string;
       choose?: string[];
@@ -8476,323 +9479,435 @@ export interface components {
       recommended?: true;
       text?: string;
     };
+    WithdrawAttentionItemResponse: {
+      ref: string;
+      unchanged: boolean;
+      settled?: boolean;
+      /** @enum {boolean} */
+      nothingStarted?: true;
+      starts: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+        }[];
+        unread?: string;
+      }[];
+      /** @enum {string} */
+      action: 'withdraw';
+      item: components['schemas']['AttentionQueueItem'];
+    };
     WithdrawAttentionItemBody: {
       ref: string;
     };
-    AttentionQueueItemResponse: {
-      item:
-        | {
+    LabelAttentionItemResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'label';
+      runId: string;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+    };
+    LabelAttentionItemBody: {
+      ref: string;
+      set?: {
+        [key: string]: string;
+      };
+      unset?: string[];
+    };
+    AttentionFeedResponse:
+      | {
+          /** @enum {string} */
+          outcome: 'changed';
+          cursor: string;
+          items: components['schemas']['AttentionQueueItem'][];
+          open: string[];
+          degraded?: {
             /** @enum {string} */
-            kind: 'attention';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_unreadable';
+            runId?: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          outcome: 'timeout';
+          cursor: string;
+        };
+    AttentionFeedRefusalError: {
+      error: string;
+      refusal: components['schemas']['AttentionFeedRefusal'];
+    };
+    AttentionFeedRefusal:
+      | {
+          /** @enum {string} */
+          code: 'cursor_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    AttentionFeedBody: {
+      after?: string;
+      timeout?: number;
+      project?: string;
+      /** @enum {boolean} */
+      all?: true;
+      label?: {
+        [key: string]: string;
+      };
+    };
+    SignalEventWaitResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'signal';
+      runId: string;
+      event: string;
+      continuation:
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'paused';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'completed';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'cancelled_by_node';
+            cancelledByNode: {
+              nodeId: string;
+              reason: string;
             };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run?: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-              occurrence: string;
-            };
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'failed';
+            error: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'handed_off';
+            /** @enum {string|null} */
+            observedStatus: 'pending' | 'running' | 'completed' | 'paused' | null;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'unavailable';
+            reason: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'not-accepted';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'waiting_for_capacity';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
             message: string;
-            /** @enum {string} */
-            form: 'message' | 'approval' | 'select' | 'multi_select';
-            options: {
-              id: string;
-              label?: string;
-              does?: string;
-              value?: unknown;
-              cost?: string;
-            }[];
-            /** @enum {boolean} */
-            other?: true;
-            recommendation?: {
-              option: string;
-              why: string;
-              /** @enum {string} */
-              confidence?: 'low' | 'medium' | 'high';
-            };
-            noRecommendation?: string;
-            context?: string;
-            artifacts?: {
-              /** @enum {string} */
-              type: 'archon_artifact';
-              run_id: string;
-              path: string;
-            }[];
-            askedIn?: {
-              runId: string;
-              workflow: string;
-            };
           }
         | {
+            runId: string;
+            deferError?: string;
             /** @enum {string} */
-            kind: 'awaiting_response';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-              occurrence: string;
-            };
+            kind: 'resource_busy';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
+            /** @enum {string} */
+            refusal: 'failed' | 'paused';
             message: string;
           }
         | {
+            runId: string;
+            deferError?: string;
             /** @enum {string} */
-            kind: 'usage_limit';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-            };
-            /** Format: date-time */
-            resetAt: string;
-            provider?: string;
+            kind: 'run_limit_full';
+            message: string;
           }
         | {
+            runId: string;
+            deferError?: string;
             /** @enum {string} */
-            kind: 'unreadable';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-            };
-            /** @enum {string} */
-            reason:
-              | 'malformed_tool_call_attention'
-              | 'malformed_gate'
-              | 'unrecognized_gate_type'
-              | 'child_pointer_missing'
-              | 'child_run_missing'
-              | 'child_chain_too_deep'
-              | 'source_release_not_continued'
-              | 'continuation_given_up';
-            detail: string;
+            kind: 'failed';
+            error: string;
           }
         | {
+            runId: string;
             /** @enum {string} */
-            kind: 'owner_lost';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-            };
-            /** @enum {string} */
-            observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-            start?: {
-              requestId: string;
-              hostId: string;
-            };
+            kind: 'scheduled';
           }
         | {
+            runId: string;
             /** @enum {string} */
-            kind: 'overdue_wait';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            waitingIn: {
-              runId: string;
-              workflow: string;
-            };
-            waits: {
-              event: string;
-              about: string;
+            kind: 'not_scheduled';
+          };
+    };
+    SignalEventWaitBody: {
+      ref: string;
+      data?: unknown;
+    };
+    SetProjectBaseBranchResponse: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
+    ProjectRefusalError: {
+      error: string;
+      refusal: components['schemas']['ProjectRefusal'];
+    };
+    ProjectRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_not_found';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code:
+            | 'checkouts_held'
+            | 'clone_holds_other_checkouts'
+            | 'clone_path_unreadable'
+            | 'active_containers'
+            | 'active_worktrees'
+            | 'registration_changed'
+            | 'worktree_cleanup_failed'
+            | 'workspace_retained';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetProjectBaseBranchBody: {
+      project: string;
+      baseBranch?: string;
+      /** @enum {boolean} */
+      clearBaseBranch?: true;
+    };
+    RemoveProjectResponse: {
+      removed: {
+        id: string;
+        name: string;
+      };
+    };
+    RemoveProjectBody: {
+      project: string;
+      /** @enum {boolean} */
+      force?: true;
+    };
+    TriggerRetryResponse:
+      | {
+          receiptId: string;
+          retries: string;
+          bindingId: string;
+          replay: boolean;
+          bindingRevision: string | null;
+          snapshot: boolean;
+          start: {
+            receiptId: string;
+            /** @enum {string} */
+            outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+            reason?: string;
+            bindings: {
+              bindingId: string;
+              hostId: string | null;
+              workflow: string | null;
+              /** @enum {string} */
+              status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+              error: string | null;
+              retryable: boolean;
             }[];
-            /** Format: date-time */
-            deadline: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'stopped';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            stoppedIn: {
-              runId: string;
-              workflow: string;
-              outcome: string | null;
-            };
-            summary: string | null;
+            unread?: string;
+          };
+        }
+      | {
+          ref: string;
+          runId: string;
+          files: (
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'handed_on';
+                starts: {
+                  receiptId: string;
+                  /** @enum {string} */
+                  outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+                  reason?: string;
+                  bindings: {
+                    bindingId: string;
+                    hostId: string | null;
+                    workflow: string | null;
+                    /** @enum {string} */
+                    status:
+                      | 'pending'
+                      | 'preparing'
+                      | 'failed'
+                      | 'rejected'
+                      | 'unmatched'
+                      | 'complete';
+                    error: string | null;
+                    retryable: boolean;
+                  }[];
+                  unread?: string;
+                }[];
+              }
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'replay';
+              }
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'still_unread';
+                reason: string;
+                fix: string;
+              }
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'waits_for_asks';
+              }
+          )[];
+        };
+    TriggerRetryRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerRetryRefusal'];
+    };
+    TriggerRetryRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_receipt';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'binding_required';
+          message: string;
+          refused: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_retryable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused_again';
+          message: string;
+          receiptId: string;
+          replay: boolean;
+          reason: string;
+          refusal?: {
+            reason: string;
             limit?: {
               name: string;
               starts: number;
@@ -8800,156 +9915,2391 @@ export interface components {
               used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
             };
-            refused?: {
-              receiptId: string;
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
+            problem?: string;
+          };
+          bindingRevision: string | null;
+          snapshot: boolean;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_ref';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_incomplete';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_handed_on';
+          message: string;
+          files: (
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'still_unread';
+                reason: string;
+                fix: string;
+              }
+            | {
+                file: string;
+                /** @enum {string} */
+                status: 'waits_for_asks';
+              }
+          )[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'end_unreadable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerRetryBody:
+      | {
+          receipt: string;
+          binding?: string;
+        }
+      | {
+          ref: string;
+        };
+    CancelRunResponse: {
+      runs: (
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'pending';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'cooperative';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'stopped';
+            pid: number;
+            cascadeFailures?: number;
+            blockedParentRunId?: string;
+          }
+      )[];
+    };
+    RunCancelRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunCancelRefusal'];
+    };
+    RunCancelRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'starting';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_owner_answered';
+          message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_stopped';
+          message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          cancelled: (
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'pending';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'cooperative';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'stopped';
+                pid: number;
+                cascadeFailures?: number;
+                blockedParentRunId?: string;
+              }
+          )[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'starting';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'no_owner_answered';
+                  message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_stopped';
+                  message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CancelRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    AbandonRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        cancelled: boolean;
+        owner:
+          | {
+              /** @enum {string} */
+              outcome: 'stopped';
+              pid: number;
+            }
+          | {
+              /** @enum {string} */
+              outcome: 'no_owner_answered';
+              detail: string;
+              thisHost: string;
+              thisUid: number | null;
+              recordedOwner: {
+                host: string;
+                pid: number;
+                uid?: number;
+              } | null;
+              lastActivityAt: string | null;
+            };
+        releasedWorktrees: {
+          path: string;
+          branch: string;
+          branchDeleted: boolean;
+        }[];
+        cleanupWarnings: string[];
+        cascadeFailures?: number;
+        blockedParentRunId?: string;
+        restartCommand?: string;
+      }[];
+    };
+    RunAbandonRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunAbandonRefusal'];
+    };
+    RunAbandonRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_stopped';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          abandoned: {
+            runId: string;
+            workflowName: string;
+            cancelled: boolean;
+            owner:
+              | {
+                  /** @enum {string} */
+                  outcome: 'stopped';
+                  pid: number;
+                }
+              | {
+                  /** @enum {string} */
+                  outcome: 'no_owner_answered';
+                  detail: string;
+                  thisHost: string;
+                  thisUid: number | null;
+                  recordedOwner: {
+                    host: string;
+                    pid: number;
+                    uid?: number;
+                  } | null;
+                  lastActivityAt: string | null;
+                };
+            releasedWorktrees: {
+              path: string;
+              branch: string;
+              branchDeleted: boolean;
+            }[];
+            cleanupWarnings: string[];
+            cascadeFailures?: number;
+            blockedParentRunId?: string;
+            restartCommand?: string;
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_stopped';
+                  message: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    AbandonRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    PauseRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        requestedAt: string;
+        alreadyRequested: boolean;
+      }[];
+    };
+    RunPauseRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunPauseRefusal'];
+    };
+    RunPauseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'sub_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_owner_answered';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_unreachable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          requested: {
+            runId: string;
+            workflowName: string;
+            requestedAt: string;
+            alreadyRequested: boolean;
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'sub_run';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'no_owner_answered';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'owner_unreachable';
+                  message: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    PauseRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    ResumeRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        /** @enum {string} */
+        from: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      }[];
+    };
+    RunResumeRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunResumeRefusal'];
+    };
+    RunResumeRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_resumable';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          restartCommand?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'awaiting_answer';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
+          code: 'live_owner';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_unreachable';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_continuing';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'resource_busy';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holderRunId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_limit_full';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'held';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+          holds: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'run_files_retired';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_released';
+          message: string;
+          final: boolean;
+          gone: boolean;
+          restartCommand: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'checkout_missing';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          path: string;
+          restartCommand: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'outcome_unknown';
+          message: string;
+          /** @enum {boolean} */
+          final: false;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_continuable_here';
+          message: string;
+          /** @enum {boolean} */
+          final: true;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          resumed: {
+            runId: string;
+            workflowName: string;
+            /** @enum {string} */
+            from: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_resumable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  restartCommand?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'awaiting_answer';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'live_owner';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'owner_unreachable';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'already_continuing';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'resource_busy';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'item_held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holderRunId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'run_limit_full';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'held';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                  holds: {
+                    id: string;
+                    target:
+                      | {
+                          /** @enum {string} */
+                          scope: 'install';
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'project';
+                          projectKey: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          scope: 'item';
+                          item: {
+                            id: string;
+                            projectKey: string;
+                            key: string;
+                            title?: string | null;
+                          };
+                        };
+                    setBy: string;
+                    /** Format: date-time */
+                    setAt: string;
+                    reason: string | null;
+                  }[];
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'run_files_retired';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_released';
+                  message: string;
+                  final: boolean;
+                  gone: boolean;
+                  restartCommand: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'checkout_missing';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  path: string;
+                  restartCommand: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'outcome_unknown';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_continuable_here';
+                  message: string;
+                  /** @enum {boolean} */
+                  final: true;
+                  reason: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ResumeRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    RestartRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        receiptId: string;
+        newRunId: string | null;
+        start: {
+          receiptId: string;
+          /** @enum {string} */
+          outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+          reason?: string;
+          bindings: {
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            /** @enum {string} */
+            status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+            error: string | null;
+            retryable: boolean;
+          }[];
+          unread?: string;
+        };
+      }[];
+    };
+    RunRestartRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRestartRefusal'];
+    };
+    RunRestartRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_terminal';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'sub_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'pr_head';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'source_unreadable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'source_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_start_user';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
               /** @enum {string} */
-              reason:
-                | 'checkout_refused'
-                | 'inputs_unmapped'
-                | 'link_refused'
-                | 'no_default_provider'
-                | 'file_setting_missing'
-                | 'run_as_user_failed'
-                | 'run_configuration_failed'
-                | 'launch_preparation_failed';
-              refusedAt: string;
-              fileSetting?: {
-                setting: string;
-                path: string;
-                /** @enum {string} */
-                origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-              };
-            }[];
-            failed?: {
-              error: string | null;
-              outcomeUnknown?: string[];
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
-            checkout: string | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'refused_start';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
             };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              receiptId: string;
-              bindingId: string;
-              hostId: string | null;
-              workflow: string | null;
-              itemKey: string;
+            binding?: {
+              file: string;
               reason: string;
-              limit?: {
-                name: string;
-                starts: number;
-                granted: number;
-                used: number;
-                bindingId: string;
-                workflow: string;
-              };
-              fileSetting?: {
-                setting: string;
-                path: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
+            problem?: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RestartRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+        };
+    SetItemConfigResponse: {
+      items: {
+        item: {
+          projectKey: string;
+          key: string;
+        };
+        runConfig: {
+          source: {
+            /** @enum {string} */
+            kind: 'cli' | 'http';
+            label: string;
+          };
+          keys: string[];
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        keeps: {
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+          queued: {
+            requestId: string;
+            workflow: string | null;
+          }[];
+          preparing: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }[];
+        };
+      }[];
+      unread: {
+        key: string;
+      }[];
+    };
+    ItemConfigRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemConfigRefusal'];
+    };
+    ItemConfigRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetItemConfigBody: {
+      project: string;
+      item?: string;
+      config: string;
+    };
+    ListCapacityResponse: {
+      resources: {
+        resource: string;
+        limit: number;
+        /** @enum {string} */
+        source: 'install_config' | 'start';
+        holders: {
+          runId: string;
+          workflowName: string | null;
+        }[];
+        queued: {
+          requestId: string;
+          hostId: string;
+          workflowName: string | null;
+        }[];
+      }[];
+    };
+    CapacityRefusalError: {
+      error: string;
+      refusal: components['schemas']['CapacityRefusal'];
+    };
+    CapacityRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetCapacityResponse: {
+      resource: string;
+      limit: number;
+      previous: number | null;
+      drainedHosts: string[];
+      failures: {
+        hostId?: string;
+        error: string;
+      }[];
+      slot: {
+        resource: string;
+        limit: number;
+        /** @enum {string} */
+        source: 'install_config' | 'start';
+        holders: {
+          runId: string;
+          workflowName: string | null;
+        }[];
+        queued: {
+          requestId: string;
+          hostId: string;
+          workflowName: string | null;
+        }[];
+      } | null;
+      undrainedHosts: string[];
+    };
+    SetCapacityBody: {
+      resource: string;
+      limit: number;
+    };
+    ListIsolationEnvironmentsResponse: {
+      projects: {
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+        environments: {
+          id: string;
+          branchName: string;
+          workflowId: string;
+          workflowType: string;
+          workingPath: string;
+          createdByPlatform: string | null;
+          daysSinceActivity: number;
+          cleanupSkipReason?: string;
+        }[];
+      }[];
+      totalEnvironments: number;
+      containers: {
+        envId: string;
+        codebaseName: string;
+        workingPath: string;
+        ageDays: number;
+        runId: string | null;
+        runStatus:
+          | ('pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused')
+          | 'lookup-failed'
+          | unknown;
+      }[];
+    };
+    IsolationRefusalError: {
+      error: string;
+      refusal: components['schemas']['IsolationRefusal'];
+    };
+    IsolationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CleanupStaleEnvironmentsResponse: {
+      days: number;
+      projects: {
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+        repositoryGone?: {
+          reason: string;
+          release: {
+            /** @enum {string} */
+            operation: 'cleanupMerged';
+            input: {
+              /** @enum {boolean} */
+              releaseGone: true;
+            };
+          };
+          environments: {
+            branchName: string;
+            workingPath: string;
+          }[];
+        };
+        ghostsReconciled: number;
+        unknownPlatform: {
+          branchName: string;
+          reason: string;
+        }[];
+        worktrees: (
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'cleaned';
+              released?: {
+                runId: string;
                 /** @enum {string} */
-                origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                reason: 'merged' | 'PR closed' | 'stale';
+              };
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'skipped';
+              reason: string;
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'failed';
+              reason: string;
+            }
+        )[];
+        containers: {
+          removed: string[];
+          skipped: {
+            id: string;
+            reason: string;
+          }[];
+          errors: {
+            id: string;
+            error: string;
+          }[];
+        };
+        error?: string;
+      }[];
+      totals: {
+        cleaned: number;
+        skipped: number;
+        failed: number;
+        notChecked: number;
+      };
+    };
+    CleanupStaleEnvironmentsBody: {
+      days: number;
+    };
+    CleanupMergedWorktreesResponse: {
+      projects: ({
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+      } & (
+        | {
+            /** @enum {string} */
+            kind: 'swept';
+            result: {
+              errors: {
+                branchName: string;
+                error: string;
+              }[];
+              removed: string[];
+              warnings: {
+                branchName: string;
+                message: string;
+              }[];
+              skipped: {
+                branchName: string;
+                reason: string;
+              }[];
+              releasedFailedRuns: {
+                runId: string;
+                /** @enum {string} */
+                reason: 'merged' | 'PR closed' | 'stale';
+                branchName: string;
+              }[];
+            };
+          }
+        | {
+            reason: string;
+            release: {
+              /** @enum {string} */
+              operation: 'cleanupMerged';
+              input: {
+                /** @enum {boolean} */
+                releaseGone: true;
               };
             };
+            environments: {
+              branchName: string;
+              workingPath: string;
+            }[];
+            /** @enum {string} */
+            kind: 'repository-gone';
+            /** @enum {boolean} */
+            released: false;
           }
         | {
             /** @enum {string} */
-            kind: 'preparation_lost';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              receiptId: string;
-              bindingId: string;
-              hostId: string | null;
-              workflow: string | null;
-              itemKey: string | null;
-              ownerId: string;
-            };
+            kind: 'repository-gone';
+            /** @enum {boolean} */
+            released: true;
+            releases: (
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'released';
+                  /** @enum {string} */
+                  directory: 'removed' | 'already-gone' | 'kept-outside-base';
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'held';
+                  reason: string;
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'refused';
+                  reason: string;
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'failed';
+                  error: string;
+                }
+            )[];
           }
         | {
             /** @enum {string} */
-            kind: 'unreadable_start';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              requestId: string;
-              resource: string;
-              hostId: string;
-              behind: number;
-            };
+            kind: 'failed';
+            error: string;
           }
-        | unknown;
-    };
-    LabelAttentionResponse: {
-      runId: string;
-      occurrence: string;
-      revision: number;
-      labels: {
-        [key: string]: string;
+      ))[];
+      totals: {
+        cleaned: number;
+        skipped: number;
+        failed: number;
+        notChecked: number;
       };
     };
-    LabelAttentionBody: {
-      occurrence: string;
-      set?: {
-        [key: string]: string;
+    CleanupMergedWorktreesBody: {
+      includeClosed?: boolean;
+      releaseGone?: boolean;
+    };
+    BackupHomeResponse: {
+      path: string;
+      takenAt: string;
+      database: {
+        /** @enum {string} */
+        quickCheck: 'ok';
+        bytes: number;
       };
-      unset?: string[];
+      files: {
+        name: string;
+        secret: boolean;
+        bytes: number;
+      }[];
+      unclassified: string[];
+      notHeld: {
+        name: string;
+        path: string;
+        reason: string;
+      }[];
+    };
+    HomeBackupRefusalError: {
+      error: string;
+      refusal: components['schemas']['HomeBackupRefusal'];
+    };
+    HomeBackupRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_not_copyable';
+          message: string;
+          /** @enum {string} */
+          store: 'postgresql' | 'files';
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_absent';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'destination_inside_home';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'destination_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'copy_failed';
+          message: string;
+          verdict?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_unreadable';
+          message: string;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_incomplete';
+          message: string;
+          missing: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'server_running';
+          message: string;
+          pid: number;
+          port: number;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waker_may_run';
+          message: string;
+          /** @enum {string} */
+          record: 'store' | 'job' | 'once' | 'watch' | 'unreadable';
+          path?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'install_held';
+          message: string;
+          setBy: string;
+          setAt: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'runs_live';
+          message: string;
+          runs: {
+            runId: string;
+            /** @enum {string} */
+            state: 'live' | 'waiting';
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_in_use';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_unreadable';
+          message: string;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    BackupHomeBody: {
+      to: string;
+      /** @enum {boolean} */
+      'inside-home'?: true;
+    };
+    ListBackupsResponse: {
+      backups: {
+        name: string;
+        path: string;
+        takenAt: string;
+        schedule?: string;
+        install: {
+          home: string;
+          storeId?: string;
+        };
+        engineVersion: string;
+        database: {
+          /** @enum {string} */
+          quickCheck: 'ok';
+          bytes: number;
+          present: boolean;
+        };
+        files: {
+          name: string;
+          secret: boolean;
+          bytes: number;
+          present: boolean;
+        }[];
+        unclassified: string[];
+        notHeld: {
+          name: string;
+          path: string;
+          reason: string;
+        }[];
+      }[];
+      unreadable: {
+        name: string;
+        reason: string;
+      }[];
+    };
+    RestoreHomeResponse: {
+      backup: string;
+      takenAt: string;
+      fromHome: string;
+      database: {
+        /** @enum {string} */
+        quickCheck: 'ok';
+        bytes: number;
+      };
+      files: {
+        name: string;
+        secret: boolean;
+        path: string;
+      }[];
+      external: {
+        name: string;
+        path: string;
+        restored: boolean;
+        reason?: string;
+      }[];
+      replaced: string | null;
+      restoredStore: {
+        hold: {
+          setBy: string;
+          setAt: string;
+        } | null;
+        runs: {
+          live: string[];
+          paused: number;
+        };
+      };
+    };
+    RestoreHomeBody: {
+      backup: string;
+    };
+    SetHoldResponse: {
+      hold: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      };
+      alreadySet: boolean;
+    };
+    HoldRefusalError: {
+      error: string;
+      refusal: components['schemas']['HoldRefusal'];
+    };
+    HoldRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'allowed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'nothing_to_lift';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetHoldBody: {
+      project?: string;
+      item?: string;
+      reason?: string;
+    };
+    AllowHoldResponse: {
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+      alreadySet: boolean;
+      stillHeld: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            holds: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            }[];
+            receiptId: string;
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            cwd: string | null;
+            itemKey: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            holds: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            }[];
+            requestId: string;
+            hostId: string;
+            resource: string;
+            workflow: string | null;
+            queuedAt: string;
+          }
+      )[];
+      waitingHosts: string[];
+      drainedHosts: string[];
+      failures: {
+        hostId?: string;
+        error: string;
+      }[];
+      undrainedHosts: string[];
+    };
+    AllowHoldBody: {
+      project: string;
+      item?: string;
+      reason?: string;
+    };
+    LiftHoldResponse:
+      | {
+          /** @enum {string} */
+          lifted: 'hold';
+          hold: {
+            id: string;
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'install';
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+          };
+          allows: {
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            excepts: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            };
+          }[];
+          stillHeld: (
+            | {
+                /** @enum {string} */
+                kind: 'trigger';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                receiptId: string;
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                cwd: string | null;
+                itemKey: string | null;
+                receivedAt: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                requestId: string;
+                hostId: string;
+                resource: string;
+                workflow: string | null;
+                queuedAt: string;
+              }
+          )[];
+          waitingHosts: string[];
+          drainedHosts: string[];
+          failures: {
+            hostId?: string;
+            error: string;
+          }[];
+          undrainedHosts: string[];
+        }
+      | {
+          /** @enum {string} */
+          lifted: 'allow';
+          allows: {
+            target:
+              | {
+                  /** @enum {string} */
+                  scope: 'project';
+                  projectKey: string;
+                }
+              | {
+                  /** @enum {string} */
+                  scope: 'item';
+                  item: {
+                    id: string;
+                    projectKey: string;
+                    key: string;
+                    title?: string | null;
+                  };
+                };
+            setBy: string;
+            /** Format: date-time */
+            setAt: string;
+            reason: string | null;
+            excepts: {
+              id: string;
+              target:
+                | {
+                    /** @enum {string} */
+                    scope: 'install';
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'project';
+                    projectKey: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    scope: 'item';
+                    item: {
+                      id: string;
+                      projectKey: string;
+                      key: string;
+                      title?: string | null;
+                    };
+                  };
+              setBy: string;
+              /** Format: date-time */
+              setAt: string;
+              reason: string | null;
+            };
+          }[];
+          stillHeld: (
+            | {
+                /** @enum {string} */
+                kind: 'trigger';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                receiptId: string;
+                bindingId: string;
+                hostId: string | null;
+                workflow: string | null;
+                cwd: string | null;
+                itemKey: string | null;
+                receivedAt: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued';
+                holds: {
+                  id: string;
+                  target:
+                    | {
+                        /** @enum {string} */
+                        scope: 'install';
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'project';
+                        projectKey: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        scope: 'item';
+                        item: {
+                          id: string;
+                          projectKey: string;
+                          key: string;
+                          title?: string | null;
+                        };
+                      };
+                  setBy: string;
+                  /** Format: date-time */
+                  setAt: string;
+                  reason: string | null;
+                }[];
+                requestId: string;
+                hostId: string;
+                resource: string;
+                workflow: string | null;
+                queuedAt: string;
+              }
+          )[];
+          waitingHosts: string[];
+          drainedHosts: string[];
+          failures: {
+            hostId?: string;
+            error: string;
+          }[];
+          undrainedHosts: string[];
+        };
+    LiftHoldBody: {
+      project?: string;
+      item?: string;
+    };
+    Holds: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
     };
     ItemRead: {
       item: {
@@ -8978,10 +12328,21 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
+        observes: boolean;
         cause:
           | {
               /** @enum {string} */
               kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
               runId: string;
               sourceInstanceId: string;
             }
@@ -8995,6 +12356,11 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
             }
           | {
               /** @enum {string} */
@@ -9019,6 +12385,104 @@ export interface components {
           usd: number | null;
           inputTokens: number | null;
           outputTokens: number | null;
+          coverage: {
+            usd: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            inputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            outputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+          };
         };
         heldBehind: {
           runId: string;
@@ -9060,10 +12524,30 @@ export interface components {
           added: number;
           removed: number;
         } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
+        } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
       }[];
       queued: {
         requestId: string;
         workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
         resource: string;
         hostId: string;
         /** Format: date-time */
@@ -9079,6 +12563,7 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         waitsForRunLimit: boolean;
+        movesItem: boolean;
       }[];
       skipped: {
         requestId: string;
@@ -9093,17 +12578,47 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
         hostId: string | null;
         workflow: string | null;
         receivedAt: string;
+      }[];
+      preparing: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
       }[];
       runLimit: {
         limit: number;
@@ -9130,7 +12645,13 @@ export interface components {
       }[];
       waits: {
         event: string;
-        about: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
         subject: {
           /**
            * @description 'pr' for a pull request, 'issue' for an issue.
@@ -9148,461 +12669,7 @@ export interface components {
         deadline: string;
         overdue: boolean;
       }[];
-      questions: (
-        | {
-            /** @enum {string} */
-            kind: 'attention';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run?: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-              occurrence: string;
-            };
-            message: string;
-            /** @enum {string} */
-            form: 'message' | 'approval' | 'select' | 'multi_select';
-            options: {
-              id: string;
-              label?: string;
-              does?: string;
-              value?: unknown;
-              cost?: string;
-            }[];
-            /** @enum {boolean} */
-            other?: true;
-            recommendation?: {
-              option: string;
-              why: string;
-              /** @enum {string} */
-              confidence?: 'low' | 'medium' | 'high';
-            };
-            noRecommendation?: string;
-            context?: string;
-            artifacts?: {
-              /** @enum {string} */
-              type: 'archon_artifact';
-              run_id: string;
-              path: string;
-            }[];
-            askedIn?: {
-              runId: string;
-              workflow: string;
-            };
-          }
-        | {
-            /** @enum {string} */
-            kind: 'awaiting_response';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-              occurrence: string;
-            };
-            message: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'usage_limit';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-              node: string;
-            };
-            /** Format: date-time */
-            resetAt: string;
-            provider?: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'unreadable';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-            };
-            /** @enum {string} */
-            reason:
-              | 'malformed_tool_call_attention'
-              | 'malformed_gate'
-              | 'unrecognized_gate_type'
-              | 'child_pointer_missing'
-              | 'child_run_missing'
-              | 'child_chain_too_deep'
-              | 'source_release_not_continued'
-              | 'continuation_given_up';
-            detail: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'owner_lost';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            run: {
-              id: string;
-              workflow: string;
-              parentRunId: string | null;
-              fanOut: {
-                parentRunId: string;
-                nodeId: string;
-                index: number;
-              } | null;
-              context: {
-                artifactsDir: string | null;
-                transcript: string | null;
-                workingPath: string | null;
-                branch: string | null;
-              };
-            };
-            /** @enum {string} */
-            observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-            start?: {
-              requestId: string;
-              hostId: string;
-            };
-          }
-        | {
-            /** @enum {string} */
-            kind: 'overdue_wait';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            waitingIn: {
-              runId: string;
-              workflow: string;
-            };
-            waits: {
-              event: string;
-              about: string;
-            }[];
-            /** Format: date-time */
-            deadline: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'stopped';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            stoppedIn: {
-              runId: string;
-              workflow: string;
-              outcome: string | null;
-            };
-            summary: string | null;
-            limit?: {
-              name: string;
-              starts: number;
-              granted: number;
-              used: number;
-              bindingId: string;
-              workflow: string;
-            };
-            refused?: {
-              receiptId: string;
-              bindingId: string;
-              workflow: string;
-              /** @enum {string} */
-              reason:
-                | 'checkout_refused'
-                | 'inputs_unmapped'
-                | 'link_refused'
-                | 'no_default_provider'
-                | 'file_setting_missing'
-                | 'run_as_user_failed'
-                | 'run_configuration_failed'
-                | 'launch_preparation_failed';
-              refusedAt: string;
-              fileSetting?: {
-                setting: string;
-                path: string;
-                /** @enum {string} */
-                origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-              };
-            }[];
-            failed?: {
-              error: string | null;
-              outcomeUnknown?: string[];
-            };
-            checkout: string | null;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'refused_start';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              receiptId: string;
-              bindingId: string;
-              hostId: string | null;
-              workflow: string | null;
-              itemKey: string;
-              reason: string;
-              limit?: {
-                name: string;
-                starts: number;
-                granted: number;
-                used: number;
-                bindingId: string;
-                workflow: string;
-              };
-              fileSetting?: {
-                setting: string;
-                path: string;
-                /** @enum {string} */
-                origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-              };
-            };
-          }
-        | {
-            /** @enum {string} */
-            kind: 'preparation_lost';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              receiptId: string;
-              bindingId: string;
-              hostId: string | null;
-              workflow: string | null;
-              itemKey: string | null;
-              ownerId: string;
-            };
-          }
-        | {
-            /** @enum {string} */
-            kind: 'unreadable_start';
-            ref: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-            item?: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            priority: boolean;
-            revision: number;
-            labels: {
-              [key: string]: string;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-            start: {
-              requestId: string;
-              resource: string;
-              hostId: string;
-              behind: number;
-            };
-          }
-      )[];
+      questions: components['schemas']['AttentionQueueItem'][];
       answers: (
         | {
             /** @enum {string} */
@@ -9816,6 +12883,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -9910,6 +13000,13 @@ export interface components {
             /** @enum {string} */
             type: 'degraded';
             /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
             reason: 'end_unreadable';
             endId: string;
           }
@@ -9957,6 +13054,109 @@ export interface components {
             message: string;
           }
       )[];
+      spend: {
+        usd: number | null;
+        inputTokens: number | null;
+        outputTokens: number | null;
+        coverage: {
+          usd: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          inputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+          outputTokens: {
+            /** @enum {string} */
+            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+            recordedNodes: number;
+            expectedNodes: number | null;
+            gaps: {
+              path?: string;
+              /** @enum {string} */
+              reason:
+                | 'unsupported'
+                | 'not_reported'
+                | 'unknown'
+                | 'not_applicable'
+                | 'invalid'
+                | 'incomplete'
+                | 'history_unavailable'
+                | 'history_absent'
+                | 'record_unreadable'
+                | 'measurement_source_absent'
+                | 'node_kind_unavailable'
+                | 'unfinished_execution'
+                | 'total_unavailable'
+                | 'total_invalid'
+                | 'total_mismatch'
+                | 'scope_unattributed'
+                | 'child_unavailable'
+                | 'child_usage_mismatch'
+                | 'child_cycle'
+                | 'partial_measurement';
+              runId?: string;
+            }[];
+          };
+        };
+      };
     };
     ItemWindow: {
       window: {
@@ -9965,829 +13165,115 @@ export interface components {
         /** Format: date-time */
         until: string;
       };
-      items: {
-        item: {
-          id: string;
-          projectKey: string;
+      items: components['schemas']['WindowItem'][];
+      next: string | null;
+      totals: {
+        running: number;
+        waiting: number;
+        queued: number;
+        failed: number;
+        stopped: number;
+        done: number;
+        resting: number;
+      } | null;
+    };
+    WindowItem: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      standing: {
+        runId: string | null;
+        /** @enum {string} */
+        state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+        pack: string | null;
+      };
+      runs: {
+        id: string;
+        workflow: string;
+        pack: {
           key: string;
-          title?: string | null;
-        };
-        standing: {
-          runId: string | null;
-          /** @enum {string} */
-          state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
-          pack: string | null;
-        };
-        runs: {
-          id: string;
           workflow: string;
-          pack: {
-            key: string;
-            workflow: string;
-          } | null;
-          /** @enum {string} */
-          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          outcome: string | null;
-          /** Format: date-time */
-          startedAt: string;
-          /** Format: date-time */
-          completedAt: string | null;
-          cause:
-            | {
-                /** @enum {string} */
-                kind: 'run_ended';
-                runId: string;
-                sourceInstanceId: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'asks_settled';
-                runId: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'run_fired';
-                runId: string;
-                node: string | null;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'receipt';
-                receiptId: string;
-                sourceInstanceId: string;
-              }
-            | unknown;
-          awaitingExecution: {
-            requestId: string;
-            hostId: string;
-            /** @enum {string} */
-            state: 'starting' | 'unowned' | 'unknown';
-            executor: {
-              host: string;
-              pid: number;
-              uid?: number;
-            } | null;
-          } | null;
-          startLimit: string | null;
-          spend: {
-            usd: number | null;
-            inputTokens: number | null;
-            outputTokens: number | null;
-          };
-          heldBehind: {
-            runId: string;
-            workflow: string;
-            /** @enum {string} */
-            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-            /** @enum {string|null} */
-            owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          } | null;
-          operatorPause: {
-            /** @enum {string} */
-            state: 'requested' | 'paused';
-            requested: {
-              /** Format: date-time */
-              at: string;
-              via: string;
-              by:
-                | {
-                    declared: string;
-                  }
-                | {
-                    userId: string;
-                  }
-                | unknown;
-              fromRun: {
-                runId: string;
-                nodePath: string;
-              } | null;
-            };
-            /** Format: date-time */
-            pausedAt: string | null;
-          } | null;
-          hasResult: boolean;
-          resultCommit: string | null;
-          changeSize: {
-            base: string;
-            commit: string;
-            files: number;
-            added: number;
-            removed: number;
-          } | null;
-        }[];
-        queued: {
-          requestId: string;
-          workflow: string | null;
-          resource: string;
-          hostId: string;
-          /** Format: date-time */
-          queuedAt: string;
-          ahead: number;
-          blockedBy: string | null;
-          heldBehind: {
-            runId: string;
-            workflow: string;
-            /** @enum {string} */
-            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-            /** @enum {string|null} */
-            owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          } | null;
-          waitsForRunLimit: boolean;
-        }[];
-        skipped: {
-          requestId: string;
-          workflow: string | null;
-          resource: string;
-          heldBehind: {
-            runId: string;
-            workflow: string;
-            /** @enum {string} */
-            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-            /** @enum {string|null} */
-            owner: 'reachable' | 'unreachable' | 'unknown' | null;
-          } | null;
-        }[];
-        hold: {
-          setBy: string;
-          /** Format: date-time */
-          setAt: string;
         } | null;
-        held: {
-          receiptId: string;
-          bindingId: string;
-          hostId: string | null;
-          workflow: string | null;
-          receivedAt: string;
-        }[];
-        runLimit: {
-          limit: number;
-          live: number;
+        /** @enum {string} */
+        status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+        outcome: string | null;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
         } | null;
-        startLimits: {
-          name: string;
-          starts: number;
-          resetOn: string | null;
-          since: string | null;
-          granted: number;
-          used: number;
-          left: number;
-          bindings:
-            | {
-                bindingId: string;
-                workflow: string;
-                runEnded: {
-                  workflowName: string;
-                  outcome: string;
-                } | null;
-              }[]
-            | null;
-        }[];
-        waits: {
-          event: string;
-          about: string;
-          subject: {
-            /**
-             * @description 'pr' for a pull request, 'issue' for an issue.
-             * @enum {string}
-             */
-            kind: 'pr' | 'issue';
-            /** @description The number of the pull request or issue on the forge. */
-            number: number;
-          } | null;
-          workflow: string;
-          runId: string;
-          /** Format: date-time */
-          waitingSince: string;
-          /** Format: date-time */
-          deadline: string;
-          overdue: boolean;
-        }[];
-        questions: (
+        observes: boolean;
+        cause:
           | {
               /** @enum {string} */
-              kind: 'attention';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              run?: {
-                id: string;
-                workflow: string;
-                parentRunId: string | null;
-                fanOut: {
-                  parentRunId: string;
-                  nodeId: string;
-                  index: number;
-                } | null;
-                context: {
-                  artifactsDir: string | null;
-                  transcript: string | null;
-                  workingPath: string | null;
-                  branch: string | null;
-                };
-                node: string;
-                occurrence: string;
-              };
-              message: string;
-              /** @enum {string} */
-              form: 'message' | 'approval' | 'select' | 'multi_select';
-              options: {
-                id: string;
-                label?: string;
-                does?: string;
-                value?: unknown;
-                cost?: string;
-              }[];
-              /** @enum {boolean} */
-              other?: true;
-              recommendation?: {
-                option: string;
-                why: string;
-                /** @enum {string} */
-                confidence?: 'low' | 'medium' | 'high';
-              };
-              noRecommendation?: string;
-              context?: string;
-              artifacts?: {
-                /** @enum {string} */
-                type: 'archon_artifact';
-                run_id: string;
-                path: string;
-              }[];
-              askedIn?: {
-                runId: string;
-                workflow: string;
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'awaiting_response';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              run: {
-                id: string;
-                workflow: string;
-                parentRunId: string | null;
-                fanOut: {
-                  parentRunId: string;
-                  nodeId: string;
-                  index: number;
-                } | null;
-                context: {
-                  artifactsDir: string | null;
-                  transcript: string | null;
-                  workingPath: string | null;
-                  branch: string | null;
-                };
-                node: string;
-                occurrence: string;
-              };
-              message: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'usage_limit';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              run: {
-                id: string;
-                workflow: string;
-                parentRunId: string | null;
-                fanOut: {
-                  parentRunId: string;
-                  nodeId: string;
-                  index: number;
-                } | null;
-                context: {
-                  artifactsDir: string | null;
-                  transcript: string | null;
-                  workingPath: string | null;
-                  branch: string | null;
-                };
-                node: string;
-              };
-              /** Format: date-time */
-              resetAt: string;
-              provider?: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'unreadable';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              run: {
-                id: string;
-                workflow: string;
-                parentRunId: string | null;
-                fanOut: {
-                  parentRunId: string;
-                  nodeId: string;
-                  index: number;
-                } | null;
-                context: {
-                  artifactsDir: string | null;
-                  transcript: string | null;
-                  workingPath: string | null;
-                  branch: string | null;
-                };
-              };
-              /** @enum {string} */
-              reason:
-                | 'malformed_tool_call_attention'
-                | 'malformed_gate'
-                | 'unrecognized_gate_type'
-                | 'child_pointer_missing'
-                | 'child_run_missing'
-                | 'child_chain_too_deep'
-                | 'source_release_not_continued'
-                | 'continuation_given_up';
-              detail: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'owner_lost';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              run: {
-                id: string;
-                workflow: string;
-                parentRunId: string | null;
-                fanOut: {
-                  parentRunId: string;
-                  nodeId: string;
-                  index: number;
-                } | null;
-                context: {
-                  artifactsDir: string | null;
-                  transcript: string | null;
-                  workingPath: string | null;
-                  branch: string | null;
-                };
-              };
-              /** @enum {string} */
-              observedStatus:
-                | 'pending'
-                | 'running'
-                | 'completed'
-                | 'failed'
-                | 'cancelled'
-                | 'paused';
-              start?: {
-                requestId: string;
-                hostId: string;
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'overdue_wait';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              waitingIn: {
-                runId: string;
-                workflow: string;
-              };
-              waits: {
-                event: string;
-                about: string;
-              }[];
-              /** Format: date-time */
-              deadline: string;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'stopped';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              stoppedIn: {
-                runId: string;
-                workflow: string;
-                outcome: string | null;
-              };
-              summary: string | null;
-              limit?: {
-                name: string;
-                starts: number;
-                granted: number;
-                used: number;
-                bindingId: string;
-                workflow: string;
-              };
-              refused?: {
-                receiptId: string;
-                bindingId: string;
-                workflow: string;
-                /** @enum {string} */
-                reason:
-                  | 'checkout_refused'
-                  | 'inputs_unmapped'
-                  | 'link_refused'
-                  | 'no_default_provider'
-                  | 'file_setting_missing'
-                  | 'run_as_user_failed'
-                  | 'run_configuration_failed'
-                  | 'launch_preparation_failed';
-                refusedAt: string;
-                fileSetting?: {
-                  setting: string;
-                  path: string;
-                  /** @enum {string} */
-                  origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-                };
-              }[];
-              failed?: {
-                error: string | null;
-                outcomeUnknown?: string[];
-              };
-              checkout: string | null;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'refused_start';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              start: {
-                receiptId: string;
-                bindingId: string;
-                hostId: string | null;
-                workflow: string | null;
-                itemKey: string;
-                reason: string;
-                limit?: {
-                  name: string;
-                  starts: number;
-                  granted: number;
-                  used: number;
-                  bindingId: string;
-                  workflow: string;
-                };
-                fileSetting?: {
-                  setting: string;
-                  path: string;
-                  /** @enum {string} */
-                  origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-                };
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'preparation_lost';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              start: {
-                receiptId: string;
-                bindingId: string;
-                hostId: string | null;
-                workflow: string | null;
-                itemKey: string | null;
-                ownerId: string;
-              };
-            }
-          | {
-              /** @enum {string} */
-              kind: 'unreadable_start';
-              ref: string;
-              project: {
-                key: string;
-                codebaseId: string | null;
-                name: string;
-              } | null;
-              item?: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              priority: boolean;
-              revision: number;
-              labels: {
-                [key: string]: string;
-              };
-              /** Format: date-time */
-              pausedAt: string | null;
-              start: {
-                requestId: string;
-                resource: string;
-                hostId: string;
-                behind: number;
-              };
-            }
-        )[];
-        answers: (
-          | {
-              /** @enum {string} */
-              kind: 'attention';
+              kind: 'run_ended';
               runId: string;
-              node: string | null;
-              occurrence: string | null;
-              at: string;
-              via: string | null;
-              answer:
-                | {
-                    text: string;
-                  }
-                | {
-                    decision: string;
-                    text: string;
-                  }
-                | {
-                    decisions: string[];
-                    text: string;
-                  }
-                | unknown;
-              by:
-                | {
-                    declared: string;
-                  }
-                | {
-                    userId: string;
-                  }
-                | unknown;
-              fromRun: {
-                runId: string;
-                nodePath: string;
-              } | null;
+              sourceInstanceId: string;
             }
           | {
               /** @enum {string} */
-              kind: 'gate';
+              kind: 'run_failed';
               runId: string;
-              node: string | null;
-              occurrence: string | null;
-              at: string;
-              via: string | null;
-              decision: string | null;
-              text: string | null;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'ruling';
-              id: string;
-              text: string;
-              /** Format: date-time */
-              at: string;
-              via: string;
-              by:
-                | {
-                    declared: string;
-                  }
-                | {
-                    userId: string;
-                  }
-                | unknown;
-              fromRun: {
-                runId: string;
-                nodePath: string;
-              } | null;
-              withdrawn: {
-                /** Format: date-time */
-                at: string;
-                via: string;
-                by:
-                  | {
-                      declared: string;
-                    }
-                  | {
-                      userId: string;
-                    }
-                  | unknown;
-                fromRun: {
-                  runId: string;
-                  nodePath: string;
-                } | null;
-              } | null;
-            }
-          | {
-              /** @enum {string} */
-              kind: 'ask';
-              runId: string;
-              node: string | null;
-              occurrence: string | null;
-              at: string;
-              via: string | null;
-              ref: string;
-              question: string;
-              answer:
-                | {
-                    text: string;
-                  }
-                | {
-                    decision: string;
-                    text: string;
-                  }
-                | {
-                    decisions: string[];
-                    text: string;
-                  }
-                | unknown;
-              chosen: {
-                id: string;
-                does: string;
-              } | null;
-              withdrawn: boolean;
-              by:
-                | {
-                    declared: string;
-                  }
-                | {
-                    userId: string;
-                  }
-                | unknown;
-              fromRun: {
-                runId: string;
-                nodePath: string;
-              } | null;
+              sourceInstanceId: string;
             }
           | {
               /** @enum {string} */
               kind: 'asks_settled';
               runId: string;
-              node: string | null;
-              occurrence: string | null;
-              at: string;
-              via: string | null;
-              answered: number;
-              withdrawn: number;
             }
-        )[];
-        links: {
-          id: string;
+          | {
+              /** @enum {string} */
+              kind: 'run_fired';
+              runId: string;
+              node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'receipt';
+              receiptId: string;
+              sourceInstanceId: string;
+            }
+          | unknown;
+        awaitingExecution: {
+          requestId: string;
+          hostId: string;
           /** @enum {string} */
-          kind: 'depends_on' | 'part_of' | 'duplicate_of';
-          /** @enum {string} */
-          direction: 'outgoing' | 'incoming';
-          other: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          /** Format: date-time */
-          at: string;
-          via: string;
-          by:
-            | {
-                declared: string;
-              }
-            | {
-                userId: string;
-              }
-            | unknown;
-          fromRun: {
-            runId: string;
-            nodePath: string;
+          state: 'starting' | 'unowned' | 'unknown';
+          executor: {
+            host: string;
+            pid: number;
+            uid?: number;
           } | null;
-          ended: {
+        } | null;
+        startLimit: string | null;
+        spend: {
+          usd: number | null;
+          inputTokens: number | null;
+          outputTokens: number | null;
+        };
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        } | null;
+        operatorPause: {
+          /** @enum {string} */
+          state: 'requested' | 'paused';
+          requested: {
             /** Format: date-time */
             at: string;
             via: string;
@@ -10803,53 +13289,330 @@ export interface components {
               runId: string;
               nodePath: string;
             } | null;
-          } | null;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+        } | null;
+        hasResult: boolean;
+        resultCommit: string | null;
+        changeSize: {
+          base: string;
+          commit: string;
+          files: number;
+          added: number;
+          removed: number;
+        } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
+        } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
         }[];
-        merged: {
-          change: string;
-          commit: string | null;
-          /** Format: date-time */
-          at: string;
-          /** Format: date-time */
-          recordedAt: string;
-          via: string;
-          fromRun: {
-            runId: string;
-            nodePath: string;
-          } | null;
+      }[];
+      queued: {
+        requestId: string;
+        workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
+        resource: string;
+        hostId: string;
+        /** Format: date-time */
+        queuedAt: string;
+        ahead: number;
+        blockedBy: string | null;
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
-        landing: {
-          branch: string;
-          from:
-            | {
-                /** @enum {string} */
-                kind: 'own';
-              }
-            | {
-                /** @enum {string} */
-                kind: 'part_of';
-                item: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
+        waitsForRunLimit: boolean;
+        movesItem: boolean;
+      }[];
+      skipped: {
+        requestId: string;
+        workflow: string | null;
+        resource: string;
+        heldBehind: {
+          runId: string;
+          workflow: string;
+          /** @enum {string} */
+          status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+          /** @enum {string|null} */
+          owner: 'reachable' | 'unreachable' | 'unknown' | null;
+        } | null;
+      }[];
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
               };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      held: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        receivedAt: string;
+      }[];
+      preparing: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
+      }[];
+      runLimit: {
+        limit: number;
+        live: number;
+      } | null;
+      startLimits: {
+        name: string;
+        starts: number;
+        resetOn: string | null;
+        since: string | null;
+        granted: number;
+        used: number;
+        left: number;
+        bindings:
+          | {
+              bindingId: string;
+              workflow: string;
+              runEnded: {
+                workflowName: string;
+                outcome: string;
+              } | null;
+            }[]
+          | null;
+      }[];
+      waits: {
+        event: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
+        subject: {
+          /**
+           * @description 'pr' for a pull request, 'issue' for an issue.
+           * @enum {string}
+           */
+          kind: 'pr' | 'issue';
+          /** @description The number of the pull request or issue on the forge. */
+          number: number;
         } | null;
-        priority: {
-          own: boolean;
-          inheritedFrom: {
+        workflow: string;
+        runId: string;
+        /** Format: date-time */
+        waitingSince: string;
+        /** Format: date-time */
+        deadline: string;
+        overdue: boolean;
+      }[];
+      questions: components['schemas']['AttentionQueueItem'][];
+      answers: (
+        | {
+            /** @enum {string} */
+            kind: 'attention';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            answer:
+              | {
+                  text: string;
+                }
+              | {
+                  decision: string;
+                  text: string;
+                }
+              | {
+                  decisions: string[];
+                  text: string;
+                }
+              | unknown;
+            by:
+              | {
+                  declared: string;
+                }
+              | {
+                  userId: string;
+                }
+              | unknown;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'gate';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            decision: string | null;
+            text: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'ruling';
             id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          }[];
+            text: string;
+            /** Format: date-time */
+            at: string;
+            via: string;
+            by:
+              | {
+                  declared: string;
+                }
+              | {
+                  userId: string;
+                }
+              | unknown;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+            withdrawn: {
+              /** Format: date-time */
+              at: string;
+              via: string;
+              by:
+                | {
+                    declared: string;
+                  }
+                | {
+                    userId: string;
+                  }
+                | unknown;
+              fromRun: {
+                runId: string;
+                nodePath: string;
+              } | null;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'ask';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            ref: string;
+            question: string;
+            answer:
+              | {
+                  text: string;
+                }
+              | {
+                  decision: string;
+                  text: string;
+                }
+              | {
+                  decisions: string[];
+                  text: string;
+                }
+              | unknown;
+            chosen: {
+              id: string;
+              does: string;
+            } | null;
+            withdrawn: boolean;
+            by:
+              | {
+                  declared: string;
+                }
+              | {
+                  userId: string;
+                }
+              | unknown;
+            fromRun: {
+              runId: string;
+              nodePath: string;
+            } | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'asks_settled';
+            runId: string;
+            node: string | null;
+            occurrence: string | null;
+            at: string;
+            via: string | null;
+            answered: number;
+            withdrawn: number;
+          }
+      )[];
+      links: {
+        id: string;
+        /** @enum {string} */
+        kind: 'depends_on' | 'part_of' | 'duplicate_of';
+        /** @enum {string} */
+        direction: 'outgoing' | 'incoming';
+        other: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
         } | null;
         ended: {
-          /** @enum {string} */
-          kind: 'ended';
-          id: string;
-          reason: string;
           /** Format: date-time */
           at: string;
           via: string;
@@ -10866,21 +13629,95 @@ export interface components {
             nodePath: string;
           } | null;
         } | null;
-        workOrder: {
-          /** @enum {string} */
-          state: 'open' | 'done' | 'unknown';
-          members: {
-            item: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-            /** @enum {string} */
-            state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
-          }[];
+      }[];
+      merged: {
+        change: string;
+        commit: string | null;
+        /** Format: date-time */
+        at: string;
+        /** Format: date-time */
+        recordedAt: string;
+        via: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
         } | null;
-        dependsOn: {
+      } | null;
+      landing: {
+        branch: string;
+        from:
+          | {
+              /** @enum {string} */
+              kind: 'own';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'part_of';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+      } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
+      ended: {
+        /** @enum {string} */
+        kind: 'ended';
+        id: string;
+        reason: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
+      workOrder: {
+        /** @enum {string} */
+        state: 'open' | 'done' | 'unknown';
+        members: {
           item: {
             id: string;
             projectKey: string;
@@ -10890,104 +13727,111 @@ export interface components {
           /** @enum {string} */
           state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
         }[];
-        degraded: (
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'run_unreadable';
-              runId?: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'ruling_unreadable';
-              rulingId: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'merge_unreadable';
-              itemId: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'link_unreadable';
-              linkId: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'landing_unresolved';
-              message: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'end_unreadable';
-              endId: string;
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'member_unreadable';
-              member: {
-                id: string;
-                projectKey: string;
-                key: string;
-                title?: string | null;
-              };
-              report:
-                | {
-                    /** @enum {string} */
-                    type: 'degraded';
-                    /** @enum {string} */
-                    reason: 'merge_unreadable';
-                    itemId: string;
-                  }
-                | {
-                    /** @enum {string} */
-                    type: 'degraded';
-                    /** @enum {string} */
-                    reason: 'end_unreadable';
-                    endId: string;
-                  }
-                | {
-                    /** @enum {string} */
-                    type: 'degraded';
-                    /** @enum {string} */
-                    reason: 'link_unreadable';
-                    linkId: string;
-                  };
-            }
-          | {
-              /** @enum {string} */
-              type: 'degraded';
-              /** @enum {string} */
-              reason: 'held_start_unplaced';
-              receiptId: string;
-              workflow: string | null;
-              message: string;
-            }
-        )[];
-      }[];
-      next: string | null;
-      totals: {
-        running: number;
-        waiting: number;
-        queued: number;
-        failed: number;
-        stopped: number;
-        done: number;
-        resting: number;
       } | null;
+      dependsOn: {
+        item: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** @enum {string} */
+        state: 'open' | 'merged' | 'ended' | 'done' | 'unknown';
+      }[];
+      degraded: (
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_unreadable';
+            runId?: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'ruling_unreadable';
+            rulingId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'merge_unreadable';
+            itemId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'link_unreadable';
+            linkId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'landing_unresolved';
+            message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'end_unreadable';
+            endId: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'member_unreadable';
+            member: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            report:
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'merge_unreadable';
+                  itemId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'end_unreadable';
+                  endId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  type: 'degraded';
+                  /** @enum {string} */
+                  reason: 'link_unreadable';
+                  linkId: string;
+                };
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'held_start_unplaced';
+            receiptId: string;
+            workflow: string | null;
+            message: string;
+          }
+      )[];
     };
     ItemRuling: {
       /** @enum {string} */
@@ -11103,466 +13947,7 @@ export interface components {
           } | null;
           workflow: string | null;
           parentRunId: string | null;
-          item:
-            | {
-                /** @enum {string} */
-                kind: 'attention';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                run?: {
-                  id: string;
-                  workflow: string;
-                  parentRunId: string | null;
-                  fanOut: {
-                    parentRunId: string;
-                    nodeId: string;
-                    index: number;
-                  } | null;
-                  context: {
-                    artifactsDir: string | null;
-                    transcript: string | null;
-                    workingPath: string | null;
-                    branch: string | null;
-                  };
-                  node: string;
-                  occurrence: string;
-                };
-                message: string;
-                /** @enum {string} */
-                form: 'message' | 'approval' | 'select' | 'multi_select';
-                options: {
-                  id: string;
-                  label?: string;
-                  does?: string;
-                  value?: unknown;
-                  cost?: string;
-                }[];
-                /** @enum {boolean} */
-                other?: true;
-                recommendation?: {
-                  option: string;
-                  why: string;
-                  /** @enum {string} */
-                  confidence?: 'low' | 'medium' | 'high';
-                };
-                noRecommendation?: string;
-                context?: string;
-                artifacts?: {
-                  /** @enum {string} */
-                  type: 'archon_artifact';
-                  run_id: string;
-                  path: string;
-                }[];
-                askedIn?: {
-                  runId: string;
-                  workflow: string;
-                };
-              }
-            | {
-                /** @enum {string} */
-                kind: 'awaiting_response';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                run: {
-                  id: string;
-                  workflow: string;
-                  parentRunId: string | null;
-                  fanOut: {
-                    parentRunId: string;
-                    nodeId: string;
-                    index: number;
-                  } | null;
-                  context: {
-                    artifactsDir: string | null;
-                    transcript: string | null;
-                    workingPath: string | null;
-                    branch: string | null;
-                  };
-                  node: string;
-                  occurrence: string;
-                };
-                message: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'usage_limit';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                run: {
-                  id: string;
-                  workflow: string;
-                  parentRunId: string | null;
-                  fanOut: {
-                    parentRunId: string;
-                    nodeId: string;
-                    index: number;
-                  } | null;
-                  context: {
-                    artifactsDir: string | null;
-                    transcript: string | null;
-                    workingPath: string | null;
-                    branch: string | null;
-                  };
-                  node: string;
-                };
-                /** Format: date-time */
-                resetAt: string;
-                provider?: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'unreadable';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                run: {
-                  id: string;
-                  workflow: string;
-                  parentRunId: string | null;
-                  fanOut: {
-                    parentRunId: string;
-                    nodeId: string;
-                    index: number;
-                  } | null;
-                  context: {
-                    artifactsDir: string | null;
-                    transcript: string | null;
-                    workingPath: string | null;
-                    branch: string | null;
-                  };
-                };
-                /** @enum {string} */
-                reason:
-                  | 'malformed_tool_call_attention'
-                  | 'malformed_gate'
-                  | 'unrecognized_gate_type'
-                  | 'child_pointer_missing'
-                  | 'child_run_missing'
-                  | 'child_chain_too_deep'
-                  | 'source_release_not_continued'
-                  | 'continuation_given_up';
-                detail: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'owner_lost';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                run: {
-                  id: string;
-                  workflow: string;
-                  parentRunId: string | null;
-                  fanOut: {
-                    parentRunId: string;
-                    nodeId: string;
-                    index: number;
-                  } | null;
-                  context: {
-                    artifactsDir: string | null;
-                    transcript: string | null;
-                    workingPath: string | null;
-                    branch: string | null;
-                  };
-                };
-                /** @enum {string} */
-                observedStatus:
-                  | 'pending'
-                  | 'running'
-                  | 'completed'
-                  | 'failed'
-                  | 'cancelled'
-                  | 'paused';
-                start?: {
-                  requestId: string;
-                  hostId: string;
-                };
-              }
-            | {
-                /** @enum {string} */
-                kind: 'overdue_wait';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                waitingIn: {
-                  runId: string;
-                  workflow: string;
-                };
-                waits: {
-                  event: string;
-                  about: string;
-                }[];
-                /** Format: date-time */
-                deadline: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'stopped';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                stoppedIn: {
-                  runId: string;
-                  workflow: string;
-                  outcome: string | null;
-                };
-                summary: string | null;
-                limit?: {
-                  name: string;
-                  starts: number;
-                  granted: number;
-                  used: number;
-                  bindingId: string;
-                  workflow: string;
-                };
-                refused?: {
-                  receiptId: string;
-                  bindingId: string;
-                  workflow: string;
-                  /** @enum {string} */
-                  reason:
-                    | 'checkout_refused'
-                    | 'inputs_unmapped'
-                    | 'link_refused'
-                    | 'no_default_provider'
-                    | 'file_setting_missing'
-                    | 'run_as_user_failed'
-                    | 'run_configuration_failed'
-                    | 'launch_preparation_failed';
-                  refusedAt: string;
-                  fileSetting?: {
-                    setting: string;
-                    path: string;
-                    /** @enum {string} */
-                    origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-                  };
-                }[];
-                failed?: {
-                  error: string | null;
-                  outcomeUnknown?: string[];
-                };
-                checkout: string | null;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'refused_start';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                start: {
-                  receiptId: string;
-                  bindingId: string;
-                  hostId: string | null;
-                  workflow: string | null;
-                  itemKey: string;
-                  reason: string;
-                  limit?: {
-                    name: string;
-                    starts: number;
-                    granted: number;
-                    used: number;
-                    bindingId: string;
-                    workflow: string;
-                  };
-                  fileSetting?: {
-                    setting: string;
-                    path: string;
-                    /** @enum {string} */
-                    origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-                  };
-                };
-              }
-            | {
-                /** @enum {string} */
-                kind: 'preparation_lost';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                start: {
-                  receiptId: string;
-                  bindingId: string;
-                  hostId: string | null;
-                  workflow: string | null;
-                  itemKey: string | null;
-                  ownerId: string;
-                };
-              }
-            | {
-                /** @enum {string} */
-                kind: 'unreadable_start';
-                ref: string;
-                project: {
-                  key: string;
-                  codebaseId: string | null;
-                  name: string;
-                } | null;
-                item?: {
-                  id: string;
-                  projectKey: string;
-                  key: string;
-                  title?: string | null;
-                };
-                priority: boolean;
-                revision: number;
-                labels: {
-                  [key: string]: string;
-                };
-                /** Format: date-time */
-                pausedAt: string | null;
-                start: {
-                  requestId: string;
-                  resource: string;
-                  hostId: string;
-                  behind: number;
-                };
-              };
+          item: components['schemas']['AttentionQueueItem'];
         }
       | (
           | {
@@ -11780,7 +14165,7 @@ export interface components {
       needs: 'answer' | 'look' | 'nothing';
     };
     DashboardRunsResponse: {
-      runs: components['schemas']['DashboardWorkflowRun'][];
+      runs: components['schemas']['ListedWorkflowRun'][];
       total: number;
       counts: {
         all: number;
@@ -11792,6 +14177,16 @@ export interface components {
         paused: number;
       };
     };
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
+      start_origin: components['schemas']['RunStartOrigin'];
+    };
+    RunStartOrigin: {
+      bindingId: string;
+      cause: components['schemas']['StartCause'] | (never | null);
+      text: string;
+    } | null;
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;
@@ -11808,64 +14203,9 @@ export interface components {
         oldestAgeMs: number;
       }[];
     };
-    CancelWorkflowRunResponse: {
-      success: boolean;
-      message: string;
-    };
     WorkflowRunActionResponse: {
       success: boolean;
       message: string;
-    };
-    GateRefusal: components['schemas']['Error'] & {
-      childRunId?: string;
-    };
-    ApproveWorkflowRunBody: {
-      comment?: string;
-      expectedGate?:
-        | string
-        | {
-            nodeId: string;
-            pauseId: string;
-          };
-    };
-    RejectWorkflowRunBody: {
-      reason?: string;
-      expectedGate?:
-        | string
-        | {
-            nodeId: string;
-            pauseId: string;
-          };
-    };
-    RespondWorkflowRunBody: {
-      decision: string;
-      text?: string;
-      expectedGate?:
-        | string
-        | {
-            nodeId: string;
-            pauseId: string;
-          };
-    };
-    AnswerWorkflowRunBody: {
-      occurrence: string;
-      choose?: string[];
-      /** @enum {boolean} */
-      recommended?: true;
-      text?: string;
-      as?: string;
-    };
-    DeleteWorkflowRunResponse: {
-      success: boolean;
-      message: string;
-      files: {
-        removedBytes: number;
-        failed: {
-          path: string;
-          error: string;
-        }[];
-        unlocated: string[];
-      };
     };
     ResetWorkflowNodeSessionsResponse: {
       success: boolean;
@@ -11950,6 +14290,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -11979,12 +14321,11 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;
-    WorkflowRunByWorkerResponse: {
-      run: components['schemas']['WorkflowRun'];
-    };
     RunRecords: {
       records: components['schemas']['RunRecord'][];
       missing: string[];
@@ -12409,7 +14750,117 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
-        /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
+        /** @description The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project. */
+        continued_from_run_id: string | null;
+        /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
+        adopted_by: string[];
+        current_item: components['schemas']['RunCurrentItem'];
+        usage: {
+          totals: {
+            usd: number | null;
+            inputTokens: number | null;
+            outputTokens: number | null;
+          };
+          coverage: {
+            usd: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            inputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            outputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+          };
+        };
+        /** @description The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
           /** @enum {string} */
@@ -12673,9 +15124,35 @@ export interface components {
             structured_output?: unknown;
           }[];
         }[];
+        /** @description Directories the run's record names, for display only: derived per request and never stored, so a client can shorten them in the run log. `worktree` is the run's working path, `run_artifacts` its artifacts directory, `artifact_runs` the directory that holds the artifacts of the project's runs, and `workflow_source` its captured workflow source. A kind is absent when the run does not record that directory. */
+        known_paths: {
+          /** @enum {string} */
+          kind: 'worktree' | 'run_artifacts' | 'artifact_runs' | 'workflow_source';
+          path: string;
+        }[];
       };
       events: components['schemas']['WorkflowEvent'][];
     };
+    /** @description The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item. */
+    RunCurrentItem: {
+      questions: {
+        message: string;
+      }[];
+      waits: {
+        event: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch's head has settled green, whatever commit it is then. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
+        workflow: string;
+        /** Format: date-time */
+        deadline: string;
+        overdue: boolean;
+      }[];
+    } | null;
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;
@@ -12737,6 +15214,8 @@ export interface components {
             toolCallId: string;
             /** @enum {string} */
             status: 'completed' | 'failed' | 'cancelled';
+            /** @enum {boolean} */
+            refused?: true;
             output?: string;
             /** @enum {boolean} */
             outputTruncated?: true;
@@ -12822,6 +15301,7 @@ export interface components {
           instrument: string | null;
           measured_by: string[];
           value: number;
+          median?: number;
           n: number;
           interval: {
             low: number;
@@ -13151,6 +15631,15 @@ export interface components {
               metric: string;
               cost_of?: string;
             }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
+            }
         )[];
       }[];
       errors: {
@@ -13171,6 +15660,7 @@ export interface components {
             path: string;
           };
           label: string;
+          labellers?: string[];
         }[];
         unserved: {
           bindingId: string;
@@ -13180,6 +15670,7 @@ export interface components {
       lastPass: {
         at: string;
         pid: number;
+        host?: string;
         ok: boolean;
         parts: {
           wake?: {
@@ -13192,12 +15683,45 @@ export interface components {
             ok: boolean;
             errors: string[];
           };
+          retention?: {
+            at: string;
+            ok: boolean;
+            errors: string[];
+            runs?: number;
+            bytes?: number;
+            kept?: {
+              runId: string;
+              reason: string;
+              detail?: string;
+            }[];
+            unlocated?: {
+              runId: string;
+              reason: string;
+            }[];
+            events?: number;
+          };
         };
         lastFailure?: {
           at: string;
           errors: string[];
         };
+        lastExit?: {
+          at: string;
+          pid: number;
+          host?: string;
+          code: number;
+          reason: string;
+        };
+        lastRecordFailure?: {
+          since: string;
+          at: string;
+          path: string;
+          error: string;
+        };
         sources?: string;
+        key?: string;
+        installation?: string;
+        revision?: string;
       } | null;
       lastPassUnreadable: string | null;
     };
@@ -13276,7 +15800,7 @@ export interface components {
           | null;
         nodes: {
           id: string;
-          kind: string;
+          kind: components['schemas']['WorkflowNodeKind'];
           dependsOn: string[];
           loopGroup: string | null;
           blocks: {
@@ -13385,6 +15909,15 @@ export interface components {
               metric: string;
               cost_of?: string;
             }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
+            }
         )[];
         problem: string | null;
       } | null;
@@ -13398,8 +15931,6 @@ export interface components {
         resource: string;
         stages: string[];
         declared: number | null;
-        limit: number | null;
-        held: number;
       }[];
       settings: {
         name: string;
@@ -13485,7 +16016,7 @@ export interface components {
         workflow: string;
         nodes: {
           id: string;
-          kind: string;
+          kind: components['schemas']['WorkflowNodeKind'];
           dependsOn: string[];
           loopGroup: string | null;
           blocks: {
@@ -13506,39 +16037,11 @@ export interface components {
         workflowName: string | null;
         error: string;
       }[];
-    };
-    ValidateWorkflowResponse: {
-      valid: boolean;
-      errors?: string[];
-    };
-    ValidateWorkflowBody: {
-      definition: {
-        [key: string]: unknown;
-      };
-    };
-    GetWorkflowResponse: {
-      workflow: components['schemas']['WorkflowDefinition'];
-      authored?: {
-        [key: string]: unknown;
-      };
-      filename: string;
-      source: components['schemas']['WorkflowSource'];
-    };
-    SaveWorkflowBody: {
-      definition: {
-        [key: string]: unknown;
-      };
-    };
-    DeleteWorkflowResponse: {
-      deleted: boolean;
-      name: string;
-    };
-    CommandListResponse: {
-      commands: components['schemas']['CommandEntry'][];
-    };
-    CommandEntry: {
-      name: string;
-      source: components['schemas']['WorkflowSource'];
+      unreadTriggerFiles: {
+        file: string;
+        reason: string;
+        fix: string;
+      }[];
     };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
@@ -13677,36 +16180,65 @@ export interface components {
       nativeTools: boolean;
       containerExec: boolean;
     };
-    PiModelListResponse: {
-      models: components['schemas']['PiModelInfo'][];
-    };
-    PiModelInfo: {
-      ref: string;
-      provider: string;
+    ProviderModelCatalog:
+      | {
+          /** @enum {string} */
+          state: 'models';
+          models: components['schemas']['ProviderModel'][];
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_connected';
+        }
+      | {
+          /** @enum {string} */
+          state: 'unsupported';
+        }
+      | {
+          /** @enum {string} */
+          state: 'failed';
+          reason: string;
+        };
+    ProviderModel: {
       id: string;
-      name: string;
-      reasoning: boolean;
-      cost: {
-        input: number;
-        output: number;
-      };
-      contextWindow: number;
+      label: string;
+      reasoningLevels?: string[];
     };
-    OpencodeCredentialListResponse: {
-      providers: components['schemas']['OpencodeCredentialProvider'][];
-    };
-    OpencodeCredentialProvider: {
-      id: string;
-      name: string;
-      env: string[];
-      connected: boolean;
-      modelCount: number;
-      authMethods: {
-        /** @enum {string} */
-        type: 'oauth' | 'api';
-        label: string;
-      }[];
-    };
+    /** @enum {string} */
+    ModelCatalogScope: 'install' | 'user';
+    CredentialStatus:
+      | {
+          /** @enum {string} */
+          state: 'usable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_connected';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'unusable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'check_failed';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_checked';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];
     };
@@ -13720,6 +16252,211 @@ export interface components {
       updated_at: string;
       days_since_activity: number;
     };
+    ProjectForge:
+      | {
+          /** @enum {string} */
+          kind: 'none';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'unresolved';
+          error: {
+            /** @enum {string} */
+            kind:
+              | 'unavailable'
+              | 'rate_limited'
+              | 'no_plugin_for_host'
+              | 'unsupported_op'
+              | 'no_credential'
+              | 'authorization'
+              | 'not_found'
+              | 'conflict'
+              | 'forge_error'
+              | 'invalid_request'
+              | 'invalid_response'
+              | 'duplicate_host'
+              | 'process_failed'
+              | 'timeout';
+            message: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'forge';
+          forge: {
+            name: string;
+            icon?: string;
+          };
+          repo: {
+            host: string;
+            path: string;
+          };
+          plugin: {
+            name: string;
+            version: string;
+          };
+          overview:
+            | {
+                /** @enum {string} */
+                status: 'ok';
+                /** Format: date-time */
+                syncedAt: string;
+                value: {
+                  repo: {
+                    host: string;
+                    path: string;
+                    /** @enum {boolean} */
+                    hostClaim?: true;
+                  };
+                  /** Format: date-time */
+                  since: string;
+                  /** Format: uri */
+                  url: string;
+                  name: string;
+                  description?: string | null;
+                  stars?: number;
+                  forks?: number;
+                  default_branch?: string;
+                  latest_release?: {
+                    name: string;
+                    /** Format: uri */
+                    url: string;
+                  } | null;
+                  actor?: {
+                    login: string;
+                  };
+                  stats: {
+                    issues_open?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_unlabeled?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_bugs?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_assigned_to_actor?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_open?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_draft?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_review_requested_from_actor?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_merged_since?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_closed_since?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                  };
+                  pull_requests?: {
+                    ref: {
+                      repo: {
+                        host: string;
+                        path: string;
+                        /** @enum {boolean} */
+                        hostClaim?: true;
+                      };
+                      number: number;
+                    };
+                    /** @enum {string} */
+                    kind: 'issue' | 'pr';
+                    /** Format: uri */
+                    url: string;
+                    /** @enum {string} */
+                    state: 'open' | 'closed';
+                    title: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                    author?: {
+                      host: string;
+                      id: string;
+                      login: string | null;
+                      /** @enum {string|null} */
+                      type?: 'user' | 'bot' | 'organization' | null;
+                    } | null;
+                    labels?: string[];
+                    is_draft?: boolean;
+                  }[];
+                  issues?: {
+                    ref: {
+                      repo: {
+                        host: string;
+                        path: string;
+                        /** @enum {boolean} */
+                        hostClaim?: true;
+                      };
+                      number: number;
+                    };
+                    /** @enum {string} */
+                    kind: 'issue' | 'pr';
+                    /** Format: uri */
+                    url: string;
+                    /** @enum {string} */
+                    state: 'open' | 'closed';
+                    title: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                    author?: {
+                      host: string;
+                      id: string;
+                      login: string | null;
+                      /** @enum {string|null} */
+                      type?: 'user' | 'bot' | 'organization' | null;
+                    } | null;
+                    labels?: string[];
+                    is_draft?: boolean;
+                  }[];
+                };
+              }
+            | {
+                /** @enum {string} */
+                status: 'failed';
+                error: {
+                  /** @enum {string} */
+                  kind:
+                    | 'unavailable'
+                    | 'rate_limited'
+                    | 'no_plugin_for_host'
+                    | 'unsupported_op'
+                    | 'no_credential'
+                    | 'authorization'
+                    | 'not_found'
+                    | 'conflict'
+                    | 'forge_error'
+                    | 'invalid_request'
+                    | 'invalid_response'
+                    | 'duplicate_host'
+                    | 'process_failed'
+                    | 'timeout';
+                  message: string;
+                };
+                remedy?: string;
+              };
+        };
     WebPushKey: {
       publicKey: string;
     };
@@ -13769,6 +16506,7 @@ export interface components {
       schema?: {
         createdAppVersion: string | null;
         appVersion: string;
+        createdAt: string | null;
         appliedAt: string | null;
       };
     };

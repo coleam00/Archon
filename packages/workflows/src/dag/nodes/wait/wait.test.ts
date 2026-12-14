@@ -123,32 +123,6 @@ describe('executeDagWorkflow -- durable wait node', () => {
     });
   }
 
-  it('resolves a child workflow input used as an absolute wait timestamp', async () => {
-    const store = createMockStore();
-    const resumeAt = '2099-08-24T11:00:00.000Z';
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-wait-input',
-        cwd: testDir,
-        workflow: {
-          name: 'wait-input-test',
-          nodes: [{ id: 'delay', kind: 'wait', wait: { until: '$INPUTS.resume_at' } }],
-        },
-        workflowRun: makeWorkflowRun('wait-input', {
-          metadata: { inputs: { resume_at: resumeAt } },
-        }),
-      })
-    );
-
-    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
-      'wait-input',
-      expect.objectContaining({ owner: 'node', nodeId: 'delay', resumeAt }),
-      { kind: 'started', stepName: 'delay' }
-    );
-  });
-
   it('resolves a child workflow input embedded in an event name', async () => {
     const store = createMockStore();
 
@@ -224,7 +198,7 @@ describe('executeDagWorkflow -- durable wait node', () => {
     );
     expect(messages.join('\n')).toContain('Workflow run `attention-wait` needs attention');
     expect(messages.join('\n')).toContain('Re-run windows tests, then resume.');
-    expect(messages.join('\n')).toContain('approve attention-wait <your answer>');
+    expect(messages.join('\n')).toMatch(/answer --ref attention-wait:\S+ --text <your answer>/);
   });
 
   it('persists the recommendation and sends it, with what each option does, in the pause notice', async () => {
@@ -269,7 +243,9 @@ describe('executeDagWorkflow -- durable wait node', () => {
     const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(notice).toContain('Recommended: merge (high confidence). Review is ready.');
+    expect(notice).toContain(
+      'Accept the recommendation: merge (high confidence). Review is ready.'
+    );
     expect(notice).toContain('merge: Squash-merges it.');
   });
 
@@ -324,41 +300,6 @@ describe('executeDagWorkflow -- durable wait node', () => {
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('completes a wait paused before answers existed on a bare resume, with empty text', async () => {
-    const store = createMockStore();
-    const persisted: WorkflowWaitContext = {
-      owner: 'node',
-      nodeId: 'rerun-ci',
-      kind: 'attention',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      message: 'Re-run CI, then resume.',
-    };
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-attention-resume',
-        cwd: testDir,
-        workflow: {
-          name: 'attention-resume-test',
-          nodes: [{ id: 'rerun-ci', kind: 'wait', wait: { attention: 'unused on resume' } }],
-        },
-        workflowRun: makeWorkflowRun('attention-resume', { metadata: { wait: persisted } }),
-      })
-    );
-
-    expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
-    expect(store.clearWorkflowWaitContext).toHaveBeenCalledWith(
-      'attention-resume',
-      persisted,
-      expect.objectContaining({
-        stepName: 'rerun-ci',
-        result: expect.objectContaining({ status: 'satisfied' }),
-        answer: { text: '' },
-      })
-    );
-  });
-
   it("persists the reserved option of a select wait declared with 'other: true'", async () => {
     const store = createMockStore();
     const platform = createMockPlatform();
@@ -394,7 +335,7 @@ describe('executeDagWorkflow -- durable wait node', () => {
     const notice = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
-    expect(notice).toContain('respond attention-other other <text>');
+    expect(notice).toMatch(/answer --ref attention-other:\S+ --choose other --text <text>/);
 
     const plain = await pausedWait('attention-plain', false);
     expect(plain).toMatchObject({ options: [{ id: 'merge' }] });

@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
-import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
-import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
+import { HttpError } from '../lib/http';
+import { getRun, listRuns, fetchArtifact, listRunsNeedingAttention } from './runs';
 
 const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.window = originalWindow;
 });
 
 function respond(payload: unknown): void {
@@ -16,29 +19,6 @@ function respond(payload: unknown): void {
 }
 
 describe('run responses', () => {
-  test('getRun preserves succeeded terminal returns', async () => {
-    const response: components['schemas']['WorkflowRunDetail'] = {
-      ...detailFixture,
-      run: {
-        ...detailFixture.run,
-        outcome: 'succeeded',
-        completed_outcome: 'succeeded',
-        terminal_record: terminalRecord(
-          {
-            availability: 'available',
-            node_id: 'result',
-            value: { rationale: 'The change is delivered.' },
-          },
-          'succeeded'
-        ),
-      },
-    };
-    respond(response);
-    const detail = await getRun('run-1');
-    expect(detail.run.outcome).toBe('succeeded');
-    expect(detail.run.terminalRecord).toEqual(response.run.terminal_record);
-  });
-
   test('getRun preserves terminal returns, engine nodes and normalized events', async () => {
     respond(detailFixture);
     const detail = await getRun('run-1');
@@ -56,21 +36,28 @@ describe('run responses', () => {
   test('listRuns retains dashboard enrichment without a terminal record', async () => {
     const { terminal_record, ...dashboardRun } = detailFixture.run;
     void terminal_record;
+    const progress: components['schemas']['RunProgress'] = {
+      steps: [{ node_id: 'a', state: 'running' }],
+      silent_by_design: false,
+      last_observed_at: '2026-11-27T10:00:00.000Z',
+      last_message: null,
+      branch: 'archon/task-1',
+      base_branch: 'dev',
+    };
     const response: components['schemas']['DashboardRunsResponse'] = {
       runs: [
         {
           ...dashboardRun,
           codebase_name: 'Archon',
+          progress,
+          item_key: 'crusader/crusader-engine#138',
+          item_title: '#138 Tune the engine',
+          start_origin: null,
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: ['a', 'b'],
-          current_step_name: null,
-          total_steps: null,
-          current_step_status: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
+          queued_nodes: [],
         },
       ],
       total: 1,
@@ -80,6 +67,9 @@ describe('run responses', () => {
     const result = await listRuns();
     expect(result.runs[0]).toMatchObject({
       projectName: 'Archon',
+      itemKey: 'crusader/crusader-engine#138',
+      itemTitle: '#138 Tune the engine',
+      progress,
       origin: 'cli',
       activeNodes: ['a', 'b'],
       workerPlatformId: null,
@@ -87,51 +77,6 @@ describe('run responses', () => {
     });
     expect(result.counts).toEqual(response.counts);
     expect(result.total).toBe(1);
-  });
-});
-
-describe('respondRun', () => {
-  test('sends the displayed API occurrence and optional text unchanged', async () => {
-    const run = toRun({
-      id: 'review-run',
-      workflow_name: 'review',
-      codebase_id: null,
-      status: 'paused',
-      started_at: '2026-10-05T10:00:00Z',
-      metadata: {
-        approval: {
-          nodeId: 'review-gate',
-          pauseId: 'pause-before',
-          message: 'Review',
-          decisions: [{ id: 'approve' }, { id: 'revise' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-    globalThis.fetch = ((url, init) => {
-      expect(url).toBe('/api/workflows/runs/review-run/respond');
-      expect(init?.method).toBe('POST');
-      expect(JSON.parse(String(init?.body))).toEqual({
-        decision: 'revise',
-        text: 'Keep this feedback',
-        expectedGate: { nodeId: 'review-gate', pauseId: 'pause-before' },
-      });
-      return Promise.resolve(Response.json({ success: true }));
-    }) as typeof fetch;
-    const approval = run.approval;
-    if (approval?.pauseId === undefined) throw new Error('Missing displayed pause identity');
-    await respondRun(run.id, 'revise', 'Keep this feedback', {
-      nodeId: approval.nodeId,
-      pauseId: approval.pauseId,
-    });
-  });
-
-  test('preserves manual and legacy calls without an expected occurrence', async () => {
-    globalThis.fetch = ((_url, init) => {
-      expect(JSON.parse(String(init?.body))).toEqual({ decision: 'approve' });
-      return Promise.resolve(Response.json({ success: true }));
-    }) as typeof fetch;
-    await respondRun('legacy-run', 'approve');
   });
 });
 
@@ -143,18 +88,20 @@ test('artifact bytes use a generated route with the complete encoded filename', 
   expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
 });
 
-for (const [body, expected] of [
-  [JSON.stringify({ error: 'missing artifact' }), 'missing artifact'],
-  [JSON.stringify({ error: 42 }), 'Failed to fetch artifact: 404'],
-  ['<html>proxy</html>', 'Failed to fetch artifact: 404'],
-]) {
-  test(`artifact error handling: ${body}`, async () => {
-    globalThis.fetch = Object.assign(() => Promise.resolve(new Response(body, { status: 404 })), {
-      preconnect: originalFetch.preconnect,
-    });
-    await expect(fetchArtifact('run-1', 'a.md')).rejects.toThrow(expected);
-  });
-}
+test('a failed artifact read keeps its status and the server message with its whole detail', async () => {
+  globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
+  const detail = `${'x'.repeat(300)} DETAIL-TAIL`;
+  globalThis.fetch = Object.assign(
+    () => Promise.resolve(Response.json({ error: 'Artifact not found', detail }, { status: 404 })),
+    { preconnect: originalFetch.preconnect }
+  );
+  const failure = await fetchArtifact('run-1', 'a.md').catch((e: unknown) => e);
+  expect(failure).toBeInstanceOf(HttpError);
+  if (!(failure instanceof HttpError)) throw new Error('unreachable');
+  expect(failure.status).toBe(404);
+  expect(failure.message).toContain('Artifact not found');
+  expect(failure.message).toContain('DETAIL-TAIL');
+});
 
 test('attention list refuses a count response instead of claiming an empty queue', async () => {
   respond({ counts: { by: 'project', counts: [] } });
@@ -173,16 +120,23 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   };
   const held = {
     ...base,
-    kind: 'awaiting_response',
+    kind: 'attention',
     ref: 'run-1:pause-1',
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },
   };
-  respond({ runs: [detailFixture.run], items: [ask, held], answerRefusals: { 'ask:a1': 'No.' } });
+  respond({
+    runs: [detailFixture.run],
+    items: [ask, held],
+    answerRefusals: { 'ask:a1': 'No.' },
+    lines: { 'ask:a1': ['Keep it?'] },
+  });
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
-    runs: [toRun(detailFixture.run)],
-    ownerLost: [],
+    // The row names no item, as a sub-run's does not; the queue item does.
+    runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
+    stuck: [],
     asks: [ask],
+    entries: [],
     answerRefusals: { 'ask:a1': 'No.' },
     itemIds: new Set(['item-1', 'item-2']),
     refs: new Set([ask.ref, 'run-1:pause-1']),
@@ -211,16 +165,168 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
       observedStatus: 'running',
     },
   ];
-  respond({ runs: [], items, answerRefusals: {} });
-  expect((await listRunsNeedingAttention()).ownerLost).toEqual([
+  respond({ runs: [], items, answerRefusals: {}, lines: {} });
+  expect((await listRunsNeedingAttention()).stuck).toEqual([
     {
       runId: 'holder-1',
       workflow: 'build',
       projectId: 'cb-1',
       projectName: 'demo',
       itemKey: 'issue-1',
-      observedStatus: 'running',
-      start: null,
+      label: 'Owner gone',
+      reason: expect.any(String),
+      command: null,
+      resumable: true,
     },
   ]);
+});
+
+describe('an entry no run holds that is not an ask', () => {
+  const stopped: Extract<
+    components['schemas']['RunsNeedingAttentionResponse']['items'][number],
+    { kind: 'stopped' }
+  > = {
+    kind: 'stopped',
+    ref: 'stopped:run-9',
+    project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
+    item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: '2026-12-01T10:00:00.000Z',
+    stoppedIn: { runId: 'run-9', workflow: 'stage-build', outcome: null },
+    summary: null,
+    checkout: null,
+    failed: { error: 'provider stream ended before settled' },
+  };
+  // A start no run caused, refused: an entry that is not a stop.
+  const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
+    kind: 'refused_start',
+    ref: 'refused:receipt-2:b-2',
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    start: {
+      receiptId: 'receipt-2',
+      bindingId: 'b-2',
+      hostId: null,
+      workflow: 'attend',
+      itemKey: 'issue-10',
+      reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
+      retryable: false,
+    },
+  };
+  const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
+  const stoppedLines = [
+    'stage-build failed: provider stream ended before settled',
+    'start it again from its record, which closes this: archon workflow restart --run run-9',
+  ];
+
+  test('keeps its ref and item, and the text the server wrote for it', async () => {
+    respond({
+      runs: [],
+      items: [stopped, refusedStart],
+      answerRefusals: {},
+      lines: { [stopped.ref]: stoppedLines, [refusedStart.ref]: refusedLines },
+    });
+    expect((await listRunsNeedingAttention()).entries).toEqual([
+      {
+        ref: 'stopped:run-9',
+        kind: 'stopped',
+        project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
+        item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
+        pausedAt: '2026-12-01T10:00:00.000Z',
+        lines: stoppedLines,
+        stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
+        // It failed with a known outcome, so its text offers the restart.
+        restartable: true,
+      },
+      {
+        ref: 'refused:receipt-2:b-2',
+        kind: 'refused_start',
+        project: null,
+        item: undefined,
+        pausedAt: null,
+        lines: refusedLines,
+      },
+    ]);
+  });
+
+  test('a failed run that stopped no item keeps its text and the run its card links to', async () => {
+    const { kind: _kind, ref: _ref, stoppedIn: _in, summary: _summary, ...shared } = stopped;
+    const ref = 'run-failed:run-9';
+    const failedIn = { runId: 'run-9', workflow: 'inspect' };
+    respond({
+      runs: [],
+      items: [{ ...shared, kind: 'run_failed', ref, failedIn, failed: { error: 'refused' } }],
+      answerRefusals: {},
+      lines: { [ref]: ['inspect failed: refused'] },
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      { ref, kind: 'run_failed', lines: ['inspect failed: refused'], failedIn },
+    ]);
+  });
+
+  test('a stalled run is an entry that names its run and its open calls', async () => {
+    const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
+    const ref = 'run-3:stream';
+    const calls = [
+      {
+        toolCallId: 'call-1',
+        name: 'shell',
+        title: 'bun test',
+        startedAt: '2026-12-07T02:31:00.000Z',
+        lastProgressAt: '2026-12-07T02:36:00.000Z',
+      },
+    ];
+    respond({
+      runs: [],
+      items: [
+        {
+          kind: 'stalled',
+          ref,
+          project: null,
+          priority: false,
+          revision: 1,
+          labels: {},
+          pausedAt: '2026-12-07T03:06:00.000Z',
+          run: {
+            id: 'run-3',
+            workflow: 'review',
+            parentRunId: null,
+            fanOut: null,
+            context: held,
+            node: 'inspect',
+          },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls,
+        },
+      ],
+      answerRefusals: {},
+      lines: { [ref]: ['inspect: quiet'] },
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      {
+        ref,
+        kind: 'stalled',
+        stall: {
+          run: { id: 'run-3', workflow: 'review', node: 'inspect' },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls,
+        },
+      },
+    ]);
+  });
+
+  test('without its text it fails the read rather than vanish from the page', async () => {
+    for (const item of [refusedStart, stopped]) {
+      respond({ runs: [], items: [item], answerRefusals: {}, lines: {} });
+      await expect(listRunsNeedingAttention()).rejects.toThrow(
+        `Attention endpoint listed ${item.ref} without its text`
+      );
+    }
+  });
 });

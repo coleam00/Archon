@@ -31,6 +31,8 @@ test('permission is requested during opt-in, subscription reaches the API, and d
     unsubscribe,
   };
   const registration = {
+    scope: 'http://localhost/',
+    active: { scriptURL: 'http://localhost/attention-sw.js' },
     pushManager: {
       getSubscription: mock(async () => (subscribed ? subscription : null)),
       subscribe: mock(async (_options: PushSubscriptionOptionsInit) => {
@@ -48,7 +50,10 @@ test('permission is requested during opt-in, subscription reaches the API, and d
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
   );
-  setGlobal('window', { isSecureContext: true, location: { origin: 'http://localhost' } });
+  setGlobal('window', {
+    isSecureContext: true,
+    location: { origin: 'http://localhost', href: 'http://localhost/runs' },
+  });
   setGlobal('PushManager', function () {});
   setGlobal('Notification', { requestPermission: permission });
   setGlobal('navigator', {
@@ -63,7 +68,7 @@ test('permission is requested during opt-in, subscription reaches the API, and d
   expect(permission).toHaveBeenCalledTimes(1);
   await enabling;
   expect(getBrowserPushState()).toMatchObject({ enabled: true, busy: false, error: null });
-  expect(register).toHaveBeenCalledWith('/attention-sw.js', { scope: '/' });
+  expect(register).toHaveBeenCalledWith('http://localhost/attention-sw.js');
   expect(registration.pushManager.subscribe.mock.calls[0]?.[0]).toEqual({
     userVisibleOnly: true,
     applicationServerKey: new Uint8Array([1, 2, 3]),

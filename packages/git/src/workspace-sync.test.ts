@@ -90,6 +90,8 @@ function failingWorkspaceCommand(
 ): typeof git.execFileAsync {
   return async (_cmd, args) => {
     if (args.includes(operation)) throw failure;
+    // The remote branch read validates the name first; git echoes a valid one.
+    if (args.includes('check-ref-format')) return output(`${args.at(-1)}\n`);
     return output();
   };
 }
@@ -461,7 +463,8 @@ describe('git utilities', () => {
       expect(getDefaultBranchSpy).toHaveBeenCalledWith('/workspace/repo', 'upstream');
     });
 
-    test.each([1, 128])(
+    // Any positive exit status takes the same retry path; each retry waits 250 ms more.
+    test.each([128])(
       'bounds fetch retries for exit %s and preserves the final failure',
       async code => {
         const failures: Git.GitFailure[] = [];

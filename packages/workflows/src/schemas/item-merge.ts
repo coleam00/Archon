@@ -1,7 +1,8 @@
 /**
  * The merge of an item's change: the one fact about an item that comes from outside the
- * engine. The caller that read the forge's report records it (`archon workflow merged`);
- * the engine stores it once and never decides which change belongs to which item.
+ * engine. The caller that read the forge's report records it (`archon workflow merged`), or
+ * a run's forge reads do (`recordForgeMerge`); the engine stores it once and never decides
+ * which change belongs to which item.
  */
 import { z } from 'zod';
 import { recordSurfaceSchema } from './record-surface';

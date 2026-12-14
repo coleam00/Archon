@@ -12,7 +12,8 @@ import { WorkflowExecutionHandoffError } from './engine-port';
  * `./executor` or `@archon/workflows/executor` itself.
  */
 import { providerRegistry } from '@archon/providers';
-import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { opsCwd } from './engine-contract-fixtures';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,10 +40,7 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   parseOwnerRepo: mock(() => null),
   resolveRepoProjectIdentity: mock(() => null),
-  getRunArtifactsPath: mock(() => '/tmp/artifacts'),
-  getProjectLogsPath: mock(() => '/tmp/logs'),
-  getProjectArtifactsPath: mock(() => '/tmp/artifacts-root'),
-  resolveProjectStorageKey: mock(() => ({ kind: 'cwd', cwd: '/tmp/ops' })),
+  resolveProjectStorageKey: mock(() => ({ kind: 'cwd', cwd: opsCwd() })),
   getProjectStoragePaths: mock(() => ({
     root: '/tmp/ws',
     artifactsRoot: '/tmp/ws/artifacts',
@@ -59,11 +57,6 @@ mock.module('@archon/paths', () => ({
   })),
   isInsideArchonHome: mock(() => true),
   slugifyFolderName: mock((name: string) => name),
-  getFolderRunArtifactsPath: mock(
-    (slug: string, runId: string) => `/tmp/_folder/${slug}/artifacts/runs/${runId}`
-  ),
-  getFolderProjectLogsPath: mock((slug: string) => `/tmp/_folder/${slug}/logs`),
-  getFolderProjectArtifactsPath: mock((slug: string) => `/tmp/_folder/${slug}/artifacts`),
   getScopeArtifactsPath: mock(
     (root: string, wf: string, scope: string) => `${root}/scopes/${wf}/${scope}`
   ),
@@ -71,8 +64,9 @@ mock.module('@archon/paths', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: mock(async () => 'main'),
-  getDefaultRemote: mock(async () => 'origin'),
+  chooseRemote: mock(async () => ({ kind: 'remote', name: 'origin' })),
   toRepoPath: mock((p: string) => p),
 }));
 
@@ -121,7 +115,7 @@ import { createFileWorkflowStore } from './file-store';
 import { resolveWorkflow } from './graph-plan';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { WorkflowRunDelivery } from './engine-port';
-import { executionClaim, type IWorkflowStore } from './store';
+import { ResumeCheckoutMissingError, executionClaim, type IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 runWorkflowEngineContractTests(providerRegistry, deps => new InProcessWorkflowEngine(deps), {
@@ -130,6 +124,9 @@ runWorkflowEngineContractTests(providerRegistry, deps => new InProcessWorkflowEn
 
 describe('InProcessWorkflowEngine', () => {
   const roots = trackTempRoots();
+  beforeEach(() => {
+    roots(opsCwd());
+  });
   const originalArchonHome = process.env.ARCHON_HOME;
   afterEach(() => {
     dagBody = undefined;
@@ -244,7 +241,7 @@ describe('InProcessWorkflowEngine', () => {
           engine.submit({
             platform,
             conversationId: 'conv-1',
-            cwd: '/tmp/ops',
+            cwd: opsCwd(),
             workflow: parent,
             userMessage: '',
             options: {
@@ -278,7 +275,7 @@ describe('InProcessWorkflowEngine', () => {
         engine.submit({
           platform,
           conversationId: 'conv-1',
-          cwd: '/tmp/ops',
+          cwd: opsCwd(),
           workflow: parent,
           userMessage: '',
           options: { preCreatedRun: pending },
@@ -297,6 +294,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: opsCwd(),
         metadata: { ai_configuration: { version: 2 } },
       });
       let owned = await store.claimPendingWorkflowRun(run.id);
@@ -311,7 +309,7 @@ describe('InProcessWorkflowEngine', () => {
       }
       const before = await store.getWorkflowRun(run.id);
       await expect(
-        executeWorkflow(deps, platform, 'conv-1', '/tmp/ops', parent, '', undefined, {
+        executeWorkflow(deps, platform, 'conv-1', opsCwd(), parent, '', undefined, {
           preCreatedRun: owned,
           priorCompletedNodes: new Map(),
         })
@@ -330,9 +328,88 @@ describe('InProcessWorkflowEngine', () => {
       data: { node_output: step },
     });
 
+  it('refuses a run whose working path is gone, before anything claims it', async () => {
+    const { engine, store } = await makeEngine();
+    const gone = join(roots(await mkdtemp(join(tmpdir(), 'archon-gone-'))), 'removed-worktree');
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: gone,
+    });
+    await store.failWorkflowRun(run.id, 'interrupted');
+    const failed = await store.getWorkflowRun(run.id);
+    if (!failed) throw new Error('expected failed run');
+    await expect(
+      engine.resume({
+        platform,
+        conversationId: 'conv-1',
+        cwd: gone,
+        userMessage: '',
+        run: failed,
+        legacyWorkflow: parent,
+      })
+    ).rejects.toBeInstanceOf(ResumeCheckoutMissingError);
+    expect(await store.getWorkflowRun(run.id)).toEqual(failed);
+  });
+
+  // The rule the operator route reads (`removedPauseRefusal`) also guards the engine's claim,
+  // so a direct resume through the port never takes a run attention offers only abandon.
+  it.each([
+    ['an old approval gate', 'gate'],
+    ['an event wait without a pause id', 'event'],
+    ['a message wait without a pause id', 'message'],
+  ] as const)('refuses %s before anything claims the run', async (_, shape) => {
+    const { engine, store } = await makeEngine();
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: opsCwd(),
+    });
+    const waitingSince = '2026-01-01T00:00:00.000Z';
+    if (shape === 'gate') {
+      await store.updateWorkflowRun(run.id, {
+        status: 'paused',
+        metadata: { approval: { nodeId: 'first', message: 'Approve?', type: 'approval' } },
+      });
+    } else {
+      await store.updateWorkflowRun(run.id, { status: 'running' });
+      await store.pauseWorkflowRunForWait(
+        run.id,
+        shape === 'event'
+          ? {
+              owner: 'node',
+              nodeId: 'first',
+              kind: 'event',
+              event: 'ready',
+              waitingSince,
+              resumeAt: '2026-01-02T00:00:00.000Z',
+            }
+          : { owner: 'node', nodeId: 'first', kind: 'attention', waitingSince, message: 'Ok?' },
+        { kind: 'started', stepName: 'first' }
+      );
+    }
+    const paused = await store.getWorkflowRun(run.id);
+    if (paused?.status !== 'paused') throw new Error('expected paused run');
+    await expect(
+      engine.resume({
+        platform,
+        conversationId: 'conv-1',
+        cwd: opsCwd(),
+        userMessage: '',
+        run: paused,
+        legacyWorkflow: parent,
+      })
+    ).rejects.toThrow(`Abandon it with: archon workflow abandon --run ${run.id}`);
+    expect(await store.getWorkflowRun(run.id)).toEqual(paused);
+  });
+
   it('preserves a configuration load failure with exactly one terminal write on resume', async () => {
     const { engine, store, deps } = await makeEngine();
-    const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: opsCwd(),
+    });
     await completeNode(store, run.id, 'first');
     await store.failWorkflowRun(run.id, 'interrupted');
     const failed = await store.getWorkflowRun(run.id);
@@ -347,7 +424,7 @@ describe('InProcessWorkflowEngine', () => {
       const admission = await engine.resume({
         platform,
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         legacyWorkflow: parent,
@@ -371,6 +448,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: opsCwd(),
         metadata:
           phase === 'configuration'
             ? { ai_configuration: { version: 2 } }
@@ -386,15 +464,16 @@ describe('InProcessWorkflowEngine', () => {
       const admission = engine.resume({
         platform,
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         legacyWorkflow: parent,
         prepareExecution: async () => {
           await store.failWorkflowRun(run.id, 'replaced');
-          replacement = await store.resumeWorkflowRun(run.id);
+          await store.resumeWorkflowRun(run.id);
+          replacement = (await store.getWorkflowRun(run.id)) ?? undefined;
           if (phase === 'preparation') throw new Error('preparation refused');
-          return { cwd: '/tmp/ops' };
+          return { cwd: opsCwd() };
         },
       });
       if (phase === 'preparation') await expect(admission).rejects.toThrow('preparation refused');
@@ -418,6 +497,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: opsCwd(),
         metadata: phase === 'stamp' ? { continuation: { mode: 'unsupported' } } : {},
       });
       await completeNode(store, run.id, 'first');
@@ -428,13 +508,13 @@ describe('InProcessWorkflowEngine', () => {
       const admission = engine.resume({
         platform,
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         legacyWorkflow: parent,
         prepareExecution: async () => {
           if (phase === 'preparation') throw cause;
-          return { cwd: '/tmp/ops' };
+          return { cwd: opsCwd() };
         },
       });
       if (phase === 'preparation') await expect(admission).rejects.toBe(cause);
@@ -460,6 +540,7 @@ describe('InProcessWorkflowEngine', () => {
         const run = await store.createWorkflowRun({
           workflow_name: parent.name,
           user_message: '',
+          working_path: opsCwd(),
           metadata: phase === 'stamp' ? { continuation: { mode: 'unsupported' } } : {},
         });
         await completeNode(store, run.id, 'first');
@@ -474,7 +555,7 @@ describe('InProcessWorkflowEngine', () => {
           const admission = await engine.resume({
             platform,
             conversationId: 'conv-1',
-            cwd: '/tmp/ops',
+            cwd: opsCwd(),
             userMessage: '',
             run: failed,
             legacyWorkflow:
@@ -493,7 +574,7 @@ describe('InProcessWorkflowEngine', () => {
                 await store.resumeWorkflowRun(run.id);
               }
               before = await store.getWorkflowRun(run.id);
-              return { cwd: '/tmp/ops' };
+              return { cwd: opsCwd() };
             },
           });
           const refusal =
@@ -526,6 +607,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: opsCwd(),
         metadata: { isolation: 'container', isolation_env_id: 'env-x' },
       });
       await completeNode(store, run.id, 'first');
@@ -539,12 +621,13 @@ describe('InProcessWorkflowEngine', () => {
           sendMessage: async () => {
             if (claim === 'replaced') {
               await store.failWorkflowRun(run.id, 'replaced');
-              replacement = await store.resumeWorkflowRun(run.id);
+              await store.resumeWorkflowRun(run.id);
+              replacement = (await store.getWorkflowRun(run.id)) ?? undefined;
             }
           },
         },
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         legacyWorkflow: parent,
@@ -569,7 +652,11 @@ describe('InProcessWorkflowEngine', () => {
     'returns the original %s resume result without another terminal write or required status read',
     async status => {
       const { engine, store } = await makeEngine();
-      const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: opsCwd(),
+      });
       await completeNode(store, run.id, 'first');
       await store.failWorkflowRun(run.id, 'interrupted');
       const failed = await store.getWorkflowRun(run.id);
@@ -595,7 +682,7 @@ describe('InProcessWorkflowEngine', () => {
         const admission = await engine.resume({
           platform,
           conversationId: 'conv-1',
-          cwd: '/tmp/ops',
+          cwd: opsCwd(),
           userMessage: '',
           run: failed,
           legacyWorkflow: parent,
@@ -624,6 +711,7 @@ describe('InProcessWorkflowEngine', () => {
     const run = await store.createWorkflowRun({
       workflow_name: parent.name,
       user_message: '',
+      working_path: opsCwd(),
       metadata: { isolation: 'container', isolation_env_id: 'env-x' },
     });
     await completeNode(store, run.id, 'first');
@@ -636,7 +724,7 @@ describe('InProcessWorkflowEngine', () => {
       const admission = await engine.resume({
         platform,
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         legacyWorkflow: parent,
@@ -665,7 +753,7 @@ describe('InProcessWorkflowEngine', () => {
     const result = await engine.submit({
       platform,
       conversationId: 'conv-1',
-      cwd: '/tmp/ops',
+      cwd: opsCwd(),
       workflow: parent,
       userMessage: '',
       options: { preCreatedRun: pending },
@@ -683,7 +771,11 @@ describe('InProcessWorkflowEngine', () => {
     'preserves ownership across a %s rejection on resume',
     async kind => {
       const { engine, store } = await makeEngine();
-      const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: opsCwd(),
+      });
       await completeNode(store, run.id, 'first');
       await store.failWorkflowRun(run.id, 'interrupted');
       const failed = await store.getWorkflowRun(run.id);
@@ -693,12 +785,18 @@ describe('InProcessWorkflowEngine', () => {
       dagBody = async ({ workflowRun }) => {
         if (kind === 'pre-publication') throw cause;
         const context = {
-          type: 'approval' as const,
+          owner: 'node' as const,
           nodeId: 'review',
-          message: '',
+          kind: 'attention' as const,
+          form: 'approval' as const,
           pauseId: 'published',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          message: 'Review?',
         };
-        await store.pauseWorkflowRun(workflowRun.id, context);
+        await store.pauseWorkflowRunForWait(workflowRun.id, context, {
+          kind: 'started',
+          stepName: 'review',
+        });
         await store.resumeWorkflowRun(workflowRun.id);
         if (kind === 'read') {
           const get = store.getWorkflowRun.bind(store);
@@ -712,14 +810,14 @@ describe('InProcessWorkflowEngine', () => {
           throw new WorkflowExecutionHandoffError(workflowRun.id, cause);
         return {
           kind: 'container_pause',
-          pause: { kind: 'gate', context },
+          pause: { kind: 'wait', context },
         };
       };
       try {
         const admission = await engine.resume({
           platform,
           conversationId: 'conv-1',
-          cwd: '/tmp/ops',
+          cwd: opsCwd(),
           userMessage: '',
           run: failed,
           legacyWorkflow: parent,
@@ -744,7 +842,11 @@ describe('InProcessWorkflowEngine', () => {
 
   it('keeps the execution error when resume cannot mark the run failed', async () => {
     const { engine, store } = await makeEngine();
-    const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: opsCwd(),
+    });
     await completeNode(store, run.id, 'first');
     await store.failWorkflowRun(run.id, 'interrupted');
     const failed = await store.getWorkflowRun(run.id);
@@ -755,7 +857,7 @@ describe('InProcessWorkflowEngine', () => {
       const admission = await engine.resume({
         platform,
         conversationId: 'conv-1',
-        cwd: '/tmp/ops',
+        cwd: opsCwd(),
         userMessage: '',
         run: failed,
         // The executor refuses a run budget over a `workflow:` node before its own
@@ -786,6 +888,7 @@ describe('InProcessWorkflowEngine', () => {
     const run = await store.createWorkflowRun({
       workflow_name: parent.name,
       user_message: '',
+      working_path: root,
     });
     await store.updateWorkflowRun(run.id, { output_root: root });
     await completeNode(store, run.id, 'first');
@@ -832,7 +935,7 @@ describe('InProcessWorkflowEngine', () => {
           parent_run_id: workflowRun.id,
         });
         childRunId = childRun.id;
-        await executeWorkflow(deps, platform, 'conv-1', '/tmp/ops', child, '', undefined, {
+        await executeWorkflow(deps, platform, 'conv-1', opsCwd(), child, '', undefined, {
           preCreatedRun: childRun,
         });
         await completeNode(deps.store, workflowRun.id, 'child');
@@ -855,7 +958,7 @@ describe('InProcessWorkflowEngine', () => {
     const result = await engine.submit({
       platform,
       conversationId: 'conv-1',
-      cwd: '/tmp/ops',
+      cwd: opsCwd(),
       workflow: parent,
       userMessage: '',
       options: { preCreatedRun: pending },
@@ -900,7 +1003,7 @@ describe('InProcessWorkflowEngine', () => {
     const first = await engine.submit({
       platform,
       conversationId: 'conv-1',
-      cwd: '/tmp/ops',
+      cwd: opsCwd(),
       workflow: parent,
       userMessage: '',
       options: { onExecutionClaimed },
@@ -913,7 +1016,7 @@ describe('InProcessWorkflowEngine', () => {
     const admission = await engine.resume({
       platform,
       conversationId: 'conv-1',
-      cwd: '/tmp/ops',
+      cwd: opsCwd(),
       userMessage: '',
       run: failed,
       legacyWorkflow: parent,

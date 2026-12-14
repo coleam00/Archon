@@ -1,24 +1,26 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useKeymap, type Binding } from '../lib/keymap';
 import { useRunDetailSelection } from '../lib/use-run-detail-selection';
 import { RunDetailHeader } from '../components/RunDetailHeader';
-import { RunStream, runToolCalls } from '../components/RunStream';
+import { RunStream } from '../components/RunStream';
 import { RunActionBar } from '../components/RunActionBar';
+import { StuckRunActions } from '../components/StuckRunActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
-import { ApprovalContext } from '../components/ApprovalContext';
-import { ApprovalPanel } from '../components/ApprovalPanel';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
+import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { runMessageConversationId } from '../primitives/run';
+import { projectPath, runMessageConversationId } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
@@ -31,21 +33,23 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * Run detail — the "logs" page, promoted out of a hidden tab.
  *
  * Data sources:
- *   - skill.getRun(id)     → run metadata + workflow_events
+ *   - skill.getRun(id)     → run metadata + workflow_events + known paths
  *   - skill.listMessages() → conversation messages (assistant text, user input,
  *                            persisted tool calls in metadata)
+ *   - provider events      → each node's turns and tool calls (lib/provider-events.ts)
  *
- * RunStream merges both into one timeline. Paused runs render the
- * ApprovalContext + ApprovalPanel at the bottom of the stream so the user can
- * answer the gate in place.
+ * `buildRunLog` (lib/run-log.ts) builds the log from all three. A run paused at an
+ * attention wait renders its answer panel at the bottom of the stream so the user can
+ * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
  * for runs that are still running/paused.
  */
 const TOGGLE_KEYS = {
-  toolCalls: 'archon.console.showToolCalls',
   system: 'archon.console.showSystem',
+  fullPaths: 'archon.console.showFullPaths',
 } as const;
+const LOG_FILTER_KEY = 'archon.console.logFilter';
 
 const NEAR_BOTTOM_PX = 120;
 
@@ -67,35 +71,34 @@ function writeToggle(key: string, value: boolean): void {
   }
 }
 
-// Approve/Reject keymap bindings fire the matching button's click event
-// rather than lifting ApprovalPanel's internal state — keeps the panel
-// self-contained and avoids prop drilling for a paused-only shortcut.
-function clickEnabledButton(selector: string): void {
-  const el = document.querySelector<HTMLButtonElement>(selector);
-  if (el !== null && !el.disabled) el.click();
+function readLogFilter(): LogFilter {
+  try {
+    const stored = localStorage.getItem(LOG_FILTER_KEY);
+    return LOG_FILTERS.find(f => f === stored) ?? 'all';
+  } catch {
+    return 'all';
+  }
 }
 
-function clickApprove(): void {
-  clickEnabledButton('[data-keymap-approve]');
-}
-
-function clickReject(): void {
-  clickEnabledButton('[data-keymap-reject]');
+function writeLogFilter(value: LogFilter): void {
+  try {
+    localStorage.setItem(LOG_FILTER_KEY, value);
+  } catch {
+    /* ignore */
+  }
 }
 
 interface RunDetailKeymap {
-  isPaused: boolean;
   goBack: () => void;
   selectView: (next: DetailView) => void;
-  toggleToolCalls: () => void;
+  cycleLogFilter: () => void;
   toggleSystem: () => void;
 }
 
 function useRunDetailKeymap({
-  isPaused,
   goBack,
   selectView,
-  toggleToolCalls,
+  cycleLogFilter,
   toggleSystem,
 }: RunDetailKeymap): void {
   const bindings = useMemo<readonly Binding[]>(
@@ -121,24 +124,12 @@ function useRunDetailKeymap({
           selectView('artifacts');
         },
       },
-      { keys: ['t'], label: 'Toggle tool calls', run: toggleToolCalls },
+      { keys: ['t'], label: 'Cycle log filter', run: cycleLogFilter },
       { keys: ['s'], label: 'Toggle system', run: toggleSystem },
-      {
-        keys: ['a'],
-        label: 'Approve',
-        when: (): boolean => isPaused,
-        run: clickApprove,
-      },
-      {
-        keys: ['r'],
-        label: 'Reject',
-        when: (): boolean => isPaused,
-        run: clickReject,
-      },
       { keys: ['Escape'], label: 'Back to runs', run: goBack },
       { keys: ['h'], label: 'Back to runs', run: goBack },
     ],
-    [isPaused, goBack, selectView, toggleToolCalls, toggleSystem]
+    [goBack, selectView, cycleLogFilter, toggleSystem]
   );
   useKeymap({ bindings });
 }
@@ -196,6 +187,7 @@ function useRunDetailData(runId: string | undefined) {
     if (status !== 'running' && status !== 'paused') return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
+      invalidate(K.railAttention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }
@@ -214,7 +206,9 @@ function useRunDetailData(runId: string | undefined) {
       runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
   );
 
-  return { detail, detailError, projectId, project, projectError, messages, artifactFiles };
+  const stuck = useStuckRun(detail?.run);
+
+  return { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck };
 }
 
 function JumpToBottom({
@@ -238,21 +232,22 @@ function JumpToBottom({
   );
 }
 
-/** The approval gate answered in place at the bottom of a paused run's log. */
-function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
-  if (run.status !== 'paused' || run.approval === null || run.approval === undefined) return null;
+/**
+ * A parent blocked on sub-runs, at the bottom of its log: it takes no answer of its own, so
+ * this links each sub-run, whose own page says what it needs.
+ */
+function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
+  const attention = run.attention;
+  if (run.status !== 'paused' || attention?.kind !== 'blocked_on_children') return null;
   return (
-    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4">
+    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4 text-console-12">
       <div className="mb-2 flex items-center gap-2">
         <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-warning" />
         <span className="text-console-11 font-semibold uppercase tracking-console-label text-warning">
-          Waiting for approval
+          Waiting on sub-runs
         </span>
       </div>
-      <ApprovalContext run={run} />
-      <div className="mt-2">
-        <ApprovalPanel run={run} />
-      </div>
+      <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
     </div>
   );
 }
@@ -325,11 +320,12 @@ export function RunDetailPage(): ReactElement {
   const { runId } = useParams<{ projectId: string; runId: string }>();
   const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [showToolCalls, setShowToolCalls] = useState<boolean>(() =>
-    readToggle(TOGGLE_KEYS.toolCalls, true)
-  );
+  const [logFilter, setLogFilter] = useState<LogFilter>(readLogFilter);
   const [showSystem, setShowSystem] = useState<boolean>(() =>
     readToggle(TOGGLE_KEYS.system, false)
+  );
+  const [showFullPaths, setShowFullPaths] = useState<boolean>(() =>
+    readToggle(TOGGLE_KEYS.fullPaths, false)
   );
 
   // Hoisted above any early returns so the hook order stays stable.
@@ -355,7 +351,7 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailError, projectId, project, projectError, messages, artifactFiles } =
+  const { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck } =
     useRunDetailData(runId);
 
   // Distinct nodes drive the node-filter dropdown — derived from the same fold
@@ -380,6 +376,35 @@ export function RunDetailPage(): ReactElement {
   const { view, selectedNodeId, select } = useRunDetailSelection(
     nodeOptions,
     detail !== undefined && detail !== null
+  );
+
+  // One build feeds both the stream and the toolbar counts, so they cannot disagree.
+  const runStatus = detail?.run.status;
+  const waitingNodeId = runStatus === 'paused' ? (detail?.run.wait?.nodeId ?? null) : null;
+  const log = useMemo(
+    () =>
+      buildRunLog({
+        messages: messages ?? [],
+        events: detail?.events ?? [],
+        nodes: detail?.nodes ?? [],
+        providerEvents,
+        knownPaths: detail?.knownPaths ?? [],
+        selectedNodeId,
+        filter: logFilter,
+        showSystem,
+        waitingNodeId,
+      }),
+    [
+      messages,
+      detail?.events,
+      detail?.nodes,
+      detail?.knownPaths,
+      providerEvents,
+      selectedNodeId,
+      logFilter,
+      showSystem,
+      waitingNodeId,
+    ]
   );
 
   // Follow intent belongs to user navigation, not post-render geometry. Content
@@ -453,20 +478,18 @@ export function RunDetailPage(): ReactElement {
 
   // Keymap bindings: hoisted above early returns so the hook order is stable
   // across all render paths (loading, error, ready).
-  const detailStatus = detail?.run.status ?? null;
-  const isPaused = detailStatus === 'paused';
   const goBack = useCallback((): void => {
-    if (projectId !== undefined) navigate(`/console/p/${projectId}`);
+    if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
   const selectView = useCallback(
     (next: DetailView): void => select(next, selectedNodeId),
     [select, selectedNodeId]
   );
-  const toggleToolCalls = useCallback((): void => {
-    setShowToolCalls(v => {
-      const next = !v;
-      writeToggle(TOGGLE_KEYS.toolCalls, next);
+  const cycleLogFilter = useCallback((): void => {
+    setLogFilter(v => {
+      const next = LOG_FILTERS[(LOG_FILTERS.indexOf(v) + 1) % LOG_FILTERS.length];
+      writeLogFilter(next);
       return next;
     });
   }, []);
@@ -478,10 +501,9 @@ export function RunDetailPage(): ReactElement {
     });
   }, []);
   useRunDetailKeymap({
-    isPaused,
     goBack,
     selectView,
-    toggleToolCalls,
+    cycleLogFilter,
     toggleSystem,
   });
 
@@ -510,26 +532,29 @@ export function RunDetailPage(): ReactElement {
     );
   }
 
-  const { run, events, nodes } = detail;
-  const messageList = messages ?? [];
-  const toolCallCount = runToolCalls(messageList, providerEvents).count;
+  const { run, nodes } = detail;
 
   const toolbar = (
     <StreamToolbar
       view={view}
       onChangeView={selectView}
-      showToolCalls={showToolCalls}
-      onToggleToolCalls={next => {
-        setShowToolCalls(next);
-        writeToggle(TOGGLE_KEYS.toolCalls, next);
+      logFilter={logFilter}
+      onChangeLogFilter={next => {
+        setLogFilter(next);
+        writeLogFilter(next);
+      }}
+      showFullPaths={showFullPaths}
+      onToggleFullPaths={next => {
+        setShowFullPaths(next);
+        writeToggle(TOGGLE_KEYS.fullPaths, next);
       }}
       showSystem={showSystem}
       onToggleSystem={next => {
         setShowSystem(next);
         writeToggle(TOGGLE_KEYS.system, next);
       }}
-      toolCallCount={toolCallCount}
-      messageCount={messageList.length}
+      toolCallCount={log.toolCallCount}
+      messageCount={log.messageCount}
       artifactCount={artifactFiles?.length ?? null}
       nodeOptions={nodeOptions}
       selectedNodeId={selectedNodeId}
@@ -554,22 +579,25 @@ export function RunDetailPage(): ReactElement {
 
               <div className="mt-2">
                 <RunStream
-                  messages={messageList}
-                  events={events}
-                  nodes={nodes}
-                  providerEvents={providerEvents}
-                  showToolCalls={showToolCalls}
+                  entries={log.entries}
+                  filter={logFilter}
                   showSystem={showSystem}
-                  selectedNodeId={selectedNodeId}
-                  live={run.status === 'running' || run.status === 'paused'}
-                  waitingNodeId={run.status === 'paused' ? (run.wait?.nodeId ?? null) : null}
+                  fullPaths={showFullPaths}
+                  knownPaths={detail.knownPaths}
+                  live={
+                    stuck === undefined && (run.status === 'running' || run.status === 'paused')
+                  }
                 />
               </div>
 
               <RunFinishedLine run={run} />
 
-              <ApprovalGate run={run} />
-              <AttentionGate run={run} />
+              {stuck === undefined ? (
+                <>
+                  <AttentionGate run={run} />
+                  <SubRunsGate run={run} />
+                </>
+              ) : null}
             </div>
           </div>
         </div>
@@ -606,13 +634,20 @@ export function RunDetailPage(): ReactElement {
       <section className="flex h-full flex-col">
         <RunDetailHeader
           run={run}
+          stuck={stuck}
           projectId={projectId}
           projectName={project?.name ?? detail.run.projectName ?? 'All runs'}
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
-        <RunActionBar run={run} />
+        {stuck === undefined ? (
+          <RunActionBar run={run} />
+        ) : (
+          <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+            <StuckRunActions stuck={stuck} />
+          </div>
+        )}
       </section>
     </StreamContextProvider>
   );

@@ -5,12 +5,13 @@ import {
   streamPair,
 } from '@archon/provider-contract/plugin';
 import { z } from 'zod';
-import type { ChatAttentionNoticeRequest } from './attention-notices';
+import { chatAttentionNoticeSchema, type ChatAttentionNoticeRequest } from './attention-notices';
 import { connectChat, inspectChat } from './connect';
 import { CHAT_PLUGIN_PROTOCOL } from './descriptor';
 import baseline from './fixtures/archon-chat-1-baseline.schema.json';
 import { descriptor } from './fixtures/descriptor';
-import type { ChatRunEvent } from './run-events';
+import { chatRunEventSchema, type ChatRunEvent } from './run-events';
+import { runActionResultSchema } from './run-actions';
 import { serveChat } from './serve';
 import type { ChatResultFooter, ChatSend } from './wire';
 
@@ -51,15 +52,6 @@ const runEvents: ChatRunEvent[] = [
     error: 'exit 1',
   },
   {
-    type: 'approval_pending',
-    runId: 'run',
-    nodeId: 'gate',
-    message: 'Choose',
-    decisions: [{ id: 'ship', label: 'Ship it' }],
-    pauseId: 'pause',
-    authoredOutcome: 'succeeded',
-  },
-  {
     type: 'terminal',
     runId: 'run',
     status: 'failed',
@@ -73,24 +65,12 @@ const notices: ChatAttentionNoticeRequest[] = [
   {
     destination: 'ops',
     notice: {
-      type: 'gate',
-      runId: 'run',
-      workflowName: 'nightly',
-      nodeId: 'review',
-      pauseId: 'pause',
-      gateType: 'approval',
-      message: 'Review',
-      decisions: [{ id: 'approve', label: 'Approve' }],
-    },
-  },
-  {
-    destination: 'ops',
-    notice: {
       type: 'attention',
       runId: 'run',
       workflowName: 'nightly',
       nodeId: 'hold',
       pauseId: 'pause',
+      ref: 'run:pause',
       message: 'Pick',
       form: 'select',
       options: [{ id: 'a', label: 'A' }],
@@ -111,17 +91,52 @@ const notices: ChatAttentionNoticeRequest[] = [
   },
 ];
 
-test('the samples are baseline-shaped and cover every variant', () => {
+// A baseline variant the host no longer sends (the removed `gate` notice and
+// `approval_pending` event) breaks no baseline plugin: it is simply never sent.
+const current = (
+  types: readonly string[],
+  kept: readonly { shape: { type: { value: string } } }[]
+) => types.filter(type => kept.some(variant => variant.shape.type.value === type));
+test('the samples are baseline-shaped and cover every baseline variant the host still sends', () => {
   for (const send of sends) baselineDef('ChatSend').parse(send);
   for (const footer of footers) baselineDef('ChatResultFooter').parse(footer);
   for (const event of runEvents) baselineDef('ChatRunEvent').parse(event);
   for (const notice of notices) baselineDef('ChatAttentionNoticeRequest').parse(notice);
   expect(runEvents.map((event): string => event.type)).toEqual(
-    baseline.$defs.ChatRunEvent.oneOf.map(variant => variant.properties.type.const)
+    current(
+      baseline.$defs.ChatRunEvent.oneOf.map(variant => variant.properties.type.const),
+      chatRunEventSchema.options
+    )
   );
   expect(notices.map(({ notice }): string => notice.type)).toEqual(
-    baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const)
+    current(
+      baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const),
+      chatAttentionNoticeSchema.options
+    )
   );
+});
+
+test("a continuation refusal is additive: a baseline plugin parses the host's result, and a current plugin parses a baseline host's", () => {
+  const refused = {
+    kind: 'answered',
+    resumed: false,
+    refusal: { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  };
+  expect(baselineDef('RunActionResult').safeParse(refused).success).toBe(true);
+  expect(runActionResultSchema.parse({ kind: 'answered', resumed: false })).toEqual({
+    kind: 'answered',
+    resumed: false,
+  });
+});
+
+test('the current parser keeps a refusal of a kind it does not know on every result that continues', () => {
+  const refusal = { kind: 'a_kind_from_a_newer_host', message: 'why' };
+  const results = [
+    { kind: 'answered', resumed: false, refusal },
+    { kind: 'resumed', resumed: false, refusal },
+  ];
+  for (const result of results)
+    expect(runActionResultSchema.parse(result) as unknown).toEqual(result);
 });
 
 test('the baseline is the current protocol', () => {

@@ -7,7 +7,7 @@ Thank you for your interest in contributing to Archon!
 1. Fork the repository
 2. Clone your fork
 3. Install dependencies: `bun install`
-4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. See [environment file locations](packages/docs-web/src/content/docs/reference/configuration.md#env-file-locations) for precedence and the distinction from a target repository's `.env`.
+4. Copy `.env.example` to `.env` in the Archon checkout and configure it for the source server. This file loads after CWD env stripping, without overriding remaining process values, and before `~/.archon/.env` and `<cwd>/.archon/.env`. It is for development settings only. If any file at the checkout root whose name starts with `.env` (`.env.local`, `.envrc`, ...) names `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `PATH` or a GitHub App key (`GITHUB_APP_*`), the source CLI and server refuse to start and name the file and key. Set those in `~/.archon/.env` (or `ARCHON_HOME/.env`) or export them in your shell; an export is used as is. See [environment file locations](packages/docs-web/src/content/docs/reference/configuration.md#env-file-locations) for precedence and the distinction from a target repository's `.env`.
 5. Start development: `bun run dev`. It uses `~/.archon` unless `ARCHON_HOME` is set; see [Running a checkout](#running-a-checkout) before you run a branch.
 
 ## Development Workflow
@@ -54,6 +54,13 @@ contributes a runner error; later requested groups still run. Bun can omit JUnit
 zero-file runs. An absent report after exit 0 emits a diagnostic and contributes no
 results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
+Every package group writes a private JUnit report, and when a group fails the runner prints
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
+report names no failing test or was never written. A root-owned request with
+`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
+output can be missing from the CI log; the runner's own lines arrive. A request that names
+a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
+only the last `--reporter`.
 
 CI is the full validation gate. While working and before you push, run
 `bun run check:changed`. It finds the packages your change touches against the merge base
@@ -104,11 +111,13 @@ tracked and untracked TypeScript sources outside `packages/providers/`. Import S
 types instead of declaring copies. Independent same-name types and necessary SDK-free
 boundary copies belong in `scripts/sdk-type-exceptions.ts`, one named type per entry
 with a reason. Boundary entries identify the SDK module and the required relationship:
-matching declared fields, an SDK subset, or a local subset. Their conformance test is
-`scripts/sdk-type-conformance.test.ts`, which generates TypeScript assertions importing
-the exact named local declaration and SDK export from each entry. Comparisons compile
-as implementation source; arbitrary proof files and keyed placeholder assertions are
-not accepted. Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
+matching declared fields, an SDK subset, or a local subset. `bun run
+scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
+`scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
+Every type-check compiles it, with `FieldDrift` and its own cases from
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
+Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
@@ -128,10 +137,11 @@ format, generated files, the ratchet), the Linux test jobs (`test`, `test-script
 `test-pack`), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
-below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs the
-whole suite on Windows for `dev`, and no other job a change selects, when `dev` has a commit no
+below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
+`dev`, the whole suite on Windows and the scheduled-only test files on Linux (see "How a test
+joins the scheduled set" below), and no other job a change selects, when `dev` has a commit no
 completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
-does not. A failed scheduled run comments on the open issue titled "Scheduled Windows suite fails
+does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
 for the push:
 
@@ -139,6 +149,7 @@ for the push:
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
 | `serve-binary` | `scripts/build-binaries.sh` or a smoke test the job runs |
 
@@ -147,6 +158,11 @@ A pull request runs every job, as a push does, when it changes `.github/workflow
 script they import, or the two scripts that decide and judge the run.
 `EVERY_JOB_INPUTS` and `PUSH_ONLY_MODES` in `scripts/should-run-test-suite.ts` are the
 authoritative lists.
+
+On a pull request the jobs run in stages: `static`, then the Linux tests, then Windows, macOS,
+Docker, the built binaries and the scheduled-only files. A stage starts only when nothing before
+it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
+schedule and a dispatch run every stage whatever failed.
 
 To run every job on a branch before it merges, for example when a change touches path
 handling, process spawning or anything else that differs on Windows or macOS, dispatch the
@@ -170,14 +186,16 @@ lists the non-prose files no check reads. On a pull request, `workspaceTestInput
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
 root `scripts/` files that no package test or CI entry point reads skips them, the
 `test-scripts` job still runs, and the `test-suite` check accepts the skip because the gate
-said so. A push to `dev` or `main` skips its jobs only when
-a pull request run already passed every job on the same tree, the ones that wait for the push
-included, and otherwise runs them, so a prose change's test-visible effects are checked on `dev`.
+said so. A push to `dev` or `main` always runs its jobs, so a prose change's test-visible
+effects are checked on `dev`. Pushes to `dev` queue: one run goes at a time, the newest push waits
+behind it, and a newer push replaces the waiting one. One `dev` run can therefore verify several
+merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
+necessarily a run of the merge commit itself.
 
 The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
 run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) when a pull request or an unproven push changes the pack or a
-contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
+`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
+the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
 those paths. Run them locally with `bun run test --plan pack` and
 `bun run validate --only workflow-fixtures`; a single test file runs with
 `bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch
@@ -224,6 +242,19 @@ marked sibling. `skipIf(process.platform !== 'win32')` for a Windows-only case i
 Run the set with `bun run test --windows` or `bun run validate --only windows-tests`; the
 runner prints the files it selected. `scripts/package-test-groups.ts` reads the marker.
 
+#### How a test joins the scheduled set
+
+A test file over 10 seconds, or heavy on memory or the network, slows every `check:changed`,
+every pull request and every machine that runs the suite. Most such files should be cut or
+rewritten in process. When the file guards something only a real boundary proves (separate
+CLI processes, real git, a real provider binary), mark it `// @archon-test-scheduled`, placed
+like the Windows marker. A normal run (`bun run test`, `check:changed`, the test jobs of a pull
+request or a push to `dev`) skips the marked files and prints how many it skipped. The
+`scheduled-tests` job runs them on Linux in the daily scheduled run on `dev`, on a push to
+`main`, on a pull request whose change runs every job, and on a dispatch with
+`-f scheduled-tests=true`; a failure there reaches the scheduled failure issue. Run the set
+with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, runs as usual.
+
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
 **macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
@@ -248,8 +279,8 @@ The `serve-binary` CI job builds matching CLI and server executables on Linux an
 Windows, then checks `archon serve` against `/api/health` and the console. The
 release workflow runs the same smoke with its release artifacts. These compiled
 checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup
-and policy import boundaries. Do not compile these binaries locally on macOS.
+negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run
 `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` and
@@ -257,6 +288,11 @@ and policy import boundaries. Do not compile these binaries locally on macOS.
 scratch PostgreSQL you started for it. With no server named it exits before connecting, and it does
 not read `DATABASE_URL` from `.env`. A statement that applies cleanly to a fresh install can
 abort the whole apply on an upgrade, and nothing before that job catches it.
+
+**Database concurrency**: to measure a change to transactions, locking or a hot store path under
+many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts` before and after
+it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
+lists the flags.
 
 **SDLC workflows**: We do not accept pull requests from outside contributors
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the

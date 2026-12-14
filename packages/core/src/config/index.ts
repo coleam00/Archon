@@ -8,6 +8,8 @@ export { toSafeProjectConfig } from './safe-project-config';
 export {
   ConfigParseError,
   InvalidConfigError,
+  isConfigRecord,
   validateProviderConcurrencyConfig,
 } from './config-validation';
+export { yamlTextReadsAs } from './config-yaml-patch';
 export * from './run-config';

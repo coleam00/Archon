@@ -1,6 +1,6 @@
 ---
 name: archon-cli-manage-run
-description: Inspect, control, and resolve Archon workflow runs: list/get/status, approve, reject, respond, cancel vs abandon, resume. Read when a run is paused, failed, or the user asks about one.
+description: Inspect, control, and resolve Archon workflow runs: list/get/status, answer by ref, pause, cancel vs abandon, resume, restart, and the items runs belong to. Read when a run is paused, failed, or the user asks about one.
 ---
 
 # Managing runs
@@ -17,7 +17,7 @@ addressable.
 ## Overriding models for one run
 
 When the user asks to run on different models for a specific run, rebind the
-tier keywords or aliases at launch — the persistent config stays untouched:
+tier keywords or aliases at launch. The persistent config stays untouched:
 
 ```bash
 # Rebind one or more tiers / @aliases for this run only; repeat per binding
@@ -30,8 +30,8 @@ Spec format: `<tier|@alias>=<spec>`. An Archon agent prefix (`claude/`, `codex/`
 `pi/`) selects that agent, so `large=codex/<model>` runs on Codex. Any other
 `<vendor>/<model>` ref selects Pi: `small=minimax/MiniMax-M3` and
 `small=pi/minimax/MiniMax-M3` are the same binding. An unqualified model keeps the
-binding's current provider. An unknown tier/alias errors with the list of defined
-names.
+binding's current provider, so an `@alias` nobody configured needs a prefixed spec.
+A tier other than `small`, `medium` or `large` is refused.
 
 Verify before dispatching real work:
 
@@ -59,21 +59,35 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Register this checkout before its first run (`--folder` for a non-git directory) | `archon project add --json` |
 | Active runs (this project) | `archon workflow status --json` |
 | Active runs (all projects) | `archon workflow status --all --json` |
-| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` |
+| Active runs whose recorded owner on this host does not answer | `archon workflow status --lost --json` |
+| Failed runs nothing has adopted or superseded | `archon workflow runs --open --json` |
+| One item's runs, open questions and answers | `archon workflow runs --item <key> --json` |
+| Block until the run ends or needs attention | `archon workflow wait <run-id> --json` (or `--item <key>` for any live run on the item) |
 | Every run that needs someone (this project / all) | `archon workflow attention --json [--all] [--label k=v]` |
 | The queue item one run stands for | `archon workflow attention <run-id> --json` |
-| Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed) |
+| Everything that needs someone, as it happens | `archon workflow attention --watch --json [--all] [--label k=v]` (each line has `needs`: `answer`, `look` or `nothing`; `--notices` adds runs that completed, were cancelled or resumed, and the notices runs emitted) |
 | Every change in the queue, for a program that syncs it | `archon workflow attention --watch --protocol --json [--all] [--label k=v] [--after <cursor>]` |
-| Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
-| Resolve a gate with any declared decision | `archon workflow respond <run-id> <decision> [text]` |
-| Answer an attention wait in its form | `archon workflow answer <run-id> --occurrence <id> [--choose <id>... \| --recommended] [--text <t>] [--as <name>]` |
-| Accept an attention wait's recommendation | `archon workflow respond <run-id> --recommended --occurrence <id> [--text <t>] [--as <name>] --json` |
-| Approve (default vocabulary) | `archon workflow approve <run-id> [text]` |
-| Reject (default vocabulary) | `archon workflow reject <run-id> "<reason>"` |
+| Classify an item without answering it | `archon workflow label --ref <ref> --set k=v [--unset k] --json` |
+| Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
+| Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
+| Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
-| Stop a running run (its live owner first) | `archon workflow cancel <run-id>` |
-| Mark paused/failed/orphaned run cancelled | `archon workflow abandon <run-id>` |
-| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume <run-id>` |
+| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
+| Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
+| Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
+| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
+| Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
+| End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
+| Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
+| Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
+| Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
+
+`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`,
+`resume` and `restart`, refuse when several runs match; `--all` acts on all of them
+(`restart` has no `--all`). These five take `--run` with the run's full id, from any directory; a short id from `workflow runs` is
+refused, so read the id from `workflow runs --json`. Their refusals exit 2 with
+`{ ok: false, refusal: { code, message } }`; branch on `code`. The CLI reference
+(https://archon.diy/reference/cli/) has every flag.
 
 ## Answering a decision well
 
@@ -91,74 +105,74 @@ unclear, risky, or outside what they have told you.
    and some write it down as a ruling: the SDLC build queue and merge items owned by
    a build add it to the issue body as a dated "Current scope" section that later
    rounds work from. A bare choice teaches the next round nothing.
-4. Answer detached, so the continuation does not run in your shell:
+4. Answer by the item's ref:
 
    ```bash
-   archon workflow respond <run-id> <choice> "<reason>" --detach
+   archon workflow answer --ref <ref> --choose <choice> --text "<reason>" --json
    ```
 
-5. Pass `--occurrence <id>` when you answer from an item you read earlier: the
-   `occurrence` on its stream line, or `attention.occurrence` from `workflow wait
-   --json`. If the run has moved to a different pause, the answer is refused and the
-   error names the current occurrence, instead of landing on a question you never
-   read.
+   The ref names the pause you read (`<run-id>:<occurrence>`). If the run has moved to
+   a different pause, the answer is refused as `item_moved` with the ref of what it
+   asks now, instead of landing on a question you never read.
 
-## The approve/resume two-step
+## Answer, then continue
 
-With `--json`, `approve`/`reject`/`respond` **record the decision and stop** —
-this command does not execute the run (streaming output would corrupt the JSON).
-The answered gate is a due continuation: a running `archon serve`, or
-`archon workflow wake [--watch]`, continues it without anyone resuming by hand.
-Container runs (including a container write-back gate) are the exception: the
-hosts cannot continue them, so run `archon workflow resume <run-id>` yourself.
-To record AND continue in this process:
+`answer --ref` **records the answer and stops**: it does not execute the run in your
+shell. The answered pause is a due continuation: a running `archon serve`, or
+`archon workflow wake [--watch]`, continues it without anyone resuming by hand. The
+result says so with `continues: true`. When no host continues it, as for a container
+run (including a container write-back), it carries `resumeCommand`: run that
+`archon workflow resume --run <run-id>` yourself.
 
-```bash
-archon workflow approve <run-id> "ship it"   # no --json: records + auto-resumes; background task!
-```
 
-A `wait: attention` pause (`attention.kind: "attention"`) is answered in the `form` it
-reports, with one of the `options` ids it lists:
+
+A `wait: attention` pause (`kind: "attention"`) is answered in the `form` it reports,
+with the `options` ids it lists:
 
 ```bash
-archon workflow answer <run-id> --occurrence <id> --text "done" --json            # message
-archon workflow answer <run-id> --occurrence <id> --choose use-dev --json         # approval/select
-archon workflow answer <run-id> --occurrence <id> --choose a --choose b --json    # multi_select
+archon workflow answer --ref <ref> --text "done" --json                  # message
+archon workflow answer --ref <ref> --choose use-dev --json               # approval/select
+archon workflow answer --ref <ref> --choose a --choose b --json          # multi_select
+archon workflow answer --ref <ref> --recommended --text "why" --json     # the recommendation
 ```
 
-`approve`/`reject`/`respond <option>` are shorthand for the same answer.
-`respond <run-id> --recommended --occurrence <id>` (or `answer --recommended`) chooses the
-option the item recommends. Pass the `occurrence` of the item you read, so a run that
-moved to another ask refuses instead of accepting a recommendation you never saw. Text
-goes in `--text`. It is refused when the item has no recommendation, and it takes `--json`
-but not `--detach`. `--as <name>` records the name you declare as the answerer, which is
-how an agent's answers are told from a person's later. It is recorded on attention waits
-only and refused at a gate. In the
-`approval` form `reject` is an answer and does not cancel the run. Like a gate answer,
-the answered wait is a due continuation. Answer only what the user actually decided; an
-undeclared option is refused. A `legacy:` occurrence is a wait paused before answers
-existed: it takes no answer, so `workflow resume` it once its action is done.
+`--recommended` is refused when the item has no recommendation. Text
+goes in `--text`. `--as <name>` records the name you declare as the answerer, which is
+how an agent's answers are told from a person's later. It is recorded on attention
+waits and asks. In the `approval` form `reject` is an answer and does not cancel the
+run. Answer only what the user actually decided; an undeclared option is refused.
 
 To work the whole queue instead of one run, `archon workflow attention --json` lists
 every item that needs someone, each with its `kind`, `ref`, `form`, `options`,
-`labels`, typed `project` and its `run`: the paused run's `id`, `occurrence` and
-pointers to its transcript and artifacts. Answer an item by its `run.id` and
-`run.occurrence` exactly as above. Labels are the user's routing data:
-`--label ci=other` selects one class, and `attention label` writes a classification
-without answering. Archon never routes by them.
+`labels`, typed `project`, `item`, `priority` and its `run`: the paused run's `id`,
+`occurrence` and pointers to its transcript and artifacts. Answer an item by its
+`ref` exactly as above. An ask with no `run` was left by a completed run, so nothing
+is paused on it: answer it with `answer --ref <ref>` too, or close it unanswered with
+`withdraw --ref <ref>`. A refusal exits `2` with
+`{ ok: false, refusal: { code, ... } }`; branch on `code` (`takes_no_answer` carries the
+item and what moves it, `not_permitted` means only the run's starter or an admin may act). Labels are the user's routing data:
+`--label ci=other` selects one class, and `workflow label --ref <ref>` writes a
+classification without answering. Archon never routes by them.
+
+Only `attention` (a question) takes an answer, and
+its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
+and the run, then act with the verbs above. The kinds name what happened, for example
+`run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or
+`usage_limited_start` (a queued start a provider usage limit holds until `resetAt`;
+the first drain after the reset decides it again).
 
 An item of kind `usage_limit` asks nothing. Its run hit a provider usage limit that
-reported a reset time, and waits until then. A node that failed only downstream of the
+reported a reset time, or a rate limit that outlasted its retries, and waits until then. A node that failed only downstream of the
 limited one, such as an `all_done` node reading its output, does not turn the wait into a
 failure. At the reset, a continuation host (`archon serve`, `archon workflow wake`, or
 the CLI process that started the run) runs the failed nodes again. Cancel or abandon the
 run to stop it.
 
 A workflow can ask several independent questions at once by fanning out one child run
-per question. Each child is its own item, with its own `run.id` and `run.occurrence`,
-and its `run.fanOut.parentRunId` names the parent. `attention <parent-run-id>` returns only the
+per question. Each child is its own item, with its own `ref`, and its
+`run.fanOut.parentRunId` names the parent. `attention <parent-run-id>` returns only the
 first open child, so list the queue to find them all, and answer each child by its own
-`run.id`. Answers can arrive in any order; the parent stays paused until every child
+`ref`. Answers can arrive in any order; the parent stays paused until every child
 finishes.
 
 `workflow wait` follows one run whose id you hold. If the shell that called it times
@@ -171,18 +185,17 @@ including runs started later by triggers, schedules or other sessions, run
 JSON line only when someone has to act. That is the default: without `--protocol`
 there are no heartbeat or sync lines, so every line is worth a turn. Each `attention` line is an item that needs
 attention, carrying the same item the list returns, so treat it as a wake and answer by
-its `run.id` and `run.occurrence`. `resolved` means an item you were sent no longer needs
+its `ref`. `resolved` means an item you were sent no longer needs
 you, and `terminal` means a run failed or completed with `outcome: "failed"`; a failed outcome carries `reason`, the run's own short account of why, and `archon workflow get <run-id>` prints a `Reason:` line for either. The items already open come first, so a
-restarted watch needs no cursor. Exit `4` means the store cannot read the stream's
-position: start it again.
+restarted watch needs no cursor.
 
 Read the watch unfiltered. In an agent shell do not pipe it through `grep`, `head` or
 any other filter: the shell's `grep` may hold every line until the watch ends, so an ask
 arrives late or never. If a JSON line is too long for your harness to show, drop `--json`:
 the text form prints each ask as a short block with its labels, the question's first
 line, the recommendation and its reason, what each option does, and the exact answer
-commands with `--occurrence` (and the `--recommended` form when there is a
-recommendation), so you can answer from the watch alone. `archon workflow attention
+commands by its ref (and the `--recommended` form when there is a recommendation), so
+you can answer from the watch alone. `archon workflow attention
 <run-id>` prints the whole question when you need it.
 
 A program that keeps its own copy of the open set adds `--protocol`: the stream then
@@ -191,45 +204,63 @@ run that ends or resumes, and `--after <cursor>` replays what came after a curso
 cursor names a feed event, not a line, and one event can emit two lines with the same
 cursor. `--after` skips the whole event, so checkpoint on a `bookmark` line you
 handled, or on the cursor before an event you handled only partly, and accept
-duplicate lines on replay.
+duplicate lines on replay. Exit `4` means the `--after` cursor is not one this install
+can read: start the watch again without `--after`.
 
-Or deliberately in two steps:
+`resume` always hands the run to a background process and returns once that process
+has claimed it, after engine acceptance clears the old pause; it never runs the
+workflow in your shell. `--json` prints `{ ok: true, runs: [{ runId, workflowName,
+from }] }`. Follow the run with `workflow wait <run-id>` or `workflow logs <run-id>
+--follow`; a new pause is still reported. If the claim is unconfirmed after 60 seconds,
+inspect the run before retrying; the background process may still continue.
 
-```bash
-archon workflow approve <run-id> "ship it" --json   # recorded, resumable: true
-archon workflow resume <run-id>                     # executes; background task
-```
+A refused resume exits `2` and leaves the run unchanged. Under `--json` it prints
+`{ ok: false, refusal: { code, message, final, ... } }`; branch on `code`, never on the
+message. `final: true` means resuming again cannot work until something else changes
+the run: answer it (`awaiting_answer`), restart it from its record with the
+`restartCommand` it carries (`not_resumable`, `checkout_missing`, a gone
+`checkout_released`), abandon it, or resume it on the host the message names
+(`not_continuable_here`). `final: false` means retry once the work in the way ends:
+a live owner (`live_owner`), an owner that cannot be asked (`owner_unreachable`), a
+claim another process won (`already_continuing`), a busy resource, held item or
+checkout (`holderRunId` names the holder), a full run limit, or a hold (`held`).
 
-To let the continuation own a background process, add `--detach` to
-`approve`/`reject`/`respond`/`resume`. The parent validates the run and returns an
-ack with `continues: true`; the detached child records the decision and continues
-without `--json`. Detached `resume` acknowledges after engine acceptance clears the
-old pause, so immediately follow it with `workflow wait`. A new pause is still
-reported. If acceptance is unconfirmed after 60 seconds, inspect the run before
-retrying; the child may still continue.
+## Restart a stopped run
 
-## Deprecated interactive-loop gates: comment or no comment is a decision
+`archon workflow restart --run <run-id>` starts an ended top-level run again from its
+record, as a new run without its completed nodes: the same workflow, message, inputs,
+definitions source, item, base branch, run config, AI configuration and checkout
+hand-off. Use it where resume cannot continue: a run that failed before its checkout
+was prepared, a cancelled or abandoned run, a run whose worktree is gone. It is the
+`restartCommand` a resume or abandon refusal carries. `--project <p> --item <key>`
+restarts the item's stopped run: the one `workflow attention` lists for the item as
+`stopped` or `run_failed`, and none once attention closed that entry (`workflow attention`'s
+reference says when each kind closes). The stopped run keeps its status; the new run is recorded as
+replacing it, so the item moves on to it.
 
-Read the gate state first:
+The new run always starts in a background process, in a fresh worktree of the
+project's registered checkout (never the directory you typed the command in), and is
+admitted like any start: capacity, holds and checkout. `--json` prints `{ ok: true,
+runs: [{ runId, workflowName, receiptId, newRunId, start }] }`; follow `newRunId` with
+`workflow wait` or `workflow logs --follow`. `newRunId` is null while the start waits
+to be prepared: check it with `archon trigger inspect <receiptId>`. A refusal exits `2`:
+`not_terminal` (resume or abandon it first), `sub_run` (restart its parent), `pr_head`
+(only a new event its binding matches starts it again), `source_missing`,
+`project_missing`, `no_start_user`, or `refused` when admission or preparation refused
+the start, with its `reason`; fix the cause and restart again. To change inputs or the
+workflow, use `archon workflow run <name> --supersedes <run-id>` instead.
 
-```bash
-archon workflow get <run-id> --json | jq .metadata.approval.completionSignaled
-```
+## A run an older version paused at a removed pause
 
-- `true` and you approve **without** a comment → accept & complete: the node
-  finalizes from its already-computed output, no re-run.
-- You approve **with** a comment → another full iteration runs using your text
-  as feedback.
-- Reject always needs a reason. Gates with authored `decisions:` expose it as
-  `$gate.output.text`; only deprecated `approval.on_reject` prompts receive
-  `$REJECTION_REASON`. At an attention wait, reject is an answer
-  (`decision: reject`) and the run continues.
-
-Choose deliberately after reading what the gate produced — not by reflex.
+An `unreadable` item with reason `removed_approval_gate` (an approval gate, interactive
+loop gate, old sub-run or write-back gate) or `wait_without_pause_id` (an event or
+attention wait from before pauses had an identity) was paused by a version before 0.20.
+Nothing resumes, answers or fails it. Tell the user; with their decision, end it with
+`archon workflow abandon --run <run-id>` and start the work again from a migrated workflow.
 
 ## Cancel vs abandon
 
-- `cancel` stops a running run. When another process owns it, that process is
+- `cancel` stops a running run, or a queued one before it starts. When another process owns it, that process is
   stopped and its tree confirmed gone before `cancelled` is recorded. A run the
   cancelling server executes itself, and a `workflow:` sub-run with no owner of
   its own (it runs inside its root), is marked `cancelled` and stops at its
@@ -246,7 +277,7 @@ Choose deliberately after reading what the gate produced — not by reflex.
   `cancel`. If none answers, it records `cancelled` and prints the host and pid the
   run recorded; when that host is another machine, check there before abandoning.
   It also removes the worktree the run created, uncommitted files included, and keeps
-  the branch. Commit or copy anything you need from the worktree first. When stopping
+  the branch (a branch with no commits is deleted). Commit or copy anything you need from the worktree first. When stopping
   the owner produced one of cancel's warnings, abandon keeps the checkout for you to
   inspect instead.
 
@@ -256,9 +287,11 @@ An agent or loop node can sit open on a provider tool call or reported backgroun
 command that never finishes, such as a `while true; do ...; sleep 30; done` poll. The
 idle watchdog does not fire while that work is open. After
 `workflows.toolCallAttentionMs` without progress (30 minutes by default), the run raises
-`stalled_tool_calls` attention. The run stays `running`, so it is not an attention-queue
-item and the `--watch` stream does not report it. `workflow wait <run-id>`
-returns it as `attention.kind: "stalled_tool_calls"`, and `workflow status` prints it
+`stalled_tool_calls` attention. The run stays `running`. `workflow attention` and its
+`--watch` stream list it as a `stalled` item, one per stalled stream, naming the node
+(`run.node`), since when it is quiet (`quietSince`) and each open call (`calls`, with the
+shell command in `title` when the provider gives it). It takes no answer and closes when
+the calls progress or the run stops running. `workflow wait <run-id>` returns it as `attention.kind: "stalled_tool_calls"`, and `workflow status` prints it
 under the run.
 
 The engine first asks the agent: it writes a short factual message into the same
@@ -271,6 +304,9 @@ declare `turnMessages` takes it (Claude and Codex today, and a plugin that decla
 one that does not records that it cannot. `stallMessageLimit: 0` sends and records
 nothing. Set the limit in global or repository config; a run config file refuses it.
 
+- **Stop the one process** an open call names, when only that command hangs. The node
+  continues with its work intact, so prefer this over `end-turn`, which discards the
+  turn's unfinished work.
 - **`archon workflow end-turn <run-id>`** when the stalled work is done or useless and
   the rest of the run is worth keeping. It records a request; the live owner checks
   about every ten seconds and ends that turn if the same stall is still there. The
@@ -286,15 +322,9 @@ nothing. Set the limit in global or repository config; a run config file refuses
 A silent turn with no open tool or background work is a different case: its node's
 `idle_timeout` fails it as before, with no request needed.
 
-## Respond: gates beyond approve/reject
-
-Some gates declare decisions beyond the default pair (`respond <run-id> <decision>
-[text]`). Read the run's metadata to see which decisions its gates declare before
-guessing one.
-
 ## Judging a finished run
 
-Terminal ≠ good. The three JSON modes expose different data:
+A terminal run is not a good run. The three JSON modes expose different data:
 
 | Command | Read |
 |---|---|
@@ -315,13 +345,13 @@ result. When some slots did not complete, `workflow get <run-id>` prints a
 `not_started`, or a `cancelled_*` outcome naming who cancelled it) is
 `terminal_record.nodes[].fan_out_outcome` with `--json`.
 
-Report outcomes with their evidence: "completed, review verdict ready:false —
+Report outcomes with their evidence: "completed, review verdict ready:false,
 2 findings remain, report at <path>" beats "done".
 
 ## Discoveries: the SDLC pack's out-of-scope findings
 
-A convention of the bundled SDLC workflows (`archon-ship`, `archon-deliver`,
-`archon-review`), not of workflows in general. Their review lenses
+A convention of the SDLC pack's workflows (such as `archon-ship`, `archon-deliver`
+and `archon-review`), not of workflows in general. Their review lenses
 record proven findings that fall outside the run's accepted scope as discovery records
 instead of blocking findings: raw per-producer files at
 `<artifacts>/discoveries/*.json` (records of `title`, `claim`, `evidence`, `relation:
@@ -346,10 +376,11 @@ When the user asks about one run's discoveries before a drain has run:
 ## When a run looks wrong
 
 - Paused unexpectedly → `get --verbose`; look at the failing node's error and the
-  gate metadata.
-- Failed mid-flight → fix the cause if you can name it, then `resume <run-id>`
+  run's `attention` (an `unreadable` one names its `reason`).
+- Failed mid-flight → fix the cause if you can name it, then `resume --run <run-id>`
   (background task). Resume skips completed nodes.
-- A "running" row with nothing alive → verify the process is truly gone, then
-  `abandon`.
+- A "running" row with nothing alive → `workflow status --lost` lists runs whose
+  recorded owner on this host does not answer, and attention shows them as
+  `owner_lost`. Verify the process is truly gone, then `resume` or `abandon`.
 - `archon workflow logs <run-id>` prints the run's transcript and `archon workflow
   artifacts <run-id>` lists its artifacts. `archon doctor` checks the installation itself.

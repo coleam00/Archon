@@ -92,6 +92,7 @@ beforeEach(async () => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     origin: null,
   };
@@ -140,7 +141,9 @@ describe('owned worktree release policy', () => {
     expect((await claimPendingWorkflowRun(adopter, env.working_path))?.working_path).toBe(
       env.working_path
     );
-    await expect(reclaimRunWorktree(run, store)).rejects.toThrow(`claimable run ${adopter}`);
+    await expect(reclaimRunWorktree(run, store)).rejects.toThrow(
+      `run ${adopter.slice(0, 8)} is running; checkout kept`
+    );
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
   });
@@ -157,8 +160,8 @@ describe('owned worktree release policy', () => {
     const real = store;
     store = {
       ...store,
-      withWorktreeRegistration: (observed, remove) =>
-        real.withWorktreeRegistration(observed, () =>
+      withCheckoutRemoval: (observed, lease, remove) =>
+        real.withCheckoutRemoval(observed, lease, () =>
           remove(async () => {
             throw new Error('record write failed');
           })

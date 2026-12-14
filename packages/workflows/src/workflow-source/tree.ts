@@ -91,7 +91,11 @@ export interface TreeListing {
  * times. `ancestors` holds the canonical (symlink-resolved) path of every directory open
  * above the current one, which cuts the cycle at the first repeat.
  */
-export async function listTree(root: string): Promise<TreeListing> {
+export async function listTree(
+  root: string,
+  /** Absolute paths left out, with everything below them. */
+  skip: ReadonlySet<string> = new Set()
+): Promise<TreeListing> {
   const dirs: string[] = [];
   const files: TreeFile[] = [];
 
@@ -102,6 +106,7 @@ export async function listTree(root: string): Promise<TreeListing> {
     for (const entry of entries) {
       const absPath = join(dir, entry.name);
       const relPath = rel === '' ? entry.name : join(rel, entry.name);
+      if (skip.has(absPath)) continue;
 
       // Symlinks are DEREFERENCED into ordinary files. Preserving the link would keep a
       // live reference to a path outside the capture, which is the exact mutability this

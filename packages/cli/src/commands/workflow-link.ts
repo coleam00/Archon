@@ -19,15 +19,8 @@ import {
 } from '@archon/workflows/schemas/item-link';
 import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
-import { NoRunItemError, resolveItemTarget } from './item-target';
+import { NoRunItemError, resolveItemTarget, itemWriteFailed } from './item-target';
 import { inheritedWorkflowCodebase } from './workflow-shared';
-
-const KINDS = itemLinkKindSchema.options.join('|');
-
-export const WORKFLOW_LINK_USAGE =
-  `Usage: archon workflow link --item <key> --kind <${KINDS}> --to <key> [--as <name>] [--json]\n` +
-  `       archon workflow link --item-of <run-id> --kind <${KINDS}> --to <key>|--from <key> [--as <name>] [--json]\n` +
-  '       archon workflow link --end <link-id> [--as <name>] [--json]';
 
 /**
  * A link to record, or the id of one to end. With `--item-of` the run's item is one end:
@@ -122,9 +115,6 @@ export async function workflowLinkCommand(
     else console.log(linkText(result));
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json) await writeJsonLine({ ok: false, error: refusalCode(error) ?? message });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json, refusalCode);
   }
 }

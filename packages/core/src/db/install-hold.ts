@@ -1,66 +1,54 @@
 /**
- * The install hold (`archon hold set|lift`): one row, present while no new run may be
- * admitted. Every admission point reads it under `lockAdmission` in its own transaction,
- * and setting or lifting it takes the same lock, so an admission and a hold are ordered:
- * none commits after the hold is set, and a start the hold turned back is pending again
- * before the lift commits.
+ * Reads of the starts waiting to start: unprepared and preparing bindings, queued requests and
+ * the run limit, each as admission would decide it now. The holds themselves are in `holds.ts`.
  */
 import { z } from 'zod';
-import type { HeldStart } from '@archon/workflows/resource-start-store';
-import {
-  type InstallHold,
-  resourceStartBindingIntentSchema,
-} from '@archon/workflows/schemas/resource-start';
+import type { HeldStart, UsageLimitedStart } from '@archon/workflows/resource-start-store';
+import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
-import { INSTALL_HOLD_ID, lockAdmission, readInstallHold } from './resource-slots';
-import { readRunLimitWaiting } from './run-room';
-import { parseStoredJson, storedWorkflowName } from './resource-starts';
-import { toHydratedTimestamp } from './timestamps';
+import { lockAdmission, type TransactionQuery } from './resource-slots';
+import { readHoldCover, readHoldsNow } from './holds';
+import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
+import { parseStoredJson } from './stored-intent';
+import { storedWorkflowName } from './resource-starts';
+import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
 import { loadRunLimit } from '../config/concurrency-config';
 
-export async function getInstallHold(): Promise<InstallHold | null> {
-  const db = getDatabase();
-  return readInstallHold(db.query.bind(db));
-}
-
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
- * (`readRunLimitWaiting`); null when no limit is set. Read under `lockAdmission` from the
- * decision the drain admits from, so a start reported waiting is one the next drain holds.
+ * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
+ * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
+ * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
+ * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
+ * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
-  return getDatabase().withTransaction(async query => {
-    await lockAdmission(query);
-    return readRunLimitWaiting(query);
-  });
+  return readAdmissionReport(readRunLimitWaiting);
 }
 
-export async function setInstallHold(input: {
-  setBy: string;
-}): Promise<{ hold: InstallHold; alreadySet: boolean }> {
-  return getDatabase().withTransaction(async query => {
-    await lockAdmission(query);
-    const inserted = await query(
-      'INSERT INTO remote_agent_install_hold (id, set_by) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
-      [INSTALL_HOLD_ID, input.setBy]
-    );
-    const hold = await readInstallHold(query);
-    if (!hold) throw new Error('The install hold was not recorded.');
-    return { hold, alreadySet: inserted.rowCount !== 1 };
-  });
+/** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
+export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+  return readAdmissionReport(readUsageLimitedStarts);
 }
 
-export async function liftInstallHold(): Promise<InstallHold | null> {
-  return getDatabase().withTransaction(async query => {
+/**
+ * A report read from the admission decision: under `lockAdmission` on PostgreSQL, a read-only
+ * snapshot on SQLite (see `getRunLimit`).
+ */
+function readAdmissionReport<T>(
+  read: (query: TransactionQuery, options: { readOnly?: boolean }) => Promise<T>
+): Promise<T> {
+  const db = getDatabase();
+  if (db.dialect === 'sqlite')
+    return db.withTransaction(query => read(query, { readOnly: true }), { readOnly: true });
+  return db.withTransaction(async query => {
     await lockAdmission(query);
-    const hold = await readInstallHold(query);
-    if (hold) await query('DELETE FROM remote_agent_install_hold WHERE id = $1', [INSTALL_HOLD_ID]);
-    return hold;
+    return read(query, {});
   });
 }
 
@@ -99,9 +87,18 @@ export interface PreparingBinding {
 
 /**
  * Every binding a process is preparing now (`preparation_status = 'preparing'`), with the
- * process that claimed it. A claim by an older binary records none, and a record that does
- * not read is treated the same: such a preparer can never be proven gone.
+ * process that claimed it, oldest update first. A claim by an older binary records none, and a
+ * record that does not read is treated the same: such a preparer can never be proven gone.
+ * Exported, with `heldStartsSql`, so the index test in `sqlite-migrations.test.ts` explains the
+ * statements that ship, not copies of them.
  */
+export const preparingBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            b.preparation_owner, b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
+      ORDER BY b.updated_at, b.binding_id`;
+
 export async function listPreparingBindings(): Promise<PreparingBinding[]> {
   const rows = await getDatabase().query<{
     receipt_id: string;
@@ -113,14 +110,7 @@ export async function listPreparingBindings(): Promise<PreparingBinding[]> {
     preparation_owner: string | null;
     preparation_process: unknown;
     updated_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key, b.preparation_owner,
-            b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
-      ORDER BY b.updated_at, b.binding_id`
-  );
+  }>(preparingBindingsSql);
   return rows.rows.map(row => {
     const intent = heldIntent(row.intent);
     return {
@@ -132,7 +122,7 @@ export async function listPreparingBindings(): Promise<PreparingBinding[]> {
       workflow: intent?.workflow ?? null,
       cwd: intent?.cwd ?? null,
       itemKey: row.item_key ?? row.receipt_item_key,
-      claimedAt: toHydratedTimestamp(row.updated_at).toISOString(),
+      claimedAt: toIsoTimestamp(row.updated_at),
     };
   });
 }
@@ -190,7 +180,36 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
   }));
 }
 
-export async function listHeldStarts(): Promise<HeldStart[]> {
+/** Every start waiting to be prepared, oldest first; exported for the index test. */
+export const heldStartsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            r.item_key AS receipt_item_key, r.received_at
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status IN ('pending','failed')
+      ORDER BY b.created_at, b.binding_id`;
+
+const queuedPlaceSchema = z.object({
+  run: z.object({ codebase_id: z.string() }).strip(),
+});
+
+/** The codebase of a queued request's stored launch, or null when it does not read. */
+function queuedCodebase(launch: unknown): string | null {
+  try {
+    const parsed = queuedPlaceSchema.safeParse(parseStoredJson(launch));
+    return parsed.success ? parsed.data.run.codebase_id : null;
+  } catch {
+    // Malformed JSON: the start is listed, kept only by the holds that keep every start.
+    return null;
+  }
+}
+
+/**
+ * Every start waiting to start, with the holds that keep each now. A binding's project is its
+ * checkout's (`projectKeyOf`, null when it has none), resolved before the holds are read.
+ */
+export async function listHeldStarts(
+  projectKeyOf: (cwd: string) => Promise<string | null>
+): Promise<HeldStart[]> {
   const db = getDatabase();
   const bindings = await db.query<{
     receipt_id: string;
@@ -200,50 +219,55 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
     item_key: string | null;
     receipt_item_key: string | null;
     received_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
-            r.item_key AS receipt_item_key, r.received_at
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status IN ('pending','failed')
-      ORDER BY b.created_at, b.binding_id`
-  );
+  }>(heldStartsSql);
   const queued = await db.query<{
     id: string;
     host_id: string;
     resource_key: string;
     launch: unknown;
+    item_id: string | null;
     created_at: string | Date;
   }>(
     `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-     SELECT r.id, r.host_id, r.resource_key, r.launch, r.created_at
+     SELECT r.id, r.host_id, r.resource_key, r.launch, r.item_id, r.created_at
        FROM remote_agent_resource_start_requests r WHERE r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`
   );
-  return [
-    ...bindings.rows.map((row): HeldStart => {
+  const triggers = await Promise.all(
+    bindings.rows.map(async row => {
       const intent = heldIntent(row.intent);
-      return {
+      const projectKey = intent === null ? null : await projectKeyOf(intent.cwd);
+      return { row, intent, projectKey, itemKey: row.item_key ?? row.receipt_item_key };
+    })
+  );
+  return readHoldsNow(async query => {
+    const cover = await readHoldCover(query);
+    const held: HeldStart[] = [];
+    for (const { row, intent, projectKey, itemKey } of triggers)
+      held.push({
         kind: 'trigger',
         receiptId: String(row.receipt_id),
         bindingId: row.binding_id,
         hostId: row.host_id,
         workflow: intent?.workflow ?? null,
         cwd: intent?.cwd ?? null,
-        itemKey: row.item_key ?? row.receipt_item_key,
-        receivedAt:
-          row.received_at instanceof Date ? row.received_at.toISOString() : row.received_at,
-      };
-    }),
-    ...queued.rows.map(
-      (row): HeldStart => ({
+        itemKey,
+        receivedAt: toIsoTimestamp(row.received_at),
+        holds: await cover.keeping({ projectKey, itemKey }),
+      });
+    for (const row of queued.rows)
+      held.push({
         kind: 'queued',
         requestId: String(row.id),
         hostId: row.host_id,
         resource: row.resource_key,
         workflow: storedWorkflowName(row.launch),
-        queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
-      })
-    ),
-  ];
+        queuedAt: toIsoTimestamp(row.created_at),
+        holds: await cover.keeping({
+          codebaseId: queuedCodebase(row.launch),
+          itemId: row.item_id === null ? null : String(row.item_id),
+        }),
+      });
+    return held;
+  });
 }

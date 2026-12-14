@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { formatDeprecationNotice } from '@archon/workflows/deprecation';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
@@ -11,12 +12,13 @@ import { getDecryptedAccessToken } from '../../db/user-github-token-store';
 import { isPerUserGitHubEnabled } from '../../github-auth/config';
 import { toError } from '../../utils/error';
 import { getLog } from '../agent-log';
+import { reportRefusal, type StartRefusal } from '../../operations/workflow/launch-outcome';
 import type { DispatchScope } from './scope';
 
-/** What the signature gates decide about one start; a refusal carries the reason to show. */
+/** What the signature gates decide about one start; a refusal is typed for every surface. */
 export type SignatureGates =
-  | { ok: false; reason: string }
-  | { ok: true; resolvedInputs?: Record<string, string>; deferredInputError?: Error };
+  | { ok: false; refusal: StartRefusal }
+  | { ok: true; resolvedInputs?: Record<string, JsonValue>; deferredInputError?: Error };
 
 /** The part of a dispatch the gates read. Nothing in it can deliver a message. */
 type SignatureSubject = Pick<DispatchScope, 'conversationId' | 'userId' | 'options'>;
@@ -34,7 +36,7 @@ export async function runSignatureGates(
   willContinueExistingRun: boolean
 ): Promise<SignatureGates> {
   const verdict = await judgeSignatureGates(scope, definition, willContinueExistingRun);
-  if (!verdict.ok) await scope.platform.sendMessage(scope.conversationId, verdict.reason);
+  if (!verdict.ok) await reportRefusal(scope, verdict.refusal);
   return verdict;
 }
 
@@ -51,7 +53,9 @@ export async function judgeSignatureGates(
   const inputs = resolveInvocationInputs(subject, definition, willContinueExistingRun);
   if (!inputs.ok) return inputs;
   const unmet = await unmetGithubRequirement(subject, definition);
-  return unmet === undefined ? inputs : { ok: false, reason: unmet };
+  return unmet === undefined
+    ? inputs
+    : { ok: false, refusal: { kind: 'gate_refused', message: unmet } };
 }
 
 /**
@@ -82,7 +86,14 @@ function resolveInvocationInputs(
       },
       'workflow.required_inputs_unsatisfiable'
     );
-    if (!willContinueExistingRun) return { ok: false, reason: err.message };
+    if (!willContinueExistingRun)
+      return {
+        ok: false,
+        refusal:
+          err instanceof WorkflowMissingInputsError
+            ? { kind: 'missing_inputs', message: err.message, inputs: err.missing }
+            : { kind: 'gate_refused', message: err.message },
+      };
     // A contract violation held back because a resume makes it moot: a continued run
     // keeps the inputs it started with. It is only appended to a refused resume's
     // message, so the operator learns the fresh run they might start would fail too.
@@ -140,7 +151,7 @@ export async function sendRunStartNotices(
   }
 
   // Deprecated bundled default (#2781). Same reach as the parse warnings above:
-  // every chat and console run funnels through here, before any background split,
+  // every chat and console run funnels through here, before the run launches,
   // so the removal notice lands on each surface the run reports to. Derived from
   // the definition itself — a copied override in project/global `.archon`
   // (same filename) drops the marker and the notice with it. Best-effort.

@@ -10,6 +10,7 @@ import type * as MessageDb from '../db/messages';
 import type * as UserProviderKeyStore from '../db/user-provider-key-store';
 import type { ResolvedCredential } from '../credentials/delivery';
 import {
+  makeConversation,
   makeIsolationEnvironment,
   makeMessage,
   type AgentIsolationEnvironment,
@@ -37,6 +38,16 @@ export const mockGetCodebase = mock<typeof CodebaseDb.getCodebase>(() => Promise
 export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
+);
+// The fixture conversation holds no checkout, so its binding for any project is none.
+export const mockGetConversationCheckoutFor = mock<
+  typeof ConversationDb.getConversationCheckoutFor
+>(async id => makeConversation({ id }));
+export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
+  () => Promise.resolve(true)
+);
+export const mockSelectConversationProject = mock<typeof ConversationDb.selectConversationProject>(
+  () => Promise.resolve()
 );
 export const mockDetachConversationProject =
   mock<typeof ConversationDb.detachConversationProject>();
@@ -125,21 +136,18 @@ export const mockListResumableRunsByParentConversation = mock<
 export const mockUpdateWorkflowRun = mock<typeof WorkflowDb.updateWorkflowRun>(() =>
   Promise.resolve()
 );
-// approveWorkflow stamps the resolution atomically via this CAS (#2113), not
-// updateWorkflowRun. Defaults to "won the race".
-export const mockResolveApprovalGate = mock<typeof WorkflowDb.resolveApprovalGate>(() =>
-  Promise.resolve({ resolved: true })
+// The run-cancelling writers, so a test can prove a dispatch leaves a run's row alone.
+export const mockCancelWorkflowRun = mock<typeof WorkflowDb.cancelWorkflowRun>(() =>
+  Promise.resolve({ cancelled: true })
 );
-// approveWorkflow (operations/workflow-operations, called by the NL approval
-// path) re-reads the run via getWorkflowRun before recording the resolution.
+export const mockCancelResumableRunsForConversation = mock<
+  typeof WorkflowDb.cancelResumableRunsForConversation
+>(() => Promise.resolve([]));
+// The run lookups operations make before acting.
 export const mockGetWorkflowRunDb = mock<typeof WorkflowDb.getWorkflowRun>(() =>
   Promise.resolve(null)
 );
-// rejectWorkflow's terminal path (no on_reject staged) resolves + cancels in one CAS.
-export const mockResolveAndCancelApprovalGate = mock<
-  typeof WorkflowDb.resolveAndCancelApprovalGate
->(() => Promise.resolve({ resolved: true }));
-// manage_run resolves every by-id action through this project-scoped prefix lookup.
+// The project-scoped run-id prefix lookup (`resolveProjectRun`).
 export const mockFindWorkflowRunsByIdPrefix = mock<typeof WorkflowDb.findWorkflowRunsByIdPrefix>(
   () => Promise.resolve([])
 );
@@ -200,6 +208,18 @@ export const mockListUserProviderKeys = mock(async (userId: string) =>
 );
 
 // Per-user AI prefs (Phase 3). Default: empty — config-only behavior.
-export const mockGetUserAiPrefsDb = mock(
+export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );
+
+/** The conversations module as the harness registers it. */
+export const conversationsModuleMock = {
+  getOrCreateConversation: mockGetOrCreateConversation,
+  getConversationByPlatformId: mockGetConversationByPlatformId,
+  getConversationCheckoutFor: mockGetConversationCheckoutFor,
+  selectConversationProject: mockSelectConversationProject,
+  detachConversationProject: mockDetachConversationProject,
+  updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
+  touchConversation: mock(() => Promise.resolve()),
+};

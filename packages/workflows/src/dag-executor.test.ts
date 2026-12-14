@@ -213,6 +213,7 @@ describe('TokenUsage axis seam guard', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -231,6 +232,7 @@ describe('TokenUsage axis seam guard', () => {
     mockGetAgentProviderDag.mockImplementation(_provider => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -350,84 +352,6 @@ describe('TokenUsage axis seam guard', () => {
       nodeError?.tokens as Record<string, unknown>
     );
   });
-
-  it('loop gate round-trips every axis it claims, pause to resume', async () => {
-    // Writer: the gate persists the loop's cumulative usage whole.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Pass one. <promise>APPROVED</promise>' };
-      yield { type: 'result', sessionId: 'axis-loop-sid', tokens: AXIS_SPECIMEN };
-    });
-    const loopNodes: DagNode[] = [
-      {
-        id: 'refine',
-        kind: 'loop',
-        loop: {
-          fresh_context: false,
-          prompt: 'Refine.',
-          until: 'APPROVED',
-          max_iterations: 10,
-          interactive: true,
-          gate_message: 'Review.',
-        },
-      },
-    ];
-    const pausingDeps = createMockDeps();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: pausingDeps,
-        cwd: testDir,
-        workflow: { name: 'axis-loop-pause', nodes: loopNodes },
-        workflowRun: makeWorkflowRun('axis-loop-pause-run'),
-      })
-    );
-    const pauseCalls = (
-      pausingDeps.store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>
-    ).mock.calls;
-    expect(pauseCalls.length).toBe(1);
-    const signaledTokens = (pauseCalls[0][1] as { signaledTokens?: Record<string, unknown> })
-      .signaledTokens;
-    expectSeamCarriesAxes('loop gate (write)', WHOLE_OBJECT_AXIS_KEYS, signaledTokens);
-
-    // Reader: readSignaledTokens decodes it through a fixed key destructure.
-    // Resumed on a BARE approve so the finalize path (#2074) completes from the
-    // persisted usage without running another iteration — a new iteration would
-    // add its own usage and destroy the value identity this assertion needs.
-    mockSendQueryDag.mockClear();
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'should never run' };
-      yield { type: 'result', sessionId: 'never' };
-    });
-    const resumingDeps = createMockDeps();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: resumingDeps,
-        cwd: testDir,
-        workflow: { name: 'axis-loop-resume', nodes: loopNodes },
-        workflowRun: makeWorkflowRun('axis-loop-resume-run', {
-          metadata: {
-            approval: {
-              type: 'interactive_loop',
-              nodeId: 'refine',
-              iteration: 1,
-              sessionId: 'axis-loop-sid',
-              message: 'gate',
-              completionSignaled: true,
-              signaledOutput: 'REPORT',
-              signaledTokens,
-            },
-            loop_user_input: 'Approved',
-            loop_feedback_given: false,
-          },
-        }),
-      })
-    );
-    expect(mockSendQueryDag.mock.calls.length).toBe(0);
-    expectSeamCarriesAxes(
-      'loop gate (read)',
-      WHOLE_OBJECT_AXIS_KEYS,
-      nodeCompletedTokens(resumingDeps.store, 'refine') as Record<string, unknown>
-    );
-  });
 });
 
 describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
@@ -498,8 +422,10 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       owner: 'node' as const,
       nodeId: 'wait-node',
       kind: 'attention' as const,
+      pauseId: 'wait-node-1',
       message: 'continue',
       waitingSince: '2026-08-23T00:00:00.000Z',
+      answer: { text: 'go' },
     };
     const workflowRun = makeWorkflowRun('four-completions-run', {
       metadata: { wait: persistedWait },
@@ -534,7 +460,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       loop_group: {
         max_iterations: 1,
         fresh_context: true,
-        until: 'DONE',
+        until_bash: 'true',
         nodes: [
           {
             id: 'inner',

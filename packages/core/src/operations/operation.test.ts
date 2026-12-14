@@ -1,0 +1,238 @@
+/**
+ * What the operation type refuses to compile. Each `@ts-expect-error` below fails the
+ * type-check when the error it expects goes away, so widening `run`'s refusals or the result
+ * constraint breaks this file, not a surface at runtime.
+ */
+import { expect, test } from 'bun:test';
+import { z } from 'zod';
+import { echoRefusals } from './operation.test-fixture';
+import {
+  inputInvalidRefusalSchema,
+  invokeOperation,
+  operationOver,
+  refusalSet,
+  type OperationPermission,
+} from './operation';
+import { UserLookupFailedError, type RunActor } from './run-authorization';
+
+const operation = operationOver<object>();
+const declaration = <const P extends OperationPermission = 'anyone'>(
+  name: string,
+  permission = 'anyone' as P
+) =>
+  ({
+    name,
+    permission,
+    cli: {
+      command: ['test', 'echo'],
+      input: {
+        value: {
+          kind: 'string',
+          required: true,
+          value: '<value>',
+          description: 'The value to echo',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      path: '/api/test/echo',
+      summary: '',
+      names: { input: 'EchoBody', result: 'EchoResponse' },
+      failure: '',
+    },
+  }) as const;
+const input = z.strictObject({ value: z.string() });
+
+test('an operation returns only the refusals it declares, and an object result without ok', () => {
+  const declaresNone = operation(declaration('declares_none'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    // @ts-expect-error echo_refused is in the set, but this operation does not declare it.
+    run: async () => echoRefusals.refuse({ code: 'echo_refused', message: 'no' }),
+  });
+  const scalar = operation(declaration('scalar'), {
+    input,
+    // @ts-expect-error the CLI prints a result flat beside `ok`, so it must be an object.
+    result: z.number(),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async () => {
+      throw new Error('never run');
+    },
+  });
+  const withOk = operation(declaration('with_ok'), {
+    input,
+    // @ts-expect-error a result's own `ok` would collide with the envelope's.
+    result: z.object({ ok: z.boolean() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async () => {
+      throw new Error('never run');
+    },
+  });
+  expect([declaresNone.name, scalar.name, withOk.name]).toEqual([
+    'declares_none',
+    'scalar',
+    'with_ok',
+  ]);
+});
+
+test('a union input takes a flag from any of its variants, and no flag from none', () => {
+  const unionInput = z.union([
+    z.strictObject({ value: z.string() }),
+    z.strictObject({ other: z.string(), every: z.literal(true).optional() }),
+  ]);
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const both = operation(
+    {
+      ...declaration('both'),
+      cli: {
+        ...declaration('both').cli,
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          other: { kind: 'string', value: '<other>', description: 'Another value' },
+          every: { kind: 'boolean', description: 'Every one' },
+        },
+      },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  const stray = operation(
+    {
+      ...declaration('stray'),
+      cli: {
+        ...declaration('stray').cli,
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          // @ts-expect-error `stray` is a key of neither variant.
+          stray: { kind: 'string', value: '<stray>', description: 'In no variant' },
+        },
+      },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  expect([both.name, stray.name]).toEqual(['both', 'stray']);
+});
+
+test('a flag is marked required exactly when every variant of the input requires its key', () => {
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const unmarked = operation(
+    {
+      ...declaration('unmarked'),
+      cli: {
+        command: ['test', 'echo'],
+        // @ts-expect-error `value` is required by the input, so its flag must say so.
+        input: { value: { kind: 'string', value: '<value>', description: 'A value' } },
+      },
+    },
+    { input, result, refusals, run }
+  );
+  const optional = operation(
+    // @ts-expect-error `value` is optional in the input, so its flag may not be marked required.
+    declaration('optional'),
+    { input: z.strictObject({ value: z.string().optional() }), result, refusals, run }
+  );
+  const oneVariant = operation(
+    // @ts-expect-error `value` is in one variant of the union only, so a call need not give it.
+    declaration('one_variant'),
+    {
+      input: z.union([
+        z.strictObject({ value: z.string() }),
+        z.strictObject({ other: z.string() }),
+      ]),
+      result,
+      refusals,
+      run,
+    }
+  );
+  expect([unmarked.name, optional.name, oneVariant.name]).toEqual([
+    'unmarked',
+    'optional',
+    'one_variant',
+  ]);
+});
+
+test('a declaration states who may use it, and the codes run returns fit that', () => {
+  const result = z.object({});
+  const run = async () => ({ ok: true as const, result: {} });
+  const { permission: _, ...undeclared } = declaration('undeclared');
+  // @ts-expect-error a declaration that does not say who may use it does not compile.
+  const silent = operation(undeclared, {
+    input,
+    result,
+    refusals: { set: echoRefusals, codes: [] },
+    run,
+  });
+  const adminListing = operation(
+    declaration('admin_listing', 'admin'),
+    // @ts-expect-error the table refuses for an admin entry; its run returns no not_permitted.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const anyoneListing = operation(
+    declaration('anyone_listing'),
+    // @ts-expect-error an anyone entry refuses no one.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const starterSilent = operation(
+    declaration('starter_silent', 'runStarter'),
+    // @ts-expect-error the engine refuses whoever did not start the run, so run returns it.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  const withoutNotPermitted = refusalSet({
+    name: 'Bare',
+    schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
+    kinds: { input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit' },
+  });
+  const adminBare = operation(
+    declaration('admin_bare', 'admin'),
+    // @ts-expect-error an admin entry's set must carry the not_permitted the table returns.
+    { input, result, refusals: { set: withoutNotPermitted, codes: [] }, run }
+  );
+  expect(
+    [silent, adminListing, anyoneListing, starterSilent, adminBare].map(entry => entry.name)
+  ).toEqual(['undeclared', 'admin_listing', 'anyone_listing', 'starter_silent', 'admin_bare']);
+});
+
+test('an admin entry checks its caller before it reads the input, and run never sees a refused one', async () => {
+  const ran: string[] = [];
+  const roles: string[] = [];
+  const adminOnly = operation(declaration('admin_only', 'admin'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { value }) => {
+      ran.push(value);
+      return { ok: true, result: { value } };
+    },
+  });
+  const deps = {
+    roleOf: async (userId: string) => {
+      roles.push(userId);
+      return userId === 'admin' ? ('admin' as const) : ('member' as const);
+    },
+  };
+  const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>
+    invokeOperation(adminOnly, deps, raw, actor, 'test');
+
+  // A refused caller is refused for an input the schema would refuse too: nothing was parsed.
+  for (const actor of [{ kind: 'user', userId: 'member' }, { kind: 'unidentified' }] as const)
+    expect(await as(actor, { stray: 1 })).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+  await expect(
+    as({ kind: 'unresolved', error: new Error('database down') }, { stray: 1 })
+  ).rejects.toBeInstanceOf(UserLookupFailedError);
+  expect(ran).toEqual([]);
+
+  expect(await as({ kind: 'user', userId: 'admin' })).toEqual({ ok: true, result: { value: 'v' } });
+  expect(await as({ kind: 'operator' })).toEqual({ ok: true, result: { value: 'v' } });
+  // The operator is let through with no role read.
+  expect(roles).toEqual(['member', 'admin']);
+  expect(ran).toEqual(['v', 'v']);
+});

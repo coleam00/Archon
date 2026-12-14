@@ -1,34 +1,41 @@
 import { isAbsolute, join } from 'node:path';
 import {
-  itemRunConfig,
   loadWorkflowRunConfigFile,
   normalizeRunConfigSemantics,
   workflowRunConfigFromRun,
 } from '@archon/core/config';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { refuseInPlaceLanding, resolveRunLanding } from '@archon/core/workflows/item-landing';
-import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
+import { prepareLaunchBase, type LaunchBase } from '@archon/core/workflows/launch-base';
+import { itemAct } from '@archon/core/operations/item-act';
+import {
+  itemStartConfig,
+  type ItemStartConfig,
+  type StartItemPlace,
+} from '@archon/core/workflows/start-configuration';
 import type { Codebase } from '@archon/core/schemas/codebase';
-import { landingSourceText } from '@archon/workflows/item-landing';
 import { projectKeyForCodebase } from '@archon/paths';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+export type { LaunchBase } from '@archon/core/workflows/launch-base';
+import { cliActor } from '../utils/calling-node';
 import { findLaunchCodebase } from './workflow-isolation';
 import type { ContinuationDeclaration } from './workflow-run-preflight';
 import { resolveRunIdArg, type WorkflowRunOptions } from './workflow-shared';
 
 /**
- * The run config layer a launch starts with: the sealed layer a detached parent handed
- * its child, the layer another run started with (`--config-from-run`), a `--config`
- * file, or else, for a fresh start on an item, the layer the item's most recent run
- * started with. A continuation restores its own recorded layer, so it takes none of these.
+ * The run config a launch starts with, and the step that records it on the item when the
+ * launch changes the item's config (`itemStartConfig`): the sealed layer a detached parent
+ * handed its child (the parent recorded it), a config the launch names (`--config`, or
+ * `--config-from-run`), else, for a fresh start on an item, the config the item carries. A
+ * continuation restores its own
+ * recorded layer, so it takes none of these. The caller runs `record` once the launch has
+ * registered its project and passed its refusals, so a dry run writes nothing.
  */
 export async function resolveLaunchRunConfig(
   host: WorkflowHost,
   options: WorkflowRunOptions,
   cwd: string,
   isContinuation: boolean
-): Promise<WorkflowRunConfigInput | undefined> {
+): Promise<ItemStartConfig> {
   const configPath = options.configPath
     ? isAbsolute(options.configPath)
       ? options.configPath
@@ -43,70 +50,91 @@ export async function resolveLaunchRunConfig(
   // A detached child always receives the layer its parent resolved, never the flag again.
   if (options.detachedRunConfig) {
     return {
-      ...options.detachedRunConfig,
-      layer: normalizeRunConfigSemantics(options.detachedRunConfig.layer),
+      runConfig: {
+        ...options.detachedRunConfig,
+        layer: normalizeRunConfigSemantics(options.detachedRunConfig.layer),
+      },
+      record: undefined,
     };
   }
-  if (options.configFromRun) {
-    const runId = await resolveRunIdArg(host, options.configFromRun);
-    const run = await host.deps.store.getWorkflowRun(runId);
-    if (!run) throw new Error(`--config-from-run: no workflow run '${options.configFromRun}'.`);
-    return workflowRunConfigFromRun(run);
-  }
-  if (configPath) return await loadWorkflowRunConfigFile(configPath);
-  return await itemLaunchRunConfig(host, options, cwd);
+  const named = namedRunConfig(host, options, configPath);
+  if (isContinuation) return { runConfig: undefined, record: undefined };
+  return await itemStartConfig(
+    host.deps.store,
+    () => launchItemPlace(host, options, cwd),
+    named ? { named } : {},
+    () => itemAct(host.deps.store, cliActor(undefined, process.env), 'cli')
+  );
 }
 
 /**
- * The config of the item a fresh start is on, so a start that names no config keeps the
- * one the item runs on instead of silently dropping it. The item is the one `--item` names
- * in the start's project, else that of the run `--supersedes` names, which the start
- * inherits. The start's project comes from `findLaunchCodebase`, the lookup the run row
- * (and so the item it is written onto) takes its project from, so `--project` selects the
- * item here too. An adoption inherits the adopted run's AI configuration instead.
+ * The config a launch names, read when called: `--config`, or the config the run
+ * `--config-from-run` names started with. A run started without one ran on the install's
+ * config alone, so naming it names an empty layer, as an empty `--config` file does.
  */
-async function itemLaunchRunConfig(
+function namedRunConfig(
+  host: WorkflowHost,
+  options: WorkflowRunOptions,
+  configPath: string | undefined
+): (() => Promise<WorkflowRunConfigInput>) | undefined {
+  const { configFromRun } = options;
+  if (configFromRun) {
+    return async () => {
+      const runId = await resolveRunIdArg(host, configFromRun);
+      const run = await host.deps.store.getWorkflowRun(runId);
+      if (!run) throw new Error(`--config-from-run: no workflow run '${configFromRun}'.`);
+      return (
+        workflowRunConfigFromRun(run) ?? {
+          layer: {},
+          source: { kind: 'cli', label: `run ${run.id} (no run config)` },
+        }
+      );
+    };
+  }
+  return configPath ? () => loadWorkflowRunConfigFile(configPath) : undefined;
+}
+
+/**
+ * The item a fresh start is on, so a start keeps the config the item carries, or records the
+ * one it names. The item is the one `--item` names in the start's project, else that of the
+ * run `--supersedes` names, which the start inherits. The start's project comes from
+ * `findLaunchCodebase`, the lookup the run row (and so the item it is written onto) takes its
+ * project from, so `--project` selects the item here too. Null for an adoption, which
+ * inherits the adopted run's AI configuration instead, and outside a registered project:
+ * read again when the start records, after the launch registered it.
+ */
+async function launchItemPlace(
   host: WorkflowHost,
   options: WorkflowRunOptions,
   cwd: string
-): Promise<WorkflowRunConfigInput | undefined> {
-  if (options.adoptRunId || !(options.item || options.supersedesRunId)) return undefined;
+): Promise<StartItemPlace | null> {
+  if (options.adoptRunId || !(options.item || options.supersedesRunId)) return null;
   const { codebase } = await findLaunchCodebase(host, cwd, options);
-  // No registered project means no item yet: the run registers it and writes the item.
+  // No registered project means no item yet: the launch registers it before it records.
   // (A supersession outside a registered project is refused by the run itself.)
-  if (!codebase) return undefined;
-  let item: { projectKey: string; key: string } | null = null;
+  if (!codebase) return null;
   if (options.item) {
-    item = { projectKey: projectKeyForCodebase(codebase, codebase.default_cwd), key: options.item };
-  } else if (options.supersedesRunId) {
-    // Resolved within the launch project, as the supersession itself resolves it: a short
-    // prefix passed through unresolved would find no run and silently drop the config.
-    const superseded = await host.deps.store.getWorkflowRun(
-      await resolveRunIdArg(host, options.supersedesRunId, undefined, 'pass-through', codebase.id)
-    );
-    item = superseded?.item_id ? await host.deps.store.getItem(superseded.item_id) : null;
+    const projectKey = projectKeyForCodebase(codebase, codebase.default_cwd);
+    const found = await host.deps.store.getItemRuns(projectKey, options.item);
+    return { projectKey, key: options.item, item: found?.item ?? null };
   }
-  if (!item) return undefined;
-  const found = await host.deps.store.getItemRuns(item.projectKey, item.key);
-  return found ? itemRunConfig(item.key, found.runs) : undefined;
+  if (!options.supersedesRunId) return null;
+  // Resolved within the launch project, as the supersession itself resolves it: a short
+  // prefix passed through unresolved would find no run and silently drop the config.
+  const superseded = await host.deps.store.getWorkflowRun(
+    await resolveRunIdArg(host, options.supersedesRunId, undefined, 'pass-through', codebase.id)
+  );
+  const item = superseded?.item_id ? await host.deps.store.getItem(superseded.item_id) : null;
+  return item ? { projectKey: item.projectKey, key: item.key, item } : null;
 }
 
 /**
- * The base a fresh launch is cut from and proposes against, and where it came from:
- * `--base`, else the landing branch of the item it starts on (its own, or the nearest
- * item it is `part_of`). Undefined leaves the base to repo config, the codebase default
- * and detection. A continuation keeps the base it recorded, so it takes neither.
- */
-export interface LaunchBase {
-  branch: string;
-  /** For a reader: `--base`, or which item's landing branch. */
-  source: string;
-}
-
-/**
- * Throws when the item's landing branch is missing on the remote or cannot be resolved, or
- * when the run would work in place, where it cannot be cut from the branch. An adoption
- * continues the adopted run's checkout, which keeps its own cut-from, as a hand-off does.
+ * The base a fresh launch is cut from and proposes against: `--base`, else the landing
+ * branch of the item it starts on (`--item`, or the item of the run `--supersedes` or
+ * `--adopt` continues; see `prepareLaunchBase`). Undefined leaves the base to repo config,
+ * the codebase default and detection. A continuation keeps the base it recorded, so it
+ * takes neither. An adoption continues the adopted run's checkout, so it is never refused
+ * as in place.
  */
 export async function resolveLaunchBase(
   host: WorkflowHost,
@@ -117,33 +145,10 @@ export async function resolveLaunchBase(
 ): Promise<LaunchBase | undefined> {
   if (admission.flagBase) return { branch: admission.flagBase, source: '--base' };
   if (admission.isContinuation || codebase === null) return undefined;
-  const found = await launchItem(host, item, codebase, declaration);
-  if (!found) return undefined;
-  const landing = await resolveRunLanding(host.deps.store, codebase, found);
-  if (!landing) return undefined;
-  if (!admission.wantsIsolation && !(declaration && 'lane' in declaration))
-    refuseInPlaceLanding(found, landing);
-  return {
-    branch: landing.branch,
-    source: `landing branch of item ${found.key}, ${landingSourceText(landing)}`,
-  };
-}
-
-/**
- * The item a fresh launch is recorded on: `--item` in the selected project (which
- * `--project` may choose apart from the directory the command runs in), else the item of
- * the run the declared `--supersedes` or `--adopt` continues. Null when there is none yet.
- */
-async function launchItem(
-  host: WorkflowHost,
-  item: string | undefined,
-  codebase: Codebase,
-  declaration: ContinuationDeclaration | undefined
-): Promise<WorkflowItem | null> {
-  const { store } = host.deps;
-  if (item)
-    return (await store.getItemRuns(projectRefForCodebase(codebase).key, item))?.item ?? null;
-  if (!declaration) return null;
-  const continued = await store.getWorkflowRun(declaration.runId);
-  return continued?.item_id ? store.getItem(continued.item_id) : null;
+  return prepareLaunchBase(host.deps.store, codebase, {
+    item,
+    continuedRun:
+      declaration && ('lane' in declaration ? declaration.adoptedRun : declaration.superseded),
+    inPlace: !admission.wantsIsolation && !(declaration && 'lane' in declaration),
+  });
 }

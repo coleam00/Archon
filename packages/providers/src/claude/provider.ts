@@ -15,19 +15,14 @@
  *   `claude.credential_input` from that final env: what Archon handed Claude Code,
  *   not which source Claude Code then picks (its settings or a cloud backend can
  *   still decide).
- * - CLAUDE_USE_GLOBAL_AUTH is an Archon-only boot sentinel (set for solo
- *   installs with no creds — see server/src/boot/claude-auth-posture.ts). The
- *   Claude CLI itself ignores it; it neither gates nor filters env here.
  *
  * Binary resolution:
  * - In compiled binaries, `pathToClaudeCodeExecutable` is resolved from
  *   `CLAUDE_BIN_PATH` env or `assistants.claude.claudeBinaryPath` config;
  *   see ./binary-resolver.ts. In dev mode the resolver returns undefined
  *   and the SDK picks its bundled per-platform native binary (Mach-O/ELF/PE
- *   from `@anthropic-ai/claude-agent-sdk-<platform>` optional dep). Pre-0.2.x
- *   SDKs shipped `cli.js` in the package and dev mode resolved that JS file;
- *   the SDK switched to native binaries in the 0.2.x series. See
- *   `shouldPassNoEnvFile` for the implications on the `--no-env-file` flag.
+ *   from `@anthropic-ai/claude-agent-sdk-<platform>` optional dep). See
+ *   `shouldPassNoEnvFile` for the `--no-env-file` flag.
  */
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import type {
@@ -35,6 +30,7 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialKey,
   ProviderDiagnostics,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   query,
@@ -50,16 +46,15 @@ import type {
   MessageChunk,
   ProviderCapabilities,
 } from '../types';
-import { sessionPreview, truncateToolOutput } from '@archon/provider-contract';
+import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/provider-contract';
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
-import { checkClaudeNativeAuth } from './native-auth';
+import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
-import { markStaleResume } from './stale-resume';
 import { createLogger } from '@archon/paths';
 import { withResumedOutcome, resumedOutcome } from '../shared/resumed';
 import { closeOpenToolCalls } from '../shared/tool-calls';
@@ -161,14 +156,21 @@ export function buildRequestSubprocessEnv(
  * brings its own `systemPrompt`, and a chat turn's append lists the codebases
  * and workflows as they are now.
  */
-export function withPerRequestSystemPrompt(
-  systemPrompt: Options['systemPrompt']
-): Options['systemPrompt'] {
-  if (systemPrompt === undefined) return undefined;
-  if (typeof systemPrompt === 'string' || Array.isArray(systemPrompt)) {
-    return { type: 'custom', prompt: systemPrompt, snapshot: false };
+function claudeSystemPrompt(requestOptions: SendQueryOptions | undefined): Options['systemPrompt'] {
+  if (requestOptions?.systemPrompt !== undefined) {
+    return {
+      type: 'custom',
+      prompt: systemPromptText(requestOptions.systemPrompt),
+      snapshot: false,
+    };
   }
-  return { ...systemPrompt, snapshot: false };
+  const { appendSystemPrompt } = requestOptions ?? {};
+  return {
+    type: 'preset',
+    preset: 'claude_code',
+    ...(appendSystemPrompt !== undefined ? { append: appendSystemPrompt } : {}),
+    snapshot: false,
+  };
 }
 
 function getFirstEventTimeoutMs(): number {
@@ -278,14 +280,9 @@ const BUN_JS_EXTENSIONS = ['.js', '.mjs', '.cjs'] as const;
  * its env autoload. For native Claude Code binaries the flag is meaningless
  * and, worse, gets handed to the binary which rejects unknown options.
  *
- * The dev-mode `cliPath === undefined` path used to imply "JS executable"
- * because the SDK shipped `cli.js` inside its package. SDK 0.2.x switched
- * to per-platform native binaries (e.g. `@anthropic-ai/claude-agent-sdk-darwin-arm64/claude`),
- * so dev mode now resolves to a native executable and the historical
- * `undefined → true` heuristic is unsafe. Only return `true` when we have
- * an explicit Bun-runnable JS path (`.js`/`.mjs`/`.cjs`) — i.e. when the
- * operator pointed Archon at a legacy Bun/Node-runnable cli script.
- * Otherwise return `false`.
+ * Dev mode (`cliPath === undefined`) resolves to the SDK's native binary, so
+ * only an explicit Bun-runnable JS path (`.js`/`.mjs`/`.cjs`) the operator
+ * pointed Archon at returns `true`.
  *
  * Safety: target-repo `.env` leaks are prevented by `stripCwdEnv()` in
  * `@archon/paths` (#1067), which deletes CWD `.env` keys from
@@ -361,13 +358,7 @@ function buildBaseClaudeOptions(
       : {}),
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
-    systemPrompt: requestOptions?.systemPrompt ?? {
-      type: 'preset',
-      preset: 'claude_code',
-      ...(requestOptions?.appendSystemPrompt !== undefined
-        ? { append: requestOptions.appendSystemPrompt }
-        : {}),
-    },
+    systemPrompt: claudeSystemPrompt(requestOptions),
     settingSources,
     // Opt into the SDK's hook lifecycle frames so that tool-scoped hooks
     // (PreToolUse / PostToolUse / Stop / etc.) reach the workflow audit
@@ -387,23 +378,8 @@ function buildBaseClaudeOptions(
       const output = data.trim();
       if (!output) return;
       stderrLines.push(output);
-
-      const isError =
-        output.toLowerCase().includes('error') ||
-        output.toLowerCase().includes('fatal') ||
-        output.toLowerCase().includes('failed') ||
-        output.toLowerCase().includes('exception') ||
-        output.includes('at ') ||
-        output.includes('Error:');
-
-      const isInfoMessage =
-        output.includes('Spawning Claude Code') ||
-        output.includes('--output-format') ||
-        output.includes('--permission-mode');
-
-      if (isError && !isInfoMessage) {
-        getLog().error({ stderr: output }, 'subprocess_error');
-      }
+      // One fixed level: stderr is prose, and a failed turn already carries it as evidence.
+      getLog().debug({ stderr: output }, 'subprocess_stderr');
     },
   };
 }
@@ -557,7 +533,6 @@ async function* buildQueryOptions(
       apiKeyHelper: '',
     };
   }
-  options.systemPrompt = withPerRequestSystemPrompt(options.systemPrompt);
 
   const mcpNames = Object.keys(options.mcpServers ?? {});
   if (requestOptions?.nativeTools && requestOptions.nativeTools.length > 0) {
@@ -574,7 +549,7 @@ async function* buildQueryOptions(
 }
 
 /**
- * Register in-process native tools (e.g. manage_run) as an archon MCP server,
+ * Register in-process native tools (e.g. attention) as an archon MCP server,
  * alongside the file-based MCP servers.
  */
 function registerNativeTools(
@@ -661,6 +636,13 @@ export class ClaudeProvider implements IAgentProvider {
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
     return checkClaudeNativeAuth(request, buildRequestSubprocessEnv(request));
+  }
+
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    // A delivered user credential replaces every install credential here, as in a turn.
+    return listClaudeModels(request, buildRequestSubprocessEnv(request));
   }
 
   constructor() {
@@ -759,7 +741,7 @@ export class ClaudeProvider implements IAgentProvider {
       // Claude resumes-or-errors: an invalid resume id fails the turn, so reaching
       // the result stream means the prior session was restored. Hence `true`
       // whenever a resume was requested.
-      for await (const streamed of withResumedOutcome(
+      for await (const chunk of withResumedOutcome(
         closeOpenToolCalls(
           streamClaudeMessages(events, toolResultQueue, spendBaseline, closeInput),
           // A result can arrive while background agents still run their tools.
@@ -767,12 +749,6 @@ export class ClaudeProvider implements IAgentProvider {
         ),
         resumedOutcome(resumeSessionId, true)
       )) {
-        const chunk = await markStaleResume(streamed, resumeSessionId, {
-          cwd,
-          env,
-          signal: controller.signal,
-          isContainerRun,
-        });
         if (chunk.type === 'result') resultReported = true;
         else if (chunk.type === 'subtask') openSubtasks.track(chunk);
         yield chunk;

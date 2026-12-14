@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { checksObservationSchema, summarizeChecks, type CheckObservation } from './operations';
+import {
+  checksObservationSchema,
+  forgeResponseSchema,
+  pluginMetadataSchema,
+  summarizeChecks,
+  type CheckObservation,
+} from './operations';
 
 const failed: CheckObservation = {
   unit: { kind: 'commit_status', id: '42', name: 'external-ci' },
@@ -133,4 +139,47 @@ test('failure evidence cannot belong to another operation or call observed rerun
       },
     }).success
   ).toBe(false);
+});
+
+test('plugin metadata may state how the forge is displayed, with a base64 icon', () => {
+  const metadata = {
+    protocol: 1,
+    name: 'test',
+    version: '1',
+    forge: 'test',
+    hosts: ['forge.example'],
+    capabilities: [],
+  };
+  expect(pluginMetadataSchema.parse(metadata).display).toBeUndefined();
+  const icon = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+  expect(
+    pluginMetadataSchema.parse({ ...metadata, display: { name: 'Test Forge', icon } }).display
+  ).toEqual({ name: 'Test Forge', icon });
+  for (const refused of ['<svg/>', 'A'.repeat(16 * 1024 + 4)])
+    expect(
+      pluginMetadataSchema.safeParse({
+        ...metadata,
+        display: { name: 'Test Forge', icon: refused },
+      }).success
+    ).toBe(false);
+});
+
+test('plugin metadata refuses a name outside the plugin name rule', () => {
+  const metadata = { protocol: 1, version: '1', forge: 'test', hosts: [], capabilities: [] };
+  expect(pluginMetadataSchema.safeParse({ ...metadata, name: 'test-1' }).success).toBe(true);
+  for (const name of ['bad_name', 'Test', ''])
+    expect(pluginMetadataSchema.safeParse({ ...metadata, name }).success).toBe(false);
+});
+
+test('a rate-limited answer may say when the limit ends, and one from an older plugin need not', () => {
+  const refusal = (retryAt?: string) => ({
+    operationId: 'op',
+    ok: false,
+    error: { kind: 'rate_limited', message: 'limited', ...(retryAt ? { retryAt } : {}) },
+  });
+  expect(forgeResponseSchema.parse(refusal('2026-12-08T13:00:00Z'))).toMatchObject({
+    error: { retryAt: '2026-12-08T13:00:00Z' },
+  });
+  expect(forgeResponseSchema.safeParse(refusal()).success).toBe(true);
+  expect(forgeResponseSchema.safeParse(refusal('in an hour')).success).toBe(false);
 });

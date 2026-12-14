@@ -1,5 +1,9 @@
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import {
+  spellRunCommand,
+  spellWorkflowChatCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
 
 const FAILED_RUN_PROMPT_PREVIEW_MAX = 160;
 
@@ -51,21 +55,21 @@ export function buildFailedRunResumePrompt(
     '',
     '**1. Resume that run** (re-runs the prompt shown above, not your current message):',
     '```',
-    spellWorkflowCommand(surface, `resume ${resumableRun.id}`),
+    spellRunCommand(surface, 'resume', resumableRun.id),
     '```',
     '',
     `**2. Discard the ${stateLabel} run, then start fresh with your current message:**`,
     '```',
-    spellWorkflowCommand(surface, `abandon ${resumableRun.id}`),
+    spellRunCommand(surface, 'abandon', resumableRun.id),
     '```',
     'then re-run your command:',
     '```',
-    spellWorkflowCommand(surface, `${run} "${escapedMessage}"`),
+    spellWorkflowChatCommand(surface, `${run} "${escapedMessage}"`),
     '```',
     '',
     `**3. Start fresh with your current message, leave the ${stateLabel} run as-is** (skips the resume check):`,
     '```',
-    spellWorkflowCommand(surface, `${run} --force "${escapedMessage}"`),
+    spellWorkflowChatCommand(surface, `${run} --force "${escapedMessage}"`),
     '```',
   ].join('\n');
 }
@@ -82,7 +86,7 @@ export function buildAmbiguousContinuationPrompt(
     `**Run \`${run.id}\`** (${formatResumableRunState(run.status)}, started ${run.started_at.toISOString()})`,
     `> ${formatPriorRunPromptPreview(run.user_message)}`,
     '```',
-    spellWorkflowCommand(surface, `resume ${run.id}`),
+    spellRunCommand(surface, 'resume', run.id),
     '```',
   ]);
   return [
@@ -91,7 +95,7 @@ export function buildAmbiguousContinuationPrompt(
     '',
     'Or start fresh with your current message and leave them as they are:',
     '```',
-    spellWorkflowCommand(
+    spellWorkflowChatCommand(
       surface,
       `run ${workflowName} --force "${escapeWorkflowCommandArg(userMessage)}"`
     ),

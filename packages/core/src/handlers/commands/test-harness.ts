@@ -22,11 +22,7 @@ import {
 import { createMockLogger } from '../../test/mocks/logger';
 import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { DashboardWorkflowRun } from '../../schemas/workflow-run';
-import type {
-  CleanupOperationResult,
-  MergedCleanupOutcome,
-} from '../../services/cleanup/merged-sweep';
+import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import {
   WorktreeUncommittedChangesError,
   worktreeRegistrationMetadata,
@@ -44,7 +40,6 @@ import type * as CodebaseDb from '../../db/codebases';
 import type * as ConversationDb from '../../db/conversations';
 import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as SessionDb from '../../db/sessions';
-import type * as CleanupRunLock from '../../services/cleanup/run-lock';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as WorkflowEventDb from '../../db/workflow-events';
 import type * as WorkflowNodeSessionDb from '../../db/workflow-node-sessions';
@@ -129,43 +124,16 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
 }
 
-export function startRequest(
-  request: WorkflowRequest | undefined
-): Extract<WorkflowRequest, { kind: 'start' }> {
+export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
   expect(request?.kind).toBe('start');
-  return request as Extract<WorkflowRequest, { kind: 'start' }>;
+  return request as WorkflowRequest;
 }
-
-export function resumeRequest(
-  request: WorkflowRequest | undefined
-): Extract<WorkflowRequest, { kind: 'resume' }> {
-  expect(request?.kind).toBe('resume');
-  return request as Extract<WorkflowRequest, { kind: 'resume' }>;
-}
-
-export const workflowRequestTypeChecks = (): void => {
-  const run = makeWorkflowRun();
-  const resume: WorkflowRequest = { kind: 'resume', run };
-  void resume;
-  // @ts-expect-error A resume request must carry its selected run.
-  const missingRun: WorkflowRequest = { kind: 'resume' };
-  // @ts-expect-error A resume request cannot supply an independent graph.
-  const mismatchedGraph: WorkflowRequest = { kind: 'resume', run, definition: {} };
-  // @ts-expect-error A resume request cannot supply an independent run id.
-  const mismatchedId: WorkflowRequest = { kind: 'resume', run, resumeRunId: 'other-run' };
-  // @ts-expect-error A start request must carry a definition and arguments.
-  const incompleteStart: WorkflowRequest = { kind: 'start' };
-  void missingRun;
-  void mismatchedGraph;
-  void mismatchedId;
-  void incompleteStart;
-};
-void workflowRequestTypeChecks;
 
 export const EMPTY_DASHBOARD_COUNTS = {
   all: 0,
@@ -177,22 +145,18 @@ export const EMPTY_DASHBOARD_COUNTS = {
   paused: 0,
 };
 
-export function makeDashboardRun(
-  overrides: Partial<DashboardWorkflowRun> = {}
-): DashboardWorkflowRun {
+export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
   return {
     ...makeWorkflowRun(),
     codebase_name: 'Archon',
+    item_key: null,
+    item_title: null,
+    start_origin: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
+    queued_nodes: [],
     ...overrides,
   };
 }
@@ -271,22 +235,13 @@ export const mockFailWorkflowRun = mock<typeof WorkflowDb.failWorkflowRun>(() =>
 export const mockUpdateWorkflowRun = mock<typeof WorkflowDb.updateWorkflowRun>(() =>
   Promise.resolve()
 );
-// /workflow abandon cascade-cancels the sub-run tree (#2121 Phase 2), walking it
+// Abandon cascade-cancels the sub-run tree (#2121 Phase 2), walking it
 // via findChildRuns. This entry is load-bearing: mock.module MERGES over the real
 // module rather than replacing the namespace, so an omitted export keeps its REAL
 // implementation. While this was missing, every abandon test ran the real
 // findChildRuns → pool.query → created and schema-initialised a real SQLite
 // database on disk, in a test that reads as fully mocked (#2240).
 export const mockFindChildRuns = mock<typeof WorkflowDb.findChildRuns>(() => Promise.resolve([]));
-// CAS gate resolvers (#2113) — approve/reject stamp the resolution atomically here
-// instead of via updateWorkflowRun. resolveAndCancelApprovalGate is the atomic
-// resolve+cancel for terminal reject outcomes. Default to "won the race".
-export const mockResolveApprovalGate = mock<typeof WorkflowDb.resolveApprovalGate>(() =>
-  Promise.resolve({ resolved: true })
-);
-export const mockResolveAndCancelApprovalGate = mock<
-  typeof WorkflowDb.resolveAndCancelApprovalGate
->(() => Promise.resolve({ resolved: true }));
 
 // Workflow events database mocks
 export const mockCreateWorkflowEvent = mock<typeof WorkflowEventDb.createWorkflowEvent>(() =>
@@ -316,6 +271,9 @@ export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   updateConversation: mockUpdateConversation,
 }));
 
@@ -350,11 +308,13 @@ mock.module('../../db/workflows', () => ({
   resumeWorkflowRun: mockResumeWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
+  listRunNodeActivity: mock(async () => new Map()),
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock<typeof WorkflowEventDb.listWorkflowEvents>(async () => []),
   createWorkflowEvent: mockCreateWorkflowEvent,
 }));
@@ -379,13 +339,17 @@ export const mockIsolationEnvDbCreate = mock<typeof IsolationEnvironmentDb.creat
 export const mockIsolationEnvDbGet = mock<typeof IsolationEnvironmentDb.getById>(() =>
   Promise.resolve(null)
 );
-export const mockMarkWorktreeDestroyed = mock<typeof IsolationEnvironmentDb.markWorktreeDestroyed>(
-  () => Promise.resolve()
+/** Observes the registration a removal claim retires. */
+export const mockMarkDestroyed = mock(
+  (_observed: Parameters<typeof IsolationEnvironmentDb.withCheckoutRemoval>[0]) => Promise.resolve()
 );
 
-export const mockWithWorktreeRegistration = mock<
-  typeof IsolationEnvironmentDb.withWorktreeRegistration
->(async (observed, remove) => remove(() => mockMarkWorktreeDestroyed(observed)));
+export const mockWithCheckoutRemoval = mock<typeof IsolationEnvironmentDb.withCheckoutRemoval>(
+  async (observed, _lease, remove) => ({
+    kind: 'claimed',
+    result: await remove(() => mockMarkDestroyed(observed)),
+  })
+);
 export const mockCountActiveByCodebase = mock<typeof IsolationEnvironmentDb.countActiveByCodebase>(
   () => Promise.resolve(0)
 );
@@ -394,8 +358,7 @@ mock.module('../../db/isolation-environments', () => ({
   getById: mockIsolationEnvDbGet,
   getByWorkingPath: mock(() => Promise.resolve(null)),
   updateStatus: mock(() => Promise.resolve()),
-  markWorktreeDestroyed: mockMarkWorktreeDestroyed,
-  withWorktreeRegistration: mockWithWorktreeRegistration,
+  withCheckoutRemoval: mockWithCheckoutRemoval,
   markDestroyed: mock(() => Promise.resolve()),
   getActiveByCodebase: mock(() => Promise.resolve([])),
   getActiveEnvironments: mock(() => Promise.resolve([])),
@@ -452,7 +415,6 @@ mock.module('@archon/isolation', () => ({
   })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  dockerCli: mock(async () => ({ stdout: '', stderr: '' })),
   releaseRunVerificationImages: mock(async () => undefined),
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
@@ -468,25 +430,13 @@ mock.module('@archon/isolation', () => ({
     destroy: mockIsolationDestroy,
     healthCheck: mock(() => Promise.resolve(true)),
   }),
-  // Loaded transitively via the orchestrator → child-isolation-resolver (PR-A).
+  // Loaded transitively via the orchestrator → child-isolation-resolver.
   // Marked rather than reimplemented: a test here proves the reply routes through
   // the classifier, while what the real one produces is the isolation package's
   // own test.
   classifyIsolationError: (err: Error) => `classified: ${err.message}`,
 }));
 
-// Mock cleanup service
-export const emptyCleanup = (): CleanupOperationResult => ({
-  removed: [],
-  skipped: [],
-  errors: [],
-  releasedFailedRuns: [],
-  warnings: [],
-});
-export const mockCleanupMergedWorktrees = mock(
-  (): Promise<MergedCleanupOutcome> => Promise.resolve({ kind: 'swept', result: emptyCleanup() })
-);
-export const mockCleanupStaleWorktrees = mock(() => Promise.resolve(emptyCleanup()));
 // Capture the real class before mock.module replaces the module, so the mock
 // re-exports it rather than a hand-declared copy that could drift.
 // Abandon asks the run's live-owner endpoint first (#2325). Default: nothing answers,
@@ -500,9 +450,14 @@ mock.module('../../services/run-owner-stop', () => ({
 }));
 
 export const mockReclaimContainerEnv = mock(async () => undefined);
-export const mockGetUseBlocker = mock<typeof CleanupRunLock.getUseBlocker>(() =>
-  Promise.resolve(null)
-);
+export const mockReadCheckoutHolders = mock<
+  typeof import('../../db/isolation-env-users').readCheckoutHolders
+>(() => Promise.resolve({ holder: null, releasedRun: null }));
+const envUsers = await import('../../db/isolation-env-users');
+mock.module('../../db/isolation-env-users', () => ({
+  ...envUsers,
+  readCheckoutHolders: mockReadCheckoutHolders,
+}));
 export const mockGetWorktreeStatusBreakdown = mock<
   typeof import('../../services/cleanup-service').getWorktreeStatusBreakdown
 >(() =>
@@ -518,12 +473,12 @@ export const mockGetWorktreeStatusBreakdown = mock<
   })
 );
 mock.module('../../services/cleanup-service', () => ({
-  cleanupStaleWorktrees: mockCleanupStaleWorktrees,
   getWorktreeStatusBreakdown: mockGetWorktreeStatusBreakdown,
 }));
 mock.module('../../services/cleanup/run-lock', () => ({
-  getUseBlocker: mockGetUseBlocker,
-  useBlockerLogFields: () => ({}),
+  listRemoteTips: mock(),
+  sweepRemoteTips: mock(),
+  checkOnRemoteRemoval: mock(),
   getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
@@ -540,10 +495,6 @@ mock.module('../../services/cleanup/containers', () => ({
   listContainerEnvironments: mock(),
   reapContainerEnvironments: mock(),
 }));
-mock.module('../../services/cleanup/merged-sweep', () => ({
-  cleanupMergedWorktrees: mockCleanupMergedWorktrees,
-  recordCleanupRemoval: mock(),
-}));
 
 // Note: We removed mock.module('child_process') because:
 // 1. We already spy on gitUtils.execFileAsync which covers git operations
@@ -555,7 +506,6 @@ mock.module('../../services/cleanup/merged-sweep', () => ({
 // Mock logger to suppress noisy output during tests
 export const mockLogger = createMockLogger();
 mock.module('@archon/paths', () => ({
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
@@ -593,8 +543,6 @@ export function clearAllMocks(): void {
   mockResumeWorkflowRun.mockClear();
   mockFailWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockClear();
-  mockResolveApprovalGate.mockClear();
-  mockResolveAndCancelApprovalGate.mockClear();
   mockCreateWorkflowEvent.mockClear();
   mockDeleteWorkflowNodeSessions.mockClear();
   // Isolation mocks
@@ -603,12 +551,10 @@ export function clearAllMocks(): void {
   // Isolation-environments db mocks
   mockIsolationEnvDbCreate.mockClear();
   mockIsolationEnvDbGet.mockClear();
-  mockMarkWorktreeDestroyed.mockClear();
-  mockGetUseBlocker.mockReset();
-  mockGetUseBlocker.mockResolvedValue(null);
+  mockMarkDestroyed.mockClear();
+  mockReadCheckoutHolders.mockReset();
+  mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
   // Cleanup service mocks
-  mockCleanupMergedWorktrees.mockClear();
-  mockCleanupStaleWorktrees.mockClear();
   mockCountActiveByCodebase.mockClear();
 }
 

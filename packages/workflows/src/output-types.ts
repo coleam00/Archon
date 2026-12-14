@@ -9,6 +9,7 @@
 import { mkdir, readFile, realpath, stat, writeFile } from 'fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import * as archonPaths from '@archon/paths';
+import { isPathInside } from '@archon/paths';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import {
   convertOutputSchema,
@@ -24,12 +25,18 @@ import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
 import {
+  loadPackWorkflowAt,
   loadPackWorkflows,
   loadWorkflowsFromDir,
   type ParsedWorkflowFile,
   type WorkflowParseContext,
 } from './workflow-discovery/load-dir';
+import { PACK_DECLARATION_PATH, PACK_SHARED_DIRECTORY } from './packaged-workflow';
+import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
+import { sourcePackFolder } from './workflow-source/source-pack';
 import { isYamlFile, readScopePacks } from './workflow-discovery/pack-layout';
+import { liveFiles } from './workflow-discovery/files';
+import { shellWord } from './shell-word';
 
 /** Where a pack's generated types live, relative to the pack directory. */
 export const PACK_OUTPUT_TYPES_FILE = join('.shared', 'outputs.generated.ts');
@@ -256,7 +263,7 @@ async function loadProjectWorkflows(
 ): Promise<{ parsed: ParsedWorkflowFile[]; errors: WorkflowLoadError[] }> {
   const flat = await loadWorkflowsFromDir(context, workflowsRoot);
   const parsed = [...flat.workflows.values()];
-  const scope = await readScopePacks(workflowsRoot);
+  const scope = await readScopePacks(liveFiles, workflowsRoot);
   const errors = [...flat.errors, ...scope.errors];
   for (const pack of scope.packs) {
     const loaded = await loadPackWorkflows(
@@ -277,8 +284,9 @@ async function isWorkflowFolder(entry: ParsedWorkflowFile, folderPath: string): 
 }
 
 /**
- * One workflow file. A file the project discovers is taken as discovery loaded it, so a
- * pack workflow keeps its pack's settings; any other file is parsed directly.
+ * One workflow file. A file in a pack's `<pack>/[<group>/]<workflow>/` folder loads as pack discovery
+ * loads it, with its pack's settings and schemas, so a folder discovery refuses is refused
+ * here too. Any other file is parsed alone, with no pack.
  */
 async function selectFile(
   context: WorkflowParseContext,
@@ -286,10 +294,38 @@ async function selectFile(
   filePath: string,
   target: string
 ): Promise<Selection> {
-  const { parsed: discovered } = await loadProjectWorkflows(context, workflowsRoot);
-  for (const entry of discovered) {
-    const file = entry.filePath === undefined ? undefined : await existingRealPath(entry.filePath);
-    if (file === filePath) return { target, workflows: [entry.workflow] };
+  // Pack membership follows the path as written: discovery reads a workflow folder that
+  // links elsewhere as part of the pack it sits in, so the file's real path would lose it.
+  // The pack is the folder's parent, or one further up for a grouped workflow folder. A
+  // file whose folder's parent is the workflows root or above it is a flat or grouped
+  // project file, so nothing further up is asked.
+  const folder = dirname(filePath);
+  const root = (await existingRealPath(workflowsRoot)) ?? workflowsRoot;
+  const candidates = [
+    { packDir: dirname(folder), workflow: basename(folder) },
+    {
+      packDir: dirname(dirname(folder)),
+      workflow: `${basename(dirname(folder))}/${basename(folder)}`,
+    },
+  ];
+  for (const { packDir, workflow } of candidates) {
+    const packPath = (await existingRealPath(packDir)) ?? packDir;
+    const pack = await packHolding(workflowsRoot, packPath);
+    if (pack === undefined) {
+      if (isPathInside(packPath, root, { includeRoot: true })) break;
+      continue;
+    }
+    const loaded = await loadPackWorkflowAt(
+      { ...context, pack: pack.name, source: 'project', label: pack.name },
+      pack.path,
+      workflow,
+      basename(filePath)
+    );
+    if (loaded !== undefined && 'parsed' in loaded)
+      return { target, workflows: [loaded.parsed.workflow] };
+    throw new Error(
+      `Workflow file '${filePath}' does not load: ${loaded?.error ?? `it is not the workflow of pack '${pack.name}' folder '${workflow}'`}`
+    );
   }
   const content = await readFile(filePath, 'utf-8');
   const parsed = parseWorkflow(
@@ -301,6 +337,29 @@ async function selectFile(
   if (!parsed.workflow)
     throw new Error(`Workflow file '${filePath}' does not load: ${parsed.error.error}`);
   return { target, workflows: [parsed.workflow] };
+}
+
+/**
+ * The pack whose folder is `packPath`, a real path: a pack of the project scope, matched
+ * through symlinked packs, or a folder elsewhere that marks itself a pack. Undefined for
+ * any other folder, such as the workflows root, a one-level group, or a pack's group folder.
+ */
+async function packHolding(
+  workflowsRoot: string,
+  packPath: string
+): Promise<{ name: string; path: string } | undefined> {
+  for (const pack of (await readScopePacks(liveFiles, workflowsRoot)).packs) {
+    if ((await existingRealPath(pack.path)) === packPath) return pack;
+  }
+  const root = (await existingRealPath(workflowsRoot)) ?? workflowsRoot;
+  if (packPath === root || dirname(packPath) === root) return undefined;
+  const markers = await Promise.all(
+    [PACK_DECLARATION_PATH, PACK_SHARED_DIRECTORY, PLUGIN_MANIFEST_FILE].map(marker =>
+      existingRealPath(join(packPath, marker))
+    )
+  );
+  if (markers.every(marker => marker === undefined)) return undefined;
+  return { name: (await sourcePackFolder(packPath))?.name ?? basename(packPath), path: packPath };
 }
 
 /** One workflow of the project scope: by name, or by the real path of its folder. */
@@ -351,11 +410,6 @@ function pathTarget(cwd: string, path: string): string {
   return looksLikePath(target) ? target : `./${target}`;
 }
 
-/** One shell word: bare when it needs no quoting, POSIX single-quoted otherwise. */
-function shellWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
-
 /**
  * `path` through the real path of its nearest existing folder. Write and check spell it
  * the same way whether or not its missing folders have been created yet.
@@ -368,6 +422,15 @@ async function stablePath(path: string): Promise<string> {
 }
 
 /** A path target's real path: read from the invoking directory, then from the project. */
+/** The path target as written, resolved but not through its links, where it exists. */
+async function authoredPath(options: OutputTypesOptions, cwd: string): Promise<string | undefined> {
+  for (const base of [options.targetCwd ?? cwd, cwd]) {
+    const path = resolve(base, options.target);
+    if ((await existingRealPath(path)) !== undefined) return path;
+  }
+  return undefined;
+}
+
 async function resolveTargetPath(
   options: OutputTypesOptions,
   cwd: string
@@ -387,6 +450,7 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   if (workflowFolder === undefined) throw new Error('No workflow folder is configured.');
   const workflowsRoot = join(cwd, workflowFolder);
   const context: WorkflowParseContext = {
+    files: liveFiles,
     providers: options.providers,
     configuredEnvNames: new Set([
       ...archonPaths.getArchonEnvNames(cwd),
@@ -395,10 +459,16 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   };
   // A bare word is a pack of the project before it is a workflow name.
   const targetPath = await resolveTargetPath(options, cwd);
+  const writtenPath = targetPath === undefined ? undefined : await authoredPath(options, cwd);
   const packPath = targetPath ?? (await existingRealPath(join(workflowsRoot, target)));
   const isDirectory = packPath !== undefined && (await stat(packPath)).isDirectory();
   if (targetPath !== undefined && !isDirectory) {
-    return await selectFile(context, workflowsRoot, targetPath, pathTarget(cwd, targetPath));
+    return await selectFile(
+      context,
+      workflowsRoot,
+      writtenPath ?? targetPath,
+      pathTarget(cwd, targetPath)
+    );
   }
   if (packPath !== undefined && isDirectory) {
     // A pack of the project reruns by its name; any other pack directory by its path.

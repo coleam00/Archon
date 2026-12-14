@@ -39,7 +39,7 @@ mock.module('../db/connection', () => ({
 
 const { registerFolder } = await import('./sql-registration');
 const { findCodebaseByDefaultCwd, findCodebaseByPathPrefix } = await import('../db/codebases');
-const { canonicalizeProjectPath } = await import('@archon/paths');
+const { canonicalPath } = await import('@archon/paths/canonical-path');
 
 const tempRoots: string[] = [archonHome];
 
@@ -70,12 +70,12 @@ describe('registerFolder ↔ folder-project lookup', () => {
 
     // The writer stores exactly the shared canonicalizer's output, not the path
     // it was handed. Everything below depends on that.
-    expect(registered.defaultCwd).toBe(await canonicalizeProjectPath(linkPath));
+    expect(registered.defaultCwd).toBe(await canonicalPath(linkPath));
 
     // Both spellings of the directory reach the one row, because both readers
     // resolve through the same canonicalizer the writer used.
-    const viaLink = await findCodebaseByDefaultCwd(await canonicalizeProjectPath(linkPath));
-    const viaReal = await findCodebaseByDefaultCwd(await canonicalizeProjectPath(realPath));
+    const viaLink = await findCodebaseByDefaultCwd(await canonicalPath(linkPath));
+    const viaReal = await findCodebaseByDefaultCwd(await canonicalPath(realPath));
     expect(viaLink?.id).toBe(registered.codebaseId);
     expect(viaReal?.id).toBe(registered.codebaseId);
   });
@@ -101,8 +101,8 @@ describe('registerFolder ↔ folder-project lookup', () => {
     const subdir = join(realPath, 'auth-service');
     await mkdir(subdir);
 
-    expect(await findCodebaseByDefaultCwd(await canonicalizeProjectPath(subdir))).toBeNull();
-    const found = await findCodebaseByPathPrefix(await canonicalizeProjectPath(subdir));
+    expect(await findCodebaseByDefaultCwd(await canonicalPath(subdir))).toBeNull();
+    const found = await findCodebaseByPathPrefix(await canonicalPath(subdir));
     expect(found?.id).toBe(registered.codebaseId);
   });
 });

@@ -65,7 +65,16 @@ export const PACKAGE_LAYERING: Layering = {
     ],
   },
   adapters: {
-    runtime: ['core', 'forge', 'git', 'isolation', 'paths', 'providers', 'workflows'],
+    runtime: [
+      'chat-contract',
+      'core',
+      'forge',
+      'git',
+      'isolation',
+      'paths',
+      'providers',
+      'workflows',
+    ],
   },
   'chat-slack': { runtime: ['chat-contract'] },
   server: {

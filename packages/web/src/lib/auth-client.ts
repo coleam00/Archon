@@ -9,7 +9,9 @@
  * fires its request but the result is ignored after the status check.
  */
 import { createAuthClient } from 'better-auth/react';
+import { withBasePath } from '@/lib/base-path';
 
-export const authClient = createAuthClient();
+// The auth routes follow the base path; the origin stays the page's own.
+export const authClient = createAuthClient({ basePath: withBasePath('/api/auth') });
 
 export const { useSession, signIn, signUp, signOut } = authClient;

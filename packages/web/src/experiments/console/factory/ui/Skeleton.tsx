@@ -19,17 +19,6 @@ export function SkeletonLine({ width = 'long' }: { width?: 'long' | 'short' }): 
   );
 }
 
-/** A number not known yet: the number tile figure's size (rule 6). */
-export function SkeletonFigure(): ReactElement {
-  return (
-    <span
-      aria-hidden="true"
-      data-skeleton="figure"
-      className={`inline-block h-5.5 w-12 rounded align-middle ${PULSE}`}
-    />
-  );
-}
-
 /** A card or panel still loading, at the final one's height (a Tailwind `h-*` class). */
 export function SkeletonBlock({
   height,

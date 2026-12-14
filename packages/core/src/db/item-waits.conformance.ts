@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import type { ItemWait, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
+import { readItem } from '@archon/workflows/item-read';
+import type { ItemWait, ItemWaitAbout, ItemWaitSubject } from '@archon/workflows/schemas/item-wait';
 import {
   asksCheckoutMetadata,
   type ResourceStartBindingIntent,
@@ -31,6 +32,8 @@ import {
   operator,
   type Harness,
 } from './item-asks.conformance';
+import { standingAndStops } from './item-stops.conformance';
+import { replyChunk, retentionPass } from './run-event-retention.conformance';
 
 // The waiting workflows here are not on disk; the input check is the production store's.
 // `checked` records which bindings it was asked about.
@@ -46,7 +49,7 @@ const wakes = {
 export const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 
-export function checks(about: string, withinMinutes = 60): ItemWait {
+export function checks(about: ItemWaitAbout, withinMinutes = 60): ItemWait {
   return { event: 'checks', about, subject: null, within_minutes: withinMinutes };
 }
 
@@ -84,7 +87,7 @@ export async function projectKey(harness: Harness): Promise<string> {
 
 /** A source plugin's receipt for a check at `about`, whose one binding wakes `checks`. */
 export function wakeReceipt(
-  about: string,
+  about: ItemWaitAbout,
   options: {
     deliveryId?: string;
     workflow?: string;
@@ -124,7 +127,7 @@ export function wakeReceipt(
       id: randomUUID(),
       sourceInstanceId: 'github',
       deliveryId: options.deliveryId ?? randomUUID(),
-      contentDigest: `digest-${options.deliveryId ?? about}`,
+      contentDigest: `digest-${options.deliveryId ?? JSON.stringify(about)}`,
       receivedAt: new Date().toISOString(),
       occurredAt: null,
       sourceActor: null,
@@ -241,6 +244,61 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(
         (await harness.store.listOpenItemWaits()).filter(wait => wait.workflowName === 'host')
       ).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('run-file retention keeps the files of a run whose waits are open, and a retired run still reads on its item', async () => {
+    const harness = await makeHarness();
+    try {
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      // An ended run with a result on its item, which retirement must keep.
+      const doneRun = await harness.store.createWorkflowRun({
+        workflow_name: 'other',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        item_key: 'pr-8',
+      });
+      await harness.store.claimPendingWorkflowRun(doneRun.id);
+      await harness.store.completeWorkflowRun(doneRun.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'planned' },
+      });
+      const done = doneRun.id;
+      for (const id of [waiting, done]) await harness.store.createWorkflowEvent(replyChunk(id));
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      for (const id of [waiting, done])
+        await harness.backdate(id, {
+          started_at: old,
+          active_phase_started_at: old,
+          completed_at: old,
+        });
+      expect(await harness.store.listRunFilesRetention(1)).toEqual({
+        eligible: [expect.objectContaining({ id: done })],
+        kept: [{ run: expect.objectContaining({ id: waiting }), reason: 'open_asks_or_waits' }],
+      });
+      expect((await harness.store.retireRunFiles([waiting, done], 1)).runIds).toEqual([done]);
+      // Event retention keeps every event of the run whose waits are open.
+      const providerEvents = async (id: string) =>
+        (await harness.store.listWorkflowEvents(id)).filter(
+          event => event.event_type === 'provider_event'
+        );
+      expect(await harness.store.countRunEventsPastRetention(1)).toEqual({
+        kind: 'events',
+        events: 1,
+      });
+      expect(await retentionPass(harness.store, 1)).toContain(1);
+      expect(await providerEvents(done)).toEqual([]);
+      expect(await providerEvents(waiting)).toHaveLength(1);
+      const item = await harness.store.getItemRuns(await projectKey(harness), 'pr-8');
+      expect(item?.runs).toEqual([
+        expect.objectContaining({
+          id: done,
+          status: 'completed',
+          completed_outcome: 'planned',
+          files_retired_at: expect.any(Date),
+        }),
+      ]);
     } finally {
       await harness.close();
     }
@@ -376,6 +434,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
             reads.push(`${request.remote}@${request.revision}`);
             return {} as never;
           },
+          branchChecks: unread,
           prReviews: unread,
           prChecks: unread,
           issuesWithLabel: unread,
@@ -454,7 +513,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a wake whose checkout is gone leaves the wait open and records the refusal on the waiting run', async () => {
+  test('a wake whose checkout is gone records its refusal on the waiting run, which stops the item once the wait closes', async () => {
     const harness = await makeHarness();
     const worktree = await mkdtemp(join(tmpdir(), 'archon-waiting-worktree-'));
     try {
@@ -470,10 +529,9 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(readItemStopped(run?.metadata ?? {})?.refused).toMatchObject([
         { receiptId: id, workflow: 'host', reason: 'checkout_refused' },
       ]);
-      // Listed beside its open wait, so the refusal shows now.
-      expect(
-        (await harness.store.listStoppedItemRuns()).map(stopped => 'id' in stopped && stopped.id)
-      ).toEqual([waiting]);
+      expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
+      await harness.store.withdrawItemWaits(waiting);
+      expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
     } finally {
       await removeTempTree(worktree);
       await harness.close();
@@ -530,6 +588,66 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(read.reason).toContain('pr-7');
       expect(read.reason).toContain('issue-3');
       expect(await harness.store.listOpenItemWaits()).toHaveLength(2);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a wait about a branch meets only a wake about that branch, and text meets only text', async () => {
+    const harness = await makeHarness();
+    try {
+      const onBranch = await completeWithWaits(harness, [checks({ branch: 'dev' })]);
+      const onText = await completeWithWaits(harness, [checks('dev')], { item: 'issue-3' });
+      const abouts = (await harness.store.listOpenItemWaits()).map(wait => wait.about);
+      // Waits opened in the same instant list in run-id order, so compare without order.
+      expect(abouts).toHaveLength(2);
+      expect(abouts).toEqual(expect.arrayContaining([{ branch: 'dev' }, 'dev']));
+      const project = await projectKey(harness);
+      // A binary that predates `about_kind` matches `about` as text, which a wake can equal
+      // whatever is stored there. Its match, as it shipped (1ea603af1 `resolveWake` and
+      // `waitScope`), with each scope it builds, never selects the branch wait.
+      const [stored] = (
+        await harness.db.query<{ about: string }>(
+          "SELECT about FROM remote_agent_item_waits WHERE about_kind = 'branch'"
+        )
+      ).rows;
+      expect(stored?.about).toBe('dev');
+      const shippedScopes: [string, (string | number)[]][] = [
+        // A wake that names no subject, observed for the wait's item.
+        [' AND w.subject_kind IS NULL AND i.key = $5', ['pr-7']],
+        // A wake on a pull request's event whose binding maps the item (`pr.base.branch`).
+        [
+          ' AND (w.subject_kind IS NULL OR (w.subject_kind = $5 AND w.subject_number = $6)) AND i.key = $7',
+          ['pr', 7, 'pr-7'],
+        ],
+        // The same with no mapped item.
+        [' AND w.subject_kind = $5 AND w.subject_number = $6', ['pr', 7]],
+      ];
+      for (const [scope, params] of shippedScopes) {
+        const shipped = await harness.db.query(
+          `SELECT w.run_id FROM remote_agent_item_waits w
+           JOIN remote_agent_items i ON i.id = w.item_id
+           WHERE i.project_key = $1 AND w.workflow_name = $2 AND w.event = $3 AND w.about = $4
+             AND w.closed_as IS NULL${scope}`,
+          [project, 'host', 'checks', stored?.about, ...params]
+        );
+        expect(shipped.rows).not.toContainEqual({ run_id: onBranch });
+      }
+      // Each wake finds one wait, not both: the form is part of what is compared.
+      const text = await accept(wakeReceipt('dev', { deliveryId: 'text-dev' }), project);
+      expect(await readReceipt(harness, text)).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'issue-3', waited: { about: 'dev', runId: onText } }],
+      });
+      const branch = await accept(wakeReceipt({ branch: 'dev' }, { deliveryId: 'dev' }), project);
+      expect(await readReceipt(harness, branch)).toMatchObject({
+        outcome: 'matched',
+        bindings: [{ itemKey: 'pr-7', waited: { about: { branch: 'dev' }, runId: onBranch } }],
+      });
+      const again = await accept(wakeReceipt({ branch: 'dev' }, { deliveryId: 'dev-2' }), project);
+      expect((await readReceipt(harness, again)).reason).toBe(
+        "no open wait 'checks' about 'branch dev' from 'host'"
+      );
     } finally {
       await harness.close();
     }
@@ -715,6 +833,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         store: harness.store,
         forge: {
           commitChecks: unexpected,
+          branchChecks: unexpected,
           prReviews: async () => ({}) as never,
           prChecks: unexpected,
           issuesWithLabel: unexpected,
@@ -814,6 +933,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         store: harness.store,
         forge: {
           commitChecks: unexpected,
+          branchChecks: unexpected,
           prChecks: unexpected,
           prReviews: async request => {
             reads.push(`${request.remote}#${String(request.number)}`);
@@ -851,6 +971,36 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect((await harness.store.listOpenItemWaits()).map(wait => wait.subject)).toEqual([pr35]);
     } finally {
       await removeTempTree(root);
+      await harness.close();
+    }
+  });
+
+  test('a wait about a branch is read as one on its item, and in attention once overdue', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const dev = { branch: 'dev' };
+      await completeWithWaits(harness, [checks(dev, 60)]);
+      const project = await projectKey(harness);
+      const itemWaits = async () => (await readItem(deps.queue, project, 'pr-7'))?.waits;
+      const overdue = async () =>
+        (await listAttentionQueue(deps.queue)).filter(
+          item => 'kind' in item && item.kind === 'overdue_wait'
+        );
+      expect(await itemWaits()).toEqual([
+        expect.objectContaining({ event: 'checks', about: dev, overdue: false }),
+      ]);
+      expect(await overdue()).toEqual([]);
+      await harness.db.query('UPDATE remote_agent_item_waits SET deadline_at = $1', [
+        new Date(Date.now() - 60_000).toISOString(),
+      ]);
+      expect(await itemWaits()).toEqual([
+        expect.objectContaining({ event: 'checks', about: dev, overdue: true }),
+      ]);
+      expect(await overdue()).toMatchObject([
+        { kind: 'overdue_wait', item: { key: 'pr-7' }, waits: [{ event: 'checks', about: dev }] },
+      ]);
+    } finally {
       await harness.close();
     }
   });

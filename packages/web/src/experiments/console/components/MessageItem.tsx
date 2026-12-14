@@ -69,6 +69,27 @@ const MD_COMPONENTS: Components = {
   ),
 };
 
+/** A message's markdown body. `log` is the run log's mono styling. */
+export function MessageMarkdown({ content, log }: { content: string; log: boolean }): ReactElement {
+  return (
+    <div
+      className={
+        log
+          ? 'max-w-none font-mono text-console-12 leading-[1.7] text-text-secondary'
+          : 'max-w-none text-console-15 leading-[1.62] text-text-primary'
+      }
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        rehypePlugins={[rehypeHighlight]}
+        components={MD_COMPONENTS}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 const ERROR_BLOCK = (msg: string): ReactElement => (
   <div className="mt-2 rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-12 text-error">
     {msg}
@@ -78,21 +99,15 @@ const ERROR_BLOCK = (msg: string): ReactElement => (
 /**
  * Direction-B chat row. Role-branched:
  *  - `user` → meta line + right-aligned outlined-magenta bubble (all lengths).
- *  - `assistant`/`system` → meta line + 30px gradient-ring avatar + soft
+ *  - `assistant` → meta line + 30px gradient-ring avatar + soft
  *    surface-elevated card containing the markdown body.
- *
- * Borders use inline `style.borderColor` because the console scope has a
- * wildcard `border-color: var(--border)` rule that would repaint Tailwind's
- * border-utility colors otherwise (see `theme.css`, mirrored in
- * `StreamCard.tsx`).
  */
 export function MessageItem({ message, variant = 'chat' }: MessageItemProps): ReactElement {
-  const kind = message.role;
   const content = message.content.trim();
   const clock = formatClock(message.timestamp);
   const log = variant === 'log';
 
-  if (kind === 'user') {
+  if (message.role === 'user') {
     return (
       <div className="flex flex-col items-end">
         <header className="mb-2 flex flex-row-reverse items-center gap-2.25 font-mono">
@@ -129,8 +144,6 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
     );
   }
 
-  const label = kind === 'system' ? 'System' : 'Agent';
-
   return (
     <div className="flex flex-col">
       <header className="mb-2 flex items-center gap-2.25 font-mono">
@@ -141,7 +154,7 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
             background: 'color-mix(in oklch, var(--brand-teal), transparent 88%)',
           }}
         >
-          {label}
+          Agent
         </span>
         <time
           dateTime={message.timestamp}
@@ -169,23 +182,7 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
                 : { borderColor: 'var(--border)' }
             }
           >
-            {content.length > 0 ? (
-              <div
-                className={
-                  log
-                    ? 'max-w-none font-mono text-console-12 leading-[1.7] text-text-secondary'
-                    : 'max-w-none text-console-15 leading-[1.62] text-text-primary'
-                }
-              >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm, remarkBreaks]}
-                  rehypePlugins={[rehypeHighlight]}
-                  components={MD_COMPONENTS}
-                >
-                  {content}
-                </ReactMarkdown>
-              </div>
-            ) : null}
+            {content.length > 0 ? <MessageMarkdown content={content} log={log} /> : null}
             {message.error !== null ? ERROR_BLOCK(message.error.message) : null}
           </div>
         </div>

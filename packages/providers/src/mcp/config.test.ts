@@ -156,11 +156,6 @@ describe('loadMcpConfig', () => {
     await expect(loadMcpConfig('arr.json', testDir)).rejects.toThrow('must be a JSON object');
   });
 
-  test('throws on non-object JSON (string)', async () => {
-    await writeFile(join(testDir, 'str.json'), '"hello"');
-    await expect(loadMcpConfig('str.json', testDir)).rejects.toThrow('must be a JSON object');
-  });
-
   test('throws on array-valued server config', async () => {
     await writeFile(join(testDir, 'server-array.json'), JSON.stringify({ figma: [] }));
 

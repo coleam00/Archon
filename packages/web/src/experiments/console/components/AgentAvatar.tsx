@@ -1,4 +1,5 @@
 import { useId, type ReactElement } from 'react';
+import { withBasePath } from '@/lib/base-path';
 
 interface AgentAvatarProps {
   size?: number;
@@ -29,7 +30,7 @@ export function AgentAvatar({ size = 30 }: AgentAvatarProps): ReactElement {
       </defs>
       <circle cx="16" cy="16" r="15" stroke={`url(#${gid})`} strokeWidth="1.6" />
       <circle cx="16" cy="16" r="11.5" fill="var(--surface-elevated)" />
-      <image href="/favicon.png" x="8" y="8" width="16" height="16" />
+      <image href={withBasePath('/favicon.png')} x="8" y="8" width="16" height="16" />
     </svg>
   );
 }

@@ -22,25 +22,25 @@ import {
   RUN_GRAPH_METADATA_KEY,
 } from '@archon/workflows/schemas/terminal-record';
 import { getTerminalRecord } from '@archon/workflows/terminal-record';
-import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
-import type { GateResolutionEvent } from './workflows';
+import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
+// Every other level, so a test can check that nothing logged carries metadata contents.
+const otherDiagnostics = mock((..._args: unknown[]) => {});
 
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({
-    info() {},
+    info: otherDiagnostics,
     warn: workflowWarnings,
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
+    error: otherDiagnostics,
+    debug: otherDiagnostics,
+    trace: otherDiagnostics,
+    fatal: otherDiagnostics,
   }),
   // Consumed by workflow-operations (gate-staging tests below).
-  captureApprovalResolved: () => undefined,
   // Terminal writers report telemetry; its behavior is covered by
   // workflow-terminal-telemetry.integration.test.ts.
   isTelemetryDisabled: () => true,
@@ -58,9 +58,8 @@ afterEach(() => {
 
 mock.module('./connection', () => ({
   pool: db,
-  // The gate CAS functions run their UPDATE + audit-event INSERT inside one
-  // withTransaction (#2146) — hand them the real adapter so the transaction is
-  // exercised end-to-end.
+  // The CAS writers run their UPDATE + audit-event INSERT inside one withTransaction
+  // (#2146): hand them the real adapter so the transaction is exercised end-to-end.
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
@@ -70,50 +69,18 @@ const {
   resumeWorkflowRun,
   cancelWorkflowRun,
   cancelFanOutRun,
-  pauseWorkflowRun,
   pauseWorkflowRunForWait,
   clearWorkflowWaitContext,
   listWorkflowEventSignalCandidates,
   getWorkflowRun,
-  listResumableRunsByParentConversation,
   cancelResumableRunsForConversation,
-  resolveApprovalGate,
-  resolveAndCancelApprovalGate,
   completeWorkflowRun,
   failWorkflowRun,
-  WorkflowNotResumableError,
 } = await import('./workflows');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
 const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuations } =
   createWorkflowStore();
 const workflowDb = await import('./workflows');
-const { createWorkflowOperations } = await import('../operations/workflow-operations');
-const { createIsolationStore } = await import('./isolation-environments');
-const { requestDetachedRunStop } = await import('../services/run-owner-stop');
-const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
-const operationDeps = {
-  getUserRole: async () => undefined,
-  store: {
-    ...workflowDb,
-    persistWorkflowEvent: createWorkflowStore().persistWorkflowEvent,
-    listWorkflowEvents: createWorkflowStore().listWorkflowEvents,
-    getCodebase: createWorkflowStore().getCodebase,
-    listWorkflowRuns: workflowDb.listDashboardRuns,
-    findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
-    deleteWorkflowNodeSessions: async () => {
-      throw new Error('Unexpected session deletion');
-    },
-  },
-  hostStore: { isolation: createIsolationStore() },
-  requestDetachedRunStop,
-  isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
-  reclaimRunWorktree: async () => ({ warnings: [] }),
-  reclaimContainerEnv: async () => {
-    throw new Error('Unexpected container cleanup');
-  },
-};
-const { approveWorkflow, rejectWorkflow } = createWorkflowOperations(operationDeps);
 
 // workflow_runs.conversation_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -185,7 +152,7 @@ describe('resumeWorkflowRun — real SQLite (CAS + orphan recovery)', () => {
 });
 
 describe('cancelResumableRunsForConversation — real SQLite', () => {
-  test('cancels paused roots once across a running status gap (#2731 R4)', async () => {
+  test('cancels paused and failed runs once across a running status gap (#2731 R4)', async () => {
     await db.query(
       `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
        VALUES ('conv-reset-gap', 'web', 'conv-reset-gap-platform')`,
@@ -203,7 +170,7 @@ describe('cancelResumableRunsForConversation — real SQLite', () => {
          (id, workflow_name, conversation_id, user_message, status, started_at, metadata, parent_run_id)
        VALUES
          ('reset-b', 'wf', 'conv-reset-gap', 'msg', 'running', datetime('now', '-2 seconds'), '{}', 'reset-a'),
-         ('reset-c', 'wf', 'conv-reset-gap', 'msg', 'paused', datetime('now', '-1 second'), '{}', 'reset-b')`,
+         ('reset-c', 'wf', 'conv-reset-gap', 'msg', 'failed', datetime('now', '-1 second'), '{}', 'reset-b')`,
       []
     );
 
@@ -257,330 +224,6 @@ describe('cancelResumableRunsForConversation — real SQLite', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Gate approve/reject staging (#2075) — the run stays 'paused' after a gate
-// resolution instead of masquerading as 'failed'. This exercises the REAL
-// SQLite JSON write path end-to-end: staging write, resumable pickup (both the
-// parent-conversation query the orchestrator uses and the working-path query
-// the CLI uses), the resume CAS, the double-resolution guard, and — critically
-// — that a fresh pause carries nothing from the previous gate, which only a
-// real engine can prove (the mock suite runs the Postgres dialect).
-// ---------------------------------------------------------------------------
-
-/**
- * Seed a codebase + paused run with approval context; returns the run id.
- * Distinct workflow names per test group — the latest-run pickup queries
- * order by started_at, which only has second precision in SQLite.
- */
-async function seedPausedRun(
-  id: string,
-  workflowName: string,
-  approval: Record<string, unknown>,
-  extraMetadata: Record<string, unknown> = {}
-): Promise<string> {
-  await db.query(
-    `INSERT OR IGNORE INTO remote_agent_codebases (id, name, default_cwd)
-     VALUES ('cb-1', 'repo', '/repo')`,
-    []
-  );
-  await db.query(
-    `INSERT INTO remote_agent_workflow_runs
-       (id, workflow_name, conversation_id, parent_conversation_id, codebase_id,
-        user_message, status, metadata, working_path, started_at, last_activity_at)
-     VALUES ($1, $2, 'conv-1', 'conv-1', 'cb-1', 'msg', 'paused', $3, '/repo/wt',
-             datetime('now'), datetime('now'))`,
-    [id, workflowName, JSON.stringify({ approval, ...extraMetadata })]
-  );
-  return id;
-}
-
-describe('gate approve staging — real SQLite end-to-end (#2075)', () => {
-  test('approve keeps the run paused, stages resolution, and the resume machinery picks it up', async () => {
-    await seedPausedRun('gate-1', 'wf-gate', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    await approveWorkflow('gate-1', 'ship it', { kind: 'operator' }, { via: 'cli' });
-
-    // Status is honest: still paused, not a fake failure; no completion stamp.
-    const staged = await getWorkflowRun('gate-1');
-    expect(staged?.status).toBe('paused');
-    expect(staged?.completed_at).toBeNull();
-    const approval = staged?.metadata.approval as Record<string, unknown>;
-    expect(approval.resolved).toBe('approved');
-    expect(staged?.metadata.approval_response).toBe('approved');
-
-    // Double-approve guard (the status check alone no longer blocks it).
-    await expect(
-      approveWorkflow('gate-1', 'again', { kind: 'operator' }, { via: 'cli' })
-    ).rejects.toThrow('already approved and is awaiting resume');
-
-    // The orchestrator's parent-conversation pickup finds the staged run.
-    const byParent = await listResumableRunsByParentConversation('wf-gate', 'conv-1', 'cb-1');
-    expect(byParent.map(run => run.id)).toEqual(['gate-1']);
-
-    // Resume CAS flips it to running; a concurrent second resume loses the race.
-    const resumed = await resumeWorkflowRun('gate-1');
-    expect(resumed.status).toBe('running');
-    await expect(resumeWorkflowRun('gate-1')).rejects.toThrow(WorkflowNotResumableError);
-  });
-
-  test('a fresh pause replaces the previous gate context, clearing its resolution', async () => {
-    // Continue the run from the previous test: it is 'running' with
-    // approval.resolved = 'approved' still in metadata (never cleared on
-    // resume by design). The next gate's pause MUST reset it — the write
-    // replaces the whole approval object, so a key this gate does not set
-    // cannot carry the stale 'approved' over and falsely block it.
-    await pauseWorkflowRun('gate-1', {
-      nodeId: 'second-gate',
-      message: 'Approve step 2?',
-      type: 'approval',
-    });
-
-    const repaused = await getWorkflowRun('gate-1');
-    expect(repaused?.status).toBe('paused');
-    const approval = repaused?.metadata.approval as Record<string, unknown>;
-    expect(approval.nodeId).toBe('second-gate');
-    expect(approval.resolved ?? null).toBeNull();
-
-    // And the second gate is approvable again.
-    await approveWorkflow('gate-1', 'step 2 fine', { kind: 'operator' }, { via: 'cli' });
-    const staged = await getWorkflowRun('gate-1');
-    expect((staged?.metadata.approval as Record<string, unknown>).resolved).toBe('approved');
-    expect(staged?.status).toBe('paused');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// #2673 — a later gate must not inherit an earlier gate's approval data. The
-// numeric half is the dangerous one: SQLite's json_patch is RFC 7396 and
-// recurses, so before the wholesale-replace write, interior keys of the nested
-// `signaledTokens` object survived from the previous gate and became real token
-// accounting on resume (readSignaledTokens in dag/nodes/loop). Only a real engine
-// can catch this; the mock suite runs the Postgres dialect, where `||` already
-// replaced the object.
-// ---------------------------------------------------------------------------
-describe('fresh gate usage is its own — real SQLite end-to-end (#2673)', () => {
-  /** Pause `runId` on a gate carrying `signaledTokens` and read the stored object back. */
-  async function pauseWithTokens(
-    runId: string,
-    nodeId: string,
-    signaledTokens: TokenUsage
-  ): Promise<Record<string, unknown> | undefined> {
-    await pauseWorkflowRun(runId, {
-      nodeId,
-      message: `gate ${nodeId}`,
-      type: 'interactive_loop',
-      iteration: 1,
-      signaledTokens,
-    });
-    const run = await getWorkflowRun(runId);
-    const approval = run?.metadata.approval as Record<string, unknown> | undefined;
-    return approval?.signaledTokens as Record<string, unknown> | undefined;
-  }
-
-  test('a second gate whose usage omits the cache axes does not inherit them', async () => {
-    await seedPausedRun('usage-cache', 'wf-usage-cache', { nodeId: 'seed', message: 'seed' });
-
-    // Gate 1: a provider that reports cache telemetry.
-    await resumeWorkflowRun('usage-cache');
-    const first = await pauseWithTokens('usage-cache', 'gate-1', {
-      input: 40,
-      output: 4,
-      cacheRead: 20,
-      cacheWrite: 3,
-    });
-    expect(first).toEqual({ input: 40, output: 4, cacheRead: 20, cacheWrite: 3 });
-
-    // Gate 2: a provider with no cache telemetry at all.
-    await resumeWorkflowRun('usage-cache');
-    const second = await pauseWithTokens('usage-cache', 'gate-2', { input: 90, output: 9 });
-
-    // Exactly the second gate's usage — no fabricated cache counts.
-    expect(second).toEqual({ input: 90, output: 9 });
-  });
-
-  test("a second gate's exact total is not flagged as a floor by the first gate", async () => {
-    await seedPausedRun('usage-partial', 'wf-usage-partial', { nodeId: 'seed', message: 'seed' });
-
-    // Gate 1 paused on a FLOOR (#2671): its cache totals are known-incomplete.
-    await resumeWorkflowRun('usage-partial');
-    await pauseWithTokens('usage-partial', 'gate-1', {
-      input: 10,
-      output: 1,
-      cacheRead: 50,
-      cacheWrite: 2,
-      cachePartial: true,
-    });
-
-    // Gate 2 knows its complete usage, so it declares no cachePartial.
-    await resumeWorkflowRun('usage-partial');
-    const second = await pauseWithTokens('usage-partial', 'gate-2', {
-      input: 90,
-      output: 9,
-      cacheRead: 5,
-      cacheWrite: 1,
-    });
-
-    expect(second).toEqual({ input: 90, output: 9, cacheRead: 5, cacheWrite: 1 });
-    expect(second?.cachePartial).toBeUndefined();
-  });
-
-  test('a gate that sets no optional fields stores none of them', async () => {
-    await seedPausedRun('usage-reset', 'wf-usage-reset', { nodeId: 'seed', message: 'seed' });
-
-    // A loop gate with the full optional payload.
-    await resumeWorkflowRun('usage-reset');
-    await pauseWorkflowRun('usage-reset', {
-      nodeId: 'loop-gate',
-      message: 'Review?',
-      type: 'interactive_loop',
-      iteration: 2,
-      sessionId: 'sess-1',
-      sessionProvider: 'claude',
-      completionSignaled: true,
-      signaledOutput: 'REPORT',
-      signaledTokens: { input: 40, output: 4, cacheRead: 20, cacheWrite: 3 },
-      signaledCostUsd: 0.02,
-      commandSnapshot: 'loop body',
-      onRejectPrompt: 'Fix: $REJECTION_REASON',
-      childRunId: 'child-1',
-    });
-
-    // A plain approval gate that declares none of them.
-    await resumeWorkflowRun('usage-reset');
-    await pauseWorkflowRun('usage-reset', {
-      nodeId: 'plain-gate',
-      message: 'Approve?',
-      type: 'approval',
-    });
-
-    const run = await getWorkflowRun('usage-reset');
-    expect(run?.metadata.approval).toEqual({
-      nodeId: 'plain-gate',
-      message: 'Approve?',
-      type: 'approval',
-    });
-  });
-
-  test('run-level metadata outside the approval object still merges', async () => {
-    await seedPausedRun(
-      'usage-extra',
-      'wf-usage-extra',
-      { nodeId: 'seed', message: 'seed' },
-      { rejection_count: 2 }
-    );
-
-    await resumeWorkflowRun('usage-extra');
-    await pauseWorkflowRun(
-      'usage-extra',
-      { nodeId: 'writeback', message: 'Apply changes?', type: 'writeback' },
-      { pending_writeback: true }
-    );
-
-    const run = await getWorkflowRun('usage-extra');
-    expect(run?.metadata.pending_writeback).toBe(true);
-    // Pre-existing top-level key untouched by the approval replace.
-    expect(run?.metadata.rejection_count).toBe(2);
-  });
-});
-
-describe('gate reject staging — real SQLite end-to-end (#2075)', () => {
-  test('reject with on_reject stays paused with staged rework and resumes', async () => {
-    await seedPausedRun(
-      'gate-reject',
-      'wf-gate-reject',
-      {
-        nodeId: 'review',
-        message: 'Approve?',
-        type: 'approval',
-        onRejectPrompt: 'Fix: $REJECTION_REASON',
-        onRejectMaxAttempts: 3,
-        resolved: null,
-      },
-      { rejection_count: 0 }
-    );
-
-    const result = await rejectWorkflow(
-      'gate-reject',
-      'needs tests',
-      { kind: 'operator' },
-      { via: 'cli' }
-    );
-    expect(result.cancelled).toBe(false);
-
-    const staged = await getWorkflowRun('gate-reject');
-    expect(staged?.status).toBe('paused');
-    expect(staged?.completed_at).toBeNull();
-    const approval = staged?.metadata.approval as Record<string, unknown>;
-    expect(approval.resolved).toBe('rejected');
-    expect(staged?.metadata.rejection_reason).toBe('needs tests');
-    expect(staged?.metadata.rejection_count).toBe(1);
-
-    // Double-reject guard.
-    await expect(
-      rejectWorkflow('gate-reject', 'again', { kind: 'operator' }, { via: 'cli' })
-    ).rejects.toThrow('already rejected and is awaiting resume');
-
-    // The staged rework is resumable.
-    const byParent = await listResumableRunsByParentConversation(
-      'wf-gate-reject',
-      'conv-1',
-      'cb-1'
-    );
-    expect(byParent.map(run => run.id)).toEqual(['gate-reject']);
-    expect((await resumeWorkflowRun('gate-reject')).status).toBe('running');
-  });
-
-  test('reject without on_reject cancels the run and records the terminal event', async () => {
-    await seedPausedRun('gate-cancel', 'wf-gate-cancel', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    const result = await rejectWorkflow('gate-cancel', 'no', { kind: 'operator' }, { via: 'cli' });
-    expect(result.cancelled).toBe(true);
-    expect((await getWorkflowRun('gate-cancel'))?.status).toBe('cancelled');
-
-    // #2906: the terminal status write and its lifecycle event are one thing.
-    // Before the fix this path wrote 'cancelled' with only the approval_received
-    // row, so a consumer reading the event log missed the cancellation entirely.
-    expect(await countEvents('gate-cancel', 'approval_received')).toBe(1);
-    expect(await countEvents('gate-cancel', 'workflow_cancelled')).toBe(1);
-    expect((await terminalRecord('gate-cancel')).status).toBe('cancelled');
-    const cancelled = await db.query<{ step_name: string | null; data: string }>(
-      `SELECT step_name, data FROM remote_agent_workflow_events
-       WHERE workflow_run_id = $1 AND event_type = 'workflow_cancelled'`,
-      ['gate-cancel']
-    );
-    expect(cancelled.rows[0]?.step_name).toBe('review');
-    // A stable token, not the user's rejection prose (that stays on the
-    // approval_received row).
-    expect(JSON.parse(cancelled.rows[0]?.data ?? '{}')).toMatchObject({
-      reason: 'approval_rejected',
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// resolveApprovalGate — the compare-and-swap that closes the approve/reject
-// read-then-write TOCTOU window (#2113). Exercises the REAL SQLite JSON
-// predicate (unresolvedGateClause: json_extract(...,'$.approval.resolved') IS
-// NULL) end-to-end: it must match an open gate (resolved: null), merge the
-// resolution atomically, and then MISS for any already-resolved or non-paused
-// row so a concurrent second resolver loses cleanly.
-// ---------------------------------------------------------------------------
-
-/** A minimal audit event for the gate CAS calls (content is not asserted here). */
-function approvalEvent(decision: 'approved' | 'rejected'): GateResolutionEvent {
-  return { event_type: 'approval_received', step_name: 'review', data: { decision } };
-}
-
 /** Count workflow_events rows of a given type for a run (atomicity assertions). */
 async function countEvents(runId: string, eventType: string): Promise<number> {
   const result = await db.query<{ cnt: number }>(
@@ -596,7 +239,8 @@ describe('terminal workflow transitions — real SQLite', () => {
     'malformed metadata does not prevent %s without a metadata merge',
     async status => {
       const runId = `terminal-malformed-${status}`;
-      const rawMetadata = '{"private":"must-not-be-logged"';
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      const rawMetadata = '{"private": leakmarker}';
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         rawMetadata,
@@ -619,55 +263,49 @@ describe('terminal workflow transitions — real SQLite', () => {
       );
       expect(stored.rows[0]?.metadata).toBe(rawMetadata);
       expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: runId, errorType: 'SyntaxError' },
-        'db.workflow_run_metadata_parse_failed'
+        { workflowRunId: runId },
+        'db.metadata_not_object'
       );
-      expect(JSON.stringify(workflowWarnings.mock.calls)).not.toContain('must-not-be-logged');
+      expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
     }
   );
 
   test.each([
-    { label: 'object', raw: '{"kept":true}', expected: { kept: true }, warned: false },
+    { label: 'object', raw: '{"kept":true}', expected: { kept: true } },
     // A stored null is not rewritten, but reads as the empty object WorkflowRun promises.
-    // JSON that is not an object is unexpected and logged; SQL NULL stored nothing.
-    { label: 'JSON null', raw: 'null', expected: {}, warned: true },
-    { label: 'SQL null', raw: null, expected: {}, warned: false },
-  ])(
-    'preserves $label metadata when reading and terminating',
-    async ({ label, raw, expected, warned }) => {
-      const runId = `terminal-valid-${label}`;
-      workflowWarnings.mockClear();
-      await seed(runId, 'running', "datetime('now')");
-      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
-        raw,
-        runId,
-      ]);
-      const metadataBefore: unknown = (await getWorkflowRun(runId))?.metadata;
-      expect(metadataBefore).toEqual(expected);
-      await cancelWorkflowRun(runId);
-      const metadataAfter: unknown = (await getWorkflowRun(runId))?.metadata;
-      expect(metadataAfter).toEqual(expected);
-      expect((await terminalRecord(runId)).status).toBe('cancelled');
-      const stored = await db.query<{ metadata: string | null }>(
-        'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
-        [runId]
-      );
-      expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [
-        { workflowRunId: runId, valueType: 'object' },
-        'db.workflow_run_metadata_not_object',
-      ];
-      if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
-      else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
-    }
-  );
+    { label: 'JSON null', raw: 'null', expected: {} },
+    { label: 'SQL null', raw: null, expected: {} },
+  ])('preserves $label metadata when reading and terminating', async ({ label, raw, expected }) => {
+    const runId = `terminal-valid-${label}`;
+    await seed(runId, 'running', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      raw,
+      runId,
+    ]);
+    expect((await getWorkflowRun(runId))?.metadata).toEqual(expected);
+    await cancelWorkflowRun(runId);
+    expect((await getWorkflowRun(runId))?.metadata).toEqual(expected);
+    expect((await terminalRecord(runId)).status).toBe('cancelled');
+    const stored = await db.query<{ metadata: string | null }>(
+      'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
+      [runId]
+    );
+    expect(stored.rows[0]?.metadata).toBe(raw);
+  });
 
   test('commits completion and its matching event together', async () => {
-    await seed('terminal-complete', 'running', "datetime('now')");
+    await seed('terminal-complete', 'running', "datetime('now')", { kept: true });
+    const nodeCounts = { completed: 3, failed: 1, skipped: 0, total: 4 };
 
-    await completeWorkflowRun('terminal-complete', { duration_ms: 321 });
+    await completeWorkflowRun(
+      'terminal-complete',
+      { duration_ms: 321 },
+      { node_counts: nodeCounts }
+    );
 
-    expect((await getWorkflowRun('terminal-complete'))?.status).toBe('completed');
+    const run = await getWorkflowRun('terminal-complete');
+    expect(run?.status).toBe('completed');
+    expect(run?.metadata).toEqual({ kept: true, node_counts: nodeCounts });
     expect((await terminalRecord('terminal-complete')).status).toBe('completed');
     expect(await countEvents('terminal-complete', 'workflow_completed')).toBe(1);
     const event = await db.query<{ data: string }>(
@@ -683,7 +321,10 @@ describe('terminal workflow transitions — real SQLite', () => {
 
     await failWorkflowRun('terminal-fail', 'node exploded');
 
-    expect((await getWorkflowRun('terminal-fail'))?.status).toBe('failed');
+    const run = await getWorkflowRun('terminal-fail');
+    expect(run?.status).toBe('failed');
+    // No exit reason given, so no stop reason is recorded.
+    expect(readRunStopReason(run?.metadata)).toBeUndefined();
     expect(await terminalRecord('terminal-fail')).toMatchObject({
       status: 'failed',
       error: 'node exploded',
@@ -696,6 +337,19 @@ describe('terminal workflow transitions — real SQLite', () => {
       ['terminal-fail']
     );
     expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ error: 'node exploded' });
+  });
+
+  test('refuses to fail a run that does not exist', async () => {
+    await expect(failWorkflowRun('ghost-fail', 'boom')).rejects.toThrow('not found');
+  });
+
+  test('a run created without an id gets a UUID, the shape resource admission requires', async () => {
+    const run = await workflowDb.createWorkflowRun({
+      workflow_name: 'wf',
+      origin: { conversationId: 'conv-1' },
+      user_message: 'msg',
+    });
+    expect(run.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
   });
 
   test('records a signal stop on the row while the event keeps its bare exit reason', async () => {
@@ -788,24 +442,34 @@ describe('terminal workflow transitions — real SQLite', () => {
     );
   });
 
-  test('rolls back both terminal transitions when the event table is unavailable', async () => {
-    await seed('terminal-complete-atomic', 'running', "datetime('now')");
-    await seed('terminal-fail-atomic', 'running', "datetime('now')");
+  test.each([
+    [
+      'completion',
+      (id: string) => completeWorkflowRun(id, { duration_ms: 9 }),
+      'Failed to complete workflow run',
+    ],
+    ['failure', (id: string) => failWorkflowRun(id, 'boom'), 'Failed to fail workflow run'],
+    ['cancellation', (id: string) => cancelWorkflowRun(id), 'Failed to cancel workflow run'],
+    [
+      'fan-out cancellation',
+      (id: string) => cancelFanOutRun(id, 'fan_out_orphan'),
+      'Failed to cancel fan-out run',
+    ],
+  ] as const)('rolls back %s when its event cannot be stored', async (label, write, refusal) => {
+    const runId = `terminal-atomic-${label}`;
+    await seed(runId, 'running', "datetime('now')", { existing: true });
 
     await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
     try {
-      await expect(
-        completeWorkflowRun('terminal-complete-atomic', { duration_ms: 9 })
-      ).rejects.toThrow('Failed to complete workflow run');
-      await expect(failWorkflowRun('terminal-fail-atomic', 'boom')).rejects.toThrow(
-        'Failed to fail workflow run'
-      );
+      await expect(write(runId)).rejects.toThrow(refusal);
     } finally {
       await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
     }
 
-    expect((await getWorkflowRun('terminal-complete-atomic'))?.status).toBe('running');
-    expect((await getWorkflowRun('terminal-fail-atomic'))?.status).toBe('running');
+    const run = await getWorkflowRun(runId);
+    expect(run?.status).toBe('running');
+    expect(run?.completed_at).toBeNull();
+    expect(run?.metadata).toEqual({ existing: true });
   });
 });
 
@@ -834,41 +498,46 @@ describe('workflow cancellation — real SQLite', () => {
     });
   });
 
-  test('rolls back cancellation when its event cannot be stored', async () => {
-    await seed('cancel-atomic', 'running', "datetime('now')");
+  test('a cancel node merges into the run metadata and its warnings reach the event whole', async () => {
+    await seed('cancel-node', 'running', "datetime('now')", { kept: true });
+    const warnings = [`${'Held output. '.repeat(30)}Use lsof on the checkout.`];
 
-    await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
-    try {
-      await expect(cancelWorkflowRun('cancel-atomic')).rejects.toThrow(
-        'Failed to cancel workflow run'
-      );
-    } finally {
-      await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
-    }
+    await cancelWorkflowRun('cancel-node', {
+      step_name: 'stop',
+      reason: 'rejected on purpose',
+      cancel_reason: 'halt_node',
+      warnings,
+    });
 
-    const run = await getWorkflowRun('cancel-atomic');
-    expect(run?.status).toBe('running');
-    expect(run?.completed_at).toBeNull();
+    expect((await getWorkflowRun('cancel-node'))?.metadata).toEqual({
+      kept: true,
+      cancelled_by_node: { node_id: 'stop', reason: 'rejected on purpose' },
+    });
+    const event = await db.query<{ data: string }>(
+      `SELECT data FROM remote_agent_workflow_events
+       WHERE workflow_run_id = $1 AND event_type = 'workflow_cancelled'`,
+      ['cancel-node']
+    );
+    expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ warnings });
   });
-});
 
-describe('fan-out cancellation recovery — real SQLite', () => {
-  test('rolls back fan-out cancellation when its event cannot be stored', async () => {
-    await seed('fan-out-cancel-atomic', 'running', "datetime('now')", { existing: true });
+  test('a fan-out cancel tags its reason, and neither cancel touches a terminal run', async () => {
+    await seed('fan-out-tagged', 'running', "datetime('now')", { kept: true });
+    expect(await cancelFanOutRun('fan-out-tagged', 'fan_out_orphan')).toEqual({ cancelled: true });
+    expect((await getWorkflowRun('fan-out-tagged'))?.metadata).toEqual({
+      kept: true,
+      cancelled_reason: 'fan_out_orphan',
+    });
 
-    await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
-    try {
-      await expect(cancelFanOutRun('fan-out-cancel-atomic', 'fan_out_orphan')).rejects.toThrow(
-        'Failed to cancel fan-out run'
-      );
-    } finally {
-      await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
-    }
-
-    const run = await getWorkflowRun('fan-out-cancel-atomic');
-    expect(run?.status).toBe('running');
-    expect(run?.completed_at).toBeNull();
-    expect(run?.metadata).toEqual({ existing: true });
+    await seed('already-completed', 'completed', "datetime('now')");
+    expect(await cancelWorkflowRun('already-completed')).toEqual({ cancelled: false });
+    expect(await cancelFanOutRun('already-completed', 'fan_out_orphan')).toEqual({
+      cancelled: false,
+    });
+    const run = await getWorkflowRun('already-completed');
+    expect(run?.status).toBe('completed');
+    expect(run?.metadata).toEqual({});
+    expect(await countEvents('already-completed', 'workflow_cancelled')).toBe(0);
   });
 });
 
@@ -905,6 +574,7 @@ describe('durable wait continuation races — real SQLite', () => {
     sessionId: null,
     sessionProvider: null,
     kind: 'event' as const,
+    pauseId: 'checks-1',
     event: 'checks.complete',
     waitingSince: '2026-08-24T10:00:00.000Z',
     resumeAt: '2099-08-25T10:00:00.000Z',
@@ -966,6 +636,31 @@ describe('durable wait continuation races — real SQLite', () => {
     });
   });
 
+  test('wakes a due quota schedule an older binary left untriggered, and no other', async () => {
+    const scheduled = (resumeAt: string, triggeredAt?: string) => ({
+      scheduled_resume: {
+        reason: 'quota',
+        resumeAt,
+        deadlineAt: '2099-08-24T11:00:00.000Z',
+        attempt: 1,
+        maxAttempts: 2,
+        ...(triggeredAt === undefined ? {} : { triggeredAt }),
+      },
+    });
+    await seed('quota-due', 'failed', "datetime('now')", scheduled('2026-08-24T10:00:00.000Z'));
+    await seed(
+      'quota-triggered',
+      'failed',
+      "datetime('now')",
+      scheduled('2026-08-24T10:00:00.000Z', '2026-08-24T10:00:01.000Z')
+    );
+    await seed('quota-later', 'failed', "datetime('now')", scheduled('2099-08-24T10:00:00.000Z'));
+
+    const due = await listDueWorkflowContinuations(new Date('2026-08-24T10:02:00.000Z'), 25);
+    const ids = due.map(run => run.id).filter(id => id.startsWith('quota-'));
+    expect(ids).toEqual(['quota-due']);
+  });
+
   test('never schedules an attention wait and consumes it only after explicit resume', async () => {
     const attentionA = {
       owner: 'node' as const,
@@ -1015,6 +710,7 @@ describe('durable wait continuation races — real SQLite', () => {
       kind: 'wait',
       nodeId: waitA.nodeId,
       resumeAt: waitA.resumeAt,
+      pauseId: waitA.pauseId,
     });
     await clearWorkflowWaitContext('wait-signal-cursor', waitA, {
       stepName: 'release-loop.await-checks',
@@ -1024,6 +720,7 @@ describe('durable wait continuation races — real SQLite', () => {
     const waitB = {
       ...waitA,
       iteration: 2,
+      pauseId: 'checks-2',
       waitingSince: '2026-08-24T10:01:00.000Z',
       resumeAt: '2099-08-25T10:01:00.000Z',
     };
@@ -1040,6 +737,7 @@ describe('durable wait continuation races — real SQLite', () => {
       kind: 'wait',
       nodeId: waitA.nodeId,
       resumeAt: waitA.resumeAt,
+      pauseId: waitA.pauseId,
     });
     const run = await getWorkflowRun('wait-signal-cursor');
     expect(run?.metadata.continuation_retry_at).toBeUndefined();
@@ -1062,7 +760,7 @@ describe('durable wait continuation races — real SQLite', () => {
     if (
       !dueRun ||
       !isWorkflowWaitContext(dueRun.metadata.wait) ||
-      dueRun.metadata.wait.kind === 'attention'
+      !('resumeAt' in dueRun.metadata.wait)
     ) {
       throw new Error('Expected the signaled wait to be selected as a due continuation');
     }
@@ -1102,183 +800,6 @@ describe('durable wait continuation races — real SQLite', () => {
     expect(consumed?.metadata.wait).toBeUndefined();
     expect(await countEvents('wait-three-way-race', 'wait_completed')).toBe(1);
     expect(await countEvents('wait-three-way-race', 'node_completed')).toBe(1);
-  });
-});
-
-describe('stale gate actions — real SQLite', () => {
-  test.each(['resolve', 'cancel'] as const)(
-    '%s requires the current pause occurrence',
-    async mode => {
-      const runId = `occurrence-${mode}`;
-      const approval = { nodeId: 'review', pauseId: 'current', message: 'Choose' };
-      await seedPausedRun(runId, 'wf-occurrence', approval);
-      const resolve = (expected: string | { nodeId: string; pauseId: string }) =>
-        mode === 'resolve'
-          ? resolveApprovalGate(
-              runId,
-              { approval: { ...approval, resolved: 'approved' } },
-              [],
-              expected
-            )
-          : resolveAndCancelApprovalGate(runId, [], { step_name: 'review' }, expected);
-      expect(await resolve('review')).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'review', pauseId: 'old' })).toEqual({ resolved: false });
-      expect((await getWorkflowRun(runId))?.metadata.approval).toEqual(approval);
-      expect(await resolve({ nodeId: 'review', pauseId: 'current' })).toEqual({ resolved: true });
-    }
-  );
-
-  test.each([
-    { name: 'approve', decision: 'approve', extra: {} },
-    { name: 'declared reject', decision: 'reject', extra: {} },
-    { name: 'custom', decision: 'revise', extra: {} },
-    { name: 'writeback reject', decision: 'reject', extra: { type: 'writeback' } },
-    {
-      name: 'rework reject',
-      decision: 'reject',
-      extra: { decisionsAuthored: false, onRejectPrompt: 'Improve it' },
-    },
-    { name: 'terminal reject', decision: 'reject', extra: { decisionsAuthored: false } },
-  ])(
-    'a $name action cannot resolve a gate opened after its read',
-    async ({ name, decision, extra }) => {
-      const runId = `stale-${name}`;
-      const earlier = {
-        nodeId: 'earlier',
-        pauseId: 'pause-one',
-        message: 'Choose',
-        type: 'approval',
-        decisionsAuthored: true,
-        decisions: [{ id: 'approve' }, { id: 'reject' }, { id: 'revise' }],
-        ...extra,
-      };
-      const later = {
-        nodeId: 'earlier',
-        pauseId: 'pause-two',
-        message: 'Next choice',
-        type: 'approval' as const,
-      };
-      await seedPausedRun(runId, 'wf-stale', earlier);
-      const operations = createWorkflowOperations({
-        ...operationDeps,
-        store: {
-          ...operationDeps.store,
-          getWorkflowRun: async id => {
-            const snapshot = await getWorkflowRun(id);
-            expect(
-              (
-                await resolveApprovalGate(
-                  id,
-                  { approval: { ...earlier, resolved: 'approved' } },
-                  []
-                )
-              ).resolved
-            ).toBe(true);
-            await resumeWorkflowRun(id);
-            await pauseWorkflowRun(id, later);
-            return snapshot;
-          },
-        },
-      });
-
-      await expect(
-        operations.respondToWorkflow(
-          runId,
-          decision,
-          'feedback',
-          { kind: 'operator' },
-          { via: 'cli', expectedGate: { nodeId: 'earlier', pauseId: 'pause-one' } }
-        )
-      ).rejects.toThrow('no longer paused at the expected gate');
-      const current = await getWorkflowRun(runId);
-      expect(current?.status).toBe('paused');
-      expect(current?.metadata.approval).toEqual(later);
-      expect(await countEvents(runId, 'approval_received')).toBe(0);
-      expect(await countEvents(runId, 'node_completed')).toBe(0);
-      expect(await countEvents(runId, 'workflow_cancelled')).toBe(0);
-    }
-  );
-});
-
-describe('resolveApprovalGate — CAS at the DB layer (#2113)', () => {
-  test('misses a non-paused run even when the gate looks unresolved', async () => {
-    // status='running' with resolved:null — the status arm of the clause excludes it.
-    await db.query(
-      `INSERT INTO remote_agent_workflow_runs
-         (id, workflow_name, conversation_id, user_message, status, metadata, started_at, last_activity_at)
-       VALUES ('cas-running', 'wf-cas-running', 'conv-1', 'msg', 'running', $1,
-               datetime('now'), datetime('now'))`,
-      [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?', resolved: null } })]
-    );
-
-    const outcome = await resolveApprovalGate(
-      'cas-running',
-      {
-        approval: { nodeId: 'review', message: 'Approve?', resolved: 'approved' },
-      },
-      [approvalEvent('approved')]
-    );
-    expect(outcome.resolved).toBe(false);
-    // Untouched — still running, gate still open.
-    const row = await getWorkflowRun('cas-running');
-    expect(row?.status).toBe('running');
-    expect((row?.metadata.approval as Record<string, unknown>).resolved ?? null).toBeNull();
-  });
-
-  test('rolls back the resolution when the audit event write fails (atomic, #2146)', async () => {
-    // Seed an open gate, then attempt a CAS whose event INSERT violates the
-    // NOT NULL on event_type — the whole transaction (UPDATE + INSERT) must roll
-    // back, leaving the gate open so a well-formed retry can still win it.
-    await seedPausedRun('cas-atomic', 'wf-cas-atomic', {
-      nodeId: 'review',
-      message: 'Approve?',
-      type: 'approval',
-      resolved: null,
-    });
-
-    const circularData: Record<string, unknown> = {};
-    circularData.self = circularData;
-    const badEvent: GateResolutionEvent = {
-      // JSON serialization fails inside the event write transaction.
-      event_type: 'approval_received',
-      step_name: 'review',
-      data: circularData,
-    };
-    await expect(
-      resolveApprovalGate(
-        'cas-atomic',
-        {
-          approval: {
-            nodeId: 'review',
-            message: 'Approve?',
-            type: 'approval',
-            resolved: 'approved',
-          },
-        },
-        [badEvent]
-      )
-    ).rejects.toThrow(/Failed to resolve approval gate/);
-
-    // The resolution rolled back — gate still open, no partial event written.
-    const afterFailure = await getWorkflowRun('cas-atomic');
-    expect(afterFailure?.status).toBe('paused');
-    expect(
-      (afterFailure?.metadata.approval as Record<string, unknown>).resolved ?? null
-    ).toBeNull();
-    expect(await countEvents('cas-atomic', 'approval_received')).toBe(0);
-
-    // The retry with a well-formed event now wins the still-open gate.
-    const retry = await resolveApprovalGate(
-      'cas-atomic',
-      {
-        approval: { nodeId: 'review', message: 'Approve?', type: 'approval', resolved: 'approved' },
-      },
-      [approvalEvent('approved')]
-    );
-    expect(retry.resolved).toBe(true);
-    const resolvedRow = await getWorkflowRun('cas-atomic');
-    expect((resolvedRow?.metadata.approval as Record<string, unknown>).resolved).toBe('approved');
-    expect(await countEvents('cas-atomic', 'approval_received')).toBe(1);
   });
 });
 
@@ -1470,9 +991,6 @@ test('reset authorization rolls back the whole SQLite snapshot and preserves the
 });
 
 for (const [kind, metadata] of Object.entries({
-  gate: {
-    approval: { resolved: 'approved', nodeId: 'gate', pauseId: 'pause', message: 'Continue?' },
-  },
   attention: {
     wait: {
       owner: 'node',

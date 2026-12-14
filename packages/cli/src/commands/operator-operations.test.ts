@@ -1,0 +1,216 @@
+// @archon-test-isolated
+/**
+ * A new operation gets its CLI command from its table entry alone. The `echo` fixture has no
+ * code in the CLI: handed to `runCli` as the table it serves, it is parsed with the flags its
+ * entry declares, selected, gated, checked and run through the CLI's own dispatch, and printed
+ * with the operator envelope and exit codes.
+ */
+import { expect, test } from 'bun:test';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
+import { inputFlag } from '../args';
+import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { captureCli, captureCommand } from '../test-support/command';
+import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
+
+const track = trackTempRoots();
+
+/** The fixture table, served over the CLI's workflow host as the operator table is. */
+const echoCli: CliOperations<typeof echoOperations> = {
+  declarations: echoOperations,
+  run: (route, name) =>
+    runOperationCommand(
+      echoOperations,
+      { store: route.host.deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+async function echo(...args: string[]) {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-cli-')));
+  const run = await captureCli(
+    ['test', 'echo', ...args, '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    echoCli
+  );
+  return { ...run, home };
+}
+
+test('its declared flag carries its input, and its result prints flat beside ok', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x' });
+  expect(status).toBe(0);
+});
+
+test('a repeatable key=value flag fills a map, split at the first =', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'b=c=d', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x', tag: { a: '1', b: 'c=d' } });
+  expect(status).toBe(0);
+  const bare = await echo('--value', 'x', '--tag', 'a', '--json');
+  expect(JSON.parse(bare.stdout).error).toBe("--tag takes key=value, not 'a'.");
+  expect(bare.status).toBe(1);
+  const twice = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'a=2', '--json');
+  expect(JSON.parse(twice.stdout).error).toBe("--tag names 'a' twice.");
+  expect(twice.status).toBe(1);
+});
+
+test('an integer flag carries a whole number; other text is a usage error naming the flag', async () => {
+  const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
+  expect(status).toBe(0);
+  for (const times of ['three', '', '1.5', '1s']) {
+    const refused = await echo('--value', 'x', '--times', times, '--json');
+    expect(JSON.parse(refused.stdout)).toEqual({
+      ok: false,
+      error: `--times <n> takes a whole number, not '${times}'.`,
+    });
+    expect(refused.status).toBe(1);
+  }
+});
+
+test('an operation whose every input is optional runs with no input', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
+  const table = { capacityList: operatorOperations.capacityList };
+  const deps: OperationCommandDeps<typeof table> = {
+    store: { getWorkflowRun: async () => null },
+    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    capacity: { store: { listResourceSlots: async () => [] } },
+  };
+  const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
+    runOperationCommand(table, deps, 'capacityList', {}, true)
+  );
+  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [] });
+  expect(status).toBe(0);
+});
+
+test('--data-file carries its input as JSON', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-cli-')));
+  const file = join(home, 'input.json');
+  await writeFile(file, JSON.stringify({ value: 'x' }));
+  const { status, stdout } = await captureCli(
+    ['test', 'echo', '--data-file', file, '--json', '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    echoCli
+  );
+  expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x' });
+  expect(status).toBe(0);
+});
+
+test('its typed refusal and an input its schema refuses exit 2 with the refusal', async () => {
+  const refused = await echo('--value', 'no', '--json');
+  expect(JSON.parse(refused.stdout)).toEqual({
+    ok: false,
+    refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
+  });
+  expect(refused.status).toBe(2);
+  const invalid = await echo('--value', '', '--json');
+  expect(JSON.parse(invalid.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'input_invalid' },
+  });
+  expect(invalid.status).toBe(2);
+});
+
+test('a flag it does not read, a positional, or no input at all is a usage error', async () => {
+  const stray = await echo('--value', 'x', '--ref', 'r', '--json');
+  expect(JSON.parse(stray.stdout).error).toContain('--ref does not apply');
+  expect(stray.status).toBe(1);
+  const positional = await echo('extra', '--value', 'x', '--json');
+  expect(JSON.parse(positional.stdout).error).toContain("'extra' does not apply");
+  expect(positional.status).toBe(1);
+  const none = await echo('--json');
+  expect(JSON.parse(none.stdout)).toEqual({
+    ok: false,
+    error: `Missing --value <value>.\n${operationUsage(echoOperations.echo.cli)}`,
+  });
+  expect(none.status).toBe(1);
+});
+
+/** The two `tally` operations on one command, served as the operator table is. */
+const tallyCli: CliOperations<typeof tallyOperations> = {
+  declarations: tallyOperations,
+  run: (route, name) =>
+    runOperationCommand(
+      tallyOperations,
+      { store: route.host.deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+async function tally(...args: string[]) {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-tally-cli-')));
+  const file = join(home, 'input.json');
+  const withFile = args.map(arg => (arg === '<file>' ? file : arg));
+  const data = args.indexOf('<file>');
+  if (data !== -1) await writeFile(file, args[data + 1] ?? '');
+  const argv = data === -1 ? withFile : withFile.filter((_, index) => index !== data + 1);
+  const run = await captureCli(
+    ['test', 'tally', ...argv, '--json', '--cwd', home],
+    { ARCHON_HOME: home },
+    {},
+    tallyCli
+  );
+  return { status: run.status, printed: JSON.parse(run.stdout) as Record<string, unknown> };
+}
+
+test("an operation's usage is derived from its declaration as one flat flag list", () => {
+  expect(operationSpec(echoOperations.echo.cli)).toBe(
+    'test echo --value <value> [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
+  );
+  // A flag the call must give, or that selects the operation, is bare; the rest are bracketed.
+  expect(operationSpec(tallyOperations.tally.cli)).toBe(
+    'test tally --at-most <n> [--data-file <path|->] [--as <name>] [--json]'
+  );
+  // An operation that records no declared name does not offer --as.
+  expect(operationUsage({ ...tallyOperations.tallyEvery.cli, refusesAs: true })).toBe(
+    'Usage: archon test tally --every [--include-hidden] [--data-file <path|->] [--json]'
+  );
+});
+
+test('the flag an operation is selected by runs it', async () => {
+  expect(await tally('--at-most', '3')).toEqual({ status: 0, printed: { ok: true, atMost: 3 } });
+});
+
+test('a mode flag selects its operation, which runs on no input when all of it is optional', async () => {
+  expect(await tally('--every')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: false },
+  });
+  // A camelCase input key is its flag in kebab case.
+  expect(await tally('--every', '--include-hidden')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: true },
+  });
+  const flag: 'include-hidden' = inputFlag('includeHidden');
+  expect(flag).toBe('include-hidden');
+});
+
+test('a mode flag wins over --data-file, which alone selects the other operation', async () => {
+  expect(await tally('--every', '--data-file', '<file>', '{"includeHidden":true}')).toEqual({
+    status: 0,
+    printed: { ok: true, includeHidden: true },
+  });
+  expect(await tally('--data-file', '<file>', '{"atMost":2}')).toEqual({
+    status: 0,
+    printed: { ok: true, atMost: 2 },
+  });
+});
+
+test("a flag only the command's other operation reads is refused with the usage", async () => {
+  const mixed = await tally('--every', '--at-most', '3');
+  expect(mixed.status).toBe(1);
+  expect(String(mixed.printed.error)).toContain('--at-most does not apply');
+  const stray = await tally('--at-most', '3', '--include-hidden');
+  expect(stray.status).toBe(1);
+  expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
+});

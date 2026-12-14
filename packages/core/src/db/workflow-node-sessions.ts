@@ -18,7 +18,7 @@ import { createLogger } from '@archon/paths';
 import type { WorkflowNodeSession } from '@archon/workflows/schemas/workflow-node-session';
 import type { IWorkflowStore, WorkflowNodeSessionKey } from '@archon/workflows/store';
 
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 type SessionRow = Omit<WorkflowNodeSession, 'created_at' | 'updated_at'> & {
   created_at: string | Date;
@@ -42,8 +42,8 @@ export async function listWorkflowNodeSessions(scope: {
   );
   return result.rows.map(row => ({
     ...row,
-    created_at: toHydratedTimestamp(row.created_at).toISOString(),
-    updated_at: toHydratedTimestamp(row.updated_at).toISOString(),
+    created_at: toIsoTimestamp(row.created_at),
+    updated_at: toIsoTimestamp(row.updated_at),
   }));
 }
 

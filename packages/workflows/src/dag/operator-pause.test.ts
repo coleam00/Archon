@@ -9,6 +9,9 @@ import { executeDagWorkflow } from '../dag-executor';
 import { hydrateResumableRun } from '../run-resume';
 import { dagNodeSchema, operatorPause, type OperatorPauseRecord } from '../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from './test-utils';
+import { skipFsyncInThisFile } from '../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 // An operator's pause request recorded while a node runs, through a real store: the walk
 // lets the running nodes finish, starts nothing after them, and a resume continues there.

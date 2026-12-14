@@ -266,8 +266,9 @@ name: gated
 description: reads a setting after a gate
 nodes:
   - id: gate
-    approval:
-      message: hold
+    wait:
+      attention: hold
+      form: approval
   - id: after-gate
     prompt: "tone is $INPUTS.tone"
     depends_on: [gate]
@@ -298,7 +299,7 @@ nodes:
     expect(dispatchOf(run)).toMatchObject({ pack: 'alpha', pack_workflow: 'gated' });
 
     await writeProjectSettings('alpha', 'settings:\n  tone: after\n');
-    store.approveGate(run!.id);
+    store.answerWait(run!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -320,6 +321,161 @@ nodes:
       pack: 'alpha',
       pack_workflow: 'gated',
     });
+  });
+});
+
+describe('a pack run from its own folder', () => {
+  /** `cwd` as the pack's checkout; with `owner` it is published as `<owner>/kit`. */
+  async function writeFolderPack(owner: string | null = 'acme'): Promise<void> {
+    await writeFile(
+      join(cwd, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'kit',
+        ...(owner !== null ? { owner } : {}),
+        description: 'fixture pack',
+        entrypoints: { gated: 'gated/gated.yaml' },
+      })
+    );
+    await mkdir(join(cwd, '.pack'), { recursive: true });
+    await writeFile(join(cwd, '.pack', 'pack.yaml'), 'inputs:\n  tone:\n    default: plain\n');
+    await mkdir(join(cwd, 'gated'), { recursive: true });
+    await writeFile(
+      join(cwd, 'gated', 'gated.yaml'),
+      `
+name: gated
+description: reads a setting after a gate
+nodes:
+  - id: gate
+    wait:
+      attention: hold
+      form: approval
+  - id: after-gate
+    prompt: "tone is $INPUTS.tone"
+    depends_on: [gate]
+`
+    );
+  }
+
+  const notices = (store: InMemoryStore, runId: string | undefined) =>
+    store.events.filter(e => e.workflow_run_id === runId && e.event_type === 'workflow_notice');
+
+  async function start(
+    store: InMemoryStore,
+    deps: WorkflowDeps,
+    platform = makePlatform()
+  ): Promise<WorkflowRun> {
+    const before = new Set(store.runs.keys());
+    await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      await discover('gated'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    const run = [...store.runs.values()].find(r => !before.has(r.id));
+    if (!run) throw new Error('no run started');
+    return run;
+  }
+
+  it("reads the installed pack's settings file when its manifest declares an owner", async () => {
+    await writeFolderPack();
+    await writeProjectSettings('acme.kit', 'settings:\n  tone: from-project\n');
+    const store = new InMemoryStore();
+    const run = await start(store, recordingDeps(store).deps);
+    expect(run.metadata?.inputs).toEqual({ tone: 'from-project' });
+    // The discovery key is unchanged: only the settings file follows the published identity.
+    expect(dispatchOf(run)).toMatchObject({ pack: 'kit', pack_workflow: 'gated' });
+    expect(notices(store, run.id)).toEqual([]);
+  });
+
+  it.each([
+    ['declares an owner', 'acme', 'kit', 'acme.kit'],
+    ['declares none', null, 'acme.kit', 'kit'],
+  ])(
+    'names both files when its manifest %s and the settings sit under another key: in the startup message and a notice, once, not on resume',
+    async (_case, owner, written, expected) => {
+      await writeFolderPack(owner);
+      await writeProjectSettings(written, 'settings:\n  tone: from-project\n');
+      const store = new InMemoryStore();
+      const { deps } = recordingDeps(store);
+      const platform = makePlatform();
+      const run = await start(store, deps, platform);
+      expect(run.metadata?.inputs).toEqual({ tone: 'plain' });
+      const read = join('.archon', 'packs', `${expected}.yaml`);
+      const found = join('.archon', 'packs', `${written}.yaml`);
+      const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+        String(call[1])
+      );
+      expect(
+        sent.filter(text => text.includes(`${read} does not exist`) && text.includes(found))
+      ).toHaveLength(1);
+      expect(notices(store, run.id).map(e => e.data)).toEqual([
+        {
+          text: expect.stringContaining(`${read} does not exist`),
+          node: null,
+          labels: { kind: 'pack_settings_misnamed', read, found },
+        },
+      ]);
+      expect(String(notices(store, run.id)[0]?.data?.text)).toContain(`${found} is not read`);
+
+      store.answerWait(run.id);
+      const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
+      await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('gated'),
+        run.user_message,
+        { conversationId: 'conv-db' },
+        { ...hydrated! }
+      );
+      expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
+      expect(notices(store, run.id)).toHaveLength(1);
+    }
+  );
+
+  it("gives a deprecated pack's message in the startup message and a notice, once, not on resume", async () => {
+    await writeFolderPack();
+    const message = 'This pack is deprecated; use acme/kit2 instead.';
+    await writeFile(
+      join(cwd, '.pack', 'pack.yaml'),
+      `deprecated: ${message}\ninputs:\n  tone:\n    default: plain\n`
+    );
+    const store = new InMemoryStore();
+    const { deps } = recordingDeps(store);
+    const platform = makePlatform();
+    const run = await start(store, deps, platform);
+    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+      String(call[1])
+    );
+    expect(sent.filter(text => text.includes(message))).toHaveLength(1);
+    expect(notices(store, run.id).map(e => e.data)).toEqual([
+      { text: message, node: null, labels: { kind: 'pack_deprecated', pack: 'kit' } },
+    ]);
+
+    store.answerWait(run.id);
+    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
+    const resumePlatform = makePlatform();
+    await executeWorkflow(
+      deps,
+      resumePlatform,
+      'conv-plat',
+      cwd,
+      await discover('gated'),
+      run.user_message,
+      { conversationId: 'conv-db' },
+      { ...hydrated! }
+    );
+    expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
+    expect(notices(store, run.id)).toHaveLength(1);
+    const resent = (resumePlatform.sendMessage as ReturnType<typeof mock>).mock.calls;
+    expect(resent.filter(call => String(call[1]).includes(message))).toEqual([]);
   });
 });
 
@@ -702,6 +858,46 @@ nodes:
     });
     expect(nodeOutput(store, child?.id, 'emit')).toContain('child-tone=beta-project');
     expect(dispatchOf(runNamed(store, 'alpha-parent'))?.pack).toBe('alpha');
+  });
+
+  it("a workflow: child of a deprecated pack gives no notice; the top-level run gives its own pack's", async () => {
+    await writePackDeclaration('alpha', 'deprecated: alpha is going away.\n');
+    await writePackDeclaration('beta', 'deprecated: beta is going away.\n');
+    await writePackWorkflow(
+      'beta',
+      'beta-child',
+      'name: beta-child\ndescription: child\nnodes:\n  - id: emit\n    bash: echo hi\n'
+    );
+    await writePackWorkflow(
+      'alpha',
+      'alpha-parent',
+      'name: alpha-parent\ndescription: parent\nnodes:\n  - id: sub\n    workflow: beta-child\n'
+    );
+    await writeProjectSettings('alpha', '');
+    await writeProjectSettings('beta', '');
+
+    const store = new InMemoryStore();
+    const platform = makePlatform();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      platform,
+      'conv-plat',
+      cwd,
+      await discover('alpha-parent'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', source: 'project' }
+    );
+
+    expect(result.success).toBe(true);
+    const notices = store.events
+      .filter(e => e.event_type === 'workflow_notice')
+      .map(e => [e.workflow_run_id, e.data?.text]);
+    expect(notices).toEqual([[runNamed(store, 'alpha-parent')?.id, 'alpha is going away.']]);
+    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+      String(call[1])
+    );
+    expect(sent.filter(text => text.includes('beta is going away.'))).toEqual([]);
   });
 
   it('a workflow: child whose pack declaration is invalid fails naming the declaration', async () => {

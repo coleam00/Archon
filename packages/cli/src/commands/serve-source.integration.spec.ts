@@ -45,9 +45,7 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        GITHUB_APP_ID: '',
         LOG_LEVEL: 'info',
-        CLAUDE_USE_GLOBAL_AUTH: 'true',
         ARCHON_TELEMETRY_DISABLED: '1',
       },
       stdin: 'ignore',
@@ -137,6 +135,7 @@ test('source archon serve starts the server on the requested port and serves the
     }
     expect(ready, `${readFileSync(stdout, 'utf8')}\n${readFileSync(stderr, 'utf8')}`).toBe(true);
     const consoleResponse = await fetch(`http://127.0.0.1:${port}/`, {
+      headers: { Accept: 'text/html' },
       signal: AbortSignal.timeout(1000),
     });
     expect(consoleResponse.ok).toBe(true);

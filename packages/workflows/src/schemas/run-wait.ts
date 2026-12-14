@@ -1,7 +1,7 @@
 /**
  * The persisted wait a paused run sits at (`metadata.wait`): time, event, quota and
- * attention waits owned by a node or a loop_group body, and the readers that answer what
- * an attention wait accepts.
+ * attention waits owned by a node or a loop_group body, a node's wait on its sub-runs,
+ * and the readers that answer what an attention wait accepts.
  */
 import { z } from 'zod';
 import {
@@ -93,8 +93,9 @@ export const attentionAnsweringRunSchema = z.object({
 export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
 
 /**
- * An attention wait paused before answers existed has only `waitingSince` and `message`:
- * no `pauseId`, it reads as the `message` form, and only `resume` continues it. A newer
+ * An attention wait an older version paused before answers existed has only
+ * `waitingSince` and `message`, with no `pauseId`: this build does not continue it, and
+ * `runAttention` reports it for the operator to abandon. A newer
  * wait carries its occurrence, its form, resolved options and recommendation, and once
  * answered, the answer with the surface it came through, when, and who answered when
  * that is known (`attentionAnswererSchema`). `labels` holds the
@@ -120,16 +121,47 @@ const workflowWaitAttentionFields = {
   loopQuestionReferences: z.record(z.string(), z.string()).optional(),
   reaskedFrom: z.string().min(1).optional(), // occurrence whose answer was discarded as stale
 } as const;
+/**
+ * A `workflow:` node whose sub-run is unfinished, or a `fan_out` node holding unfinished
+ * children, waits on those children. Nobody answers it: each child is its own run and
+ * attention item, and the parent continues by itself once they release it
+ * (`readChildBlock`, `isChildBlockReleased`). `unspawnedItems` counts fan-out items with
+ * no child yet because the `max_parallel` window is full. Always node-owned: the node is
+ * the execution step (a loop body's sub-run node is addressed by its step name).
+ */
+const workflowWaitChildrenFields = {
+  kind: z.literal('children'),
+  pauseId: z.string().min(1),
+  waitingSince: z.string().datetime(),
+  childRunIds: z.array(z.string().min(1)).min(1),
+  unspawnedItems: z.number().int().min(0).optional(),
+} as const;
 const workflowWaitNodeOwnerFields = {
   owner: z.literal('node'),
   nodeId: z.string().min(1),
 } as const;
+/** One session a named-resume session descends from: the handle key it was forked under. */
+export const sessionLineageEntrySchema = z.object({
+  key: z.string().min(1),
+  sessionId: z.string().min(1),
+  provider: z.string().min(1),
+  model: z.string().min(1).optional(),
+});
+export type SessionLineageEntry = z.infer<typeof sessionLineageEntrySchema>;
+
 export const sessionCursorSchema = z.object({
   sessionId: z.string().min(1),
   provider: z.string().min(1),
   // The model the session ran on, when it resolved one. A `context: same` node does not
   // continue a session from another model. Absent in metadata written by older binaries.
   model: z.string().min(1).optional(),
+  // The sessions a named-resume session was forked from, oldest first (#6470). Every named
+  // turn forks, so each recorded id is immutable and a shared entry is a real shared turn.
+  // Absent for other sessions and in metadata written by older binaries.
+  lineage: z.array(sessionLineageEntrySchema).optional(),
+  // Sessions of parallel resumer branches this session's chain joined and gave up, as the
+  // top-level rule gives them up at a join: a group never exports them past it.
+  resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
 export const bodySessionCursorsSchema = z.record(z.string().min(1), sessionCursorSchema);
@@ -161,13 +193,18 @@ export const workflowWaitContextSchema = z.union([
   z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitEventFields }),
   z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitAttentionFields }),
   z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitQuotaFields }),
+  z.strictObject({ ...workflowWaitNodeOwnerFields, ...workflowWaitChildrenFields }),
   z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitTimeFields }),
   z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitEventFields }),
   z.strictObject({ ...workflowWaitLoopOwnerFields, ...workflowWaitAttentionFields }),
 ]);
 export type WorkflowWaitContext = z.infer<typeof workflowWaitContextSchema>;
 export type WorkflowAttentionWaitContext = Extract<WorkflowWaitContext, { kind: 'attention' }>;
+export type WorkflowEventWaitContext = Extract<WorkflowWaitContext, { kind: 'event' }>;
 export type WorkflowUsageLimitWaitContext = Extract<WorkflowWaitContext, { kind: 'quota' }>;
+export type WorkflowChildrenWaitContext = Extract<WorkflowWaitContext, { kind: 'children' }>;
+/** Every wait but a children wait: the waits a `wait:` node holds and consumes. */
+export type WorkflowNodeWaitContext = Exclude<WorkflowWaitContext, WorkflowChildrenWaitContext>;
 
 export function validateWorkflowWaitMetadata(metadata: Record<string, unknown> | undefined): void {
   if (metadata && Object.hasOwn(metadata, 'wait')) workflowWaitContextSchema.parse(metadata.wait);
@@ -203,6 +240,15 @@ export function pausedAttentionWait(
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
   return wait?.kind === 'attention' ? wait : undefined;
+}
+
+/** The event wait a paused run sits at, signaled or not, if it sits at one. */
+export function pausedEventWait(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): WorkflowEventWaitContext | undefined {
+  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
+  const wait = readWorkflowWaitContext(run.metadata.wait);
+  return wait?.kind === 'event' ? wait : undefined;
 }
 
 /** The usage-limit wait a paused run sits at, if it sits at one. */
@@ -340,16 +386,36 @@ export function isScheduledWorkflowResume(value: unknown): value is ScheduledWor
   return scheduledWorkflowResumeSchema.safeParse(value).success;
 }
 
+/**
+ * The quota schedule a failed run still waits on: valid and not yet triggered, so a wake pass
+ * resumes the run once `resumeAt` passes. Undefined for any other run.
+ */
+export function pendingScheduledResume(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): ScheduledWorkflowResume | undefined {
+  const scheduled = run.metadata.scheduled_resume;
+  return run.status === 'failed' &&
+    isScheduledWorkflowResume(scheduled) &&
+    scheduled.triggeredAt === undefined
+    ? scheduled
+    : undefined;
+}
+
 export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeAt: string }>;
 
-/** The validated deadline-bearing wait for a paused run, if it has one. */
+/**
+ * The validated deadline-bearing wait for a paused run, if it has one. An event wait an
+ * older version recorded without a `pauseId` is not one: nothing continues it on its
+ * deadline, and `runAttention` reports it for the operator. A time wait without one
+ * still continues, since nothing selects it.
+ */
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
-  if (!wait || wait.kind === 'attention') return undefined;
-  return wait;
+  if (wait === undefined || !('resumeAt' in wait)) return undefined;
+  return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }
 
 /**

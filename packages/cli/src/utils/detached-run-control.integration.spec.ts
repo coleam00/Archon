@@ -140,11 +140,11 @@ describe('detached run control integration', () => {
         `
         import { consumeDetachedResumeReceiptRequest } from ${JSON.stringify(join(import.meta.dir, 'detached-resume-receipt.ts'))};
         import { writeFileSync } from 'node:fs';
-        const notify = consumeDetachedResumeReceiptRequest((runId, error) => {
-          writeFileSync(process.argv[3], JSON.stringify({ runId, code: error instanceof Error && 'code' in error ? error.code : null }));
+        const notify = consumeDetachedResumeReceiptRequest(error => {
+          writeFileSync(process.argv[3], JSON.stringify({ code: error instanceof Error && 'code' in error ? error.code : null }));
         });
         setTimeout(() => {
-          notify?.('fixture');
+          notify?.({ ok: true });
           writeFileSync(process.argv[2], 'continued');
         }, 100);
       `
@@ -153,6 +153,7 @@ describe('detached run control integration', () => {
         detached: true,
         stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
         env: { ...process.env, [DETACHED_RESUME_RECEIPT_ENV]: '1' },
+        windowsHide: true,
       });
       const exit = waitForExit(child);
       try {
@@ -162,19 +163,18 @@ describe('detached run control integration', () => {
           pipe.destroy();
           child.unref();
         } else {
-          await waitForDetachedResumeReceipt(
-            child,
-            pipe,
-            (code, signal) => new Error(`No receipt: ${String(code)} ${String(signal)}`)
-          );
+          expect(
+            await waitForDetachedResumeReceipt(
+              child,
+              pipe,
+              (code, signal) => new Error(`No receipt: ${String(code)} ${String(signal)}`)
+            )
+          ).toEqual({ ok: true });
         }
         await waitForFixtureProcess(() => existsSync(continuedPath));
         expect(await exit).toEqual({ code: 0, signal: null });
         if (closedLauncher) {
-          expect(JSON.parse(readFileSync(errorPath, 'utf8'))).toMatchObject({
-            runId: 'fixture',
-            code: 'EPIPE',
-          });
+          expect(JSON.parse(readFileSync(errorPath, 'utf8'))).toMatchObject({ code: 'EPIPE' });
         }
       } finally {
         if (child.pid !== undefined && processExists(child.pid)) child.kill();
@@ -187,6 +187,7 @@ describe('detached run control integration', () => {
       const child = spawn(process.execPath, ['-e', `process.exit(${String(code)})`], {
         detached: true,
         stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+        windowsHide: true,
       });
       const pipe = child.stdio[3];
       if (!pipe || !('readable' in pipe)) throw new Error('Missing receipt pipe');
@@ -239,7 +240,7 @@ describe('detached run control integration', () => {
     // where a live process that is not a group leader makes `kill(-pid)` raise the
     // same ESRCH that an entirely absent group raises — so only the follow-up check
     // on the process itself can tell the two apart. The Windows equivalent, a live
-    // root that survives `taskkill /F`, needs a process the runner is not permitted
+    // root that survives being terminated, needs a process the runner is not permitted
     // to kill and is not worth staging in CI.
     if (process.platform === 'win32') return;
 

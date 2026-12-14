@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import type { ProviderRegistry } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -12,6 +11,8 @@ import { parseWorkflow } from './loader';
 import { qualifyWorkflowResources } from './packaged-workflow';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { writeFakeBundle } from './test-fake-bundle';
+import { commandBodies } from './test-utils';
+import type { IncludeCommandContent } from './compiled-command';
 
 registerBuiltinProviders();
 
@@ -52,14 +53,6 @@ const fake = await writeFakeBundle(
       '    prompt: Report the delivery.',
       '    depends_on: [implement]',
     ].join('\n'),
-    'fake/probe/registry-ancestry-probe.yaml': [
-      'name: registry-ancestry-probe',
-      'description: Registry admission fixture.',
-      'provider: claude',
-      'nodes:',
-      '  - id: registry-ancestry-probe-node',
-      '    prompt: Check registry admission.',
-    ].join('\n'),
   },
   ['fake']
 );
@@ -91,7 +84,9 @@ function resolve(yaml: string): ResolvedWorkflow {
 function resolveProjectCopy(
   bundledKey: string,
   name: string,
-  commands: ReadonlyMap<string, string> = new Map(Object.entries(BUNDLED_COMMANDS)),
+  commands: ReadonlyMap<string, IncludeCommandContent> = commandBodies(
+    Object.entries(BUNDLED_COMMANDS)
+  ),
   edit: (yaml: string) => string = yaml => yaml
 ): ResolvedWorkflow {
   const rawByName = new Map<string, WorkflowDefinition>();
@@ -125,18 +120,6 @@ function resolveProjectCopy(
 }
 
 describe('deriveBundledAncestry', () => {
-  test('bundled ancestry uses the registry supplied to each call', () => {
-    const name = 'registry-ancestry-probe';
-    const emptyRegistry: ProviderRegistry = { get: () => undefined, list: () => [] };
-    const copy = resolve(BUNDLED_WORKFLOWS[name]);
-    expect(deriveBundledAncestry(providerRegistry, copy)).toEqual({
-      derivedFrom: name,
-      derivedSimilarity: 'identical',
-    });
-    expect(deriveBundledAncestry(emptyRegistry, copy)).toBeUndefined();
-    expect(deriveBundledAncestry(providerRegistry, copy)?.derivedFrom).toBe(name);
-  });
-
   test('a copy with a node added is modified', () => {
     const copy = resolveProjectCopy('fake-implement', 'acme-implement', undefined, yaml =>
       yaml.replace(/^nodes:\n/m, 'nodes:\n  - id: acme-extra\n    bash: echo acme\n')

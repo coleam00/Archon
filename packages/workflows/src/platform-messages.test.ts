@@ -20,7 +20,36 @@ mock.module('@archon/paths', () => ({
 }));
 
 import type { IWorkflowPlatform } from './deps';
-import { safeSendMessage } from './platform-messages';
+import { safeSendMessage, sendCriticalMessage } from './platform-messages';
+
+describe('the engine marks every send', () => {
+  it('stamps each send that does not relay node text, and leaves a relay as it is', async () => {
+    const sendMessage = mock(() => Promise.resolve());
+    const platform = {
+      sendMessage,
+      getPlatformType: mock(() => 'test'),
+    } as unknown as IWorkflowPlatform;
+    await safeSendMessage(platform, 'conv-1', 'Reading.', undefined, {
+      nodeText: { stepName: 'plan' },
+    });
+    await safeSendMessage(platform, 'conv-1', '⚠️ A warning');
+    await sendCriticalMessage(platform, 'conv-1', '❌ Workflow failed', undefined, 1);
+    await sendCriticalMessage(platform, 'conv-1', '🚀 Starting', undefined, 1, {
+      category: 'workflow_status',
+      segment: 'new',
+    });
+    expect((sendMessage as Mock<(...args: unknown[]) => Promise<void>>).mock.calls).toEqual([
+      ['conv-1', 'Reading.', { nodeText: { stepName: 'plan' } }],
+      ['conv-1', '⚠️ A warning', { engineNotice: true }],
+      ['conv-1', '❌ Workflow failed', { engineNotice: true }],
+      [
+        'conv-1',
+        '🚀 Starting',
+        { category: 'workflow_status', segment: 'new', engineNotice: true },
+      ],
+    ]);
+  });
+});
 
 describe('safeSendMessage', () => {
   const platformThat = (send: () => Promise<void>): IWorkflowPlatform =>

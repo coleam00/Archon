@@ -31,8 +31,10 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  * `needs` says only what someone must do:
  * - `answer`: an item that takes an answer.
  * - `look`: an item nothing can describe; a usage-limit wait, which the operator may end
- *   sooner by changing the credential or the limit; a run that failed, completed with a
- *   failed outcome, or lost its owner; and a stream that lost coverage or ended.
+ *   sooner by changing the credential or the limit; a stalled stream, whose turn only the
+ *   operator ends; a run that failed, completed with a
+ *   failed outcome, or lost its owner; due continuations no waker resumes; and a stream
+ *   that lost coverage or ended.
  * - `nothing`: everything else, including the close of an item (`resolved`, `unmatched`),
  *   which leaves nothing to do.
  *
@@ -57,17 +59,21 @@ export function attentionWatchReader(
       case 'attention':
         switch (line.item.kind) {
           case 'attention':
-          case 'awaiting_response':
             shown.add(line.item.ref);
             return { needs: 'answer' };
           case 'unreadable':
           case 'owner_lost':
           case 'overdue_wait':
           case 'stopped':
+          case 'run_failed':
           case 'refused_start':
           case 'preparation_lost':
           case 'unreadable_start':
+          case 'usage_limited_start':
+          case 'no_waker':
+          case 'unread_trigger_files':
           case 'usage_limit':
+          case 'stalled':
             shown.add(line.item.ref);
             return { needs: 'look' };
         }

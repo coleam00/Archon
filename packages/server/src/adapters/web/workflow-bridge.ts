@@ -14,10 +14,15 @@ import {
   type SkipCause,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { WORKFLOW_EVENT_TYPES, type WorkflowEventType } from '@archon/workflows/store';
+import {
+  NODE_STATE_EVENT_TYPES,
+  WORKFLOW_EVENT_TYPES,
+  nodeStateOfEvent,
+  type WorkflowEventType,
+} from '@archon/workflows/store';
 import { readNodeRecordEvent } from '@archon/workflows/node-record-reader';
 import { composedOrigin } from '@archon/workflows/schemas/node-execution';
-import { DASHBOARD_STREAM, type SSETransport } from './transport';
+import type { SSETransport } from './transport';
 import type { DagNodeSseEvent } from './workflow-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -119,21 +124,6 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
     case 'provider_event':
       // The engine's record, unchanged: only the frame's type names the SSE channel.
       return JSON.stringify({ ...event, type: 'workflow_provider_event' });
-
-    case 'approval_pending':
-      return JSON.stringify({
-        type: 'workflow_status',
-        runId: event.runId,
-        workflowName: '',
-        status: 'paused',
-        timestamp: Date.now(),
-        approval: {
-          nodeId: event.nodeId,
-          message: event.message,
-          decisions: event.decisions,
-          pauseId: event.pauseId,
-        },
-      } satisfies WorkflowStatusSsePayload);
 
     case 'workflow_cancelled':
       return JSON.stringify({
@@ -244,6 +234,13 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
   ),
   workflow_started: 'running',
   run_attention_changed: 'running',
+  // A node suspends as its run pauses: a gate pause commits its node_suspended (or
+  // writeback_requested) row with the run's paused status, and a child_workflow, fan_out
+  // or write-back pause writes no other row the dashboard could read. (A container wait
+  // records its suspension just before the pause; the frame is a cue to refetch, so a
+  // pause that then loses to a cancel still shows the true status.)
+  node_suspended: 'paused',
+  writeback_requested: 'paused',
   wait_started: 'paused',
   wait_completed: 'running',
   source_released: 'paused',
@@ -251,23 +248,25 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
 } satisfies Partial<Record<WorkflowEventType, RowWorkflowStatus>>;
 
 /** DB event_type → node-level status, emitted as a `dag_node` SSE event. */
-type RowNodeStatus = 'running' | 'completed' | 'failed' | 'skipped';
-const ROW_NODE_STATUS: Partial<Record<string, RowNodeStatus>> = {
-  node_started: 'running',
-  node_suspended: 'running',
+type RowNodeStatus = DagNodeSseEvent['status'];
+/** Loop iterations are not node state; their rows still trigger the dashboard's refetch. */
+const ROW_LOOP_ITERATION_STATUS: Partial<Record<string, RowNodeStatus>> = {
   loop_iteration_started: 'running',
-  node_completed: 'completed',
   loop_iteration_completed: 'completed',
-  node_failed: 'failed',
   loop_iteration_failed: 'failed',
-  node_skipped: 'skipped',
-  node_skipped_prior_success: 'completed',
 } satisfies Partial<Record<WorkflowEventType, RowNodeStatus>>;
 
-const ROW_APPROVAL_STATUS: Partial<Record<string, 'paused' | 'running'>> = {
-  approval_requested: 'paused',
-  approval_received: 'running',
-} satisfies Partial<Record<WorkflowEventType, RowWorkflowStatus>>;
+/**
+ * A node-state row's status is the engine's (`nodeStateOfEvent`), so a scheduled retry
+ * reads as running here as everywhere else. A row that sends its node back to pending (a
+ * resume reset) emits nothing, as before.
+ */
+function rowNodeStatus(eventType: string): RowNodeStatus | undefined {
+  const nodeStateType = NODE_STATE_EVENT_TYPES.find(type => type === eventType);
+  if (!nodeStateType) return ROW_LOOP_ITERATION_STATUS[eventType];
+  const state = nodeStateOfEvent(nodeStateType);
+  return state === 'pending' ? undefined : state;
+}
 
 /** SSE payload shapes the console dashboard reacts to — a typed contract for the hand-built JSON. */
 interface WorkflowStatusSsePayload {
@@ -276,10 +275,6 @@ interface WorkflowStatusSsePayload {
   workflowName: string;
   status: RowWorkflowStatus;
   error?: string;
-  approval?: Pick<
-    Extract<WorkflowEmitterEvent, { type: 'approval_pending' }>,
-    'nodeId' | 'message' | 'decisions' | 'pauseId'
-  >;
   timestamp: number;
 }
 
@@ -290,13 +285,15 @@ interface WorkflowStatusSsePayload {
  */
 export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
   WORKFLOW_EVENT_TYPES.filter(
-    type => type in ROW_WORKFLOW_STATUS || type in ROW_NODE_STATUS || type in ROW_APPROVAL_STATUS
+    type => type in ROW_WORKFLOW_STATUS || rowNodeStatus(type) !== undefined
   );
 
 /**
  * Map a persisted workflow_events DB row to a dashboard SSE event string (or null
- * to skip). Used by the DashboardEventPoller to replay events written by ANY
- * process (incl. out-of-process CLI runs) to `__dashboard__`.
+ * to skip). This is the only mapping from a workflow event to a `__dashboard__`
+ * frame: the DashboardEventPoller applies it to rows written by ANY process, this
+ * server's runs and out-of-process CLI runs alike, so each row becomes one frame
+ * in one shape.
  *
  * Only emits the event types the dashboard reacts to — `workflow_status` and
  * `dag_node` (the client `invalidate('runs')` + refetches on those). Every other
@@ -309,9 +306,7 @@ export function mapWorkflowEventRow(row: WorkflowEventRow): string | null {
   const timestamp = Date.now();
   const workflowStatus = ROW_WORKFLOW_STATUS[row.event_type];
   if (workflowStatus) return mapWorkflowStatusRow(row, workflowStatus, timestamp);
-  const approvalStatus = ROW_APPROVAL_STATUS[row.event_type];
-  if (approvalStatus) return mapApprovalRow(row, approvalStatus, timestamp);
-  const nodeStatus = ROW_NODE_STATUS[row.event_type];
+  const nodeStatus = rowNodeStatus(row.event_type);
   if (nodeStatus) return mapNodeRow(row, nodeStatus, timestamp);
   return null;
 }
@@ -330,30 +325,6 @@ function mapWorkflowStatusRow(
     status: workflowStatus,
     error: row.event_type === TERMINAL_RUN_EVENT_TYPE.failed ? dataStr(data, 'error') : undefined,
     timestamp,
-  };
-  return JSON.stringify(payload);
-}
-
-function mapApprovalRow(
-  row: WorkflowEventRow,
-  approvalStatus: NonNullable<(typeof ROW_APPROVAL_STATUS)[string]>,
-  timestamp: number
-): string {
-  const runId = row.workflow_run_id;
-  const data = row.data;
-  const payload: WorkflowStatusSsePayload = {
-    type: 'workflow_status',
-    runId,
-    workflowName: '',
-    status: approvalStatus,
-    timestamp,
-    approval:
-      approvalStatus === 'paused'
-        ? {
-            nodeId: row.step_name ?? dataStr(data, 'nodeId', 'node_id') ?? '',
-            message: dataStr(data, 'message') ?? '',
-          }
-        : undefined,
   };
   return JSON.stringify(payload);
 }
@@ -397,25 +368,17 @@ export class WorkflowEventBridge {
   }
 
   /**
-   * Subscribe to WorkflowEventEmitter and forward events to SSE streams.
+   * Subscribe to WorkflowEventEmitter and forward each event to its run's conversation
+   * stream. The dashboard stream is not fed from here: `DashboardEventPoller` maps
+   * stored rows for every run, this server's included.
    */
   start(): void {
     const emitter = getWorkflowEventEmitter();
     this.unsubscribeWorkflowEvents = emitter.subscribe((event: WorkflowEmitterEvent) => {
       const conversationId = emitter.getConversationId(event.runId);
+      if (!conversationId) return;
       const sseEvent = mapWorkflowEvent(event);
-      if (sseEvent) {
-        // Emit to per-conversation stream (existing behavior)
-        if (conversationId) {
-          this.transport.emitWorkflowEvent(conversationId, sseEvent);
-        }
-        // Fan-out to dashboard connections.
-        // Provider events stay on the run's own stream: the dashboard reads lifecycle
-        // only, and a run streams thousands of them, tool output included.
-        if (event.type !== 'provider_event') {
-          this.transport.emitWorkflowEvent(DASHBOARD_STREAM, sseEvent);
-        }
-      }
+      if (sseEvent) this.transport.emitWorkflowEvent(conversationId, sseEvent);
     });
   }
 

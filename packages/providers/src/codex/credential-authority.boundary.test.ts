@@ -2,9 +2,14 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import { allowNetwork, removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { CodexProvider } from './provider';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
+
+// The real Codex binary runs here. Its model provider is a stub on 127.0.0.1, but the binary
+// is native, so the test network guard cannot see what else it reaches (it syncs curated
+// plugins from GitHub), and its default spawner refuses to start it in a guarded test.
+allowNetwork();
 
 let root: string;
 let server: ReturnType<typeof Bun.serve>;

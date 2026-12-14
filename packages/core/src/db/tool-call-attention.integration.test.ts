@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { afterAll, describe, mock, test, expect } from 'bun:test';
 import { toolCallAttentionContract } from './tool-call-attention.contract';
 
+const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
+  ...realPaths,
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {} }),
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));
@@ -24,7 +25,10 @@ mock.module('./connection', () => ({
   getDbNotificationListener: () => null,
 }));
 const workflows = await import('./workflows');
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
+  isRunOwnedByThisProcess: () => false,
   watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
 }));
 const { waitForRunAttention } = await import('../services/run-attention-watch');

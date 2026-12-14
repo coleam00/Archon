@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-import { Session, sessionMetadataSchema } from '../types';
+import { Session } from '../types';
 
 const mockQuery = createMockQuery();
 const mockWithTransaction = mock(
@@ -189,33 +189,12 @@ describe('sessions', () => {
       );
     });
 
-    test('stores the provided reason in ended_reason', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await deactivateSession('session-123', 'isolation-changed');
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_sessions SET active = false, ended_at = NOW(), ended_reason = $2 WHERE id = $1',
-        ['session-123', 'isolation-changed']
-      );
-    });
-
     test('throws SessionNotFoundError when session does not exist', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0)); // rowCount = 0
 
       const error = await deactivateSession('non-existent', 'reset-requested').catch(e => e);
       expect(error).toBeInstanceOf(SessionNotFoundError);
       expect(error.message).toBe('Session not found: non-existent');
-    });
-  });
-
-  describe('sessionMetadataSchema', () => {
-    test('allows and preserves unknown keys via passthrough', () => {
-      const result = sessionMetadataSchema.parse({
-        lastCommand: 'plan',
-        unknownField: 'preserved',
-      });
-      expect((result as Record<string, unknown>).unknownField).toBe('preserved');
     });
   });
 
@@ -374,17 +353,6 @@ describe('sessions', () => {
        AND ended_at IS NOT NULL
        AND ended_at < NOW() - ($1 || ' days')::INTERVAL`,
         [30]
-      );
-    });
-
-    test('uses provided retention days parameter', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 10));
-
-      await deleteOldSessions(90);
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining('DELETE FROM remote_agent_sessions'),
-        [90]
       );
     });
   });

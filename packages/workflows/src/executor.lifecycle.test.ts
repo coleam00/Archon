@@ -30,7 +30,7 @@ import { hydrateResumableRun } from './run-resume';
 import { noExecutorCanWrite } from './run-scratch';
 import type { ReleaseVerificationImages } from './deps';
 import type { ContainerPauseReceipt } from './dag/pause';
-import type { WorkflowRunNodeSession } from './schemas';
+import type { WorkflowRunNodeSession, WorkflowWaitContext } from './schemas';
 import type { DagResumeSnapshot, IWorkflowStore } from './store';
 import {
   workflowRunStatusSchema,
@@ -167,23 +167,46 @@ it.each(['This is the workflow summary', undefined])(
   async summary => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(summary);
     const result = await startWorkflow();
-    if (!result.success || 'paused' in result || 'handedOff' in result)
+    if (
+      !result.success ||
+      'paused' in result ||
+      'handedOff' in result ||
+      'cancelledByNode' in result
+    )
       throw new Error('Expected completed result');
     expect(result.summary).toBe(summary);
   }
 );
 
+/** An approval wait at `review` with occurrence `pauseId`. */
+const review = (pauseId: string): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId: 'review',
+  kind: 'attention',
+  form: 'approval',
+  pauseId,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  message: 'Review?',
+});
+
+/** A parent's wait on its sub-runs at `nodeId`. */
+const childrenWait = (nodeId: string, childRunIds: string[]): WorkflowWaitContext => ({
+  owner: 'node',
+  nodeId,
+  kind: 'children',
+  pauseId: `${nodeId}-1`,
+  waitingSince: '2026-01-01T00:00:00.000Z',
+  childRunIds,
+  unspawnedItems: 0,
+});
+
 describe('paused exit', () => {
-  const pausedAt = (approval: Record<string, unknown>) =>
-    makeRun({ status: 'paused', metadata: { approval } });
+  const pausedAt = (wait: WorkflowWaitContext) => makeRun({ status: 'paused', metadata: { wait } });
   const run = (store: IWorkflowStore) => startWorkflow({ store });
 
   const receipt: ContainerPauseReceipt = {
     kind: 'container_pause',
-    pause: {
-      kind: 'gate',
-      context: { type: 'approval', nodeId: 'review', message: '', pauseId: 'old-pause' },
-    },
+    pause: { kind: 'wait', context: review('old-pause') },
   };
 
   it.each([...workflowRunStatusSchema.options, null])(
@@ -199,14 +222,7 @@ describe('paused exit', () => {
             ? null
             : makeRun({
                 status,
-                metadata: {
-                  approval: {
-                    type: 'approval',
-                    nodeId: 'review',
-                    message: '',
-                    pauseId: 'successor-pause',
-                  },
-                },
+                metadata: { wait: review('successor-pause') },
               })
         ),
         getWorkflowRunStatus: mock(async () => status),
@@ -294,7 +310,7 @@ describe('paused exit', () => {
     it(`gives back the resource slot of a pause the host continues (${kind})`, async () => {
       const paused =
         kind === 'approval'
-          ? pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' })
+          ? pausedAt(review('p1'))
           : makeRun({
               status: 'paused',
               metadata: {
@@ -373,19 +389,13 @@ describe('paused exit', () => {
     const releasePausedRunSlot = mock<IWorkflowStore['releasePausedRunSlot']>(async () => ({
       released: true,
     }));
-    const paused = pausedAt({
-      type: 'child_workflow',
-      nodeId: 'child',
-      message: '',
-      pauseId: 'p1',
-      childRunId: 'child-run',
-    });
+    const paused = pausedAt(childrenWait('child', ['child-run']));
     await run(makeStore({ getWorkflowRun: mock(async () => paused), releasePausedRunSlot }));
     expect(releasePausedRunSlot).not.toHaveBeenCalled();
   });
 
   it('still reports the pause when the release fails', async () => {
-    const paused = pausedAt({ type: 'approval', nodeId: 'review', message: '', pauseId: 'p1' });
+    const paused = pausedAt(review('p1'));
     const result = await run(
       makeStore({
         getWorkflowRun: mock(async () => paused),
@@ -564,14 +574,7 @@ describe('finally backstop', () => {
     const parent = makeRun({
       status: 'paused',
       working_path: '/project',
-      metadata: {
-        approval: {
-          type: 'fan_out',
-          nodeId: 'children',
-          message: '',
-          childRunIds: ['child'],
-        },
-      },
+      metadata: { wait: childrenWait('children', ['child']) },
     });
     const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
       workflow: makeWorkflow(),
@@ -595,20 +598,9 @@ describe('finally backstop', () => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
       parent.metadata = {
         execution_claim: 'successor',
-        approval: { type: 'approval', nodeId: 'review', message: '', pauseId: 'next' },
+        wait: review('next'),
       };
-      return {
-        kind: 'container_pause',
-        pause: {
-          kind: 'gate',
-          context: {
-            type: 'approval',
-            nodeId: 'review',
-            message: '',
-            pauseId: 'next',
-          },
-        },
-      };
+      return { kind: 'container_pause', pause: { kind: 'wait', context: review('next') } };
     });
     try {
       const result = await startWorkflow({ store });
@@ -937,4 +929,61 @@ it('forwards backend image release only after executor writer shutdown', async (
   });
   expect(releaseRunResources).toHaveBeenCalledTimes(1);
   expect(releaseVerificationImages).toHaveBeenCalledWith(run.id, 'env-owned');
+});
+
+describe("the merge of the item's change at the run's end", () => {
+  const onItem = (status: string, overrides: Partial<IWorkflowStore> = {}) =>
+    makeStore({
+      createWorkflowRun: mock(async () => makeRun({ item_id: 'item-1' })),
+      getWorkflowRunStatus: mock(async () => status as 'completed'),
+      getItemChange: mock(async () => null),
+      ...overrides,
+    });
+
+  it('a completing run observes once, through the DAG, before it completes', async () => {
+    const store = onItem('completed');
+    // Counted while the DAG still runs, so a read the finalizer makes later does not count.
+    let readsInDag = 0;
+    mockExecuteDagWorkflow.mockImplementationOnce(async options => {
+      await options.observeItemMerge?.();
+      readsInDag = (store.getItemChange as ReturnType<typeof mock>).mock.calls.length;
+      return undefined;
+    });
+    await startWorkflow({ store });
+    expect(readsInDag).toBe(1);
+    // The finally sees the completed run, and the observation already made is not repeated.
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('a run that fails is observed after its terminal write', async () => {
+    mockExecuteDagWorkflow.mockRejectedValueOnce(new Error('node failed'));
+    const store = onItem('failed');
+    await startWorkflow({ store });
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+    const [failed] = (store.failWorkflowRun as ReturnType<typeof mock>).mock.invocationCallOrder;
+    const [observed] = (store.getItemChange as ReturnType<typeof mock>).mock.invocationCallOrder;
+    expect(observed).toBeGreaterThan(failed ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('a run cancelled while it executes is observed once its execution ends', async () => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = onItem('cancelled');
+    await startWorkflow({ store });
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['paused', 'running'])('a run left %s is not observed', async status => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = onItem(status, { failWorkflowRun: mock(async () => ({ failed: false })) });
+    await startWorkflow({ store });
+    expect(store.getItemChange).not.toHaveBeenCalled();
+  });
+
+  it('a run on no item gets no observation', async () => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = makeStore({ getItemChange: mock(async () => null) });
+    await startWorkflow({ store });
+    expect(dagCall()?.observeItemMerge).toBeUndefined();
+    expect(store.getItemChange).not.toHaveBeenCalled();
+  });
 });

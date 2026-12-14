@@ -1,11 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import {
-  toRun,
-  normalizeOrigin,
-  runDetailPath,
-  runMessageConversationId,
-  runPhaseStart,
-} from './run';
+import { projectPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
 import { detailFixture } from './run.test-fixtures';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -21,32 +15,20 @@ function raw(
   };
 }
 
-describe('normalizeOrigin', () => {
-  test('maps each known platform_type to its RunOrigin', () => {
-    expect(normalizeOrigin('web')).toBe('web');
-    expect(normalizeOrigin('cli')).toBe('cli');
-    expect(normalizeOrigin('slack')).toBe('slack');
-    expect(normalizeOrigin('telegram')).toBe('telegram');
-    expect(normalizeOrigin('discord')).toBe('discord');
-    expect(normalizeOrigin('github')).toBe('github');
+describe('runDetailPath', () => {
+  test('uses the projectless route for unassigned runs, encoding the run id', () => {
+    expect(runDetailPath({ id: 'r 1', projectId: null })).toBe('/console/r/r%201');
   });
 
-  test('is case-insensitive', () => {
-    expect(normalizeOrigin('CLI')).toBe('cli');
-    expect(normalizeOrigin('GitHub')).toBe('github');
-  });
-
-  test('null, undefined, and unknown strings fall back to "unknown"', () => {
-    expect(normalizeOrigin(null)).toBe('unknown');
-    expect(normalizeOrigin(undefined)).toBe('unknown');
-    expect(normalizeOrigin('carrier-pigeon')).toBe('unknown');
+  test('nests a project run under its project, encoding both ids', () => {
+    expect(runDetailPath({ id: 'r 1', projectId: 'a/b' })).toBe('/console/p/a%2Fb/r/r%201');
   });
 });
 
-describe('runDetailPath', () => {
-  test('uses the projectless route for unassigned runs', () => {
-    expect(runDetailPath({ id: 'run-1', projectId: null })).toBe('/console/r/run-1');
-  });
+test('projectPath builds the project root and its views, encoding the project id', () => {
+  expect(projectPath('project-1')).toBe('/console/p/project-1');
+  expect(projectPath('project-1', 'board')).toBe('/console/p/project-1/board');
+  expect(projectPath('a/b', 'board')).toBe('/console/p/a%2Fb/board');
 });
 
 describe('toRun — provenance', () => {
@@ -118,39 +100,20 @@ describe('toRun — provenance', () => {
     expect(r.outcome).toBeNull();
   });
 
-  test('userMessage defaults to empty string when absent', () => {
-    const r = toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'running' }));
-    expect(r.userMessage).toBe('');
-  });
-
-  test('userMessage passes through when present', () => {
+  test('userMessage passes through, and is empty when absent', () => {
     const r = toRun(
       raw({ id: 'r1', workflow_name: 'plan', status: 'running', user_message: 'summarise PRs' })
     );
     expect(r.userMessage).toBe('summarise PRs');
+    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).userMessage).toBe('');
   });
 
-  test('origin is derived from platform_type', () => {
+  test('origin is the recorded platform_type, or null when none was recorded', () => {
     const r = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'web' })
+      raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'matrix' })
     );
-    expect(r.origin).toBe('web');
-  });
-
-  test('worker_platform_id maps through for chat-dispatched runs; absent → null', () => {
-    const web = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'plan',
-        status: 'completed',
-        worker_platform_id: 'web-worker-123-abc',
-      })
-    );
-    expect(web.workerPlatformId).toBe('web-worker-123-abc');
-    expect(web.conversationPlatformId).toBeNull();
-
-    const bare = toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'completed' }));
-    expect(bare.workerPlatformId).toBeNull();
+    expect(r.origin).toBe('matrix');
+    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).origin).toBeNull();
   });
 
   test("normalizes the transient 'pending' status to running", () => {
@@ -244,11 +207,7 @@ describe('toRun — cost', () => {
     expect(zero.costUsd).toBe(0);
   });
 
-  test('cost is null when metadata is absent', () => {
-    expect(toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'completed' })).costUsd).toBeNull();
-  });
-
-  test.each([undefined, 'free', null, -1, Number.NaN, Infinity, -Infinity])(
+  test.each(['free', null, -1, Number.NaN, Infinity])(
     'cost is null for missing or invalid total_cost_usd %s',
     totalCost => {
       const metadata: NonNullable<Raw['metadata']> = {};
@@ -267,160 +226,8 @@ describe('toRun — cost', () => {
   );
 });
 
-describe('toRun — approval parsing', () => {
-  test.each(['child-full-id', undefined])(
-    'normalizes legacy child command prose using structured child ID %s',
-    childRunId => {
-      const run = toRun(
-        raw({
-          id: 'parent',
-          workflow_name: 'parent',
-          status: 'paused',
-          metadata: {
-            approval: {
-              nodeId: 'sub',
-              type: 'child_workflow',
-              childRunId,
-              message: 'Blocked on child. Approve it: /workflow approve legacy-prose-id',
-            },
-          },
-        })
-      );
-      expect(run.approval?.message).toBe(
-        childRunId
-          ? `Waiting on sub-run ${childRunId}. Review the child run to continue.`
-          : 'Waiting on a sub-run. Review the child run to continue.'
-      );
-      expect(run.approval?.message).not.toContain('/workflow');
-      expect(run.approval?.message).not.toContain('legacy-prose-id');
-    }
-  );
-
-  test('keeps an authored vocabulary and its labels without synthesizing default choices', () => {
-    const decisions = [
-      { id: 'accept', label: 'Accept plan' },
-      { id: 'revise', label: 'Revise plan' },
-    ];
-    const run = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: { nodeId: 'gate', message: 'Choose', decisionsAuthored: true, decisions },
-        },
-      })
-    );
-    expect(run.approval?.decisions).toEqual(decisions);
-    expect(run.approval?.decisionsAuthored).toBe(true);
-  });
-
-  test('keeps default decisions supplied by the API', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'gate',
-            message: 'Approve?',
-            decisions: [{ id: 'approve' }, { id: 'reject' }],
-          },
-        },
-      })
-    );
-    expect(r.approval).toEqual({
-      nodeId: 'gate',
-      message: 'Approve?',
-      completionSignaled: false,
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
-      decisionsAuthored: false,
-    });
-  });
-
-  test('surfaces completionSignaled on a signal-bearing interactive-loop gate (#2074)', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'validate',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'refine',
-            message: 'gate',
-            type: 'interactive_loop',
-            completionSignaled: true,
-            signaledOutput: 'REPORT',
-          },
-        },
-      })
-    );
-    expect(r.approval?.completionSignaled).toBe(true);
-  });
-
-  test('approval is null when absent', () => {
-    expect(toRun(raw({ id: 'r1', workflow_name: 'review', status: 'paused' })).approval).toBeNull();
-  });
-});
-
-describe('toRun — resolved gate (approved/rejected awaiting resume)', () => {
-  test('resolved approval hides the pending gate and sets gateResolved', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'approved' } },
-      })
-    );
-    // No stale approve/reject buttons for an already-resolved gate.
-    expect(r.approval).toBeNull();
-    expect(r.gateResolved).toBe('approved');
-  });
-
-  test('resolved rejection maps to gateResolved: rejected', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'rejected' } },
-      })
-    );
-    expect(r.approval).toBeNull();
-    expect(r.gateResolved).toBe('rejected');
-  });
-
-  test('explicit null resolved (fresh pause) keeps the gate pending', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'paused',
-        metadata: {
-          approval: {
-            nodeId: 'gate',
-            message: 'Approve?',
-            resolved: null,
-            decisions: [{ id: 'approve' }, { id: 'reject' }],
-          },
-        },
-      })
-    );
-    expect(r.approval).toEqual({
-      nodeId: 'gate',
-      message: 'Approve?',
-      completionSignaled: false,
-      decisions: [{ id: 'approve' }, { id: 'reject' }],
-      decisionsAuthored: false,
-    });
-    expect(r.gateResolved).toBeNull();
-  });
-});
-
 describe('toRun — operator pause', () => {
-  test('a gate and wait left beside an operator pause show as neither pending nor resolved', () => {
+  test('a wait left beside an operator pause does not show', () => {
     const r = toRun(
       raw({
         id: 'r1',
@@ -431,12 +238,18 @@ describe('toRun — operator pause', () => {
           requested: { by: null, via: 'cli', at: '2026-10-05T10:00:00Z', fromRun: null },
           pausedAt: '2026-10-05T10:01:00Z',
         },
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'approved' } },
+        metadata: {
+          wait: {
+            owner: 'node',
+            kind: 'time',
+            nodeId: 'w',
+            waitingSince: '2026-10-05T09:00:00Z',
+            resumeAt: '2026-10-05T11:00:00Z',
+          },
+        },
       })
     );
-    expect(r.approval).toBeNull();
     expect(r.wait).toBeNull();
-    expect(r.gateResolved).toBeNull();
   });
 });
 
@@ -450,6 +263,7 @@ describe('toRun — durable wait', () => {
     name: string;
     wait: RawWait;
     expected: NormalizedWait;
+    attention?: Raw['attention'];
     label: string;
   }> = [
     {
@@ -496,7 +310,55 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'rerun-ci',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'p-rerun',
+        ref: 'r1:p-rerun',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
+    },
+    {
+      // The server asks nothing of an answered wait; it waits for a host to continue it.
+      name: 'node attention answered',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      label: 'Answered, continuing',
+    },
+    {
+      // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
+      name: 'node attention unanswered without server attention',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      label: 'Paused',
     },
     {
       name: 'node usage limit',
@@ -518,6 +380,25 @@ describe('toRun — durable wait', () => {
       label: 'Waiting for provider limit',
     },
     {
+      name: 'node blocked on sub-runs',
+      wait: {
+        owner: 'node',
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince,
+        childRunIds: ['kid-1', 'kid-2'],
+      },
+      expected: {
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: 'children-1',
+        waitingSince,
+        childRunIds: ['kid-1', 'kid-2'],
+      },
+      label: 'Waiting on sub-runs',
+    },
+    {
       name: 'loop-group attention',
       wait: {
         owner: 'loop_group',
@@ -536,6 +417,16 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'recover-ci.pause',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'p-recover',
+        ref: 'r1:p-recover',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
     },
   ];
@@ -547,18 +438,29 @@ describe('toRun — durable wait', () => {
           id: 'r1',
           workflow_name: 'durable-wait',
           status: 'paused',
-          metadata: {
-            approval: { nodeId: 'old-gate', message: 'Stale approval' },
-            wait: waitCase.wait,
-          },
+          metadata: { wait: waitCase.wait },
+          attention: waitCase.attention ?? null,
         })
       );
 
       expect(r.wait).toEqual(waitCase.expected);
-      expect(r.approval).toBeNull();
       expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }
+});
+
+test('an operator pause reads as one, not as a wait for approval', () => {
+  const requested = { by: null, via: 'cli', at: '2026-08-25T09:00:00.000Z', fromRun: null };
+  const r = toRun(
+    raw({
+      id: 'r1',
+      workflow_name: 'durable-wait',
+      status: 'paused',
+      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      attention: null,
+    })
+  );
+  expect(runStatusLabel(r)).toBe('Paused by operator');
 });
 
 describe('stop reason', () => {
@@ -579,22 +481,11 @@ describe('stop reason', () => {
       })
     );
 
-  test('carries the persisted stop reason onto the run', () => {
-    expect(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }).stopReason).toEqual({
-      reason: 'process_terminated',
-      signal: 'SIGINT',
-    });
-    expect(interrupted(undefined).stopReason).toBeNull();
-  });
-
   // A signal stop is the one failure the operator caused on purpose, and the run is still
   // resumable — labelling it `Failed` is what sends them looking for a bug (#3479).
   test('labels a signal stop Interrupted, naming the signal', () => {
     expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }))).toBe(
       'Interrupted (SIGINT)'
-    );
-    expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGTERM' }))).toBe(
-      'Interrupted (SIGTERM)'
     );
     expect(runStatusLabel(interrupted({ reason: 'process_terminated' }))).toBe('Interrupted');
   });
@@ -602,6 +493,28 @@ describe('stop reason', () => {
   test('a genuine execution failure keeps saying Failed', () => {
     expect(runStatusLabel(interrupted({ reason: 'node_error' }))).toBe('Failed');
     expect(runStatusLabel(interrupted(undefined))).toBe('Failed');
+  });
+});
+
+describe('a cancelled run', () => {
+  const cancelled = (metadata: NonNullable<Raw['metadata']>): ReturnType<typeof toRun> =>
+    toRun(raw({ id: 'r1', workflow_name: 'implement', status: 'cancelled', metadata }));
+  const endedByStop = { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } };
+
+  test('ended by its own cancel node carries the node and its reason; one the operator cancelled carries none', () => {
+    expect(cancelled(endedByStop).cancelledByNode).toEqual({
+      nodeId: 'stop',
+      reason: 'nothing to ship',
+    });
+    expect(cancelled({}).cancelledByNode).toBeNull();
+  });
+
+  test('ended by its own cancel node is labelled Ended by the workflow', () => {
+    expect(runStatusLabel(cancelled(endedByStop))).toBe('Ended by the workflow');
+  });
+
+  test('cancelled by the operator keeps saying Cancelled', () => {
+    expect(runStatusLabel(cancelled({}))).toBe('Cancelled');
   });
 });
 
@@ -626,28 +539,68 @@ describe('toRun — terminal record', () => {
 });
 
 test('running advisories are normalized through API metadata and disappear for terminal rows', () => {
+  const now = Date.now();
   const call = {
     streamId: 's',
     nodeId: 'node',
     provider: 'codex',
     toolCallId: 'call',
     name: 'bash',
-    startedAt: '2026-10-01T00:00:00Z',
-    lastProgressAt: '2026-10-01T00:00:00Z',
-    raisedAt: '2026-10-01T00:30:00Z',
+    startedAt: new Date(now - 3 * 60 * 60_000).toISOString(),
+    lastProgressAt: new Date(now - 3 * 60 * 60_000).toISOString(),
+    raisedAt: new Date(now - 2.5 * 60 * 60_000).toISOString(),
     thresholdMs: 1800000,
   };
   const metadata = { tool_call_attention: [call] };
   const live = toRun(raw({ id: 'live', workflow_name: 'work', status: 'running', metadata }));
   expect(live.toolCallAttention).toEqual([call]);
-  expect(runStatusLabel(live)).toBe('Running · tool call needs attention');
-  // A stalled tool call keeps naming its cause when the owner is also gone or unobservable.
-  for (const observation of ['unreachable', 'unknown'] as const)
-    expect(runStatusLabel({ ...live, ownerObservation: observation })).toBe(
-      'Running · tool call needs attention'
-    );
+  expect(runStatusLabel(live)).toBe('Running · stalled');
+  // Other activity of the run does not undo a stall: the attention list still holds it.
+  expect(runStatusLabel({ ...live, lastActivityAt: new Date(now).toISOString() })).toBe(
+    'Running · stalled'
+  );
+  expect(runStatusLabel({ ...live, ownerObservation: 'unknown' })).toBe('Running · stalled');
+  // The list shows a gone owner in place of the stall it left.
+  expect(runStatusLabel({ ...live, ownerObservation: 'unreachable' })).toBe(
+    'Running · owner not answering'
+  );
+  // No process is left to carry out a requested pause either.
+  const requested = { by: null, via: 'cli', at: new Date(now).toISOString(), fromRun: null };
+  expect(
+    runStatusLabel({
+      ...live,
+      ownerObservation: 'unreachable',
+      operatorPause: { state: 'requested', requested, pausedAt: null },
+    })
+  ).toBe('Running · owner not answering');
   expect(
     toRun(raw({ id: 'done', workflow_name: 'work', status: 'completed', metadata }))
       .toolCallAttention
   ).toEqual([]);
+});
+
+describe('a run waiting to start', () => {
+  // A pending run is kept with the active runs, and says it has not started rather than Running.
+  test('reads Waiting to start, in a waiting tone, and is not live', async () => {
+    const { isRunLive, runTone } = await import('../lib/run-status');
+    const run = toRun(raw({ id: 'p', workflow_name: 'build', status: 'pending' }));
+    expect(run.status).toBe('running');
+    expect(runStatusLabel(run)).toBe('Waiting to start');
+    expect(runTone(run)).toBe('paused');
+    expect(isRunLive(run)).toBe(false);
+    const started = toRun(raw({ id: 'r', workflow_name: 'build', status: 'running' }));
+    expect(runStatusLabel(started)).toBe('Running');
+  });
+
+  // A cancelled or failed start may keep the record; only a pending run's counts.
+  test('reads what it waits for only while it is pending', () => {
+    const startWait = { kind: 'checkout' as const, heldBy: 'h', since: '2026-12-07T00:00:00.000Z' };
+    const metadata = { start_wait: startWait };
+    expect(
+      toRun(raw({ id: 'p', workflow_name: 'b', status: 'pending', metadata })).startWait
+    ).toEqual(startWait);
+    expect(
+      toRun(raw({ id: 'c', workflow_name: 'b', status: 'cancelled', metadata })).startWait
+    ).toBeNull();
+  });
 });

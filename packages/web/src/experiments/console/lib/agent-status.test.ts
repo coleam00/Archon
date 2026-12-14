@@ -4,11 +4,12 @@ import {
   connectionLabel,
   filterCredentials,
   modelCountByBackend,
+  modelRefBackend,
   providerOptionHint,
   splitPiCredentials,
   unconsumedConnectionNote,
 } from './agent-status';
-import type { AgentCredentialStatus, AgentCredentials, PiModelInfo } from '../skills';
+import type { AgentCredentialStatus, AgentCredentials, ProviderModel } from '../skills';
 
 /** Server-shaped row: a connection is consumed and the row usable unless the override says otherwise. */
 function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentCredentialStatus {
@@ -25,14 +26,20 @@ function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentC
   };
 }
 
-function agent(over: Partial<AgentCredentials> & { id: string }): AgentCredentials {
+type StaticAgent = Extract<AgentCredentials, { catalog: 'static' }>;
+
+function agent(over: Partial<StaticAgent> & { id: string }): StaticAgent {
   return {
     displayName: over.id,
     catalog: 'static',
-    ready: false,
+    readiness: 'not_checked',
     credentials: [],
     ...over,
   };
+}
+
+function dynamicAgent(id: string, credentials: AgentCredentialStatus[] = []): AgentCredentials {
+  return { id, displayName: id, catalog: 'dynamic', credentials };
 }
 
 describe('agentReadiness', () => {
@@ -40,19 +47,14 @@ describe('agentReadiness', () => {
     // Realistic fixture: even if a future server populated credentials on a
     // dynamic agent, the catalog kind must win.
     const r = agentReadiness(
-      agent({
-        id: 'opencode',
-        catalog: 'dynamic',
-        ready: true,
-        credentials: [cred({ vendor: 'opencode', connected: 'api_key' })],
-      })
+      dynamicAgent('dynamic-agent', [cred({ vendor: 'some-backend', connected: 'api_key' })])
     );
     expect(r.state).toBe('dynamic');
   });
 
-  test('server ready:false → needs-credential', () => {
+  test('server readiness not_checked → not-checked, not a missing credential', () => {
     const r = agentReadiness(agent({ id: 'codex', credentials: [cred({ vendor: 'openai' })] }));
-    expect(r).toEqual({ state: 'needs-credential', detail: 'needs credential' });
+    expect(r).toEqual({ state: 'not-checked', detail: 'not checked' });
   });
 
   test('single-credential agent names the credential kind', () => {
@@ -60,7 +62,7 @@ describe('agentReadiness', () => {
       agentReadiness(
         agent({
           id: 'claude',
-          ready: true,
+          readiness: 'ready',
           credentials: [
             cred({ vendor: 'anthropic', displayName: 'Anthropic', connected: 'api_key' }),
           ],
@@ -70,8 +72,8 @@ describe('agentReadiness', () => {
     expect(
       agentReadiness(
         agent({
-          id: 'copilot',
-          ready: true,
+          id: 'subscription-agent',
+          readiness: 'ready',
           credentials: [
             cred({
               vendor: 'github-copilot',
@@ -86,7 +88,7 @@ describe('agentReadiness', () => {
       agentReadiness(
         agent({
           id: 'claude',
-          ready: true,
+          readiness: 'ready',
           credentials: [cred({ vendor: 'anthropic', installEnv: true })],
         })
       ).detail
@@ -101,7 +103,8 @@ describe('agentReadiness', () => {
       installEnv: true,
     });
     expect(
-      agentReadiness(agent({ id: 'pi', ready: true, credentials: [claudeSubscriptionOnPi] })).detail
+      agentReadiness(agent({ id: 'pi', readiness: 'ready', credentials: [claudeSubscriptionOnPi] }))
+        .detail
     ).toBe('using install env');
   });
 
@@ -110,7 +113,7 @@ describe('agentReadiness', () => {
       agentReadiness(
         agent({
           id: 'pi-bedrock-only',
-          ready: true,
+          readiness: 'ready',
           credentials: [
             cred({ vendor: 'amazon-bedrock', kinds: ['ambient'], ambientConfigured: true }),
           ],
@@ -122,7 +125,7 @@ describe('agentReadiness', () => {
   test('multi-credential agent counts usable backends (connected + env + ambient)', () => {
     const pi = agent({
       id: 'pi',
-      ready: true,
+      readiness: 'ready',
       credentials: [
         cred({ vendor: 'anthropic', connected: 'api_key' }),
         cred({ vendor: 'openrouter', installEnv: true }),
@@ -136,7 +139,7 @@ describe('agentReadiness', () => {
   test('multi-credential agent with one usable backend uses singular', () => {
     const pi = agent({
       id: 'pi',
-      ready: true,
+      readiness: 'ready',
       credentials: [cred({ vendor: 'anthropic', connected: 'api_key' }), cred({ vendor: 'groq' })],
     });
     expect(agentReadiness(pi).detail).toBe('1 backend connected');
@@ -147,7 +150,7 @@ describe('providerOptionHint', () => {
   const agents = [
     agent({
       id: 'pi',
-      ready: true,
+      readiness: 'ready',
       credentials: [
         cred({ vendor: 'anthropic', connected: 'api_key' }),
         cred({ vendor: 'openrouter', connected: 'api_key' }),
@@ -157,18 +160,18 @@ describe('providerOptionHint', () => {
     agent({ id: 'codex', credentials: [cred({ vendor: 'openai' })] }),
     agent({
       id: 'claude',
-      ready: true,
+      readiness: 'ready',
       credentials: [cred({ vendor: 'anthropic', connected: 'api_key' })],
     }),
-    agent({ id: 'opencode', catalog: 'dynamic' }),
+    dynamicAgent('dynamic-agent'),
   ];
 
   test('multi-backend ready agent gets a backend count suffix', () => {
     expect(providerOptionHint(agents, 'pi')).toBe(' — 2 backends connected');
   });
 
-  test('agent without any usable credential gets "no credential"', () => {
-    expect(providerOptionHint(agents, 'codex')).toBe(' — no credential');
+  test('agent without any visible credential reads "not checked"', () => {
+    expect(providerOptionHint(agents, 'codex')).toBe(' — not checked');
   });
 
   test('single-credential ready agent gets no suffix (no extra signal needed)', () => {
@@ -176,11 +179,11 @@ describe('providerOptionHint', () => {
   });
 
   test('dynamic agents and unknown ids get no suffix', () => {
-    expect(providerOptionHint(agents, 'opencode')).toBe('');
+    expect(providerOptionHint(agents, 'dynamic-agent')).toBe('');
     expect(providerOptionHint(agents, 'nope')).toBe('');
   });
 
-  test('undefined agents data (401/solo) → no suffix', () => {
+  test('undefined agents data (401 or error) → no suffix', () => {
     expect(providerOptionHint(undefined, 'pi')).toBe('');
   });
 });
@@ -237,15 +240,10 @@ describe('filterCredentials', () => {
 });
 
 describe('modelCountByBackend', () => {
-  test('counts pi catalog models per backend; undefined catalog → empty map', () => {
-    const model = (provider: string, id: string): PiModelInfo => ({
-      ref: `${provider}/${id}`,
-      provider,
-      id,
-      name: id,
-      reasoning: false,
-      cost: { input: 1, output: 2 },
-      contextWindow: 100000,
+  test('counts Pi models per backend id prefix; undefined listing → empty map', () => {
+    const model = (provider: string, id: string): ProviderModel => ({
+      id: `${provider}/${id}`,
+      label: id,
     });
     const counts = modelCountByBackend([model('groq', 'a'), model('groq', 'b'), model('xai', 'c')]);
     expect(counts.get('groq')).toBe(2);
@@ -285,5 +283,18 @@ describe('unconsumedConnectionNote', () => {
   test('a consumed or absent connection has no note', () => {
     expect(unconsumedConnectionNote(cred({ vendor: 'anthropic', connected: 'oauth' }))).toBeNull();
     expect(unconsumedConnectionNote(cred({ vendor: 'anthropic' }))).toBeNull();
+  });
+});
+
+describe('modelRefBackend', () => {
+  test('extracts the backend prefix of backend/model refs', () => {
+    expect(modelRefBackend('groq/llama-4')).toBe('groq');
+    expect(modelRefBackend('openrouter/qwen/qwen3-coder')).toBe('openrouter');
+  });
+
+  test('no slash, leading slash, or empty → null', () => {
+    expect(modelRefBackend('sonnet')).toBeNull();
+    expect(modelRefBackend('/oops')).toBeNull();
+    expect(modelRefBackend('')).toBeNull();
   });
 });

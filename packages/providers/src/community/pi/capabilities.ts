@@ -31,7 +31,7 @@ export const PI_CAPABILITIES: ProviderCapabilities = {
   structuredOutputCorrection: 'fresh-session',
   requiresAllPropertiesRequired: false, // best-effort providers never reject schemas at API level
   envInjection: true,
-  costControl: false, // no maxBudgetUsd translation — the executor warns and drops it
+  costControl: false, // no maxBudgetUsd translation — a node that sets it is refused before it runs
   costReporting: true, // event-bridge maps usage.cost.total — uncappable, but every turn is priced
   tokenReporting: true,
   stopReasonReporting: true,

@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { createWorkflowDeps } from './store-adapter';
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -50,6 +50,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -138,6 +139,27 @@ describe('resolveRunWorkflow', () => {
     if (result.ok) expect(result.workflow.description).toBe('Legacy live graph');
   });
 
+  test('continues a run whose command file is empty, captured or not', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-resolve-empty-command-')));
+    const source = join(root, 'source');
+    await mkdir(join(source, '.archon', 'workflows'), { recursive: true });
+    await mkdir(join(source, '.archon', 'commands'), { recursive: true });
+    await writeFile(
+      join(source, '.archon', 'workflows', 'continued.yaml'),
+      'name: continued\ndescription: d\nnodes:\n  - id: plan\n    command: plan\n'
+    );
+    await writeFile(join(source, '.archon', 'commands', 'plan.md'), '');
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: join(root, 'capture'),
+    });
+
+    for (const run of [makeRun({ metadata: capturedMetadata(capture) }), makeRun()]) {
+      const result = await resolveRunWorkflow(workflowDeps(), run, source, {});
+      expect(result.ok).toBe(true);
+    }
+  });
+
   test('refuses a non-exact legacy workflow with a suggestion', async () => {
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-exact-legacy-run-')));
     await writeWorkflow(root, 'Exact name only');
@@ -168,29 +190,44 @@ describe('resolveRunWorkflow', () => {
     }
   });
 
-  test('refuses the run when its config fails to load', async () => {
+  // chmod cannot make a file unreadable on Windows.
+  test.skipIf(process.platform === 'win32')(
+    'a workflow file discovery cannot read is a fault, not a YAML problem',
+    async () => {
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-unreadable-legacy-run-')));
+      await writeWorkflow(root, 'Legacy live graph');
+      const file = join(root, '.archon', 'workflows', 'continued.yaml');
+      await chmod(file, 0o000);
+      try {
+        await expect(resolveRunWorkflow(workflowDeps(), makeRun(), root, {})).rejects.toThrow(
+          'could not finish reading its workflows'
+        );
+      } finally {
+        await chmod(file, 0o644);
+      }
+    }
+  );
+
+  test('lets a config load failure propagate as a fault', async () => {
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-config-error-run-')));
     await writeWorkflow(root, 'Legacy live graph');
     const configError = new Error(
       `Invalid model binding config in '${join(root, '.archon', 'config.yaml')}': tiers.medium.thinking`
     );
 
-    const result = await resolveRunWorkflow(
-      {
-        ...workflowDeps(),
-        loadConfig: async () => {
-          throw configError;
+    await expect(
+      resolveRunWorkflow(
+        {
+          ...workflowDeps(),
+          loadConfig: async () => {
+            throw configError;
+          },
         },
-      },
-      makeRun(),
-      root,
-      {}
-    );
-
-    expect(result).toEqual({
-      ok: false,
-      message: `Failed to load workflows: ${configError.message}`,
-    });
+        makeRun(),
+        root,
+        {}
+      )
+    ).rejects.toBe(configError);
   });
 
   test('reports a missing legacy workflow', async () => {
@@ -202,7 +239,7 @@ describe('resolveRunWorkflow', () => {
     if (!result.ok) {
       expect(result.message).toStartWith('Workflow `continued` for run run-1 was not found.');
       expect(result.message).toContain('Did you mean:');
-      expect(result.message).toEndWith('Use /workflow list to check available workflows.');
+      expect(result.message).toEndWith('Use archon workflow list to check available workflows.');
     }
   });
 
@@ -216,4 +253,20 @@ describe('resolveRunWorkflow', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain('Use /archon-workflow list');
   });
+});
+
+test('a run whose files retention retired gets a message naming retention, not the live workflow', async () => {
+  const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'resolve-retired-')));
+  // A live definition the run would otherwise resolve to, since it recorded no source.
+  await writeWorkflow(cwd, 'live');
+  const result = await resolveRunWorkflow(
+    workflowDeps(),
+    makeRun({ status: 'failed', files_retired_at: new Date(0) }),
+    cwd,
+    { formatWorkflowCommand: command => `archon workflow ${command}` }
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.message).toMatch(/run-file retention/i);
+  expect(result.sourceError).toBeUndefined();
 });

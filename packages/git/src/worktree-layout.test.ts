@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { homedir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
+
+// Resolved like getArchonHome resolves it, so the expectations hold on Windows too.
+const CUSTOM_HOME = resolve('/custom/archon');
 import { saveEnvironment } from './test-fixtures/environment';
 import { clearLogger, git, mockLogger, repo } from './test-fixtures/git-harness';
 
@@ -31,10 +34,10 @@ describe('git utilities', () => {
     });
 
     test('uses ARCHON_HOME for the workspace-scoped base (local non-Docker)', () => {
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
       const result = git.getWorktreeBase(repo('/workspace/my-repo'));
       expect(result).toEqual({
-        base: join('/custom/archon', 'workspaces', '_local', 'my-repo', 'worktrees'),
+        base: join(CUSTOM_HOME, 'workspaces', '_local', 'my-repo', 'worktrees'),
         layout: 'workspace-scoped',
       });
     });
@@ -68,11 +71,11 @@ describe('git utilities', () => {
     });
 
     test('workspace-scoped path honors ARCHON_HOME override', () => {
-      process.env.ARCHON_HOME = join('/', 'custom', 'archon');
-      const repoPath = join('/', 'custom', 'archon', 'workspaces', 'acme', 'widget', 'source');
+      process.env.ARCHON_HOME = CUSTOM_HOME;
+      const repoPath = join(CUSTOM_HOME, 'workspaces', 'acme', 'widget', 'source');
       const result = git.getWorktreeBase(repo(repoPath));
       expect(result).toEqual({
-        base: join('/', 'custom', 'archon', 'workspaces', 'acme', 'widget', 'worktrees'),
+        base: join(CUSTOM_HOME, 'workspaces', 'acme', 'widget', 'worktrees'),
         layout: 'workspace-scoped',
       });
     });

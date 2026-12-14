@@ -1,28 +1,27 @@
 /**
  * Native schedules: a timer the operating system owns that runs one Archon command at an
  * interval, as the installing user, with exactly `ARCHON_HOME` and the installing shell's
- * `PATH`. Ownership, idempotency, rollback and status are decided here once; each backend
+ * `PATH`, and a keyed job's launch key. Ownership, idempotency, rollback and status are decided here once; each backend
  * only renders its scheduler's files, reads them back for `trigger check`, and drives its
  * scheduler's CLI.
  */
 import { execFile } from 'node:child_process';
-import {
-  link,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  stat,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { link, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
 
 const LABEL_PREFIX = 'com.archon.trigger.';
+
+/**
+ * The environment variable a keyed job's definition sets to its launch key, so a process can
+ * tell it was started by that definition: a hand-started copy of its command lacks it.
+ */
+export const SCHEDULE_KEY_ENV = 'ARCHON_SCHEDULE_KEY';
 
 export interface NativeScheduleConfig {
   id: string;
@@ -38,8 +37,14 @@ export interface NativeScheduleConfig {
   };
   /** 'log' appends stdout and stderr to the job's log file; 'discard' drops them. */
   output: 'log' | 'discard';
-  /** The command a refused reinstall tells the operator to run; not part of the job. */
+  /**
+   * Whether the definition carries a launch key (`ScheduledJob.key`) in its environment, as
+   * `SCHEDULE_KEY_ENV`. An unkeyed job renders as it always has.
+   */
+  keyed: boolean;
+  /** The commands a refused reinstall tells the operator to run, in order; not part of the job. */
   removeCommand: string;
+  installCommand: string;
 }
 
 /** What status and remove need: they work from a file that no longer has a schedule. */
@@ -49,9 +54,24 @@ export type NativeScheduleTarget = Pick<NativeScheduleConfig, 'id' | 'archonHome
 export interface ScheduledJob extends NativeScheduleConfig {
   label: string;
   log: string;
+  /**
+   * A keyed job's launch key: its label and a digest of everything the definition makes the
+   * scheduler run. Deterministic, so an identical definition renders identical files and
+   * install stays idempotent, while any change to the definition gives it another key.
+   */
+  key?: string;
 }
 
-export interface NativeScheduleStatus {
+/**
+ * The executable the job runs, from its recorded command; `null` when that file is missing or
+ * unreadable. `executableMissing`: it no longer exists, so the scheduler cannot start the job,
+ * as when it was installed by a versioned path an upgrade deleted.
+ */
+export type ScheduledExecutable =
+  | { executable: null; executableMissing: false }
+  | { executable: string; executableMissing: boolean };
+
+export type NativeScheduleStatus = ScheduledExecutable & {
   /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
   path: string;
   /** The scheduler has the job loaded and will fire it. */
@@ -59,7 +79,9 @@ export interface NativeScheduleStatus {
   log: string;
   /** The log's last write; `null` until the job has written to it. */
   lastRunAt: string | null;
-}
+  /** The interval the definition file holds; `null` when it is not a file Archon wrote. */
+  intervalSeconds: number | null;
+};
 
 export type RunCommand = (executable: string, args: readonly string[]) => Promise<void>;
 
@@ -85,6 +107,10 @@ export interface OwnedFile {
 export interface InstalledJob {
   archonHome: string;
   programArguments: string[];
+  /** The PATH the job runs with; absent from a job installed before PATH was recorded. */
+  path?: string;
+  /** The launch key, on a keyed job. */
+  key?: string;
 }
 
 /** One installed job, as its files on disk say; `unreadable` when the file is not one a backend wrote. */
@@ -101,6 +127,10 @@ export interface ScheduleBackend {
   scheduler: string;
   /** Every file the job owns; the first is its definition. */
   filePaths(label: string): readonly [string, ...string[]];
+  /** The owned file that records the job's command and ARCHON_HOME, and how to read it back. */
+  recorded: { path(label: string): string; read(contents: string): InstalledJob | undefined };
+  /** The owned file that records the job's interval in seconds, and how to read it back. */
+  interval: { path(label: string): string; read(contents: Buffer): number | undefined };
   /** The same paths as `filePaths`, in order. Throws for a job the scheduler cannot express. */
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
@@ -133,6 +163,13 @@ export function scheduleLabel(id: string): string {
     );
   }
   return `${LABEL_PREFIX}${id}`;
+}
+
+/** The id `scheduleLabel` made `label` from, so a listed job is removed by what was listed. */
+export function scheduleId(label: string): string {
+  if (!label.startsWith(LABEL_PREFIX))
+    throw new Error(`'${label}' is not a native schedule label Archon wrote`);
+  return label.slice(LABEL_PREFIX.length);
 }
 
 /**
@@ -171,7 +208,28 @@ export function scheduledJob(
   ) {
     throw new Error('Native schedule intervalSeconds must be a positive integer');
   }
-  return { ...config, label, log: scheduleLogPath(config.archonHome, label, platform) };
+  const key = config.keyed
+    ? `${label}:${createHash('sha256')
+        .update(
+          JSON.stringify([
+            config.programArguments,
+            config.workingDirectory,
+            config.archonHome,
+            config.path,
+            config.schedule.intervalSeconds,
+            config.schedule.runAtLoad,
+            config.output,
+          ])
+        )
+        .digest('hex')
+        .slice(0, 32)}`
+    : undefined;
+  return {
+    ...config,
+    label,
+    log: scheduleLogPath(config.archonHome, label, platform),
+    ...(key === undefined ? {} : { key }),
+  };
 }
 
 function defaultRunCommand(): RunCommand {
@@ -203,7 +261,13 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
   return backend;
 }
 
-function shellQuote(value: string): string {
+/**
+ * One argument of a command the operator is told to run, in the shell of `platform`. Windows
+ * gets PowerShell single quotes, in which `$` and backticks are literal and `'` is doubled;
+ * double quotes would expand a `$team` in the path. POSIX shells get single quotes.
+ */
+export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return `'${value.replaceAll("'", "''")}'`;
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
@@ -213,7 +277,7 @@ function scheduleByHand(job: ScheduledJob, reason: string): NativeScheduleUnsupp
     `cd ${shellQuote(job.workingDirectory)} &&`,
     `ARCHON_HOME=${shellQuote(job.archonHome)}`,
     `PATH=${shellQuote(job.path)}`,
-    ...job.programArguments.map(shellQuote),
+    ...job.programArguments.map(argument => shellQuote(argument)),
   ].join(' ');
   return new NativeScheduleUnsupportedError(
     `This host has no scheduler Archon can install a timer with (${reason}). ` +
@@ -268,12 +332,38 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The installed job differs from the one rendered now, often because PATH changed. */
-function differentConfiguration(path: string, removeCommand: string): Error {
+/**
+ * The installed file at `path` differs from the one rendered now; install explains it.
+ * `existing` holds the installed files the comparison read, so the refusal can name what the
+ * installed job recorded without reading it again.
+ */
+class DifferentConfiguration extends Error {
+  constructor(
+    readonly path: string,
+    readonly existing: ReadonlyMap<string, Buffer> = new Map()
+  ) {
+    super(`An existing native schedule file differs: ${path}`);
+  }
+}
+
+/**
+ * The refusal of a job that differs from the installed one, often because PATH changed or
+ * ARCHON_HOME resolves to another path, such as a symlink and the home it points at.
+ * `installedHome` is what the installed job recorded.
+ */
+function differentConfiguration(
+  path: string,
+  job: ScheduledJob,
+  installedHome: string | undefined
+): Error {
+  const homes =
+    installedHome === undefined
+      ? ''
+      : `It was installed with ARCHON_HOME ${installedHome}; this install would record ${job.archonHome}. `;
   return new Error(
-    `Refusing to replace an existing native schedule with different configuration: ${path}. ` +
-      "The job records the installing shell's PATH, so a different PATH or an upgrade changes it. " +
-      `Remove it (\`${removeCommand}\`), then install it again from the shell whose PATH the job should use.`
+    `Refusing to replace an existing native schedule with different configuration: ${path}. ${homes}` +
+      "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH, an ARCHON_HOME that resolves to another path (a symlink rather than its target) or an upgrade changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. " +
+      `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`) from the shell whose PATH and ARCHON_HOME the job should use.`
   );
 }
 
@@ -287,7 +377,7 @@ async function readExisting(path: string): Promise<Buffer | undefined> {
 }
 
 /** Exclusive create; `false` when an identical file got there first. */
-async function createOwnedFile(file: OwnedFile, removeCommand: string): Promise<boolean> {
+async function createOwnedFile(file: OwnedFile): Promise<boolean> {
   const contents = Buffer.from(file.contents);
   const temporaryPath = `${file.path}.${crypto.randomUUID()}.tmp`;
   await writeFile(temporaryPath, contents, { flag: 'wx', mode: 0o600 });
@@ -297,7 +387,7 @@ async function createOwnedFile(file: OwnedFile, removeCommand: string): Promise<
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') throw error;
     if (!(await readFile(file.path)).equals(contents)) {
-      throw differentConfiguration(file.path, removeCommand);
+      throw new DifferentConfiguration(file.path);
     }
     return false;
   } finally {
@@ -313,19 +403,22 @@ async function unlinkAll(paths: readonly string[]): Promise<void> {
  * Refuses before writing anything when an existing file differs, then creates the missing
  * ones. Returns the paths this call created, which are the only ones a rollback may delete.
  */
-async function writeOwnedFiles(files: OwnedFile[], removeCommand: string): Promise<string[]> {
+async function writeOwnedFiles(files: OwnedFile[]): Promise<string[]> {
   const missing: OwnedFile[] = [];
+  const existing = new Map<string, Buffer>();
   for (const file of files) {
-    const existing = await readExisting(file.path);
-    if (existing === undefined) missing.push(file);
-    else if (!existing.equals(Buffer.from(file.contents))) {
-      throw differentConfiguration(file.path, removeCommand);
-    }
+    const contents = await readExisting(file.path);
+    if (contents === undefined) missing.push(file);
+    else existing.set(file.path, contents);
   }
+  const differs = files.find(
+    file => existing.get(file.path)?.equals(Buffer.from(file.contents)) === false
+  );
+  if (differs) throw new DifferentConfiguration(differs.path, existing);
   const created: string[] = [];
   try {
     for (const file of missing) {
-      if (await createOwnedFile(file, removeCommand)) created.push(file.path);
+      if (await createOwnedFile(file)) created.push(file.path);
     }
   } catch (error) {
     await unlinkAll(created);
@@ -343,6 +436,26 @@ async function existingPaths(paths: readonly string[]): Promise<string[]> {
 }
 
 /**
+ * The job and the files install would write, without touching the host: throws, as install
+ * does, for a job this host's scheduler cannot express.
+ */
+function renderNativeSchedule(config: NativeScheduleConfig, options: NativeScheduleOptions) {
+  const platform = options.platform ?? process.platform;
+  const job = scheduledJob(config, platform);
+  const backend = backendFor(platform, job.archonHome, options);
+  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
+  return { job, backend, files: backend.render(job) };
+}
+
+/** Throws why install would refuse `config` before it reaches the scheduler; changes nothing. */
+export function checkNativeSchedule(
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): void {
+  renderNativeSchedule(config, options);
+}
+
+/**
  * Idempotent: an identical, loaded job is left alone, an identical job the scheduler has not
  * loaded is loaded, and a different one is refused with the remove command.
  */
@@ -350,11 +463,7 @@ export async function installNativeSchedule(
   config: NativeScheduleConfig,
   options: NativeScheduleOptions = {}
 ): Promise<{ path: string; log: string }> {
-  const platform = options.platform ?? process.platform;
-  const job = scheduledJob(config, platform);
-  const backend = backendFor(platform, job.archonHome, options);
-  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
-  const files = backend.render(job);
+  const { job, backend, files } = renderNativeSchedule(config, options);
   if (backend.probe) {
     try {
       await backend.probe();
@@ -366,7 +475,15 @@ export async function installNativeSchedule(
   // Schedulers append to the log but do not create its directory.
   await mkdir(dirname(job.log), { recursive: true, mode: 0o700 });
   for (const file of files) await mkdir(dirname(file.path), { recursive: true, mode: 0o700 });
-  const created = await writeOwnedFiles(files, config.removeCommand);
+  let created: string[];
+  try {
+    created = await writeOwnedFiles(files);
+  } catch (error) {
+    if (!(error instanceof DifferentConfiguration)) throw error;
+    const recorded = error.existing.get(backend.recorded.path(job.label));
+    const installedHome = recorded && backend.recorded.read(recorded.toString('utf8'))?.archonHome;
+    throw differentConfiguration(error.path, job, installedHome);
+  }
   const result = { path: files[0].path, log: job.log };
   if (created.length === 0 && (await backend.isRegistered(job.label))) return result;
 
@@ -384,6 +501,17 @@ export async function inspectNativeSchedule(
   target: NativeScheduleTarget,
   options: NativeScheduleOptions = {}
 ): Promise<NativeScheduleStatus | undefined> {
+  return (await inspectInstalledSchedule(target, options))?.status;
+}
+
+/**
+ * The job as `inspectNativeSchedule` reports it, with what its recorded definition says
+ * (`job`, `undefined` when that file is missing or is not one Archon wrote), read once.
+ */
+export async function inspectInstalledSchedule(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<{ status: NativeScheduleStatus; job: InstalledJob | undefined } | undefined> {
   const backend = requireBackend(target, options);
   const label = scheduleLabel(target.id);
   const paths = backend.filePaths(label);
@@ -395,7 +523,49 @@ export async function inspectNativeSchedule(
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  return { path: paths[0], registered: await backend.isRegistered(label), log, lastRunAt };
+  const job = await recordedJob(backend, label);
+  const executable = job?.programArguments[0];
+  return {
+    status: {
+      path: paths[0],
+      registered: await backend.isRegistered(label),
+      log,
+      lastRunAt,
+      intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,
+      ...(executable
+        ? { executable, executableMissing: !(await pathExists(executable)) }
+        : { executable: null, executableMissing: false }),
+    },
+    job,
+  };
+}
+
+async function recordedJob(
+  backend: ScheduleBackend,
+  label: string
+): Promise<InstalledJob | undefined> {
+  const recorded = await readExisting(backend.recorded.path(label));
+  return recorded && backend.recorded.read(recorded.toString('utf8'));
+}
+
+/** The launch key the installed definition of `target` carries; undefined when it has none. */
+export async function installedScheduleKey(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<string | undefined> {
+  return (await recordedJob(requireBackend(target, options), scheduleLabel(target.id)))?.key;
+}
+
+/** ENOENT and ENOTDIR mean the path is gone; any other failure is not an answer. */
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
 
 /**
@@ -408,6 +578,16 @@ export function nativeScheduleDefinition(
 ): string | undefined {
   const backend = backendFor(options.platform ?? process.platform, target.archonHome, options);
   return backend?.filePaths(scheduleLabel(target.id))[0];
+}
+
+/** The interval an installed job fires at, as its scheduler's files record it; undefined when unreadable. */
+export async function installedScheduleInterval(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<number | undefined> {
+  const { interval } = requireBackend(target, options);
+  const contents = await readExisting(interval.path(scheduleLabel(target.id)));
+  return contents === undefined ? undefined : interval.read(contents);
 }
 
 /** Removes the job and the files install created; keeps the log. `false` when not installed. */
@@ -426,6 +606,41 @@ export async function removeNativeSchedule(
 }
 
 /**
+ * Replaces the installed job `target` with `config`'s, which may have another id. When the
+ * install fails, the old job's files are put back, unloaded, so the job stays listed: a
+ * later replace finds it again, rather than a timer that is simply gone.
+ */
+export async function replaceNativeSchedule(
+  target: NativeScheduleTarget,
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): Promise<void> {
+  const backend = requireBackend(target, options);
+  const label = scheduleLabel(target.id);
+  const old: [string, Buffer][] = [];
+  for (const path of backend.filePaths(label)) {
+    const contents = await readExisting(path);
+    if (contents !== undefined) old.push([path, contents]);
+  }
+  // The removal and the install are one step to recover from: a failure anywhere after the
+  // old job starts going puts its files back.
+  try {
+    if (old.length > 0) {
+      await backend.unregister(label);
+      for (const [path] of old) await unlink(path);
+    }
+    // No `afterRemove`: registering the new job reloads the scheduler itself.
+    await installNativeSchedule(config, options);
+  } catch (error) {
+    for (const [path, contents] of old) await writeFile(path, contents, { mode: 0o600 });
+    throw new Error(
+      `${errorMessage(error)} The timer it replaces is unloaded and its files are kept, so running the same command again replaces it.`,
+      { cause: error }
+    );
+  }
+}
+
+/**
  * The jobs installed for `archonHome`, read from their files, plus any Archon job file that
  * cannot be read, whose home is unknown. None on a platform Archon has no scheduler for:
  * nothing can be installed there.
@@ -437,15 +652,12 @@ export async function listNativeSchedules(
   const platform = options.platform ?? process.platform;
   const backend = backendFor(platform, archonHome, options);
   if (!backend) return [];
-  // ARCHON_HOME is taken as written, so another spelling of the same directory (a trailing
-  // slash, a symlink) is the same install. Compare the directory, not the text.
-  const { resolve } = platform === 'win32' ? win32 : posix;
-  // A home that no longer exists has no real path; its resolved text is all there is.
-  const identity = (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
-  const home = await identity(archonHome);
+  // A job records ARCHON_HOME as resolved when it was installed (earlier releases recorded it as spelled), so
+  // another path to the same home (a symlink) is the same install: compare identities, not text.
+  const home = archonHomeIdentity(archonHome);
   const installed: InstalledSchedule[] = [];
   for (const entry of await backend.installed())
-    if (!('archonHome' in entry) || (await identity(entry.archonHome)) === home)
+    if (!('archonHome' in entry) || archonHomeIdentity(entry.archonHome) === home)
       installed.push(entry);
   return installed;
 }

@@ -32,14 +32,17 @@ const liveWork = {
 } satisfies Record<string, { start: MessageChunk; end: MessageChunk }>;
 
 // The fallback makes the old unbounded exemption fail an assertion without hanging the test.
-async function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
+async function waitForAbort(
+  signal: AbortSignal | undefined,
+  fallbackMs = idleTimeout * 5
+): Promise<void> {
   await new Promise<void>(resolve => {
     const finish = (): void => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', finish);
       resolve();
     };
-    const timer = setTimeout(finish, idleTimeout * 5);
+    const timer = setTimeout(finish, fallbackMs);
     signal?.addEventListener('abort', finish, { once: true });
     if (signal?.aborted) finish();
   });
@@ -57,13 +60,14 @@ describe('post-result turn settlement timeout', () => {
   async function run(
     kind: 'agent' | 'loop',
     sendQuery: IAgentProvider['sendQuery'],
-    structured = false
+    structured = false,
+    idle = idleTimeout
   ) {
     const store = createMockStore();
     const base = {
       id: 'work',
       provider: 'codex',
-      idle_timeout: idleTimeout,
+      idle_timeout: idle,
       retry: { max_attempts: 0 },
       ...(structured
         ? {
@@ -81,7 +85,7 @@ describe('post-result turn settlement timeout', () => {
         : {
             ...base,
             kind,
-            loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 1, fresh_context: false },
+            loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 1, fresh_context: false },
           };
     await executeDagWorkflow(
       dagOptions({
@@ -91,6 +95,7 @@ describe('post-result turn settlement timeout', () => {
           getAgentProvider: () => ({
             sendQuery,
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: () => 'codex',
             getCapabilities: mockCodexCapabilities,
           }),
@@ -106,7 +111,7 @@ describe('post-result turn settlement timeout', () => {
   for (const kind of ['agent', 'loop'] as const) {
     it(`${kind}: settles after a housekeeping heartbeat`, async () => {
       const store = await run(kind, async function* () {
-        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+        yield { type: 'result', text: 'Done.' };
         yield { type: 'heartbeat' };
         yield { type: 'settled' };
       });
@@ -114,6 +119,49 @@ describe('post-result turn settlement timeout', () => {
         []
       );
       expect(store.completeWorkflowRun).toHaveBeenCalled();
+    });
+
+    // Real timers, so the watchdog's tick is the whole budget: the wait spans a tick, and
+    // admission lands mid-tick so charging that whole tick would fire before the result.
+    const slotTimeout = 300;
+    const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+
+    it(`${kind}: counts silence from admission, not from queueing`, async () => {
+      const store = await run(
+        kind,
+        async function* (_prompt, _cwd, _session, options) {
+          options?.onAdmission?.({ ...slot, state: 'waiting' });
+          await Bun.sleep(slotTimeout * 1.5);
+          options?.onAdmission?.({ ...slot, state: 'admitted' });
+          await Bun.sleep(slotTimeout * 0.75);
+          yield { type: 'result', text: 'Done.' };
+          yield { type: 'settled' };
+        },
+        false,
+        slotTimeout
+      );
+      expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual(
+        []
+      );
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+    });
+
+    it(`${kind}: times out silence after a wait for a slot`, async () => {
+      const store = await run(
+        kind,
+        async function* (_prompt, _cwd, _session, options) {
+          options?.onAdmission?.({ ...slot, state: 'waiting' });
+          await Bun.sleep(slotTimeout * 1.5);
+          options?.onAdmission?.({ ...slot, state: 'admitted' });
+          await waitForAbort(options?.abortSignal, slotTimeout * 5);
+          if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
+        },
+        false,
+        slotTimeout
+      );
+      const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+      expect(failure?.data?.failure_kind).toBe('timeout');
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     });
   }
 
@@ -130,6 +178,7 @@ describe('post-result turn settlement timeout', () => {
               getType: () => 'codex',
               getCapabilities: mockCodexCapabilities,
               checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+              listModels: async () => ({ state: 'unsupported' as const }),
               async *sendQuery(_prompt, _cwd, _session, options) {
                 if (result === 'second') {
                   yield { type: 'result', structuredOutput: { ok: true } };
@@ -186,8 +235,7 @@ describe('post-result turn settlement timeout', () => {
       for (const output of ['prose', 'silent', 'structured'] as const) {
         it(`${kind}: rejects ${transport} settlement without a result (${output})`, async () => {
           const sendQuery: IAgentProvider['sendQuery'] = async function* () {
-            if (output === 'prose')
-              yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+            if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
             yield { type: 'settled' };
           };
           const pair = streamPair();
@@ -200,6 +248,7 @@ describe('post-result turn settlement timeout', () => {
                       getType: () => 'codex',
                       getCapabilities: mockCodexCapabilities,
                       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+                      listModels: async () => ({ state: 'unsupported' as const }),
                       sendQuery,
                     }),
                   },
@@ -227,7 +276,8 @@ describe('post-result turn settlement timeout', () => {
     }
 
     for (const [work, chunks] of Object.entries(liveWork)) {
-      for (const wake of ['running', 'work start', 'running and work start'] as const) {
+      // One wake of each kind; awaitingTurnSettlement's own conformance table covers combinations.
+      for (const wake of ['running', 'work start'] as const) {
         it(`${kind}: rejects settlement using a result before the latest wake (${work}, ${wake})`, async () => {
           const store = await run(
             kind,
@@ -235,7 +285,7 @@ describe('post-result turn settlement timeout', () => {
               if (wake === 'running') yield chunks.start;
               yield {
                 type: 'result',
-                text: 'Done. <promise>COMPLETE</promise>',
+                text: 'Done.',
                 structuredOutput: { ok: true },
               };
               if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
@@ -262,7 +312,7 @@ describe('post-result turn settlement timeout', () => {
             await waitForAbort(options?.abortSignal);
             aborted = options?.abortSignal?.aborted ?? false;
             yield chunks.end;
-            yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+            yield { type: 'result', text: 'Done.' };
             yield { type: 'settled' };
           });
           expect(aborted).toBe(false);
@@ -282,8 +332,7 @@ describe('post-result turn settlement timeout', () => {
             kind,
             async function* (_prompt, _cwd, _session, options) {
               yield chunks.start;
-              if (output === 'prose')
-                yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+              if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
               yield {
                 type: 'result',
                 structuredOutput:
@@ -321,7 +370,7 @@ describe('post-result turn settlement timeout', () => {
           await waitForAbort(options?.abortSignal);
           aborted = options?.abortSignal?.aborted ?? false;
           yield chunks.end;
-          yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'Done.' };
           yield { type: 'result' };
           yield { type: 'settled' };
         });
@@ -332,7 +381,7 @@ describe('post-result turn settlement timeout', () => {
       it(`${kind}: succeeds when ${work} ends and the turn settles after a result`, async () => {
         const store = await run(kind, async function* () {
           yield chunks.start;
-          yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'Done.' };
           yield { type: 'result' };
           await Bun.sleep(5);
           yield chunks.end;

@@ -1,252 +1,144 @@
 import {
-  RealDetachedRunOwnerUnavailableError,
   setSessionUserId,
-  setRequireRunIdentity,
-  makeUser,
+  setDistinctUsers,
   mockFindOrCreateUser,
-  realGetUserById,
-  mockGetUserById,
+  mockSignalWorkflowWait,
   mockGetWorkflowRun,
+  mockUpdateWorkflowRunMetadataIfRunning,
   mockCancelWorkflowRun,
   mockGetConversationById,
   mockHandleMessage,
   type MockWorkflowRun,
-  mockDeleteWorkflowRun,
-  mockResolveApprovalGate,
-  mockResolveAndCancelApprovalGate,
-  mockFindChildRuns,
-  mockSignalWorkflowWait,
   mockResolveRunWorkflow,
-  mockReclaimContainerEnv,
+  realResolveRunWorkflow,
   mockRequestDetachedRunStop,
   mockHydrateResumableRun,
   mockExecuteWorkflow,
   MOCK_RUNNING_RUN,
-  MOCK_COMPLETED_RUN,
   MOCK_FAILED_RUN,
-  MOCK_PENDING_RUN,
   makeApp,
   MOCK_PAUSED_RUN,
+  TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
 import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
-import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import type { RunActor } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
-import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import * as resumeService from '../services/workflow-resume-service';
 
-// ---------------------------------------------------------------------------
-// Tests: POST /api/workflows/runs/:runId/cancel
-// ---------------------------------------------------------------------------
+const STALLED_CALL = {
+  streamId: 'stream',
+  nodeId: 'review',
+  provider: 'codex',
+  toolCallId: 'tool',
+  name: 'bash',
+  startedAt: '2026-12-03T00:00:00.000Z',
+  lastProgressAt: '2026-12-03T00:00:00.000Z',
+  raisedAt: '2026-12-03T00:30:00.000Z',
+  thresholdMs: 1_800_000,
+};
 
-describe('POST /api/workflows/runs/:runId/cancel', () => {
+describe('POST /api/workflows/runs/:runId/end-turn', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
+    mockUpdateWorkflowRunMetadataIfRunning.mockReset();
+    mockUpdateWorkflowRunMetadataIfRunning.mockResolvedValue(true);
     mockCancelWorkflowRun.mockReset();
-    mockCancelWorkflowRun.mockResolvedValue({ cancelled: true });
-    mockFindChildRuns.mockReset();
-    mockFindChildRuns.mockResolvedValue([]);
-    mockRequestDetachedRunStop.mockReset();
-    mockRequestDetachedRunStop.mockImplementation(() =>
-      Promise.reject(new RealDetachedRunOwnerUnavailableError('run', 'ENOENT', 'unreachable'))
-    );
   });
 
-  /** A running run this server process executes: it holds the run's real endpoint. */
-  async function withRunInThisProcess(body: (runId: string) => Promise<void>): Promise<void> {
-    const runId = `api-cancel-${crypto.randomUUID()}`;
-    const owner = await startRunLiveOwner(runId);
-    try {
-      mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, id: runId });
-      await body(runId);
-    } finally {
-      await owner.close();
-    }
-  }
-
-  test('cancels cooperatively a run this server executes', async () => {
-    await withRunInThisProcess(async runId => {
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${runId}/cancel`, {
-        method: 'POST',
-      });
-      expect(response.status).toBe(200);
-
-      const body = (await response.json()) as { success: boolean; message: string };
-      expect(body.success).toBe(true);
-      // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
-      if (process.platform === 'win32') {
-        expect(body.message).toBe('Cancelled workflow: deploy');
-        expect(mockCancelWorkflowRun).toHaveBeenCalledWith(runId, { cancel_reason: 'operator' });
-      } else {
-        expect(body.message).toStartWith('Cancelled workflow: deploy — warning: ');
-        expect(body.message).toContain('untracked background work');
-        expect(mockCancelWorkflowRun).toHaveBeenCalledWith(runId, {
-          cancel_reason: 'operator',
-          reason: expect.stringContaining('untracked background work'),
-          warnings: [expect.stringContaining('untracked background work')],
-        });
-      }
-      expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    });
-  });
-
-  test('reports "nothing to cancel" when the run finished in the cancel TOCTOU window', async () => {
-    // The run passes the status check (running), but cancelWorkflowRun no-ops
-    // because the run reached a terminal state first — the route must not claim
-    // a false "Cancelled" (#1830 I1).
-    await withRunInThisProcess(async runId => {
-      mockCancelWorkflowRun.mockResolvedValue({ cancelled: false });
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${runId}/cancel`, {
-        method: 'POST',
-      });
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as { success: boolean; message: string };
-      expect(body.success).toBe(true);
-      expect(body.message).toContain('nothing to cancel');
-    });
-  });
-
-  test('stops an owner in another process before recording cancelled', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    const order: string[] = [];
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 4242,
-      stop: async () => {
-        order.push('stop');
-        return {
-          warnings: [
-            'Some process still holds node output; it was not signalled. Use lsof on the checkout.',
-          ],
-        };
-      },
-      release: () => undefined,
-    }));
-    mockCancelWorkflowRun.mockImplementationOnce(async () => {
-      order.push('cancel');
-      return { cancelled: true };
-    });
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/cancel', {
-      method: 'POST',
-    });
-
-    expect(response.status).toBe(200);
-    expect(order).toEqual(['stop', 'cancel']);
-    const body = (await response.json()) as { message: string };
-    expect(body.message).toContain(
-      'Some process still holds node output; it was not signalled. Use lsof on the checkout.'
-    );
-    expect(body.message).toContain("Stopped the run's live owner process (pid 4242)");
-  });
-
-  test('returns 409 with the recorded owner facts when no owner answers, run unchanged', async () => {
+  test('records a request without cancelling the run', async () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_RUNNING_RUN,
-      metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
+      metadata: { tool_call_attention: [STALLED_CALL] },
     });
-
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/cancel', {
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
-
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Recorded owner: host build-box, pid 4242.');
-    expect(body.error).toContain('abandon the run');
-    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test('returns 409 when an owner answers but cannot be stopped, run unchanged', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 4242,
-      stop: () => Promise.reject(new Error('process still exists')),
-      release: () => undefined,
-    }));
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/cancel', {
-      method: 'POST',
-    });
-
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Could not stop the live owner of run run-uuid-1 (pid 4242)');
-    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test('cancels a pending run that no process is starting, before it starts', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_PENDING_RUN);
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-3/cancel', {
-      method: 'POST',
-    });
-
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body).toMatchObject({ success: true });
-    expect(body.message).toContain('had not started');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
+    expect(await response.json()).toEqual({
+      success: true,
+      message:
+        'Recorded an end-turn request for review. A live owner ends the observed stall if it is still active.',
+    });
+    expect(mockUpdateWorkflowRunMetadataIfRunning).toHaveBeenCalledTimes(1);
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
-  test('returns 404 when run not found', async () => {
-    mockGetWorkflowRun.mockImplementationOnce(async () => null);
-
+  test('returns 400 when nothing is stalled', async () => {
+    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, metadata: {} });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/unknown-run/cancel', {
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
+    });
+    expect(response.status).toBe(400);
+    expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+  });
+
+  test('returns 409 when the stalled tools changed after the operator looked', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      metadata: { tool_call_attention: [STALLED_CALL, { ...STALLED_CALL, toolCallId: 'tool-2' }] },
+    });
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain('changed since this request was prepared');
+    expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+  });
+
+  test('returns 409 when the run stops before the conditional write', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      metadata: { tool_call_attention: [STALLED_CALL] },
+    });
+    mockUpdateWorkflowRunMetadataIfRunning.mockResolvedValue(false);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
+    });
+    expect(response.status).toBe(409);
+  });
+
+  test('returns 404 for an unknown run', async () => {
+    mockGetWorkflowRun.mockResolvedValue(null);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/unknown/end-turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
     expect(response.status).toBe(404);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
-  });
-
-  test.each(['completed', 'failed', 'cancelled'] as const)(
-    'returns 400 when trying to cancel a %s run',
-    async status => {
-      mockGetWorkflowRun.mockImplementation(async () => ({ ...MOCK_COMPLETED_RUN, status }));
-
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/runs/run-uuid-2/cancel', {
-        method: 'POST',
-      });
-      expect(response.status).toBe(400);
-
-      const body = (await response.json()) as { error: string };
-      expect(body.error).toContain(`status '${status}'`);
-    }
-  );
-
-  test('returns 500 when DB throws during cancel', async () => {
-    await withRunInThisProcess(async runId => {
-      mockCancelWorkflowRun.mockImplementationOnce(async () => {
-        throw new Error('DB locked');
-      });
-
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${runId}/cancel`, {
-        method: 'POST',
-      });
-      expect(response.status).toBe(500);
-
-      const body = (await response.json()) as { error: string };
-      expect(body.error).toContain('Failed to cancel');
-    });
   });
 });
 
 // ---------------------------------------------------------------------------
-// Tests: POST /api/workflows/runs/:runId/resume
+// Tests: how the server continues a resume the `run_resume` operation admitted
+// (`serverContinueRun`). The operation's refusals are the conformance suite's.
 // ---------------------------------------------------------------------------
 
-describe('POST /api/workflows/runs/:runId/resume', () => {
+/** Resume `runId` through the operator table's route, as the Web console does. */
+function resumeThroughApp(app: ReturnType<typeof makeApp>['app'], runId: string) {
+  return app.request('/api/workflows/runs/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ run: runId }),
+  });
+}
+
+describe('POST /api/workflows/runs/resume continues the run on the server', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
     mockGetConversationById.mockReset();
@@ -256,54 +148,30 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     mockExecuteWorkflow.mockClear();
   });
 
-  test('returns 404 when run not found', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-missing/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test('returns 400 with the refusal when the run cannot be resumed', async () => {
-    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, status: 'completed' });
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Cannot resume');
-  });
-
   test('resumes headlessly (no dispatch) when run has no parent_conversation_id (#2008)', async () => {
     mockGetConversationById.mockResolvedValueOnce({
       id: 'conv-uuid-1',
       platform_type: 'cli',
       platform_conversation_id: 'cli-thread',
     });
-    // A CLI-launched run has no parent conversation to dispatch a chat
-    // message through — it now resumes directly, in-process, instead of
-    // being stranded until someone runs the CLI.
+    // A CLI-launched run has no parent conversation to dispatch a chat message through; the
+    // server resumes it directly, in-process.
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-uuid-4',
+      working_path: TEST_WORKTREE,
     });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
-    });
+    const response = await resumeThroughApp(app, 'run-uuid-4');
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Resuming workflow');
+    expect(await response.json()).toEqual({
+      runs: [
+        { runId: MOCK_FAILED_RUN.id, workflowName: MOCK_FAILED_RUN.workflow_name, from: 'failed' },
+      ],
+    });
     expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockGetConversationById).toHaveBeenCalledWith('conv-uuid-1');
-    expect(mockHydrateResumableRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
-    const cwd = mockExecuteWorkflow.mock.calls[0]?.[3];
-    expect(cwd).toBe('/tmp/worktrees/run-uuid-4');
+    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(TEST_WORKTREE);
   });
 
   test('resumes a running run whose owner is gone pinned to the claim it checked', async () => {
@@ -318,15 +186,13 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       ...MOCK_RUNNING_RUN,
       id: runId,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-killed',
+      working_path: TEST_WORKTREE,
       metadata: { execution_claim: 'claim-checked' },
     });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-killed/resume', {
-      method: 'POST',
-    });
+    const response = await resumeThroughApp(app, runId);
     expect(response.status).toBe(200);
-    // The checked claim reaches the store with the live-owner lease the route opened.
+    // The checked claim reaches the store with the live-owner lease the server opened.
     const cursor = mockHydrateResumableRun.mock.calls[0]?.[2];
     expect(cursor?.kind).toBe('ownerless');
     if (cursor?.kind !== 'ownerless') throw new Error('expected an ownerless cursor');
@@ -334,25 +200,78 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(cursor.lease.runId).toBe(runId);
   });
 
-  test('returns 409 with the refusal when the run resource is busy', async () => {
-    const { WorkflowResourceBusyError } = await import('@archon/workflows/store');
+  test('a claim the store refuses comes back as the typed refusal, with its holder and final', async () => {
+    const { WorkflowResourceBusyError, ResumeCheckoutReleasedError } = await import(
+      '@archon/workflows/store'
+    );
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-busy',
+      working_path: TEST_WORKTREE,
     });
     mockHydrateResumableRun.mockRejectedValueOnce(
       new WorkflowResourceBusyError('run-busy', { kind: 'run', id: 'holder' })
     );
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-busy/resume', { method: 'POST' });
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toBe(
-      "Workflow run 'run-busy' cannot resume while resource owner 'holder' has priority."
+    const busy = await resumeThroughApp(app, 'run-busy');
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toEqual({
+      error: "Workflow run 'run-busy' cannot resume while resource owner 'holder' has priority.",
+      refusal: {
+        code: 'resource_busy',
+        message:
+          "Workflow run 'run-busy' cannot resume while resource owner 'holder' has priority.",
+        final: false,
+        holderRunId: 'holder',
+      },
+    });
+    // A removed worktree is final; one still being removed may clear.
+    for (const gone of [true, false]) {
+      const released = new ResumeCheckoutReleasedError('run-released', 'failed', gone, null);
+      mockHydrateResumableRun.mockRejectedValueOnce(released);
+      const response = await resumeThroughApp(app, 'run-released');
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        refusal: { code: 'checkout_released', final: gone, gone },
+      });
+    }
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('an unexpected failure while resuming is a server error, not a refusal', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: TEST_WORKTREE,
+    });
+    mockHydrateResumableRun.mockRejectedValueOnce(new Error('connection refused'));
+    const { app } = makeApp();
+    const response = await resumeThroughApp(app, 'run-db-down');
+    expect(response.status).toBe(500);
+    expect(await response.json()).not.toHaveProperty('refusal');
+  });
+
+  test('a workflow discovery failure is a server error, not the CLI hint', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: TEST_WORKTREE,
+    });
+    // The real resolver runs; only discovery (mocked by the harness) fails, as a config read would.
+    mockResolveRunWorkflow.mockImplementationOnce(realResolveRunWorkflow);
+    (discoverWorkflowsWithConfig as Mock<typeof discoverWorkflowsWithConfig>).mockRejectedValueOnce(
+      Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })
     );
+    const { app } = makeApp();
+    const response = await resumeThroughApp(app, 'run-config-eio');
+    expect(response.status).toBe(500);
+    expect(await response.json()).not.toHaveProperty('refusal');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -362,601 +281,217 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-local',
+      working_path: TEST_WORKTREE,
     });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-local/resume', { method: 'POST' });
+    const response = await resumeThroughApp(app, 'run-local');
     expect(response.status).toBe(200);
     expect(mockGetConversationById).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[6]).toBeUndefined();
   });
 
-  test('returns 400 with CLI hint when the run has no parent conversation and cannot be resolved headlessly', async () => {
+  test('a run this server cannot continue is refused not_continuable_here, naming the CLI', async () => {
     mockGetConversationById.mockResolvedValueOnce({
       id: 'conv-uuid-1',
       platform_type: 'cli',
       platform_conversation_id: 'cli-thread',
     });
-    // Safe degrade: the workflow source is unresolvable (e.g. deleted) —
-    // falls back to the existing CLI-hint response instead of a silent 500.
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-uuid-4',
+      working_path: TEST_WORKTREE,
     });
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: false,
-      message: 'workflow deleted',
-    });
+    // The run's workflow no longer resolves on this host.
+    mockResolveRunWorkflow.mockResolvedValueOnce({ ok: false, message: 'workflow deleted' });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('archon workflow resume run-uuid-4');
+    const response = await resumeThroughApp(app, 'run-uuid-4');
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { refusal: { code: string; message: string } };
+    expect(body.refusal).toMatchObject({ code: 'not_continuable_here', final: true });
+    expect(body.refusal.message).toContain('workflow deleted');
+    expect(body.refusal.message).toContain(`archon workflow resume --run ${MOCK_FAILED_RUN.id}`);
     expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockResolveRunWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test('returns 400 when parent conversation no longer exists', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_FAILED_RUN,
-      parent_conversation_id: 'deleted-conv-uuid',
-    });
-    mockGetConversationById.mockResolvedValueOnce(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(400);
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-  });
-
-  test('returns 400 when parent conversation is non-web', async () => {
-    // Slack/Telegram/GitHub-sourced runs cannot route through the web
-    // adapter — the dispatcher is wired to webAdapter + lockManager.
+  test('a run started from a conversation that is gone or not a web chat is not continued here', async () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: 'slack-parent-uuid',
-    });
-    mockGetConversationById.mockResolvedValueOnce({
-      id: 'slack-parent-uuid',
-      platform_conversation_id: '1234567890.123456',
-      platform_type: 'slack',
+      working_path: TEST_WORKTREE,
     });
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('archon workflow resume run-uuid-4');
+    for (const parent of [
+      null,
+      {
+        id: 'slack-parent-uuid',
+        platform_conversation_id: '1234567890.123456',
+        platform_type: 'slack',
+      },
+    ]) {
+      mockGetConversationById.mockResolvedValueOnce(parent);
+      const response = await resumeThroughApp(app, 'run-uuid-4');
+      expect(response.status).toBe(409);
+      const body = (await response.json()) as { refusal: { code: string; message: string } };
+      expect(body.refusal.code).toBe('not_continuable_here');
+      expect(body.refusal.message).toContain(`archon workflow resume --run ${MOCK_FAILED_RUN.id}`);
+    }
     expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test('refuses to resume a web run that never got a checkout', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_FAILED_RUN,
-      parent_conversation_id: 'parent-conv-uuid',
-      working_path: null,
-    });
-    mockGetConversationById.mockResolvedValueOnce({
-      id: 'parent-conv-uuid',
-      platform_conversation_id: 'web-plat-abc',
-      platform_type: 'web',
-    });
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(400);
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-  });
-
-  test('returns 200 and dispatches resume when parent is a web conversation', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_FAILED_RUN,
-      parent_conversation_id: 'parent-conv-uuid',
-      user_message: 'Run the deploy',
-      working_path: '/tmp/worktrees/run-uuid-4',
-    });
-    mockGetConversationById.mockResolvedValueOnce({
-      id: 'parent-conv-uuid',
-      platform_conversation_id: 'web-plat-abc',
-      platform_type: 'web',
+  describe('a run started from a web chat', () => {
+    beforeEach(() => {
+      mockGetWorkflowRun.mockResolvedValue({
+        ...MOCK_FAILED_RUN,
+        conversation_id: 'worker-conv-uuid',
+        parent_conversation_id: 'parent-conv-uuid',
+        working_path: TEST_WORKTREE,
+      });
+      mockGetConversationById.mockImplementation(async id => ({
+        id,
+        platform_conversation_id: id === 'parent-conv-uuid' ? 'web-chat' : 'web-worker',
+        platform_type: 'web',
+      }));
     });
 
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
-      method: 'POST',
+    test('an accepted resume executes in its worker conversation and is told in its chat', async () => {
+      const { app, mockWebAdapter } = makeApp();
+      const response = await resumeThroughApp(app, 'run-uuid-4');
+      expect(response.status).toBe(200);
+      expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(mockWebAdapter);
+      expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('web-worker');
+      expect(mockWebAdapter.sendNotice).toHaveBeenCalledTimes(1);
+      expect(mockWebAdapter.sendNotice).toHaveBeenCalledWith(
+        'web-chat',
+        expect.stringContaining('Resuming')
+      );
+      expect(mockHandleMessage).not.toHaveBeenCalled();
     });
 
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Resuming workflow');
-
-    // dispatchToOrchestrator → lockManager → handleMessage
-    expect(mockHandleMessage).toHaveBeenCalled();
-    const [, platformConvId, dispatchedMessage] = mockHandleMessage.mock.calls[0] ?? [];
-    expect(platformConvId).toBe('web-plat-abc');
-    expect(dispatchedMessage).toBe('/workflow resume run-uuid-4');
-    expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({ actor: { kind: 'operator' } });
+    test('a refused resume answers 409 and tells its chat nothing', async () => {
+      const { ResumeCheckoutHeldError } = await import('@archon/workflows/store');
+      const held = new ResumeCheckoutHeldError('run-uuid-4', 'failed', 'holder-run');
+      mockHydrateResumableRun.mockRejectedValueOnce(held);
+      const { app, mockWebAdapter } = makeApp();
+      const response = await resumeThroughApp(app, 'run-uuid-4');
+      expect(response.status).toBe(409);
+      const text = await response.text();
+      expect(JSON.parse(text)).toMatchObject({
+        refusal: { code: 'checkout_held', final: false, holderRunId: 'holder-run' },
+      });
+      // The holder's checkout path stays on the server.
+      expect(text).not.toContain(TEST_WORKTREE);
+      expect(mockWebAdapter.sendNotice).not.toHaveBeenCalled();
+      expect(mockWebAdapter.sendMessage).not.toHaveBeenCalled();
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    });
   });
 });
 
-describe('POST /api/workflows/runs/:runId/signal', () => {
-  beforeEach(() => {
-    mockGetWorkflowRun.mockReset();
-    mockGetConversationById.mockReset();
-    mockHandleMessage.mockReset();
-    mockSignalWorkflowWait.mockReset();
-    mockSignalWorkflowWait.mockResolvedValue({ signaled: true });
-    mockHydrateResumableRun.mockClear();
-    mockExecuteWorkflow.mockClear();
-  });
-
-  test('atomically signals the matching event wait and leaves continuation to the scheduler', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-1',
-      status: 'paused',
-      working_path: '/tmp/worktrees/run-wait-1',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          pauseId: 'first',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-1/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        occurrence: 'first',
-        payload: { conclusion: 'success' },
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-wait-1',
-      {
-        owner: 'node',
-        nodeId: 'checks',
-        kind: 'event',
-        pauseId: 'first',
-        event: 'checks.complete',
-        waitingSince: '2026-08-24T10:00:00.000Z',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      },
-      { conclusion: 'success' }
-    );
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-    await expect(response.json()).resolves.toMatchObject({
-      success: true,
-      message: "Signaled 'checks.complete'. The workflow will resume shortly.",
-    });
-  });
-
-  test('acknowledges a web-parented signal without inline routing after commit', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-web',
-      status: 'paused',
-      parent_conversation_id: 'parent-conv-uuid',
-      working_path: '/tmp/worktrees/run-wait-web',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          pauseId: 'web-occurrence',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-web/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-wait-web',
-      expect.objectContaining({ pauseId: 'web-occurrence' }),
-      undefined
-    );
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockGetConversationById).not.toHaveBeenCalled();
-  });
-
-  test('forwards the exact loop-owned wait occurrence to the signal CAS', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-loop-wait',
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'loop_group',
-          nodeId: 'release',
-          bodyWaitId: 'checks',
-          iteration: 2,
-          sessionId: null,
-          sessionProvider: null,
-          kind: 'event',
-          pauseId: 'loop-occurrence',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-loop-wait/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        occurrence: 'loop-occurrence',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-loop-wait',
-      expect.objectContaining({
-        owner: 'loop_group',
-        nodeId: 'release',
-        bodyWaitId: 'checks',
-        iteration: 2,
-        pauseId: 'loop-occurrence',
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-      undefined
-    );
-  });
-
-  test('rejects a signal that does not match the run wait', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-2',
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'deploy.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-
-  test('rejects a delayed signal for an earlier occurrence of the same event', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      id: 'run-wait-2',
-      status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'loop_group',
-          nodeId: 'release',
-          bodyWaitId: 'checks',
-          iteration: 2,
-          sessionId: null,
-          sessionProvider: null,
-          kind: 'event',
-          pauseId: 'second',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:01:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
-    });
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-        occurrence: 'first',
-        payload: { conclusion: 'stale' },
-      }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    { event: 'checks.complete' },
-    { event: 'checks.complete', occurrence: '' },
-    { event: 'checks.complete', occurrence: 'first', resumeAt: 'today' },
-  ])('rejects invalid signal selectors before reading the run: %j', async body => {
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
+describe('signalling an event wait', () => {
+  const body = { ref: '0a63be1c-4c53-44d3-9126-e6db59d126fd:checks-1', data: { ok: true } };
+  const [runId, pauseId] = body.ref.split(':');
+  const signal = (path: string, wakes = false) =>
+    makeApp(undefined, wakes).app.request(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    expect(response.status).toBe(400);
-    expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
+  const waitingRun = (id: string) =>
+    id === runId
+      ? {
+          ...MOCK_RUNNING_RUN,
+          id,
+          status: 'paused' as const,
+          user_id: 'starter-a',
+          metadata: {
+            wait: {
+              owner: 'node',
+              nodeId: 'checks',
+              kind: 'event',
+              event: 'checks.complete',
+              pauseId,
+              waitingSince: new Date().toISOString(),
+              resumeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            },
+          },
+        }
+      : null;
 
-  test('rejects a missing JSON body before reading the run', async () => {
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Tests: POST /api/workflows/runs/:runId/abandon
-// ---------------------------------------------------------------------------
-
-describe('POST /api/workflows/runs/:runId/abandon', () => {
-  beforeEach(() => {
-    mockGetWorkflowRun.mockReset();
-    mockCancelWorkflowRun.mockReset();
-    // The shared abandonWorkflow op destructures { cancelled } from this call —
-    // a bare mockReset() would make it return undefined and 500 the route.
-    mockCancelWorkflowRun.mockImplementation(async (_id: string) => ({ cancelled: true }));
-    mockFindChildRuns.mockReset();
-    mockFindChildRuns.mockImplementation(async (_parentRunId: string): Promise<unknown[]> => []);
-  });
-
-  test('returns 404 when run not found', async () => {
-    mockGetWorkflowRun.mockResolvedValue(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-missing/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test('returns 409 when run is completed (non-resumable terminal)', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-2/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Cannot abandon');
-    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test('reports container cleanup failure after successful abandonment', async () => {
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      metadata: { isolation: 'container', isolation_env_id: 'env-a' },
-    });
-    mockReclaimContainerEnv.mockRejectedValueOnce(new Error('docker down'));
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { message: string };
-    expect(body.message).toContain('Could not reclaim container environment env-a');
-    expect(body.message).toContain('resources may remain allocated');
-  });
-
-  test('returns 200 and calls cancelWorkflowRun for running run', async () => {
-    // Two lookups now: the route's pre-check + the shared abandonWorkflow op's own.
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Abandoned');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-uuid-1', { cancel_reason: 'operator' });
-  });
-
-  test('returns 409 instead of success when cancellation loses its CAS', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    mockCancelWorkflowRun.mockResolvedValueOnce({ cancelled: false });
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({
-      error: expect.stringContaining('changed before abandonment'),
-    });
-  });
-
-  test('returns 409 with the reason and leaves the run when a live owner cannot be stopped', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 4242,
-      stop: () => Promise.reject(new Error('process still exists')),
-      release: () => undefined,
-    }));
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Could not stop the live owner of run run-uuid-1 (pid 4242)');
-    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test('reports the stopped owner in the success message', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    mockRequestDetachedRunStop.mockImplementationOnce(async () => ({
-      pid: 4242,
-      stop: () => Promise.resolve({ warnings: [] }),
-      release: () => undefined,
-    }));
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { message: string };
-    expect(body.message).toContain("Stopped the run's live owner process (pid 4242) first.");
-  });
-
-  // #1887: a failed run is terminal but resumable, so it must remain
-  // abandonable — the HTTP route previously rejected it, contradicting CLI/chat.
-  test('returns 200 and calls cancelWorkflowRun for failed run', async () => {
-    // Two lookups now: the route's pre-check + the shared abandonWorkflow op's own.
-    mockGetWorkflowRun.mockResolvedValue(MOCK_FAILED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Abandoned');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-uuid-4', { cancel_reason: 'operator' });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Tests: DELETE /api/workflows/runs/:runId
-// ---------------------------------------------------------------------------
-
-describe('DELETE /api/workflows/runs/:runId', () => {
-  beforeEach(() => {
-    mockGetWorkflowRun.mockReset();
-    mockDeleteWorkflowRun.mockReset();
-  });
-
-  test('returns 404 when run not found', async () => {
-    mockGetWorkflowRun.mockResolvedValue(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-missing', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test('returns 400 when run is not terminal', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Cannot delete');
-  });
-
-  test('returns 200 and deletes a completed run', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-2', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Deleted');
-    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-2');
-  });
-
-  test('returns 200 and deletes a failed run', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_FAILED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(200);
-    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-4');
-  });
-
-  test('reports the file paths it could not remove beside the deleted row', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const runFiles = await import('@archon/core/services/cleanup/run-files');
-    const failed = [{ path: '/archon/workspaces/o/r/logs/x.jsonl', error: 'EACCES: denied' }];
-    const removal = spyOn(runFiles, 'removeRunFiles').mockResolvedValueOnce({
-      removedBytes: 10,
-      failed,
-      unlocated: [],
+  test('the server serves the operation at its table address', async () => {
+    const result = {
+      ref: body.ref,
+      action: 'signal' as const,
+      runId,
+      event: 'checks.complete',
+      continuation: { runId, kind: 'scheduled' as const },
+    };
+    const run = spyOn(operatorOperations['wait-signal'], 'run').mockResolvedValue({
+      ok: true,
+      result,
     });
     try {
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/runs/run-uuid-2', { method: 'DELETE' });
+      const response = await signal('/api/waits/signal');
       expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        success: boolean;
-        message: string;
-        files: { failed: unknown[] };
-      };
-      expect(body.success).toBe(true);
-      expect(body.files.failed).toEqual(failed);
-      expect(body.message).toContain('1 of its file path(s) could not be removed');
-      expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-2');
+      expect(await response.json()).toEqual(result);
+      expect(run).toHaveBeenCalledTimes(1);
     } finally {
-      removal.mockRestore();
+      run.mockRestore();
     }
   });
 
-  test("returns 400 with the store's reason when the store refuses the delete", async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
-    const reason =
-      'Cannot delete workflow run run-uuid-2: its sub-runs have not ended: child (running).';
-    mockDeleteWorkflowRun.mockRejectedValueOnce(new WorkflowRunDeleteRefusedError(reason));
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-2', { method: 'DELETE' });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: string }).error).toBe(reason);
+  test('a signal says whether this server continues the run: its scheduler, unless it wakes none', async () => {
+    mockGetWorkflowRun.mockImplementation(async id => waitingRun(id));
+    try {
+      for (const [wakes, kind] of [
+        [true, 'scheduled'],
+        [false, 'not_scheduled'],
+      ] as const) {
+        mockSignalWorkflowWait.mockClear();
+        const response = await signal('/api/waits/signal', wakes);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          ref: body.ref,
+          action: 'signal',
+          runId,
+          event: 'checks.complete',
+          continuation: { runId, kind },
+        });
+        expect(mockSignalWorkflowWait).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
+  test('a member who did not start the run is not permitted, and nothing is signaled', async () => {
+    mockGetWorkflowRun.mockImplementation(async id => waitingRun(id));
+    mockSignalWorkflowWait.mockClear();
+    setSessionUserId('member-b');
+    try {
+      const response = await signal('/api/waits/signal');
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
+    } finally {
+      setSessionUserId(undefined);
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
+  test('the run-scoped signal route is gone', async () => {
+    const run = spyOn(operatorOperations['wait-signal'], 'run');
+    try {
+      const response = await signal(
+        '/api/workflows/runs/0a63be1c-4c53-44d3-9126-e6db59d126fd/signal'
+      );
+      expect(response.status).toBe(404);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
   });
 });
 
@@ -978,35 +513,18 @@ describe('authenticated web run-action actor forwarding', () => {
     else process.env.ARCHON_WEB_AUTH_HEADER = originalHeader;
   });
 
-  const actions = [
-    ['cancel', 'cancelWorkflow'],
-    ['resume', 'resumeWorkflow'],
-    ['abandon', 'abandonWorkflow'],
-    ['approve', 'approveWorkflow'],
-    ['reject', 'rejectWorkflow'],
-    ['respond', 'respondToWorkflow'],
-  ] as const;
+  const actions = [['resume', 'resumeWorkflow']] as const;
 
   for (const identity of ['session', 'proxy'] as const) {
     for (const [action, operation] of actions) {
-      test(`${action}: forwards the ${identity} user to operations and the resume dispatch`, async () => {
+      test(`${action}: forwards the ${identity} user to operations and the resumed run`, async () => {
         setSessionUserId(identity === 'session' ? 'session-clicker' : undefined);
         const expectedActor: RunActor = { kind: 'user', userId: `user-from-${identity}-clicker` };
         const run = {
           ...MOCK_PAUSED_RUN,
           user_id: `user-from-${identity}-clicker`,
-          status: action === 'cancel' ? 'running' : action === 'resume' ? 'failed' : 'paused',
+          status: action === 'resume' ? 'failed' : 'paused',
           parent_conversation_id: 'parent-conv-uuid',
-          metadata: {
-            approval: {
-              type: 'approval',
-              nodeId: 'review-gate',
-              message: 'Approve?',
-              onRejectPrompt: 'Fix: $REJECTION_REASON',
-              onRejectMaxAttempts: 3,
-            },
-            rejection_count: 0,
-          },
         } satisfies MockWorkflowRun;
         mockGetWorkflowRun.mockResolvedValue(run);
         mockGetConversationById.mockResolvedValue({
@@ -1016,30 +534,27 @@ describe('authenticated web run-action actor forwarding', () => {
         });
         const operations = sqlHost.createSqlWorkflowOperations();
         const operationSpy = spyOn(operations, operation);
-        if (action === 'cancel') {
-          operationSpy.mockResolvedValue({
-            kind: 'cooperative',
-            run: { ...MOCK_RUNNING_RUN, id: run.id },
-            cancelled: true,
-            cleanupWarnings: ['Possible untracked background work.'],
-          });
-        }
+        const resumeSpy = spyOn(resumeService, 'resumeWorkflowRunFromServer').mockResolvedValue({
+          kind: 'resumed',
+        });
         const factorySpy = spyOn(sqlHost, 'createSqlWorkflowOperations').mockReturnValue(
           operations
         );
         try {
           const { app } = makeApp();
-          const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
+          const path =
+            action === 'resume'
+              ? '/api/workflows/runs/resume'
+              : `/api/workflows/runs/${run.id}/abandon`;
+          const response = await app.request(path, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'X-Archon-User': `${identity === 'session' ? 'ignored' : 'proxy'}-clicker`,
             },
-            body: JSON.stringify({ comment: 'LGTM', reason: 'Fix tests', decision: 'approve' }),
+            body: JSON.stringify(action === 'resume' ? { run: run.id } : {}),
           });
           expect(response.status).toBe(200);
-          if (action === 'cancel')
-            expect(await response.text()).toContain('Possible untracked background work.');
           expect(operationSpy).toHaveBeenCalledTimes(1);
           expect(operationSpy.mock.calls[0]).toContainEqual(expectedActor);
           expect(mockFindOrCreateUser).toHaveBeenCalledWith(
@@ -1048,13 +563,13 @@ describe('authenticated web run-action actor forwarding', () => {
             identity === 'proxy' ? 'proxy-clicker' : undefined
           );
           if (action === 'resume') {
-            expect(mockHandleMessage).toHaveBeenCalledTimes(1);
-            expect(mockHandleMessage.mock.calls[0]?.[2]).toBe(`/workflow resume ${run.id}`);
-            expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({ actor: expectedActor });
+            expect(resumeSpy).toHaveBeenCalledTimes(1);
+            expect(resumeSpy.mock.calls[0]?.[2]).toBe(expectedActor.userId);
           }
         } finally {
           factorySpy.mockRestore();
           operationSpy.mockRestore();
+          resumeSpy.mockRestore();
         }
       });
     }
@@ -1064,101 +579,86 @@ describe('authenticated web run-action actor forwarding', () => {
 describe('starter or admin authorization on every HTTP run action', () => {
   afterEach(() => {
     setSessionUserId(undefined);
+    setDistinctUsers(false);
   });
 
-  test("a persisted admin can delete another user's terminal run through the SQL host", async () => {
-    const { SqliteAdapter } = await import('@archon/core/db/adapters/sqlite');
-    const { pool } = await import('@archon/core/db/connection');
-    const database = new SqliteAdapter(':memory:');
-    await database.query("INSERT INTO remote_agent_users (id, role) VALUES ($1, 'admin')", [
-      'admin-b',
-    ]);
-    const querySpy = spyOn(pool, 'query').mockImplementation(database.query.bind(database));
-    mockGetUserById.mockImplementation(realGetUserById);
-    mockFindOrCreateUser.mockResolvedValueOnce({ ...makeUser('admin-b'), role: 'member' });
-    setSessionUserId('admin-session');
-    const run = { ...MOCK_COMPLETED_RUN, user_id: 'starter-a' };
-    mockGetWorkflowRun.mockResolvedValue(run);
-    mockDeleteWorkflowRun.mockClear();
-    try {
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${run.id}`, { method: 'DELETE' });
-      expect(response.status).toBe(200);
-      expect(querySpy).toHaveBeenCalledWith('SELECT * FROM remote_agent_users WHERE id = $1', [
-        'admin-b',
-      ]);
-      expect(mockDeleteWorkflowRun).toHaveBeenCalledWith(run.id);
-    } finally {
-      mockGetUserById.mockImplementation(async id => makeUser(id));
-      querySpy.mockRestore();
-      await database.close();
-    }
-  });
-
-  test('auth enabled without a resolved identity refuses a run action', async () => {
-    setRequireRunIdentity(true);
-    setSessionUserId(undefined);
-    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_PAUSED_RUN, user_id: 'starter-a' });
+  test('an install with distinct users refuses a caller with no identity on run routes as on conversation routes', async () => {
+    setDistinctUsers(true);
+    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, user_id: 'starter-a' });
+    mockCancelWorkflowRun.mockClear();
     mockRequestDetachedRunStop.mockClear();
-    try {
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${MOCK_PAUSED_RUN.id}/abandon`, {
-        method: 'POST',
-      });
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain('Only the user who started this run or an admin');
-      expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    } finally {
-      setRequireRunIdentity(false);
-    }
+    const { app } = makeApp();
+    const conversations = await app.request('/api/conversations');
+    expect(conversations.status).toBe(401);
+    const endTurn = await app.request(`/api/workflows/runs/${MOCK_RUNNING_RUN.id}/end-turn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
+    });
+    expect(endTurn.status).toBe(403);
+    expect(await endTurn.text()).toContain('Only the user who started this run or an admin');
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
-  // `pause` has no HTTP route; its authorization is tested at the operation.
-  const httpRunActions = RUN_ACTIONS.filter(action => action !== 'pause');
-  for (const identity of ['another member', 'failed proxy identity'] as const) {
+
+  // `approve`, `reject` and `respond` authorize a gate answer, which `/api/attention/answer`
+  // carries, and `signal` an event wait's signal, which `/api/waits/signal` carries.
+  // `cancel`, `abandon`, `pause`, `resume` and `restart` are operator-table routes; the
+  // conformance suite proves their refusal of a caller.
+  // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
+  const noRunRoute: readonly string[] = [
+    'pause',
+    'approve',
+    'reject',
+    'respond',
+    'signal',
+    'cancel',
+    'abandon',
+    'resume',
+    'restart',
+  ];
+  const httpRunActions = [
+    ...RUN_ACTIONS.filter(action => !noRunRoute.includes(action)),
+    'end-turn',
+  ];
+  for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
     for (const action of httpRunActions) {
       test(`${action} returns 403 and performs no mutation for ${identity}`, async () => {
         setSessionUserId(identity === 'another member' ? 'member-b' : undefined);
+        // A caller with no identity is the operator on a solo install, so only one with
+        // distinct users refuses it.
+        setDistinctUsers(identity === 'no identity');
         if (identity === 'failed proxy identity')
           mockFindOrCreateUser.mockRejectedValueOnce(new Error('identity lookup unavailable'));
-        const run = { ...MOCK_COMPLETED_RUN, user_id: 'starter-a' };
+        const run = {
+          ...MOCK_RUNNING_RUN,
+          user_id: 'starter-a',
+          metadata: { tool_call_attention: [STALLED_CALL] },
+        };
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
-        mockDeleteWorkflowRun.mockClear();
-        mockSignalWorkflowWait.mockClear();
-        mockResolveApprovalGate.mockClear();
-        mockResolveAndCancelApprovalGate.mockClear();
         mockRequestDetachedRunStop.mockClear();
+        mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
-        const body =
-          action === 'signal'
-            ? {
-                event: 'ready',
-                resumeAt: new Date().toISOString(),
-                payload: { secret: 'contents' },
-              }
-            : action === 'respond'
-              ? { decision: 'custom', text: 'contents' }
-              : {};
-        const response = await app.request(
-          `/api/workflows/runs/${run.id}${action === 'delete' ? '' : `/${action}`}`,
-          {
-            method: action === 'delete' ? 'DELETE' : 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(identity === 'failed proxy identity' ? { 'X-Archon-User': 'proxy-member' } : {}),
-            },
-            ...(action === 'delete' ? {} : { body: JSON.stringify(body) }),
-          }
-        );
+        const body = action === 'end-turn' ? { stalls: [STALLED_CALL] } : {};
+        const response = await app.request(`/api/workflows/runs/${run.id}/${action}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(identity === 'failed proxy identity' ? { 'X-Archon-User': 'proxy-member' } : {}),
+          },
+          body: JSON.stringify(body),
+        });
         expect(response.status).toBe(403);
         expect(await response.text()).toContain('Only the user who started this run or an admin');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-        expect(mockDeleteWorkflowRun).not.toHaveBeenCalled();
-        expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-        expect(mockResolveApprovalGate).not.toHaveBeenCalled();
-        expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-        expect(run).toEqual({ ...MOCK_COMPLETED_RUN, user_id: 'starter-a' });
+        expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+        expect(run).toEqual({
+          ...MOCK_RUNNING_RUN,
+          user_id: 'starter-a',
+          metadata: { tool_call_attention: [STALLED_CALL] },
+        });
       });
     }
   }

@@ -7,17 +7,14 @@
  */
 import type { ForgeSubjectRef, RepoRef } from '@archon/forge';
 import type { TrackedProject } from '@archon/core/config/config-types';
-import { getApprovalDecisions, OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerCommands } from '@archon/workflows/pause-answer';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
 import type { RunAttention } from '@archon/workflows/schemas/run-attention';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { parseRunUsage } from '@archon/workflows/schemas/run-usage';
-import {
-  displayedRunOutcome,
-  isApprovalContext,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import { displayedRunOutcome, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 /** The one status comment's marker; every other comment's marker names the fact it posts. */
 export const ITEM_STATUS_MARKER = '<!-- archon-item-status -->';
@@ -98,7 +95,7 @@ function tableRow(cells: readonly string[]): string {
 
 /** One line, with the table's separator escaped. */
 function cell(value: string): string {
-  return value.replace(/\s+/g, ' ').replaceAll('|', '\\|');
+  return withoutMentions(value.replace(/\s+/g, ' ').replaceAll('|', '\\|'));
 }
 
 /** A marked comment: the marker the upsert finds it by, and its body. */
@@ -107,18 +104,16 @@ export interface TrackerComment {
   body: string;
 }
 
-/** The attentions a question comment is posted for: a gate, or an attention wait. */
-export type QuestionAttention = Extract<RunAttention, { kind: 'awaiting_response' | 'attention' }>;
+/** The attention a question comment is posted for: an attention wait. */
+export type QuestionAttention = Extract<RunAttention, { kind: 'attention' }>;
 
 export function questionKey(attention: QuestionAttention): string {
-  const nodeId =
-    attention.kind === 'awaiting_response' ? attention.respondTo.nodeId : attention.nodeId;
-  return `question:${nodeId}:${attention.occurrence}`;
+  return `question:${attention.nodeId}:${attention.occurrence}`;
 }
 
 /** A paused run's question: its message, its options and the command that answers it. */
 export function renderQuestion(
-  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata'>,
+  run: Pick<WorkflowRun, 'id' | 'workflow_name'>,
   attention: QuestionAttention
 ): TrackerComment {
   const commentMarker = marker('question', `${run.id}:${questionKey(attention)}`);
@@ -130,49 +125,13 @@ export function renderQuestion(
     '',
   ];
   lines.push(
-    ...(attention.kind === 'awaiting_response'
-      ? gateAnswer(run, run.metadata.approval)
-      : waitAnswer(run.id, attention))
+    'Answer with one of:',
+    ...pauseAnswerCommands(CLI_WORKFLOW_SURFACE, attention).map(
+      ({ label, does, command }) =>
+        `- ${line(label)}${does === undefined ? '' : `: ${line(does)}`} \`${command}\``
+    )
   );
   return { marker: commentMarker, body: [...lines, ''].join('\n') };
-}
-
-function gateAnswer(run: Pick<WorkflowRun, 'id'>, approval: unknown): string[] {
-  const decisions = isApprovalContext(approval) ? getApprovalDecisions(approval) : [];
-  return [
-    ...(decisions.length > 0
-      ? ['Decisions:', ...decisions.map(decision => `- \`${decision.id}\``), '']
-      : []),
-    `Answer with \`archon workflow respond ${run.id} <decision> [text]\`.`,
-  ];
-}
-
-function waitAnswer(
-  runId: string,
-  attention: Extract<QuestionAttention, { kind: 'attention' }>
-): string[] {
-  const options = attention.options.filter(option => option.id !== OTHER_ATTENTION_OPTION.id);
-  const answer = `archon workflow answer ${runId} --occurrence ${attention.occurrence}`;
-  const { recommendation } = attention;
-  const repeat = attention.form === 'multi_select' ? ', repeating `--choose` for each option' : '';
-  return [
-    ...(options.length > 0 ? ['Options:', ...options.map(optionLine), ''] : []),
-    ...(recommendation
-      ? [`Recommended: \`${recommendation.option}\`. ${line(recommendation.why)}`, '']
-      : []),
-    options.length > 0
-      ? `Answer with \`${answer} --choose <option>\`${repeat}.`
-      : `Answer with \`${answer} --text "<answer>"\`.`,
-    ...(attention.other === true
-      ? [`None of these? Answer with \`${answer} --choose other --text "<answer>"\`.`]
-      : []),
-  ];
-}
-
-function optionLine(option: { id: string; label?: string; does?: string }): string {
-  const label = option.label ? `: ${line(option.label)}` : '';
-  const does = option.does ? `. ${line(option.does)}` : '';
-  return `- \`${option.id}\`${label}${does}`;
 }
 
 /** An open ask: its question, context and options, and the commands that answer it. */
@@ -201,7 +160,7 @@ export function renderAsk(ask: StoredItemAsk): TrackerComment {
           : `No recommendation: ${line(no_recommendation)}`
         : `Recommended: \`${recommendation.option}\`. ${line(recommendation.why)}`,
       '',
-      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`, or in your own words with \`--choose other --text "<answer>"\`. Withdraw it with \`archon workflow answer --withdraw ${ref}\`.`,
+      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`, or in your own words with \`--choose other --text "<answer>"\`. Withdraw it with \`archon workflow withdraw --ref ${ref}\`.`,
       '',
     ].join('\n'),
   };
@@ -246,12 +205,17 @@ export function renderResult(
 
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
-  return text
+  return withoutMentions(text)
     .split(/\r?\n/)
     .map(textLine => `> ${textLine}`)
     .join('\n');
 }
 
 function line(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return withoutMentions(text.replace(/\s+/g, ' ').trim());
+}
+
+/** Keep every free-text `@` from forming a mention, without interpreting Markdown. */
+function withoutMentions(text: string): string {
+  return text.replaceAll('@', '@\u200b');
 }

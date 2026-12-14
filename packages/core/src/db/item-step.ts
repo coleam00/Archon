@@ -8,11 +8,12 @@
  * target's definition to guess it. The consumers decide from the role:
  * - End: only a step opens an end or refuses `workflow end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
- * - Stop: a start the stopped run caused, on that run's own item, holds the stop back while
- *   it is a step or unprepared; an observer holds nothing. Once its run exists, `stepRun`
+ * - Stop: a queued start on the item holds the stop back while it is a step, whoever caused
+ *   it; an observer holds nothing. An unprepared start on the item holds the stop back too.
+ *   The item is waiting for that start, not for a decision. Once its run exists, `stepRun`
  *   decides.
  */
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { ItemStart, QueuedItemRole } from '@archon/workflows/schemas/item-role';
 import {
   OBSERVES_ITEM_METADATA_KEY,
   observesItemRecorded,
@@ -22,26 +23,40 @@ import {
   startCause,
   type StartCause,
 } from '@archon/workflows/schemas/resource-start';
-import { getDialect } from './connection';
+import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 
-/** SQL true when run `alias` is a step of its item, not a run that observes it. */
+/**
+ * SQL true when run `alias` is a step of its item, not a run that observes it. On SQLite the
+ * metadata is text that may not parse: such a run reads as a step, as it does to a binary
+ * that knows no `observes_item`, instead of failing the read. `idx_workflow_runs_item_steps`
+ * has this term as its predicate (`sqlite-migrations.ts`, `000_combined.sql`), so a read that
+ * states it seeks an item's steps by that index.
+ */
 export function stepRun(alias: string): string {
-  return `${getDialect().jsonText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+  return `${recordedText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+}
+
+/** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
+export function recordedText(column: string, key: string): string {
+  const value = getDialect().jsonText(column, key);
+  return getDatabaseType() === 'sqlite'
+    ? `CASE WHEN json_valid(${column}) THEN ${value} END`
+    : value;
 }
 
 /**
- * Whether a prepared launch, as a start request stores it, will run a step: the run it creates
- * does not record `observes_item`. The launch is stored as text, so it is read here rather than
- * in SQL. A launch that does not read counts as a step, as every start did before.
+ * The role a prepared launch records, as a start request stores it. The launch is stored as
+ * text, so it is read here rather than in SQL. A launch that does not read is a step, as every
+ * start did before.
  */
-export function launchRunsStep(launch: unknown): boolean {
+export function launchRunsStep(launch: unknown): QueuedItemRole {
   try {
     const parsed: unknown = typeof launch === 'string' ? JSON.parse(launch) : launch;
     const run = (parsed as { run?: { metadata?: unknown } } | null)?.run;
-    return !observesItemRecorded(run?.metadata);
+    return observesItemRecorded(run?.metadata) ? 'observer' : 'step';
   } catch {
-    return true;
+    return 'step';
   }
 }
 
@@ -105,6 +120,6 @@ export async function queuedItemStarts(
       sourceInstanceId: row.source_instance_id,
       sourceActor: row.source_actor,
     }),
-    role: launchRunsStep(row.launch) ? 'step' : 'observer',
+    role: launchRunsStep(row.launch),
   }));
 }
