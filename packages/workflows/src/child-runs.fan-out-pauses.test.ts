@@ -710,7 +710,7 @@ nodes:
     const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(([, message]) => String(message))
       .join('\n');
-    expect(notices).toContain(`/archon-workflow abandon ${child.id}`);
+    expect(notices).toContain(`/archon-workflow abandon --run ${child.id}`);
     expect(notices.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
     expect(notices).not.toContain('archon workflow ');
   });

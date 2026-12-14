@@ -351,6 +351,7 @@ export interface RebuildReads {
     | 'listItemAsks'
     | 'listItemLinks'
     | 'listItemRulings'
+    | 'listItemRulings'
     | 'listWorkflowEvents'
   >;
   projectKeyOf: (cwd: string) => Promise<string | null>;

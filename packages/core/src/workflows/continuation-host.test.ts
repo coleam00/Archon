@@ -634,7 +634,7 @@ for (const failure of ['json', 'identity', 'record', 'workflow'] as const) {
       path: failure === 'record' ? undefined : failure === 'json' ? manifestPath : root,
     });
     expect(warnings[0]?.[1]).toContain(`archon workflow resume --run ${candidate.id}`);
-    expect(warnings[0]?.[1]).toContain(`archon workflow abandon ${candidate.id}`);
+    expect(warnings[0]?.[1]).toContain(`archon workflow abandon --run ${candidate.id}`);
     if (failure === 'record') expect(warnings[0]?.[1]).toContain('path unavailable');
     expect(candidate.status).toBe('paused');
   });

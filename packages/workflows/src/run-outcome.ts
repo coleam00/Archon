@@ -6,7 +6,7 @@ import type { ChildIsolationResolver } from './child-isolation';
 import type { executeDagWorkflow } from './dag-executor';
 import { containerPauseHandoff, readPublishedContainerPause } from './dag/pause';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import { spellResumeRunCommand } from './deps';
+import { spellRunCommand } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import { logWorkflowError } from './logger';
 import {
@@ -177,7 +177,7 @@ async function continueReleasedBlockedParent(
       conversationId,
       `⚠️ Run \`${paused.id.slice(0, 8)}\`'s sub-runs finished, but it couldn't ` +
         `continue (${reason}). Resume it manually: ` +
-        `\`${spellResumeRunCommand(platform, paused.id)}\``
+        `\`${spellRunCommand(platform, 'resume', paused.id)}\``
     );
   };
   let released = false;

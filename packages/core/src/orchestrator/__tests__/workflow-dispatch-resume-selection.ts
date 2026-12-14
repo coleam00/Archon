@@ -234,7 +234,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('archon workflow abandon resumable-run-1')
+      expect.stringContaining('archon workflow abandon --run resumable-run-1')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',

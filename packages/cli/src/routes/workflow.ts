@@ -187,33 +187,27 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<number> {
   );
 }
 
-/**
- * The target of `wait` or `abandon`: one run id, or `--item <key>`. A usage error is
- * returned as its message.
- */
-function runOrItemTarget(
-  { positionals, values }: WorkflowRoute,
-  verb: 'wait' | 'abandon'
-): { runId: string } | { item: string; allRuns: boolean } | { usage: string } {
+/** The target of `wait`: one run id, or `--item <key>`. A usage error is returned as its message. */
+function waitTarget({ positionals, values }: WorkflowRoute):
+  | {
+      runId: string;
+    }
+  | { item: string }
+  | { usage: string } {
   const runId = positionals[2];
   const item = values.item as string | undefined;
-  const allRuns = values['all-runs'] === true;
   const usage =
-    verb === 'wait'
-      ? 'Usage: archon workflow wait <run-id> | --item <key> [--json] [--timeout <seconds>]'
-      : `Usage: archon workflow ${verb} <run-id> | --item <key> [--all-runs]`;
-  if (verb === 'wait' && positionals[3] !== undefined) return { usage };
+    'Usage: archon workflow wait <run-id> | --item <key> [--json] [--timeout <seconds>]';
+  if (positionals[3] !== undefined) return { usage };
   if (runId !== undefined && item !== undefined)
     return { usage: `Error: Pass a run id or --item <key>, not both.\n${usage}` };
-  if (allRuns && item === undefined)
-    return { usage: `Error: --all-runs applies with --item.\n${usage}` };
-  if (item !== undefined) return { item, allRuns };
+  if (item !== undefined) return { item };
   return runId === undefined ? { usage } : { runId };
 }
 
 export async function runWorkflowWait(route: WorkflowRoute): Promise<number> {
   const { values, json, effectiveCwd } = route;
-  const target = runOrItemTarget(route, 'wait');
+  const target = waitTarget(route);
   if ('usage' in target) return await fail(json, target.usage);
   const rawTimeout = values.timeout as string | undefined;
   let timeoutSeconds: number | undefined;
@@ -262,36 +256,6 @@ export async function runWorkflowRuns(route: WorkflowRoute): Promise<number> {
     verbose: values.verbose as boolean | undefined,
     throughput: values.throughput as boolean | undefined,
   });
-}
-
-export async function runWorkflowPause(route: WorkflowRoute): Promise<number> {
-  const pauseRunId = route.positionals[2];
-  if (!pauseRunId) {
-    return await fail(route.json, 'Usage: archon workflow pause <run-id> [--as <name>]');
-  }
-  return await route.commands.workflowPauseCommand(route.host, pauseRunId, {
-    json: route.json,
-    cwd: route.effectiveCwd,
-    as: route.values.as as string | undefined,
-  });
-}
-
-export async function runWorkflowAbandon(route: WorkflowRoute): Promise<number> {
-  const target = runOrItemTarget(route, 'abandon');
-  if ('usage' in target) return await fail(route.json, target.usage);
-  if ('item' in target)
-    return await route.commands.workflowAbandonItemCommand(
-      route.host,
-      target.item,
-      route.effectiveCwd,
-      { json: route.json, allRuns: target.allRuns }
-    );
-  return await route.commands.workflowAbandonCommand(
-    route.host,
-    target.runId,
-    route.json,
-    route.effectiveCwd
-  );
 }
 
 export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> {

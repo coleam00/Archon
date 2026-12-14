@@ -1,4 +1,4 @@
-import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
@@ -399,7 +399,7 @@ function preparationFailedError(workflowName: string, runId: string, err: Error)
   }
   return new Error(
     `Workflow '${workflowName}' failed while preparing its resumed run — ${err.message}\n` +
-      `The run is marked failed; resume it with: ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, runId)}`,
+      `The run is marked failed; resume it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
     { cause: err }
   );
 }

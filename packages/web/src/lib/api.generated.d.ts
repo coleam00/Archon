@@ -1864,7 +1864,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -2561,6 +2561,194 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflows/runs/abandon': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Abandon a run: stop a live owner, record it cancelled, and release its worktrees, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['AbandonRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AbandonRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description The caller may not abandon the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunAbandonRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/workflows/runs/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Request a pause of a running run at its next node boundary, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['PauseRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PauseRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description The caller may not pause the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/workflows/runs/resume': {
     parameters: {
       query?: never;
@@ -2833,7 +3021,7 @@ export interface paths {
             'application/json': components['schemas']['ListBackupsResponse'];
           };
         };
-        /** @description The destination is not an absolute path, or is inside the home */
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2842,7 +3030,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up the install or list its backups */
+        /** @description Only the operator or an admin may back up, list or restore the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2851,7 +3039,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The directory to list does not exist */
+        /** @description The directory to list, or the backup to restore, does not exist */
         404: {
           headers: {
             [name: string]: unknown;
@@ -2904,7 +3092,7 @@ export interface paths {
             'application/json': components['schemas']['BackupHomeResponse'];
           };
         };
-        /** @description The destination is not an absolute path, or is inside the home */
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2913,7 +3101,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may back up the install or list its backups */
+        /** @description Only the operator or an admin may back up, list or restore the install */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2922,7 +3110,101 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check */
+        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/home/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Restore the install from a backup (refused while a server holds the store) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['RestoreHomeBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RestoreHomeResponse'];
+          };
+        };
+        /** @description The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may back up, list or restore the install */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The directory to list, or the backup to restore, does not exist */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['HomeBackupRefusalError'];
+          };
+        };
+        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3691,89 +3973,6 @@ export interface paths {
           };
         };
         /** @description The run stopped, its stalls changed, or its attention became unreadable */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/abandon': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Abandon a workflow run (mark as cancelled) */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Abandoned */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Abandonment or worktree release refused; inspect the reported reason */
         409: {
           headers: {
             [name: string]: unknown;
@@ -9124,6 +9323,324 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    AbandonRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        cancelled: boolean;
+        owner:
+          | {
+              /** @enum {string} */
+              outcome: 'stopped';
+              pid: number;
+            }
+          | {
+              /** @enum {string} */
+              outcome: 'no_owner_answered';
+              detail: string;
+              thisHost: string;
+              thisUid: number | null;
+              recordedOwner: {
+                host: string;
+                pid: number;
+                uid?: number;
+              } | null;
+              lastActivityAt: string | null;
+            };
+        releasedWorktrees: {
+          path: string;
+          branch: string;
+          branchDeleted: boolean;
+        }[];
+        cleanupWarnings: string[];
+        cascadeFailures?: number;
+        blockedParentRunId?: string;
+        restartCommand?: string;
+      }[];
+    };
+    RunAbandonRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunAbandonRefusal'];
+    };
+    RunAbandonRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_stopped';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          abandoned: {
+            runId: string;
+            workflowName: string;
+            cancelled: boolean;
+            owner:
+              | {
+                  /** @enum {string} */
+                  outcome: 'stopped';
+                  pid: number;
+                }
+              | {
+                  /** @enum {string} */
+                  outcome: 'no_owner_answered';
+                  detail: string;
+                  thisHost: string;
+                  thisUid: number | null;
+                  recordedOwner: {
+                    host: string;
+                    pid: number;
+                    uid?: number;
+                  } | null;
+                  lastActivityAt: string | null;
+                };
+            releasedWorktrees: {
+              path: string;
+              branch: string;
+              branchDeleted: boolean;
+            }[];
+            cleanupWarnings: string[];
+            cascadeFailures?: number;
+            blockedParentRunId?: string;
+            restartCommand?: string;
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_stopped';
+                  message: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    AbandonRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    PauseRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        requestedAt: string;
+        alreadyRequested: boolean;
+      }[];
+    };
+    RunPauseRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunPauseRefusal'];
+    };
+    RunPauseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'sub_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_owner_answered';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_unreachable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          requested: {
+            runId: string;
+            workflowName: string;
+            requestedAt: string;
+            alreadyRequested: boolean;
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'sub_run';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'no_owner_answered';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'owner_unreachable';
+                  message: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    PauseRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
     ResumeRunResponse: {
       runs: {
         runId: string;
@@ -9632,6 +10149,66 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'backup_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_unreadable';
+          message: string;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'backup_incomplete';
+          message: string;
+          missing: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'server_running';
+          message: string;
+          pid: number;
+          port: number;
+        }
+      | {
+          /** @enum {string} */
+          code: 'waker_may_run';
+          message: string;
+          /** @enum {string} */
+          record: 'store' | 'job' | 'once' | 'watch' | 'unreadable';
+          path?: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'install_held';
+          message: string;
+          setBy: string;
+          setAt: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'runs_live';
+          message: string;
+          runs: {
+            runId: string;
+            /** @enum {string} */
+            state: 'live' | 'waiting';
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_in_use';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'store_unreadable';
+          message: string;
+          reason: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'input_invalid';
           message: string;
         };
@@ -9645,8 +10222,10 @@ export interface components {
         name: string;
         path: string;
         takenAt: string;
+        schedule?: string;
         install: {
           home: string;
+          storeId?: string;
         };
         engineVersion: string;
         database: {
@@ -9672,6 +10251,41 @@ export interface components {
         name: string;
         reason: string;
       }[];
+    };
+    RestoreHomeResponse: {
+      backup: string;
+      takenAt: string;
+      fromHome: string;
+      database: {
+        /** @enum {string} */
+        quickCheck: 'ok';
+        bytes: number;
+      };
+      files: {
+        name: string;
+        secret: boolean;
+        path: string;
+      }[];
+      external: {
+        name: string;
+        path: string;
+        restored: boolean;
+        reason?: string;
+      }[];
+      replaced: string | null;
+      restoredStore: {
+        hold: {
+          setBy: string;
+          setAt: string;
+        } | null;
+        runs: {
+          live: string[];
+          paused: number;
+        };
+      };
+    };
+    RestoreHomeBody: {
+      backup: string;
     };
     ItemRead: {
       item: {

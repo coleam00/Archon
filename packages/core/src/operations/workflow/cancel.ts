@@ -13,6 +13,7 @@ import {
 import { releaseRunResources, type OperationContext } from './context';
 import {
   cancelByOperator,
+  abandonOwnerFacts,
   describeAbandonOwner,
   recordAbandoned,
   rootRunIdOf,
@@ -268,7 +269,7 @@ async function cancelWithoutOwner(
   throw new CancelRefusedError(
     'no_owner_answered',
     [
-      ...describeAbandonOwner(owner),
+      ...describeAbandonOwner(abandonOwnerFacts(owner)),
       ...(rootRunId
         ? [`No live owner answered for its root run ${rootRunId} on this host either.`]
         : []),

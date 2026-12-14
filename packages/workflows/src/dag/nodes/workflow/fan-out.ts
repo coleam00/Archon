@@ -17,7 +17,7 @@ import {
 import { describeUnfinishedFanOut, type FanOutOutcome } from '../../../schemas/fan-out-outcome';
 import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
-import { spellResumeRunCommand, spellWorkflowCommand } from '../../../deps';
+import { spellWorkflowCommand, spellRunCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import type {
   WorkflowChildrenWaitContext,
@@ -145,7 +145,7 @@ async function suspendOnHeldChildren(
     (unspawnedItems > 0 ? `; ${String(unspawnedItems)} item(s) not started yet` : '') +
     `. Each that needs someone is its own attention item, which \`${spellWorkflowCommand(ctx.platform, 'attention <sub-run-id>')}\` reads. ` +
     // A held sub-run may still be marked running; it is never ended on a guess.
-    `One still running whose process stopped continues with \`${spellResumeRunCommand(ctx.platform, '<sub-run-id>')}\`. ` +
+    `One still running whose process stopped continues with \`${spellRunCommand(ctx.platform, 'resume', '<sub-run-id>')}\`. ` +
     'This run continues by itself when they finish.';
   const suspended = finishNodeExecution(
     execution,
@@ -359,7 +359,7 @@ export async function executeFanOutWorkflowNode(
   if (ambiguous !== undefined) {
     await notify(
       `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${ambiguous.message} ` +
-        `Abandon: \`${spellWorkflowCommand(platform, `abandon ${ambiguous.child.id}`)}\``
+        `Abandon: \`${spellRunCommand(platform, 'abandon', ambiguous.child.id)}\``
     );
     return failResult(ambiguous.message, 'unknown', undefined, undefined, {
       blockedOnChildRunId: ambiguous.child.id,

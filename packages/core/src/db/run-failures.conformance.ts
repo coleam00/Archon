@@ -259,7 +259,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
       const lines = runFailedLines(stepEntry).join('\n');
       expect(lines).toContain(`run --supersedes ${step}`);
-      expect(lines).toContain(`abandon ${step}`);
+      expect(lines).toContain(`abandon --run ${step}`);
       expect(lines).not.toContain(`resume ${step}`);
       // A step of another workflow on the item closes neither.
       await createOnItem(harness, 'audit', 'pr-7');

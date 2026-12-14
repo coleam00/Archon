@@ -11,7 +11,7 @@ import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import {
   CLI_WORKFLOW_SURFACE,
-  spellResumeRunCommand,
+  spellRunCommand,
   spellWorkflowCommand,
   type WorkflowCommandSurface,
 } from './deps';
@@ -376,7 +376,7 @@ function failedLines(
     return [
       failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-      `check what it did, then resume it with ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, runId)}, or abandon it with ${command(`abandon ${runId}`)}`,
+      `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
@@ -401,7 +401,7 @@ export function runFailedLines({
   restart,
   resumable,
 }: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
-  const abandon = `abandon it: ${command(`abandon ${runId}`)}`;
+  const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item === undefined
@@ -411,7 +411,7 @@ export function runFailedLines({
       ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
       : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
     resumable
-      ? `or resume it: ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, runId)}, or ${abandon}`
+      ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
       : `or ${abandon}`,
     `show the run: ${command(`get ${runId}`)}`,
     ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
@@ -461,8 +461,7 @@ export function runAttentionLines(
   surface: WorkflowCommandSurface,
   run: RunAttentionInput
 ): string[] {
-  const cmd = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
-  const resume = `\`${spellResumeRunCommand(surface, run.id)}\``;
+  const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
   const pause = operatorPause(run);
   if (pause?.state === 'paused')
     return [capitalize(describeOperatorPause(pause)), `Resume: ${resume}`];
@@ -491,14 +490,14 @@ export function runAttentionLines(
         ...lines,
         `Needs attention: ${oneLine(attention.message)}`,
         ...pauseAnswerLines(surface, attention),
-        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'usage_limit':
       return [
         ...lines,
         `Waiting out a provider usage or rate limit at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
         `Retry sooner: ${resume}`,
-        `Stop it: ${cmd(`abandon ${run.id}`)}`,
+        `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'blocked_on_children':
       return [...lines, ...childBlockLines(attention)];
@@ -507,7 +506,7 @@ export function runAttentionLines(
         ...lines,
         `Needs a look: ${attention.detail}`,
         `Resume: ${resume}`,
-        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
   }
 }

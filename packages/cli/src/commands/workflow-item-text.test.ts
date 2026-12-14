@@ -489,7 +489,7 @@ test('a start held behind a run whose owner is gone prints both actions on that 
   expect(text).toContain('req-queued');
   expect(text).toContain(`waits behind run ${holder.slice(0, 8)}`);
   expect(text).toContain(`archon workflow resume --run ${holder}`);
-  expect(text).toContain(`archon workflow abandon ${holder}`);
+  expect(text).toContain(`archon workflow abandon --run ${holder}`);
 });
 
 test('an admitted start shows the execute command only when nobody runs it', () => {

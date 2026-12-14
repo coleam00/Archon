@@ -10,7 +10,7 @@
  * continued on another host; `false` when the refusal clears on its own, as a busy resource,
  * a held item, a full run limit, a lost claim or a live owner does once that work ends.
  */
-import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
 import { z } from 'zod';
 import type { ResumeRefusal } from './workflow/resume-refusal';
@@ -135,7 +135,7 @@ export function notContinuableHere(runId: string, reason: string): RunResumeStat
     code: 'not_continuable_here',
     message:
       `The server cannot resume run ${runId}: ${reason}. Resume it from the CLI on the host that runs it: ` +
-      spellResumeRunCommand(CLI_WORKFLOW_SURFACE, runId),
+      spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId),
     final: true,
     reason,
   };

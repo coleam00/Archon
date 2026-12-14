@@ -1,23 +1,51 @@
 /**
- * How the run operations (`workflow cancel`, `workflow resume`) read as CLI text: each run they
- * acted on, and a refusal that lists the runs to choose from. The command itself is the operator table's
- * (`./operator-operations`).
+ * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
+ * `workflow resume`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
+  RunAbandoned,
+  RunAbandonRefusal,
   RunCancelled,
   RunCancelRefusal,
+  RunPauseRefusal,
+  RunPauseRequested,
   RunResumed,
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
 import type { TargetRun } from '@archon/core/operations/run-target';
+import {
+  describeAbandonOwner,
+  describeReleasedWorktrees,
+} from '@archon/core/operations/workflow-operations';
 import { formatAge } from '@archon/paths/duration';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { OperationText } from './operator-operations';
-import { runTreeCancellationWarnings } from './workflow-run-stop';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {
   return `  ${run.id}  ${run.status.padEnd(9)}  ${run.workflow}  (${formatAge(new Date(run.startedAt))})`;
+}
+
+/** What a stop that cancelled a run's tree warns of: sub-runs left running, a parent left paused. */
+function runTreeCancellationWarnings(
+  cascadeFailures: number,
+  blockedParentRunId: string | null
+): string[] {
+  return [
+    ...(cascadeFailures > 0
+      ? [
+          `Warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running — check \`archon workflow status\`.`,
+        ]
+      : []),
+    ...(blockedParentRunId
+      ? [
+          `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
+          `  Resume it so it reads this sub-run's outcome (${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', blockedParentRunId)}) or abandon it too.`,
+        ]
+      : []),
+  ];
 }
 
 const STOP_TEXT: Record<RunCancelled['stop'], (run: RunCancelled) => string[]> = {
@@ -46,13 +74,45 @@ function cancelledLines(run: RunCancelled): string[] {
   ];
 }
 
-/** A refusal that lists runs says which. */
-function refusalText(refusal: RunCancelRefusal): string {
+function abandonedLines(run: RunAbandoned): string[] {
+  return [
+    ...describeAbandonOwner(run.owner),
+    ...(run.cancelled
+      ? [`Abandoned workflow run: ${run.runId}`]
+      : [`Retried the worktree release of cancelled workflow run: ${run.runId}`]),
+    `Workflow: ${run.workflowName}`,
+    ...describeReleasedWorktrees(run.releasedWorktrees),
+    ...(run.restartCommand
+      ? [`Start it again from its record, without its completed nodes, with: ${run.restartCommand}`]
+      : []),
+    ...run.cleanupWarnings.map(warning => `Warning: ${warning}`),
+    ...runTreeCancellationWarnings(run.cascadeFailures ?? 0, run.blockedParentRunId ?? null),
+  ];
+}
+
+function pauseRequestedLines(run: RunPauseRequested): string[] {
+  return [
+    run.alreadyRequested
+      ? `A pause of run ${run.runId} (${run.workflowName}) was already requested at ${run.requestedAt}.`
+      : `Pause requested for run ${run.runId} (${run.workflowName}).`,
+    'It pauses before its next node starts, once the nodes running now finish; ' +
+      'if no node is left, it completes instead. A paused run keeps its checkout, results, resource slot and item.',
+    `Once \`archon workflow status\` shows it paused, resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.runId)}`,
+  ];
+}
+
+/**
+ * A refusal that lists runs says which; a partial `all` (`some_refused`) prints `acted`, the
+ * lines of each run it did act on.
+ */
+function refusalText(
+  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal | RunResumeRefusal,
+  acted: string[][]
+): string {
   const lines = [`Error: ${refusal.message}`];
   if (refusal.code === 'no_run' || refusal.code === 'several_runs')
     lines.push(...refusal.runs.map(itemRunLine));
-  if (refusal.code === 'some_refused')
-    for (const run of refusal.cancelled) lines.push('', ...cancelledLines(run));
+  for (const run of acted) lines.push('', ...run);
   return lines.join('\n');
 }
 
@@ -65,15 +125,6 @@ function resumedLines(run: RunResumed): string[] {
   ];
 }
 
-function resumeRefusalText(refusal: RunResumeRefusal): string {
-  const lines = [`Error: ${refusal.message}`];
-  if (refusal.code === 'no_run' || refusal.code === 'several_runs')
-    lines.push(...refusal.runs.map(itemRunLine));
-  if (refusal.code === 'some_refused')
-    for (const run of refusal.resumed) lines.push('', ...resumedLines(run));
-  return lines.join('\n');
-}
-
 type RunEntries = typeof runOperationEntries;
 
 /** What each run operation prints. */
@@ -82,10 +133,34 @@ export const RUN_OPERATION_TEXT: {
 } = {
   run_cancel: {
     text: async result => result.runs.map(run => cancelledLines(run).join('\n')).join('\n\n'),
-    refusal: refusalText,
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.cancelled.map(cancelledLines) : []
+      ),
+  },
+  run_abandon: {
+    text: async result => result.runs.map(run => abandonedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.abandoned.map(abandonedLines) : []
+      ),
+  },
+  run_pause: {
+    text: async result => result.runs.map(run => pauseRequestedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.requested.map(pauseRequestedLines) : []
+      ),
   },
   run_resume: {
     text: async result => result.runs.map(run => resumedLines(run).join('\n')).join('\n\n'),
-    refusal: resumeRefusalText,
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.resumed.map(resumedLines) : []
+      ),
   },
 };

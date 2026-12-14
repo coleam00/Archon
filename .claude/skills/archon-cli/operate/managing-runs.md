@@ -72,20 +72,19 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
-| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause <run-id>` |
+| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <full-run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <full-run-id>` (or `--project <p> --item <key>`) |
-| Mark paused/failed/orphaned run cancelled | `archon workflow abandon <run-id>` (or `--item <key>`) |
+| Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <full-run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <full-run-id>` (or `--project <p> --item <key>`) |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
 | Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
 
-`--item <key>` on `wait` and `abandon`, and `--project <p> --item <key>` on `cancel` and
-`resume`, refuse when several runs match; `--all-runs` (abandon) or `--all` (cancel,
-resume) acts on all of them. `cancel` and `resume` take `--run` with the run's full id,
-from any directory; a short id from `workflow runs` is refused, so read the id from
-`workflow runs --json`. Their refusals exit 2 with
+`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`
+and `resume`, refuse when several runs match; `--all` acts on all of them. These four take
+`--run` with the run's full id, from any directory; a short id from `workflow runs` is
+refused, so read the id from `workflow runs --json`. Their refusals exit 2 with
 `{ ok: false, refusal: { code, message } }`; branch on `code`. The CLI reference
 (https://archon.diy/reference/cli/) has every flag.
 

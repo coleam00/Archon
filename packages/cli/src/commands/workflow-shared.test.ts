@@ -13,7 +13,6 @@ import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:te
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowEventEmitCommand } from './workflow';
-import { workflowAbandonCommand } from './workflow-control';
 import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './workflow-query';
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
@@ -124,7 +123,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
           () => workflowGetCommand(host, FULL_ID, json, undefined, '/repo'),
           () => workflowWaitCommand(host, FULL_ID, json, '/repo'),
           () => workflowArtifactsCommand(host, [FULL_ID], { json, cwd: '/repo' }),
-          () => workflowAbandonCommand(host, FULL_ID, json, '/repo'),
         ]),
         ...[false, true].flatMap(follow => [
           () => workflowLogsCommand(host, FULL_ID, follow, '/repo', 'jsonl'),
@@ -278,7 +276,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     ]);
 
     await expect(
-      workflowAbandonCommand(createTestWorkflowHost(), '0b1ee8da', undefined, '/repo')
+      workflowGetCommand(createTestWorkflowHost(), '0b1ee8da', undefined, undefined, '/repo')
     ).rejects.toThrow(
       "Run id '0b1ee8da' matches 2 runs in this project: 0b1ee8da-1111-2222-3333-444455556666, 0b1ee8da-9999-8888-7777-666655554444. Use more characters or the full id."
     );
@@ -295,17 +293,15 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       { id: '0b1ee8da-9999-8888-7777-666655554444' },
     ]);
 
-    await workflowAbandonCommand(createTestWorkflowHost(), '0b1ee8da', true, '/repo');
+    await workflowGetCommand(createTestWorkflowHost(), '0b1ee8da', true, undefined, '/repo');
 
     const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
       ok: boolean;
       runId: string;
-      action: string;
       error: string;
     };
     expect(parsed.ok).toBe(false);
     expect(parsed.runId).toBe('0b1ee8da');
-    expect(parsed.action).toBe('abandon');
     expect(parsed.error).toContain('matches 2 runs in this project');
   });
 
@@ -346,37 +342,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
 
     expect(workflowDb.getWorkflowRun).toHaveBeenCalledWith('deadbeef');
     expect(code).toBe(1);
-  });
-
-  it('abandons by short prefix and reports the resolved full id', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(
-      CODEBASE
-    );
-    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
-      { id: FULL_ID },
-    ]);
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: FULL_ID,
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-
-    await workflowAbandonCommand(createTestWorkflowHost(), '0b1ee8da', true, '/repo');
-
-    expect(workflowDb.cancelWorkflowRun).toHaveBeenCalledWith(FULL_ID, {
-      cancel_reason: 'operator',
-    });
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      ok: boolean;
-      runId: string;
-    };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.runId).toBe(FULL_ID);
   });
 
   it('emits an event using the resolved full run id', async () => {

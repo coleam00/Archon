@@ -617,7 +617,7 @@ describe('formatPausedGateSection', () => {
       const section = formatPausedGateSection(pausedRun(approval));
       expect(section).toContain('missing or malformed');
       expect(section).toContain('archon workflow get run-abc');
-      expect(section).toContain('archon workflow abandon run-abc');
+      expect(section).toContain('archon workflow abandon --run run-abc');
       expect(section).not.toContain('--choose');
     }
   });

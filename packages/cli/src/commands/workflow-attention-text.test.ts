@@ -176,7 +176,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   expect(lost).toContain(more);
   expect(lost).toContain('item issue-7');
   expect(lost).toContain('archon workflow resume --run run-1');
-  expect(lost).toContain('archon workflow abandon run-1');
+  expect(lost).toContain('archon workflow abandon --run run-1');
   // The list's item for the same holder names its item and both actions too.
   const listed = opened({
     ...base,
@@ -188,7 +188,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   });
   expect(listed).toContain('item issue-7');
   expect(listed).toContain('archon workflow resume --run run-1');
-  expect(listed).toContain('archon workflow abandon run-1');
+  expect(listed).toContain('archon workflow abandon --run run-1');
   // A pending start no process runs is started by its request, not resumed.
   const unstarted = opened({
     ...base,
@@ -199,7 +199,7 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
     start: { requestId: 'run-1', hostId: 'h1' },
   });
   expect(unstarted).toContain('archon trigger execute run-1 --host h1');
-  expect(unstarted).toContain('archon workflow abandon run-1');
+  expect(unstarted).toContain('archon workflow abandon --run run-1');
   expect(unstarted).not.toContain('resume');
   // A run that ended well needs nobody, so it points nowhere.
   expect(
@@ -469,7 +469,7 @@ test('a failed observing run names its reason and each way to clear it', () => {
   expect(block).toContain('run-failed:run-9  run failed');
   expect(block).toContain('item pr-7');
   expect(block).toContain('inspect failed: the provider refused the request');
-  for (const clears of ['run --supersedes run-9', 'resume --run run-9', 'abandon run-9'])
+  for (const clears of ['run --supersedes run-9', 'resume --run run-9', 'abandon --run run-9'])
     expect(block).toContain(`archon workflow ${clears}`);
 });
 
@@ -492,7 +492,7 @@ test("a launch failure on a pull request's head offers only what the engine acce
   expect(block).toContain('a new event its binding matches');
   // It failed before its checkout was prepared, so resume is refused too.
   expect(block).not.toContain('resume run-11');
-  expect(block).toContain('archon workflow abandon run-11');
+  expect(block).toContain('archon workflow abandon --run run-11');
 });
 
 test('a failed run on no item says so and names no item to read', () => {
@@ -588,7 +588,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   ).join('\n');
   expect(unknown).toContain('fan__b__write');
   expect(unknown).toContain('archon workflow resume --run run-9');
-  expect(unknown).toContain('archon workflow abandon run-9');
+  expect(unknown).toContain('archon workflow abandon --run run-9');
   expect(unknown).not.toContain('--supersedes');
   expect(unknown).not.toContain('--item-of');
 
