@@ -448,7 +448,7 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
   const resumeAs = (runId: string) =>
     action({ runId, action: 'resume', sender: { platformUserId: 'starter' } });
   // An early resume of a pause that is not ready holds no place.
-  const notReady = await waiting({});
+  const notReady = await waiting({ pauseId: 'w0' });
   refuseForCapacity();
   expect(await resumeAs(notReady)).toEqual({
     status: 'done',
