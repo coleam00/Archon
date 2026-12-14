@@ -1,8 +1,4 @@
-import {
-  splitAttentionRead,
-  scopeAttentionDegraded,
-  type AttentionDegraded,
-} from '@archon/workflows/schemas/attention-degraded';
+import type { AttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { AttentionWatch } from '@archon/workflows/engine-port';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
@@ -12,8 +8,7 @@ import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-
 import {
   attentionProjectForCwd,
   projectRefForCodebase,
-  attentionQueueSource,
-  withNoWakerItem,
+  operatorAttentionQueue,
   resolveAttentionProject,
 } from '@archon/core/operations/attention-queue';
 import {
@@ -22,14 +17,13 @@ import {
   type AttentionQueueCounts,
 } from '@archon/workflows/attention-counts';
 import {
-  listAttentionQueue,
+  readAttentionList,
   readAttentionQueueItem,
   type AttentionQueueItem,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
-  selectAttentionQueue,
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
@@ -226,7 +220,7 @@ export async function workflowAttentionCommand(
   try {
     rejectConflictingAttentionOptions(runId, opts);
     if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
-    const source = withNoWakerItem(attentionQueueSource(host.deps.store, host.records.isolation));
+    const source = operatorAttentionQueue(host.deps.store, host.records.isolation);
     if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);
@@ -246,20 +240,19 @@ export async function workflowAttentionCommand(
         'No attention waits opened in that window.'
       );
     }
-    const { values: items, degraded } = splitAttentionRead(await listAttentionQueue(source));
-    const reports = scopeAttentionDegraded(degraded, scope).degraded ?? [];
+    const { items, degraded } = await readAttentionList(source, { scope, labels, order });
     if (countBy !== undefined)
       return await renderAttentionCounts(
         countAttentionQueue(items, { scope, labels, countBy }),
         scope,
         opts.json,
-        reports
+        degraded
       );
     return await renderAttentionItems(
-      selectAttentionQueue(items, { scope, labels, order }),
+      items,
       scope,
       opts.json,
-      reports,
+      degraded,
       scopedHolds(await host.deps.store.listHolds(), scope)
     );
   } catch (error) {

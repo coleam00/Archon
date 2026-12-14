@@ -17,9 +17,17 @@ import { captureCli } from '../test-support/command';
 const track = trackTempRoots();
 const names = operationNames(attentionOperationEntries);
 
-/** What a command takes beside its ref: label needs an edit, or its input schema refuses it. */
-const EDIT: Partial<Record<(typeof names)[number], { argv: string[]; input: object }>> = {
-  label: { argv: ['--set', 'class=ci'], input: { set: { class: 'ci' } } },
+/**
+ * What each command is given and the input its operation receives: a ref, and for label an
+ * edit, or its input schema refuses it; the feed takes its mode flag and a cursor.
+ */
+const BY_REF = { argv: ['--ref', 'ask:a1'], input: { ref: 'ask:a1' } };
+const CASES: Partial<Record<(typeof names)[number], { argv: string[]; input: object }>> = {
+  label: {
+    argv: [...BY_REF.argv, '--set', 'class=ci'],
+    input: { ...BY_REF.input, set: { class: 'ci' } },
+  },
+  attentionFeed: { argv: ['--wait', '--after', 'c1'], input: { after: 'c1' } },
 };
 
 test.each(names)('the %s command routes to its operation', async name => {
@@ -30,17 +38,11 @@ test.each(names)('the %s command routes to its operation', async name => {
     refusal,
   });
   try {
-    const edit = EDIT[name] ?? { argv: [], input: {} };
-    const argv = [
-      ...operatorOperations[name].cli.command,
-      '--ref',
-      'ask:a1',
-      ...edit.argv,
-      '--json',
-    ];
+    const given = CASES[name] ?? BY_REF;
+    const argv = [...operatorOperations[name].cli.command, ...given.argv, '--json'];
     const { status, stdout } = await captureCli([...argv, '--cwd', home], { ARCHON_HOME: home });
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1', ...edit.input });
+    expect(run.mock.calls[0]?.[1]).toEqual(given.input);
     expect(run.mock.calls[0]?.[3]).toBe('cli');
     expect(JSON.parse(stdout)).toEqual({ ok: false, refusal });
     expect(status).toBe(2);
@@ -57,6 +59,11 @@ test.each([
   [['workflow', 'answer', '--ref', 'ask:a1', '--occurrence', 'p1'], '--occurrence'],
   // A ref is read across the install: a project scope would be silently ignored.
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--chat-project-id', 'p1'], '--chat-project-id'],
+  // A wait answers once; the stream and the list are other modes, never merged into it.
+  [['workflow', 'attention', '--wait', '--watch'], '--watch'],
+  [['workflow', 'attention', '--wait', '--all'], '--all'],
+  [['workflow', 'attention', '--wait', '--as', 'me'], '--as'],
+  [['workflow', 'attention', '--wait', '--chat-project-id', 'p1'], '--chat-project-id'],
 ])('%p is refused for %s, and no operation runs', async (argv, flag) => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const runs = names.map(name => spyOn(operatorOperations[name], 'run'));

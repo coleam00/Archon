@@ -695,8 +695,8 @@ Commands:
   workflow wait <run-id> | --item <key>
                              Block until the run ends or needs attention
                              With --item: until any live run on the item does; names the run
-  workflow attention [<run-id>] List, count or stream the attention queue, or read the item one run stands for
-                             (defaults to the current project)
+  workflow attention [<run-id>] List, count or stream the attention queue, wait for it to change, or read the item one
+                             run stands for (defaults to the current project)
   workflow pause --run <run-id> | --project <project> --item <key>
                              Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'

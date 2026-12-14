@@ -10,7 +10,10 @@
 import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
+  readAttentionList,
+  type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
+import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
@@ -23,6 +26,7 @@ import {
   type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { z } from 'zod';
 import {
   answerAttentionItem,
@@ -42,6 +46,18 @@ import {
   type OperationOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import {
+  decodeFeedCursor,
+  encodeFeedCursor,
+  feedCursorKey,
+  waitForAttentionChange,
+} from './attention-feed-cursor';
+import {
+  projectAmbiguousRefusalSchema,
+  resolveTargetProject,
+  unknownProjectRefusalSchema,
+  type RunTargetDeps,
+} from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 
 const refSchema = z.string().min(1);
@@ -587,5 +603,116 @@ const label = operation(operatorDeclarations.label, {
   },
 });
 
+/**
+ * Why the feed did not read: a cursor this install did not sign (another install's, an
+ * altered one, or text that is not a cursor), or a project spec that names no one project.
+ */
+export const attentionFeedRefusals = refusalSet({
+  name: 'AttentionFeedRefusal',
+  schema: z.discriminatedUnion('code', [
+    z.object({ code: z.literal('cursor_invalid'), message: z.string() }),
+    unknownProjectRefusalSchema,
+    projectAmbiguousRefusalSchema,
+    inputInvalidRefusalSchema,
+  ]),
+  kinds: {
+    cursor_invalid: 'invalid',
+    unknown_project: 'unknown',
+    project_ambiguous: 'invalid',
+    input_invalid: 'invalid',
+  },
+  described: {
+    invalid: 'The cursor is not one this install signed, or the request does not fit',
+    unknown: 'No project matches the spec',
+  },
+});
+
+/**
+ * The longest a feed waits. A server's Bun `idleTimeout` (255 s, `server/src/index.ts`) closes
+ * a request that sends nothing for longer, so a wait stays under it.
+ */
+const FEED_MAX_WAIT_SECONDS = 240;
+/** How long a waiting feed sleeps between two reads of the queue. */
+export const ATTENTION_FEED_INTERVAL_MS = 2000;
+
+export const attentionFeedInputSchema = z.strictObject({
+  /** The cursor the last batch returned; without it the batch is the current set, at once. */
+  after: z.string().min(1).optional(),
+  /** With `after`: how long to wait, in seconds. */
+  timeout: z.number().int().min(0).max(FEED_MAX_WAIT_SECONDS).optional(),
+  /** One project, by id, name or key; without it, the whole install. */
+  project: z.string().min(1).optional(),
+  /** Exact label matches; every one must hold. */
+  label: attentionLabelsSchema.optional(),
+});
+
+/**
+ * A feed's batch. `changed`: `items` are the items new or changed since the cursor (every
+ * item without one), `open` every ref still open, so a ref of the cursor missing from it
+ * closed, and `degraded` the rows that did not read, which are never reported closed.
+ * `timeout`: nothing changed before the wait ended. Either way `cursor` is the next one.
+ */
+export const attentionFeedResultSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('changed'),
+    cursor: z.string(),
+    items: z.array(attentionQueueItemSchema),
+    open: z.array(refSchema),
+    degraded: z.array(attentionDegradedSchema).optional(),
+  }),
+  z.object({ outcome: z.literal('timeout'), cursor: z.string() }),
+]);
+
+/** Wait until the attention items in a scope differ from a cursor, then return what changed. */
+const attentionFeed = operationOver<{
+  queue: AttentionQueueSource;
+  runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
+}>()(operatorDeclarations.attentionFeed, {
+  input: attentionFeedInputSchema,
+  result: attentionFeedResultSchema,
+  refusals: {
+    set: attentionFeedRefusals,
+    codes: ['cursor_invalid', 'unknown_project', 'project_ambiguous'],
+  },
+  run: async (deps, { after, timeout = FEED_MAX_WAIT_SECONDS, project, label = {} }) => {
+    let scope: AttentionQueueScope = { kind: 'all' };
+    if (project !== undefined) {
+      const resolved = await resolveTargetProject(deps.runTargets.codebases, project);
+      if (!resolved.ok) return resolved;
+      scope = { kind: 'project', project: resolved.project };
+    }
+    const key = feedCursorKey();
+    const cursor = after === undefined ? undefined : decodeFeedCursor(after, key);
+    if (after !== undefined && cursor === undefined)
+      return attentionFeedRefusals.refuse({
+        code: 'cursor_invalid',
+        message:
+          'The cursor is not one this install handed out. Start again without --after to get the current set and a new cursor.',
+      });
+    const waited = await waitForAttentionChange(
+      () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),
+      cursor,
+      {
+        deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
+        intervalMs: ATTENTION_FEED_INTERVAL_MS,
+      }
+    );
+    const next = encodeFeedCursor(waited.batch.next, key);
+    if (waited.kind === 'timeout')
+      return { ok: true, result: { outcome: 'timeout' as const, cursor: next } };
+    const { list, batch } = waited;
+    return {
+      ok: true,
+      result: {
+        outcome: 'changed' as const,
+        cursor: next,
+        items: batch.changed,
+        open: batch.open,
+        ...(list.degraded.length === 0 ? {} : { degraded: list.degraded }),
+      },
+    };
+  },
+});
+
 /** The attention operations; each is an entry on the operator table. */
-export const attentionOperationEntries = { get, answer, withdraw, label } as const;
+export const attentionOperationEntries = { get, answer, withdraw, label, attentionFeed } as const;

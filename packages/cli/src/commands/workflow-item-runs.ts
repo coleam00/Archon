@@ -18,6 +18,7 @@ import { waitForItemAttention, type ItemRunWait } from '@archon/core/services/it
 import { workflowOperationErrorMessage } from '@archon/core/operations/workflow-operations';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { announceWaitAttached, formatWaitOutcome, waitOutcomePayload } from './workflow-inspect';
 import { itemRunLine } from './run-operation-text';
 import { getLog, inheritedWorkflowCodebase } from './workflow-shared';
@@ -179,5 +180,5 @@ export async function workflowWaitItemCommand(
 function waitItemExitCode(results: readonly ItemRunWait[]): number {
   if (results.some(({ result }) => result.kind === 'attention' || result.kind === 'owner_lost'))
     return 0;
-  return results.some(({ result }) => result.kind === 'deadline') ? 3 : 1;
+  return results.some(({ result }) => result.kind === 'deadline') ? WAIT_DEADLINE_EXIT : 1;
 }

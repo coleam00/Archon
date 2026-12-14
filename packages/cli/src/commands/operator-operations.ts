@@ -8,7 +8,7 @@
  */
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
@@ -62,6 +62,8 @@ export interface OperationText<Op extends AnyOperation> {
   text(result: ResultOf<Op>, store: OperationTextStore): Promise<string>;
   /** A refusal's text, when it says more than `Error: <message>`. */
   refusal?(refusal: RefusalOf<Op>): string;
+  /** The exit code of a result, when one is not 0, such as a wait whose deadline came first. */
+  exitCode?(result: ResultOf<Op>): number;
 }
 
 /** The text of whichever operations of `T` have one. */
@@ -86,7 +88,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
 };
 
-const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
+export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
@@ -210,7 +212,7 @@ async function execute<Op extends AnyOperation>(
   const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
   await printResult(outcome.result, await step?.(outcome.result), json, text, store);
-  return 0;
+  return text?.exitCode?.(outcome.result) ?? 0;
 }
 
 /** Print an operation's result, and after it what the host step did, if it ran. */
@@ -232,8 +234,8 @@ async function printResult<Op extends AnyOperation>(
 }
 
 /**
- * Run operation `name` of `table` from the CLI: 0 when it did what was asked, 2 for a typed
- * refusal, 1 for a usage error. A failure throws to the CLI's error handler.
+ * Run operation `name` of `table` from the CLI: 0 when it did what was asked (or the code its
+ * text gives the result), 2 for a typed refusal, 1 for a usage error. A failure throws to the CLI's error handler.
  */
 export async function runOperationCommand<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -323,7 +325,7 @@ export async function operatorOperationCommand(
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<number> {
   const deps = {
-    queue: attentionQueueSource(host.deps.store, host.records.isolation),
+    queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
     projects: {
       codebases: host.records.codebases,

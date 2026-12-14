@@ -33,6 +33,7 @@ const REFUSAL_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
+  cursor_invalid: 400,
   unknown_receipt: 404,
   not_refused: 409,
   binding_required: 400,
