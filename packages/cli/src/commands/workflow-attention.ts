@@ -44,6 +44,8 @@ import {
 } from './workflow-attention-text';
 import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
 
+class AttentionUsageError extends Error {}
+
 export interface WorkflowAttentionOptions {
   json?: boolean;
   project?: string;
@@ -263,13 +265,15 @@ export async function workflowAttentionCommand(
 /** A flag that only shapes another flag's mode is refused without it. */
 function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
   const needs = (flag: string, mode: string): never => {
-    throw new Error(`workflow attention ${flag} needs ${mode}`);
+    throw new AttentionUsageError(`workflow attention ${flag} needs ${mode}`);
   };
   if (opts.protocol && !opts.watch) needs('--protocol', '--watch');
   if (opts.notices && !opts.watch && opts.since === undefined)
     needs('--notices', '--watch, or --since to list the notices of a window');
   if (opts.notices && opts.protocol)
-    throw new Error('workflow attention --watch takes --notices or --protocol, not both');
+    throw new AttentionUsageError(
+      'workflow attention --watch takes --notices or --protocol, not both'
+    );
   if (opts.after !== undefined && !opts.protocol) needs('--after', '--wait, or --watch --protocol');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
@@ -322,13 +326,13 @@ function rejectConflictingAttentionOptions(
   rejectFlagsWithoutTheirMode(opts);
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
-    throw new Error('workflow attention --notices --since takes no run id or --sort');
+    throw new AttentionUsageError('workflow attention --notices --since takes no run id or --sort');
   // The flags `--watch` does not read are refused before dispatch (`modeOf`).
   if (opts.watch && runId !== undefined)
-    throw new Error('workflow attention --watch takes no run id');
+    throw new AttentionUsageError('workflow attention --watch takes no run id');
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
-    throw new Error(
+    throw new AttentionUsageError(
       'workflow attention <run-id> takes no --project, --all, --label, --sort or --count-by'
     );
 }
@@ -486,9 +490,13 @@ async function attentionCommandFailure(
   json: boolean | undefined
 ): Promise<number> {
   const err = error as Error;
-  if (!(error instanceof MetricsQueryError))
+  const usage = error instanceof AttentionUsageError;
+  if (!usage && !(error instanceof MetricsQueryError))
     getLog().error({ err, runId }, 'cli.workflow_attention_failed');
-  if (!json) throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });
+  if (!json) {
+    if (usage) throw error;
+    throw new Error(`Failed to read the attention queue: ${err.message}`, { cause: err });
+  }
   await writeJsonLine({
     ok: false,
     ...(runId ? { runId } : {}),

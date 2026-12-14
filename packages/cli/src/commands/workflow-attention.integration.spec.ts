@@ -1245,6 +1245,57 @@ test('a notice is recorded only from a node of a running run, reaches the notice
   expect(await notice(node(other))).toMatchObject({ code: 1, json: { reason: 'run_not_running' } });
 });
 
+test.each([
+  { runId: undefined, flags: { after: 'x' }, message: '--after needs --wait' },
+  {
+    runId: undefined,
+    flags: { watch: true, notices: true, protocol: true },
+    message: 'takes --notices or --protocol, not both',
+  },
+  { runId: 'run-1', flags: { all: true }, message: '<run-id> takes no --project, --all' },
+])('attention option errors are quiet: $message', async ({ runId, flags, message }) => {
+  const host = await createHost();
+  const log = spyOn(getLog(), 'error');
+  const invoke = (json: boolean) =>
+    workflowAttentionCommand(host, process.cwd(), runId, { labels: [], ...flags, json });
+  try {
+    const result = await captured(() => invoke(true));
+    expect(result).toEqual({
+      code: 1,
+      json: {
+        ok: false,
+        ...(runId ? { runId } : {}),
+        action: 'attention',
+        error: expect.stringContaining(message),
+      },
+    });
+    const error = (result.json as { error: string }).error;
+    await expect(invoke(false)).rejects.toMatchObject({ message: error });
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('an attention read failure still carries the prefix and logs at error level', async () => {
+  const host = await createHost();
+  const error = new Error('injected store read failure');
+  const read = spyOn(host.deps.store, 'listHolds').mockRejectedValue(error);
+  const log = spyOn(getLog(), 'error').mockImplementation(() => {});
+  try {
+    await expect(
+      workflowAttentionCommand(host, process.cwd(), undefined, { labels: [], all: true })
+    ).rejects.toThrow('Failed to read the attention queue: injected store read failure');
+    expect(log).toHaveBeenCalledWith(
+      { err: error, runId: undefined },
+      'cli.workflow_attention_failed'
+    );
+  } finally {
+    read.mockRestore();
+    log.mockRestore();
+  }
+});
+
 for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   test.each([false, true])(
     `invalid --since in ${JSON.stringify(mode)} is a quiet usage error (json=%s)`,
