@@ -36,11 +36,13 @@ import { readDataFile } from '../utils/data-file';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
+import { inputFlag } from '../args';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -69,6 +71,7 @@ const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...ISOLATION_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -90,17 +93,21 @@ function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
- * validates it, not this.
+ * validates it, not this: an integer flag that is not a number is passed on as given, for the
+ * schema to refuse.
  */
 async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
   flags: OperationFlags
 ): Promise<unknown> {
-  const given = Object.keys(input).filter(key => flags[key] !== undefined);
+  // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
+  const given = Object.keys(input).filter(key => flags[inputFlag(key)] !== undefined);
   const fromFlags =
     given.length === 0
       ? undefined
-      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
+      : Object.fromEntries(
+          given.map(key => [key, flagValue(input[key]?.kind, flags[inputFlag(key)])])
+        );
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
