@@ -274,7 +274,8 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         if (refusedAgain !== undefined)
           return refuse({
             code: 'refused_again',
-            message: `The retry was refused again: ${refusedAgain.reason}. Fix it, then ${retryCommand({ receipt: result.receiptId })}${result.snapshot ? `. ${snapshotNote(result.bindingRevision)}` : ''}`,
+            // The cause comes last, so nothing is appended to text that may end in its own period.
+            message: `The retry was refused again. Fix the cause, then retry it with ${retryCommand({ receipt: result.receiptId })}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,

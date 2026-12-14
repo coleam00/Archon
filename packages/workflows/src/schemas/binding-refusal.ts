@@ -69,8 +69,10 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * was recorded, by the source plugin while mapping it or while its wake was resolved (its
  * reason stays in `preparation_error`, and `route` names how the event reaches the binding
  * again). A preparation refused at a bare stage (`launch_preparation_failed` and the like)
- * records what failed as `problem`: the error's text with credentials masked. An older binary
- * drops it and reads the stage alone. An item's stop records the limit
+ * records what failed as `problem`: the error's text with credentials masked, cut to its first
+ * `PROBLEM_MAX_LENGTH` (core's `preparation-refusal.ts`) characters with a note saying so. The
+ * reader takes any length, since an older binary wrote it whole. An older binary drops it and
+ * reads the stage alone. An item's stop records the limit
  * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
  * reads here.
  */

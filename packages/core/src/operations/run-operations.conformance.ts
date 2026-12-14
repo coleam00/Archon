@@ -108,8 +108,10 @@ export function runOperationsConformance(host: ConformanceHost): void {
         result: { runs: [pendingCancelled(first, 'plan'), pendingCancelled(second, 'build')] },
       });
       // Now nothing on it is pending or running; its runs are listed to choose from.
-      expect(await call('runCancel', { project: 'conformance', item })).toEqual(
-        refused('no_run', { runs: listed(first, second) })
+      const none = await call('runCancel', { project: 'conformance', item });
+      expect(none).toEqual(refused('no_run', { runs: listed(first, second) }));
+      expect(none.ok ? '' : none.refusal.message).toStartWith(
+        `No run on item '${item}' is pending or running, so there is nothing on it to act on.`
       );
     });
 
