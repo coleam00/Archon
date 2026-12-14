@@ -325,12 +325,18 @@ describe('cancelWorkflow', () => {
     expect(error.message).toContain('Recorded owner: host build-box, pid 4242.');
     expect(error.message).toContain('Last activity: 2026-09-20T10:00:00.000Z.');
     expect(error.message).toContain('run run-1 was not changed');
-    expect(error.message).toContain('abandon the run');
+    expect(error.next).toBe('abandon');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
-  for (const reason of ['not_detached', 'unproven', undefined] as const) {
-    test(`an owner endpoint that answered (${String(reason)}) is refused unchanged`, async () => {
+  // Only an endpoint that could not be asked leaves abandon as the next step; an owner that
+  // answered and cannot be stopped from here, or may still run, is not one abandon answers.
+  for (const [reason, next] of [
+    ['not_detached', undefined],
+    ['unproven', undefined],
+    [undefined, 'abandon'],
+  ] as const) {
+    test(`an owner endpoint that answered (${String(reason)}) is refused unchanged, next ${String(next)}`, async () => {
       mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'running' }));
       mockRequestDetachedRunStop.mockImplementationOnce(() =>
         Promise.reject(new DetachedRunOwnerUnavailableError('run-1', 'detail', reason))
@@ -339,6 +345,7 @@ describe('cancelWorkflow', () => {
       const error = await refusal();
 
       expect(error.reason).toBe('not_stopped');
+      expect(error.next).toBe(next);
       expect(error.message).toContain('The run was not changed.');
       expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     });
@@ -358,6 +365,7 @@ describe('cancelWorkflow', () => {
 
     expect(error.reason).toBe('not_stopped');
     expect(error.message).toContain('(pid 42): process group 42 is still running');
+    expect(error.next).toBeUndefined();
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -505,6 +513,7 @@ describe('cancelWorkflow', () => {
     const error = await refusal();
 
     expect(error.reason).toBe('not_running');
+    expect(error.next).toBeUndefined();
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
@@ -569,6 +578,7 @@ describe('cancelWorkflow', () => {
 
       expect(error.reason).toBe('not_stopped');
       expect(error.message).toContain('could not be confirmed stopped. Run state was not changed');
+      expect(error.next).toBe('abandon');
       expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     });
 
@@ -583,6 +593,7 @@ describe('cancelWorkflow', () => {
 
       expect(error.reason).toBe('not_stopped');
       expect(error.message).toContain('Cannot confirm the isolation container');
+      expect(error.next).toBe('abandon');
       expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
       expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     });

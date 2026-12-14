@@ -77,7 +77,13 @@ export function eventWaitConformance(host: ConformanceHost): void {
       expect(ref).toBe(`${runId}:checks-1`);
       expect(await call('wait-signal', { ref, data: { conclusion: 'success' } })).toEqual({
         ok: true,
-        result: { ref, action: 'signal', runId, event: 'checks.complete' },
+        result: {
+          ref,
+          action: 'signal',
+          runId,
+          event: 'checks.complete',
+          continuation: { runId, kind: 'scheduled' },
+        },
       });
       expect(await storedWait(runId)).toMatchObject({
         signaledAt: expect.any(String),

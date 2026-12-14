@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
@@ -36,7 +37,8 @@ export class WorkflowNotResumableError extends Error {
  * What a refused resume leaves behind: a failed run stays failed; a paused run stays
  * paused, and `waiting` means it also keeps its place as a capacity waiter.
  */
-export type ResumeRefusedState = 'failed' | 'paused' | 'waiting';
+export const resumeRefusedStateSchema = z.enum(['failed', 'paused', 'waiting']);
+export type ResumeRefusedState = z.infer<typeof resumeRefusedStateSchema>;
 
 export class WorkflowResourceBusyError extends Error {
   constructor(

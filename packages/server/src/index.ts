@@ -248,6 +248,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     drainQueuedStarts: resourceStarts.drain,
+    wakes,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
   });

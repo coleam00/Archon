@@ -117,9 +117,19 @@ export function registerApiRoutes(
      * that hosts no starts, the API-types generator) a set drains nothing and says so.
      */
     drainQueuedStarts?: () => Promise<QueuedStartDrain>;
+    /**
+     * Whether this server's continuation scheduler wakes due runs (false under `--no-wake`).
+     * Without it (the API-types generator, route tests) a signal reports that this server
+     * does not continue the run.
+     */
+    wakes?: boolean;
   } = {}
 ): ApiRoutes {
-  const { observing = [], drainQueuedStarts = async () => ({ hostIds: [], failures: [] }) } = host;
+  const {
+    observing = [],
+    drainQueuedStarts = async () => ({ hostIds: [], failures: [] }),
+    wakes = false,
+  } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -202,6 +212,12 @@ export function registerApiRoutes(
     ),
     runTargets: { store: workflowStore, codebases: hostStore.codebases },
     continueRun: serverContinueRun(webAdapter),
+    // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
+    // so the request does not wait for the run.
+    continueSignaledWait: async (_ref, runId) => ({
+      runId,
+      kind: wakes ? 'scheduled' : 'not_scheduled',
+    }),
     drainQueuedStarts,
     capacity: { store: createWorkflowStore() },
     itemConfig: { store: workflowStore },

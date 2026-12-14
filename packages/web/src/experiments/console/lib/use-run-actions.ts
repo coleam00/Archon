@@ -4,7 +4,7 @@ import { errorDetail } from './http';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
-import { cancelRefusalOf, cancelRefusalOffersAbandon } from './cancel-refusal';
+import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
@@ -91,7 +91,7 @@ export function useRunActions(run: ActionRun): RunActions {
       invalidate(K.run(run.id));
     } catch (e: unknown) {
       const cancelRefusal = action === 'cancel' ? cancelRefusalOf(e) : undefined;
-      if (cancelRefusal !== undefined && cancelRefusalOffersAbandon(cancelRefusal))
+      if (cancelRefusal !== undefined && cancelRefusalNextIsAbandon(cancelRefusal))
         setCancelOffersAbandon(true);
       setResumeRefused(refusalOfAction(action, e));
       setError(errorDetail(e));

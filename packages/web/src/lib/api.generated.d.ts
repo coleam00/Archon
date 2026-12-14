@@ -3936,7 +3936,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -3954,13 +3954,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -4039,7 +4041,7 @@ export interface paths {
             'application/json': components['schemas']['HomeBackupRefusalError'];
           };
         };
-        /** @description The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
+        /** @description The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4057,13 +4059,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | components['schemas']['HomeBackupRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -9560,7 +9564,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -9583,6 +9590,133 @@ export interface components {
       action: 'signal';
       runId: string;
       event: string;
+      continuation:
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'paused';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'completed';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'cancelled_by_node';
+            cancelledByNode: {
+              nodeId: string;
+              reason: string;
+            };
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'failed';
+            error: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'accepted';
+            /** @enum {string} */
+            status: 'handed_off';
+            /** @enum {string|null} */
+            observedStatus: 'pending' | 'running' | 'completed' | 'paused' | null;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'unavailable';
+            reason: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'not-accepted';
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'waiting_for_capacity';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'resource_busy';
+            blocker:
+              | {
+                  /** @enum {string} */
+                  kind: 'run';
+                  /** Format: uuid */
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'request';
+                  /** Format: uuid */
+                  id: string;
+                };
+            /** @enum {string} */
+            refusal: 'failed' | 'paused';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'run_limit_full';
+            message: string;
+          }
+        | {
+            runId: string;
+            deferError?: string;
+            /** @enum {string} */
+            kind: 'failed';
+            error: string;
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            kind: 'scheduled';
+          }
+        | {
+            runId: string;
+            /** @enum {string} */
+            kind: 'not_scheduled';
+          };
     };
     SignalEventWaitBody: {
       ref: string;
@@ -9612,7 +9746,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'ambiguous_project';
+          code: 'project_ambiguous';
           message: string;
           candidates: {
             id: string;
@@ -9875,16 +10009,32 @@ export interface components {
           ref: string;
         };
     CancelRunResponse: {
-      runs: {
-        runId: string;
-        workflowName: string;
-        /** @enum {string} */
-        stop: 'pending' | 'cooperative' | 'stopped';
-        pid?: number;
-        cleanupWarnings: string[];
-        cascadeFailures?: number;
-        blockedParentRunId?: string;
-      }[];
+      runs: (
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'pending';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'cooperative';
+          }
+        | {
+            runId: string;
+            workflowName: string;
+            cleanupWarnings: string[];
+            /** @enum {string} */
+            stop: 'stopped';
+            pid: number;
+            cascadeFailures?: number;
+            blockedParentRunId?: string;
+          }
+      )[];
     };
     RunCancelRefusalError: {
       error: string;
@@ -9905,7 +10055,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -9959,26 +10112,48 @@ export interface components {
           /** @enum {string} */
           code: 'no_owner_answered';
           message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
         }
       | {
           /** @enum {string} */
           code: 'not_stopped';
           message: string;
+          runId: string;
+          /** @enum {string} */
+          next?: 'abandon';
         }
       | {
           /** @enum {string} */
           code: 'some_refused';
           message: string;
-          cancelled: {
-            runId: string;
-            workflowName: string;
-            /** @enum {string} */
-            stop: 'pending' | 'cooperative' | 'stopped';
-            pid?: number;
-            cleanupWarnings: string[];
-            cascadeFailures?: number;
-            blockedParentRunId?: string;
-          }[];
+          cancelled: (
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'pending';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'cooperative';
+              }
+            | {
+                runId: string;
+                workflowName: string;
+                cleanupWarnings: string[];
+                /** @enum {string} */
+                stop: 'stopped';
+                pid: number;
+                cascadeFailures?: number;
+                blockedParentRunId?: string;
+              }
+          )[];
           refused: {
             runId: string;
             refusal:
@@ -10001,11 +10176,17 @@ export interface components {
                   /** @enum {string} */
                   code: 'no_owner_answered';
                   message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
                 }
               | {
                   /** @enum {string} */
                   code: 'not_stopped';
                   message: string;
+                  runId: string;
+                  /** @enum {string} */
+                  next?: 'abandon';
                 };
           }[];
         }
@@ -10078,7 +10259,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10227,7 +10411,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10369,7 +10556,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -10984,7 +11174,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
-          candidates: string[];
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */
@@ -11542,6 +11735,10 @@ export interface components {
           /** @enum {string} */
           code: 'project_ambiguous';
           message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
         }
       | {
           /** @enum {string} */

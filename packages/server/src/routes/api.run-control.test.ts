@@ -392,19 +392,41 @@ describe('POST /api/workflows/runs/resume continues the run on the server', () =
 
 describe('signalling an event wait', () => {
   const body = { ref: '0a63be1c-4c53-44d3-9126-e6db59d126fd:checks-1', data: { ok: true } };
-  const signal = (path: string) =>
-    makeApp().app.request(path, {
+  const [runId, pauseId] = body.ref.split(':');
+  const signal = (path: string, wakes = false) =>
+    makeApp(undefined, wakes).app.request(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const waitingRun = (id: string) =>
+    id === runId
+      ? {
+          ...MOCK_RUNNING_RUN,
+          id,
+          status: 'paused' as const,
+          user_id: 'starter-a',
+          metadata: {
+            wait: {
+              owner: 'node',
+              nodeId: 'checks',
+              kind: 'event',
+              event: 'checks.complete',
+              pauseId,
+              waitingSince: new Date().toISOString(),
+              resumeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            },
+          },
+        }
+      : null;
 
   test('the server serves the operation at its table address', async () => {
     const result = {
       ref: body.ref,
       action: 'signal' as const,
-      runId: '0a63be1c-4c53-44d3-9126-e6db59d126fd',
+      runId,
       event: 'checks.complete',
+      continuation: { runId, kind: 'scheduled' as const },
     };
     const run = spyOn(operatorOperations['wait-signal'], 'run').mockResolvedValue({
       ok: true,
@@ -420,29 +442,32 @@ describe('signalling an event wait', () => {
     }
   });
 
+  test('a signal says whether this server continues the run: its scheduler, unless it wakes none', async () => {
+    mockGetWorkflowRun.mockImplementation(async id => waitingRun(id));
+    try {
+      for (const [wakes, kind] of [
+        [true, 'scheduled'],
+        [false, 'not_scheduled'],
+      ] as const) {
+        mockSignalWorkflowWait.mockClear();
+        const response = await signal('/api/waits/signal', wakes);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          ref: body.ref,
+          action: 'signal',
+          runId,
+          event: 'checks.complete',
+          continuation: { runId, kind },
+        });
+        expect(mockSignalWorkflowWait).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
   test('a member who did not start the run is not permitted, and nothing is signaled', async () => {
-    const [runId, pauseId] = body.ref.split(':');
-    mockGetWorkflowRun.mockImplementation(async id =>
-      id === runId
-        ? {
-            ...MOCK_RUNNING_RUN,
-            id,
-            status: 'paused',
-            user_id: 'starter-a',
-            metadata: {
-              wait: {
-                owner: 'node',
-                nodeId: 'checks',
-                kind: 'event',
-                event: 'checks.complete',
-                pauseId,
-                waitingSince: new Date().toISOString(),
-                resumeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-              },
-            },
-          }
-        : null
-    );
+    mockGetWorkflowRun.mockImplementation(async id => waitingRun(id));
     mockSignalWorkflowWait.mockClear();
     setSessionUserId('member-b');
     try {

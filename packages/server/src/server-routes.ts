@@ -36,6 +36,8 @@ export interface ServerRouteDeps {
    * requests one without waiting, `capacity set` waits for its outcome.
    */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
+  wakes: boolean;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
 }
@@ -57,7 +59,11 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    { observing: deps.webhookSources?.observing, drainQueuedStarts: deps.drainQueuedStarts }
+    {
+      observing: deps.webhookSources?.observing,
+      drainQueuedStarts: deps.drainQueuedStarts,
+      wakes: deps.wakes,
+    }
   );
 
   // GitHub webhook endpoint
