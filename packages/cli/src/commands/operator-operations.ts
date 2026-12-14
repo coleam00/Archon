@@ -52,6 +52,7 @@ import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { getArchonVersion } from './version';
@@ -109,6 +110,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...HOLD_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
 };
@@ -310,28 +312,23 @@ async function refuseOnFileStore(): Promise<never> {
 }
 
 /**
- * Drain every host this install's trigger files name, as `hold lift` does after it opens
- * capacity, each failure as the operator reads it. Preparing a binding start reads the
- * trusted forge env, so the drain builds its own executing host, as `hold` does.
+ * Drain every host this install's trigger files name, after a hold lift or allow or a
+ * capacity change opened room, each failure as the operator reads it. Preparing a binding
+ * start reads the trusted forge env, so the drain builds its own executing host.
  */
 async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
-  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, drainFailureReasons }] =
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, queuedStartDrainOf }] =
     await Promise.all([
       import('../utils/workflow-host'),
       import('../utils/spawn-admitted'),
       import('../utils/install-hosts'),
     ]);
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  const { hostIds, failures } = await drainInstallHosts(host, {
-    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
-  });
-  return {
-    hostIds,
-    failures: failures.map(failure => ({
-      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
-      error: drainFailureReasons([failure.error]),
-    })),
-  };
+  return queuedStartDrainOf(
+    await drainInstallHosts(host, {
+      dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+    })
+  );
 }
 
 /**
@@ -367,6 +364,11 @@ export async function operatorOperationCommand(
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
+    holds: {
+      store: host.deps.store,
+      codebases: host.records.codebases,
       roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
     },
     itemConfig: {

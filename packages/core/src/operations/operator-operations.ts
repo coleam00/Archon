@@ -15,6 +15,7 @@ import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
 import { itemConfigOperationEntries } from './item-config-operations';
+import { holdOperationEntries } from './hold-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { triggerOperationEntries } from './trigger-operations';
@@ -45,6 +46,7 @@ export const operatorOperations = operatorTable({
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,
+  ...holdOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */

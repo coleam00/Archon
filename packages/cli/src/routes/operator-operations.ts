@@ -89,6 +89,19 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
+ * The subcommands the declared operations serve under `command`, for the usage of a command
+ * word only operations serve (`archon hold` with no or an unknown subcommand).
+ */
+export function operationSubcommands(
+  declarations: Declarations,
+  command: string | undefined
+): string[] {
+  return Object.values(declarations).flatMap(({ cli }) =>
+    cli.command[0] === command ? [cli.command[1]] : []
+  );
+}
+
+/**
  * Why `cli`'s command refuses these positionals, if it does: an operation reads none past its
  * command, and one would be dropped. Its flags were checked before dispatch (`modeOf`).
  */
