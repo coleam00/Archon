@@ -288,6 +288,43 @@ describe('workflowStatusCommand', () => {
       );
   });
 
+  it.each([false, true])('shows the ref of an event wait (json=%s)', async json => {
+    const id = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id,
+          workflow_name: 'validate',
+          working_path: '/repo',
+          status: 'paused',
+          started_at: new Date(),
+          active_nodes: [],
+          queued_nodes: [],
+          metadata: {
+            wait: {
+              owner: 'node',
+              nodeId: 'checks',
+              kind: 'event',
+              event: 'checks.complete',
+              pauseId: 'checks-1',
+              waitingSince: '2026-10-15T09:00:00.000Z',
+              resumeAt: '2026-10-15T14:00:00.000Z',
+            },
+          },
+        },
+      ])
+    );
+    await workflowStatusCommand(createTestWorkflowHost(), '/repo', { json, all: true });
+    if (json)
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+        runs: [{ event_wait_ref: `${id}:checks-1` }],
+      });
+    else
+      expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+        `archon workflow signal --ref ${id}:checks-1`
+      );
+  });
+
   it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
     const run = {
       id: 'run-att',
@@ -2140,11 +2177,41 @@ describe('workflowGetCommand', () => {
     );
   });
 
+  const EVENT_RUN_ID = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+
+  it('gives the ref of an event wait in --json', async (): Promise<void> => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: EVENT_RUN_ID,
+      checkout_baseline: null,
+      files_retired_at: null,
+      workflow_name: 'validate',
+      status: 'paused',
+      working_path: '/tmp/wt',
+      started_at: new Date(),
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'checks',
+          kind: 'event',
+          event: 'checks.complete',
+          pauseId: 'checks-1',
+          waitingSince: '2026-08-24T10:00:00.000Z',
+          resumeAt: '2026-08-25T10:00:00.000Z',
+        },
+      },
+    });
+    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID, true);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+      event_wait_ref: `${EVENT_RUN_ID}:checks-1`,
+    });
+  });
+
   it('prints durable wait, usage-limit wait and scheduled quota continuation state', async (): Promise<void> => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
       .mockResolvedValueOnce({
-        id: 'run-wait-human',
+        id: EVENT_RUN_ID,
         checkout_baseline: null,
         files_retired_at: null,
         workflow_name: 'validate',
@@ -2157,6 +2224,7 @@ describe('workflowGetCommand', () => {
             nodeId: 'checks',
             kind: 'event',
             event: 'checks.complete',
+            pauseId: 'checks-1',
             waitingSince: '2026-08-24T10:00:00.000Z',
             resumeAt: '2026-08-25T10:00:00.000Z',
           },
@@ -2201,12 +2269,13 @@ describe('workflowGetCommand', () => {
         },
       });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-wait-human');
+    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID);
     await workflowGetCommand(createTestWorkflowHost(), 'run-limit-human');
     await workflowGetCommand(createTestWorkflowHost(), 'run-quota-human');
 
-    expect(consoleSpy).toHaveBeenCalledWith(
-      "  Wait:   event 'checks.complete' until 2026-08-25T10:00:00.000Z"
+    // The ref is the one an operator signals with; the sentence around it may change.
+    expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+      `archon workflow signal --ref ${EVENT_RUN_ID}:checks-1`
     );
     expect(consoleSpy).toHaveBeenCalledWith(
       "  Waiting out a provider usage or rate limit at 'implement'; tries again by itself at 2026-08-25T12:00:00.000Z"

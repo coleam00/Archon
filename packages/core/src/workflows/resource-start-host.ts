@@ -358,10 +358,10 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    const found = await bindingItem(host, intent, identity.receiptId);
-    const { runConfig, models } = await startConfiguration(intent, found);
+    const place = await bindingItem(host, intent, identity.receiptId);
+    const { runConfig, models } = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, found?.item ?? null, runConfig, models);
+    return await prepareBinding(host, intent, identity, place?.item ?? null, runConfig, models);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(

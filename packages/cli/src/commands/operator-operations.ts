@@ -2,8 +2,9 @@
  * The operator operations as CLI commands. Each command parses its input flags, or the
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
- * result reads as text is optional per operation; without it, text mode prints the result.
+ * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
+ * the host's own work after a write (`OperationHostStep`). How a result reads as text is
+ * optional per operation; without it, text mode prints the result.
  */
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
@@ -43,10 +44,12 @@ import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
+import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -65,6 +68,20 @@ export interface OperationText<Op extends AnyOperation> {
 /** The text of whichever operations of `T` have one. */
 export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: OperationText<T[N]> };
 
+/**
+ * What this host does after an operation's write succeeded: the work the write lets start,
+ * such as continuing a run, which belongs to the host and not to core. It never changes the
+ * operation's outcome. `fields` join the JSON result and `text` follows the result's text.
+ */
+export type OperationHostStep<Op extends AnyOperation> = (
+  result: ResultOf<Op>
+) => Promise<{ fields: Record<string, unknown>; text: string }>;
+
+/** The host steps of whichever operations of `T` have one. */
+export type OperationHostSteps<T extends OperationTable> = {
+  [N in keyof T]?: OperationHostStep<T[N]>;
+};
+
 /** What an operation command reads and writes through: the table's deps, and the store its text reads. */
 export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
@@ -72,10 +89,12 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
+  ...ITEM_CONFIG_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -162,6 +181,7 @@ async function printRefusal<R extends Refusal>(
 async function execute<Op extends AnyOperation>(
   operation: Op,
   text: OperationText<Op> | undefined,
+  step: OperationHostStep<Op> | undefined,
   deps: DepsOf<Op>,
   store: OperationTextStore,
   flags: OperationFlags,
@@ -190,14 +210,26 @@ async function execute<Op extends AnyOperation>(
   const actor = cliActor(string(flags.as), env);
   const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
-  if (json) await writeJsonLine({ ok: true, ...outcome.result });
-  else
-    console.log(
-      text === undefined
-        ? JSON.stringify(outcome.result, null, 2)
-        : await text.text(outcome.result, store)
-    );
+  await printResult(outcome.result, await step?.(outcome.result), json, text, store);
   return 0;
+}
+
+/** Print an operation's result, and after it what the host step did, if it ran. */
+async function printResult<Op extends AnyOperation>(
+  result: ResultOf<Op>,
+  after: Awaited<ReturnType<OperationHostStep<Op>>> | undefined,
+  json: boolean | undefined,
+  text: OperationText<Op> | undefined,
+  store: OperationTextStore
+): Promise<void> {
+  if (json) {
+    await writeJsonLine({ ok: true, ...result, ...after?.fields });
+    return;
+  }
+  console.log(
+    text === undefined ? JSON.stringify(result, null, 2) : await text.text(result, store)
+  );
+  if (after !== undefined) console.log(after.text);
 }
 
 /**
@@ -211,10 +243,34 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   flags: OperationFlags,
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
-  texts: OperationTexts<T> = {}
+  texts: OperationTexts<T> = {},
+  steps: OperationHostSteps<T> = {}
 ): Promise<number> {
   const operation = table[name];
-  return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
+  return execute(
+    operation,
+    texts[name],
+    steps[name],
+    depsOf(table, deps, name),
+    deps.store,
+    flags,
+    json,
+    env
+  );
+}
+
+/**
+ * What the CLI host does after an operator write. A signal recorded on a wait is continued
+ * here at once, as a wake pass would, so a CLI-only install needs no waker for it.
+ */
+function hostSteps(host: WorkflowHost): OperationHostSteps<OperatorOperations> {
+  return {
+    'wait-signal': async result => {
+      const { continueSignaledWait } = await import('./workflow-continuations');
+      const { continuation, text } = await continueSignaledWait(host, result.ref, result.runId);
+      return { fields: { continuation }, text };
+    },
+  };
 }
 
 /**
@@ -288,6 +344,10 @@ export async function operatorOperationCommand(
       store: host.deps.store,
       roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
     },
+    itemConfig: {
+      store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
     ...(await cliInstallDeps()),
     store: host.deps.store,
     // A retry's starts are prepared here, before the operation reads them back, as a
@@ -313,6 +373,7 @@ export async function operatorOperationCommand(
     flags,
     json,
     process.env,
-    OPERATOR_TEXT
+    OPERATOR_TEXT,
+    hostSteps(host)
   );
 }

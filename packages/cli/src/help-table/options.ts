@@ -25,7 +25,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, cancel, pause, resume), whose scope is their input',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -106,7 +106,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--config <path>',
-    description: 'Load a sparse YAML config layer for one fresh workflow run',
+    description:
+      "Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {

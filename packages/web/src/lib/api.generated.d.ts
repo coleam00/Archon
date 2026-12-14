@@ -2319,6 +2319,100 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/waits/signal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Signal the event wait a ref names, with optional event data */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SignalEventWaitBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SignalEventWaitResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/projects/base-branch': {
     parameters: {
       query?: never;
@@ -2942,6 +3036,91 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['RunResumeRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/items/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set the run config one item, or every open item of a project, runs on from its next start */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetItemConfigBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetItemConfigResponse'];
+          };
+        };
+        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change the config items run on */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description No project, or no item in it, matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
           };
         };
         /** @description Server error */
@@ -4139,98 +4318,6 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/signal': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Signal an external event awaited by a paused workflow run; use occurrence for an exact match */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json':
-            | {
-                event: string;
-                occurrence: string;
-                /** Format: date-time */
-                resumeAt?: string;
-                payload?: unknown;
-              }
-            | {
-                event: string;
-                occurrence?: string;
-                /** Format: date-time */
-                resumeAt: string;
-                payload?: unknown;
-              };
-        };
-      };
-      responses: {
-        /** @description Signal accepted; the scheduler will resume the workflow shortly */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Run is not waiting on this event */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     delete?: never;
     options?: never;
     head?: never;
@@ -7482,6 +7569,8 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -9308,6 +9397,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'not_event_wait';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_labelable';
           message: string;
         }
@@ -9422,6 +9516,17 @@ export interface components {
         [key: string]: string;
       };
       unset?: string[];
+    };
+    SignalEventWaitResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'signal';
+      runId: string;
+      event: string;
+    };
+    SignalEventWaitBody: {
+      ref: string;
+      data?: unknown;
     };
     SetProjectBaseBranchResponse: {
       project: {
@@ -10558,6 +10663,98 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    SetItemConfigResponse: {
+      items: {
+        item: {
+          projectKey: string;
+          key: string;
+        };
+        runConfig: {
+          source: {
+            /** @enum {string} */
+            kind: 'cli' | 'http';
+            label: string;
+          };
+          keys: string[];
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        keeps: {
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+          queued: {
+            requestId: string;
+            workflow: string | null;
+          }[];
+          preparing: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }[];
+        };
+      }[];
+      unread: {
+        key: string;
+      }[];
+    };
+    ItemConfigRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemConfigRefusal'];
+    };
+    ItemConfigRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetItemConfigBody: {
+      project: string;
+      item?: string;
+      config: string;
+    };
     ListCapacityResponse: {
       resources: {
         resource: string;
@@ -11632,6 +11829,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -11721,6 +11941,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */
@@ -12453,6 +12680,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -12542,6 +12792,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */
@@ -13083,6 +13340,8 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;

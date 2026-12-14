@@ -102,6 +102,7 @@ async function runWorkflowWithOwnedSource(
   }
 
   const launch = await prepareForegroundLaunch(request, admission);
+  await admission.recordRunConfig?.();
   const lease = new OwnedRunLease(request.detachedProcessOwner);
   try {
     // A detached launcher's row is pending with no owner until this lease starts. Read it

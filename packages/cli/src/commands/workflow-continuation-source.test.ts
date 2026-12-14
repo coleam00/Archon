@@ -41,7 +41,7 @@ async function wakeScheduled(host: WorkflowHost) {
     originalTimeout(callback, 0)
   );
   try {
-    await workflowContinuationCommand(host, 'wake', [], {
+    await workflowContinuationCommand(host, [], {
       json: true,
       watch: config.programArguments.includes('--watch'),
     });
@@ -181,8 +181,7 @@ for (const source of [
     if (source === 'scheduled') {
       await wakeScheduled(host);
     } else {
-      for (let i = 0; i < 8; i++)
-        await workflowContinuationCommand(host, 'wake', [], { json: true });
+      for (let i = 0; i < 8; i++) await workflowContinuationCommand(host, [], { json: true });
     }
     expect(getRun).toHaveBeenCalledTimes(validSource ? 8 : 3);
     expect(defer).toHaveBeenCalledTimes(validSource ? 8 : 2);

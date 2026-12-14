@@ -135,6 +135,30 @@ export const operatorDeclarations = {
       failure: 'Failed to label the attention item',
     },
   },
+  'wait-signal': {
+    name: 'wait-signal',
+    cli: {
+      command: ['workflow', 'signal'],
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
+        },
+      },
+      usage:
+        'Usage: archon workflow signal --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/waits/signal',
+      summary: 'Signal the event wait a ref names, with optional event data',
+      names: { input: 'SignalEventWaitBody', result: 'SignalEventWaitResponse' },
+      failure: 'Failed to signal the event wait',
+    },
+  },
   setBaseBranch: {
     name: 'setBaseBranch',
     cli: {
@@ -460,6 +484,40 @@ export const operatorDeclarations = {
         'Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues',
       names: { input: 'ResumeRunBody', result: 'ResumeRunResponse' },
       failure: 'Failed to resume the run',
+    },
+  },
+  itemConfigSet: {
+    name: 'itemConfigSet',
+    cli: {
+      command: ['workflow', 'config'],
+      input: {
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'The project the items are in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'The item to set; without it, every open item of the project',
+        },
+        config: {
+          kind: 'string',
+          value: '<absolute path>',
+          description: 'The run config file the items run on from their next start',
+        },
+      },
+      usage:
+        'Usage: archon workflow config --project <project> [--item <key>] --config <absolute path> | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/items/config',
+      summary:
+        'Set the run config one item, or every open item of a project, runs on from its next start',
+      names: { input: 'SetItemConfigBody', result: 'SetItemConfigResponse' },
+      failure: 'Failed to set the item config',
     },
   },
   capacityList: {

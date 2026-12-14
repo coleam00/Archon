@@ -304,7 +304,7 @@ When the run-as user has no token, the fire and the started run are scrubbed as 
 
 ### Choose the config and models for one fire
 
-A fire can decide, for the starts it creates, what a lane would otherwise bake into the binding file. `--config <file>` gives those starts a [run config layer](/reference/cli/#per-run-config-files), which outranks the config the item carries exactly as `workflow run --config` does; `--model <tier|@alias>=<spec>`, repeatable, rebinds a tier or one of your aliases for them. A fire with neither behaves as before: the config the item carries, else the binding's `launch.configSource`. Because those starts record the layer they ran on, a later start on the same item with no flag inherits it, the way it inherits the config of the item's most recent run; a `--model` rebinding is that fire's starts alone, and no later one picks it up.
+A fire can decide, for the starts it creates, what a lane would otherwise bake into the binding file. `--config <file>` gives those starts a [run config layer](/reference/cli/#per-run-config-files), which outranks the config the item carries exactly as `workflow run --config` does; `--model <tier|@alias>=<spec>`, repeatable, rebinds a tier or one of your aliases for them. A fire with neither behaves as before: the config the item carries, else the binding's `launch.configSource`. The fire records that layer as the item's run config, so a later start on the same item with no flag runs on it too; a `--model` rebinding is that fire's starts alone, and no later one picks it up. To change the config of items in flight without starting anything, use [`workflow config`](/reference/cli/#workflow-config).
 
 ```bash
 # one heavier round on an item, without touching the lane's binding file
@@ -1603,7 +1603,7 @@ The server drains accepted and queued work. Re-polling sends a fresh timestamp b
 
 ## Preparation and retained records
 
-The receipt freezes the evaluated bindings and resolved inputs. The execution host later captures the workflow source and resolves the run configuration: on an item, the config the item's most recent run was started with, else any `configSource` file (see [Items](/reference/cli/#items)). Queue admission freezes that prepared source and configuration; editing live files afterward does not change queued work, except that a run-ended or asks-settled start whose trigger file changed is prepared again ([check bindings after an update](#check-bindings-after-an-update)).
+The receipt freezes the evaluated bindings and resolved inputs. The execution host later captures the workflow source and resolves the run configuration: on an item, the config the item records, else any `configSource` file, which it then records on the item (see [Items](/reference/cli/#items)). Queue admission freezes that prepared source and configuration; editing live files afterward does not change queued work, except that a run-ended or asks-settled start whose trigger file changed is prepared again ([check bindings after an update](#check-bindings-after-an-update)).
 
 An input mapped from the event, by CLI `--inputs` or `--input`, a Standard Webhooks JSON Pointer, or a GitHub `field` mapping, reaches only a workflow that declares it under `inputs:`. Preparation rejects a binding that maps event values into a workflow without that declaration. Literal inputs you write into `launch.inputs` or a GitHub `literal` mapping pass through to a workflow without `inputs:`, as they do for a direct run. A workflow that declares `inputs:` rejects any undeclared name, literal or mapped.
 

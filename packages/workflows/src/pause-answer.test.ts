@@ -76,6 +76,31 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
   }
 );
 
+describe('checkout in use at an event wait', () => {
+  test('gives the command that signals the wait by the ref its run shows', () => {
+    const [fixture] = PAUSED_RUN_FIXTURES;
+    if (fixture === undefined) throw new Error('no paused-run fixture');
+    const run: WorkflowRun = {
+      ...fixture.run,
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'checks',
+          kind: 'event',
+          event: 'checks.complete',
+          pauseId: 'checks-1',
+          waitingSince: '2026-10-15T09:00:00.000Z',
+          resumeAt: '2026-10-15T14:00:00.000Z',
+        },
+      },
+    };
+    expect(
+      checkoutInUseMessage({ ...createMockPlatform(), ...CLI_WORKFLOW_SURFACE }, run)
+    ).toContain(`archon workflow signal --ref ${run.id}:checks-1`);
+  });
+});
+
 describe('pauseAnswerChoices', () => {
   const gate = (decisions: { id: string; label?: string }[]): AnswerablePause => ({
     kind: 'awaiting_response',

@@ -3,7 +3,7 @@
  * mapping parsed argv onto the workflow command module.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { unknownWorkflowSubcommand } from '../dispatch-guards';
+import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
 import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
@@ -81,7 +81,7 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
   // The host's deps capture GitHub App auth when built, so commands that can
   // execute a workflow initialize it first. A misconfigured App fails here,
   // before any run row exists; query commands stay usable without it.
-  const executesWorkflow = subcommand === 'run';
+  const executesWorkflow = subcommand === 'run' || isContinueSubcommand(subcommand);
   const host = await createCliWorkflowHost(
     executesWorkflow ? { forgeTrustedEnv: ctx.forgeTrustedEnv } : undefined
   );

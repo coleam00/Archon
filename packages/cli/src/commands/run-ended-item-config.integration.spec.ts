@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
- * An item's later starts run on the config the item was started with, through a run's end,
- * a hand start, a fire and a rerun: real SQLite, every command and every start it hands off
+ * An item's later starts run on the config the item records, through a run's end, a hand
+ * start, a fire and a rerun, until a start names another or `workflow config` sets one: real SQLite, every command and every start it hands off
  * run in this process, except the detached hand start, whose child is a real CLI process.
  */
 import { describe, expect, test } from 'bun:test';
@@ -84,26 +84,48 @@ describe("an item's later starts", () => {
 
     const carried = (label: string) => ({ source: { label }, keys: ['env.CONFIG_PROOF'] });
     expect(runConfig(a)).toMatchObject(carried('a.yaml'));
-    expect(runConfig(b)).toMatchObject(carried(`run ${a?.id} (a.yaml)`));
-    expect(runConfig(c)).toMatchObject(carried(`run ${b?.id} (run ${a?.id} (a.yaml))`));
-    expect(runConfig(d)).toMatchObject(
-      carried(`run ${c?.id} (run ${b?.id} (run ${a?.id} (a.yaml)))`)
-    );
-    expect(runConfig(runs[4]).source?.label).toBe(`run ${d?.id} (${runConfig(d).source?.label})`);
-    expect(runConfig(runs[4]).keys).toEqual(['env.CONFIG_PROOF']);
+    for (const run of [b, c, d, runs[4]])
+      expect(runConfig(run)).toMatchObject(carried('item issue-1 (a.yaml)'));
   }, 60_000);
 
-  test('a start on an item whose latest run cannot be read is rejected, not run on defaults', async () => {
+  test("a config set on the item is the next start's, and a restart keeps its own run's without changing the item's", async () => {
+    const fixture = await makeFixture(track, 'item-config-set');
+    const codex = join(fixture.root, 'codex.yaml');
+    writeFileSync(codex, 'env:\n  CONFIG_PROOF: codex\n');
+    await fixture.cli(route.run, [...runOn('stage-b', 'issue-1'), '--config', codex]);
+    const [first] = completedRuns(fixture, 1);
+    const claude = join(fixture.root, 'claude.yaml');
+    writeFileSync(claude, 'env:\n  CONFIG_PROOF: claude\n');
+    const [{ id: project }] = fixture.rows<{ id: string }>(
+      `SELECT codebase_id AS id FROM remote_agent_workflow_runs WHERE id = '${first?.id}'`
+    );
+    await fixture.cli(route.config, [
+      ...['workflow', 'config', '--project', project],
+      ...['--item', 'issue-1', '--config', claude],
+    ]);
+    // A restart replays the config its run started with, and leaves the item's as set.
+    await fixture.cli(route.run, [
+      'workflow',
+      'run',
+      '--supersedes',
+      String(first?.id),
+      '--no-worktree',
+    ]);
+    await fixture.cli(route.run, runOn('stage-b', 'issue-1', 'p2'));
+    const [, restarted, next] = completedRuns(fixture, 3);
+    expect(runConfig(restarted).source?.label).toBe(`run ${first?.id} (codex.yaml)`);
+    expect(runConfig(next).source?.label).toBe('item issue-1 (claude.yaml)');
+  });
+
+  test('a start on an item whose config record cannot be read is rejected, not run on defaults', async () => {
     const fixture = await makeFixture(track, 'item-unreadable');
     const config = join(fixture.root, 'a.yaml');
     writeFileSync(config, 'env:\n  CONFIG_PROOF: a\n');
     await fixture.cli(route.run, [...runOn('stage-b', 'issue-1'), '--config', config]);
-    const [first] = completedRuns(fixture, 1);
+    completedRuns(fixture, 1);
     const database = new Database(join(fixture.archonHome, 'archon.db'));
     try {
-      database
-        .query('UPDATE remote_agent_workflow_runs SET metadata = ? WHERE id = ?')
-        .run('{', String(first?.id));
+      database.query('UPDATE remote_agent_item_run_configs SET run_config = ?').run('{');
     } finally {
       database.close();
     }
@@ -122,7 +144,7 @@ describe("an item's later starts", () => {
     const hand = await fixture.attempt(route.run, runOn('stage-b', 'issue-1', 'p2'));
     expect(hand.exitCode).not.toBe(0);
     expect(hand.stderr + hand.stdout).toContain(
-      `Run ${first?.id}, the most recent on item 'issue-1'`
+      "The run config recorded on item 'issue-1' cannot be read"
     );
     expect(fixture.rows(RUNS_SQL)).toHaveLength(1);
   });
@@ -283,13 +305,11 @@ describe("an item's later starts", () => {
       { key: 'issue-2', inOther: 1 },
       { key: 'issue-1', inOther: 1 },
     ]);
-    expect(runConfig(runs[3]).source?.label).toBe(`run ${otherRun?.id} (other.yaml)`);
+    expect(runConfig(runs[3]).source?.label).toBe('item issue-1 (other.yaml)');
     expect(runConfig(runs[4])).toEqual({});
     // The supersession resolves its short prefix in the other project too, and takes the
-    // config of that item's latest run.
-    expect(runConfig(runs[5]).source?.label).toBe(
-      `run ${runs[3]?.id} (${runConfig(runs[3]).source?.label})`
-    );
+    // config of that item.
+    expect(runConfig(runs[5]).source?.label).toBe('item issue-1 (other.yaml)');
   });
 
   test("an item started on no config keeps none, and a binding's config applies while it has none", async () => {

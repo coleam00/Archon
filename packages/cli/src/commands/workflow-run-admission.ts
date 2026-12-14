@@ -53,7 +53,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
-import { resolveLaunchRunConfig } from './workflow-run-config';
+import { replaysRestartedRun, resolveLaunchRunConfig } from './workflow-run-config';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
   assertNoWorktreeOptionsForFolder,
@@ -105,6 +105,12 @@ interface RunSourceSlot {
 export interface RunSelection extends RunSourceSlot {
   readonly modelOverrides: RunModelOverrides | undefined;
   readonly runConfig: WorkflowRunConfigInput | undefined;
+  /**
+   * Records `runConfig` on the item when this launch changes the item's config
+   * (`resolveLaunchRunConfig`). The launch runs it once it has registered its project and
+   * passed its refusals, just before it creates its run; a dry run never does.
+   */
+  readonly recordRunConfig: (() => Promise<void>) | undefined;
   /**
    * A continuation never captures. With a record it reads that record; without one it is
    * a run created before captures existed, and reads live source — the same legacy path
@@ -172,7 +178,12 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
     : undefined;
   const { continuationRun, continuation } = await locateContinuation(request);
   const isContinuation = options.resume === true || continuationRun !== undefined;
-  const runConfig = await resolveLaunchRunConfig(host, options, cwd, isContinuation);
+  const { runConfig, record: recordRunConfig } = await resolveLaunchRunConfig(
+    host,
+    options,
+    cwd,
+    isContinuation
+  );
   const preCreatedRun = await claimDetachedRunRow(request);
 
   const source: RunSourceSlot = { preparedSource: undefined, originalStagedRoot: undefined };
@@ -216,6 +227,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
     ...source,
     modelOverrides,
     runConfig,
+    recordRunConfig,
     isContinuation,
     continuationRun,
     preCreatedRun,
@@ -593,9 +605,7 @@ async function replayedRun(
   modelOverrides: RunModelOverrides | undefined
 ): Promise<WorkflowRun | undefined> {
   const { restartOf } = options;
-  if (restartOf === undefined || options.configFromRun !== restartOf || modelOverrides) {
-    return undefined;
-  }
+  if (restartOf === undefined || !replaysRestartedRun(options) || modelOverrides) return undefined;
   const run = await host.deps.store.getWorkflowRun(restartOf);
   if (!run) throw new Error(`Run ${restartOf} is gone; nothing to restart from.`);
   return run;

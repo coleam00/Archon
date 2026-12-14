@@ -1,7 +1,6 @@
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   attentionForm,
-  readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
@@ -13,10 +12,6 @@ import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-ru
 import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
-import {
-  signalWorkflowWaitRequestSchema,
-  type SignalWorkflowWaitRequest,
-} from '../../schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
@@ -25,26 +20,6 @@ import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-export async function signalWorkflowWait(
-  ctx: OperationContext,
-  runId: string,
-  request: SignalWorkflowWaitRequest,
-  actor: RunActor
-): Promise<{ signaled: boolean }> {
-  const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
-  await ctx.assertMayAct(run, actor, 'signal');
-  const wait = readWorkflowWaitContext(run.metadata?.wait);
-  const { event, occurrence, resumeAt, payload } = signalWorkflowWaitRequestSchema.parse(request);
-  if (
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
-  )
-    return { signaled: false };
-  return ctx.store.signalWorkflowWait(runId, wait, payload);
 }
 
 /** How many active runs one listing page holds; the dashboard shows one page. */

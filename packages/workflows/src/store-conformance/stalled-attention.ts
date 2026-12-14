@@ -67,6 +67,7 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
         expect(await readAttentionQueueItemByRef(source(), item.ref)).toEqual({
           kind: 'found',
           item,
+          run: expect.objectContaining({ id: run.id }),
         });
 
       await store.setToolCallAttention(run.id, 'early', []);

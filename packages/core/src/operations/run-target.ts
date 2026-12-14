@@ -48,19 +48,29 @@ export type TargetRun = z.infer<typeof targetRunSchema>;
  * Why a target names no run to act on. Each run entry composes these into its own refusal
  * set, with their kinds from {@link runTargetRefusalKinds}.
  */
+/** No project matches the spec. */
+export const unknownProjectRefusalSchema = z.object({
+  code: z.literal('unknown_project'),
+  message: z.string(),
+});
+/** Several codebases share the name; `candidates` are their ids. */
+export const projectAmbiguousRefusalSchema = z.object({
+  code: z.literal('project_ambiguous'),
+  message: z.string(),
+  candidates: z.array(z.string()),
+});
+/** The project has no item under the key. */
+export const unknownItemRefusalSchema = z.object({
+  code: z.literal('unknown_item'),
+  message: z.string(),
+});
+
 export const runTargetRefusalSchemas = [
   /** No run has this id. */
   z.object({ code: z.literal('unknown_run'), message: z.string() }),
-  /** No project matches the spec. */
-  z.object({ code: z.literal('unknown_project'), message: z.string() }),
-  /** Several codebases share the name; `candidates` are their ids. */
-  z.object({
-    code: z.literal('project_ambiguous'),
-    message: z.string(),
-    candidates: z.array(z.string()),
-  }),
-  /** The project has no item under the key. */
-  z.object({ code: z.literal('unknown_item'), message: z.string() }),
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
+  unknownItemRefusalSchema,
   /** A run of the item does not read, so which runs the verb applies to is not known. */
   z.object({
     code: z.literal('item_unreadable'),
@@ -109,6 +119,42 @@ export function targetRun(run: WorkflowRun): TargetRun {
   };
 }
 
+/** The project a target names by codebase id, codebase name or project key. */
+export async function resolveTargetProject(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): Promise<{ ok: true; project: ProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>> {
+  const project = await projectRefOf(codebases, spec);
+  if (project.kind === 'not_found')
+    return {
+      ok: false,
+      refusal: { code: 'unknown_project', message: unknownProjectMessage(spec) },
+    };
+  if (project.kind === 'ambiguous')
+    return {
+      ok: false,
+      refusal: {
+        code: 'project_ambiguous',
+        message: ambiguousProjectNameMessage(spec, project.candidates),
+        candidates: project.candidates.map(codebase => codebase.id),
+      },
+    };
+  return { ok: true, project: project.project };
+}
+
+/** The refusal for a key that names no item in `project`. */
+export function unknownItemRefusal(
+  project: ProjectRef,
+  key: string
+): z.infer<typeof unknownItemRefusalSchema> {
+  return {
+    code: 'unknown_item',
+    message:
+      `No item '${key}' in project ${project.name}. Check the item key and the project; ` +
+      "`archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on.",
+  };
+}
+
 /**
  * Every run of the item `key` names in `project`, in start order. An unreadable run refuses
  * the whole item: it may be the run the verb applies to, and acting on the readable ones would
@@ -120,16 +166,7 @@ export async function readTargetItem(
   key: string
 ): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'unknown_item' | 'item_unreadable'>> {
   const found = await readItemRuns(store, project.key, key);
-  if (found === null)
-    return {
-      ok: false,
-      refusal: {
-        code: 'unknown_item',
-        message:
-          `No item '${key}' in project ${project.name}. Check the item key and the project; ` +
-          "`archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on.",
-      },
-    };
+  if (found === null) return { ok: false, refusal: unknownItemRefusal(project, key) };
   if (found.degraded.length > 0) {
     const runIds = found.degraded.map(report => report.runId);
     return {
@@ -205,23 +242,8 @@ export async function resolveRunTarget(
         }
       : { ok: true, runs: [run] };
   }
-  const project = await projectRefOf(runTargets.codebases, target.project);
-  if (project.kind === 'not_found')
-    return {
-      ok: false,
-      refusal: { code: 'unknown_project', message: unknownProjectMessage(target.project) },
-    };
-  if (project.kind === 'ambiguous') {
-    const candidates = project.candidates.map(codebase => codebase.id);
-    return {
-      ok: false,
-      refusal: {
-        code: 'project_ambiguous',
-        message: ambiguousProjectNameMessage(target.project, project.candidates),
-        candidates,
-      },
-    };
-  }
+  const project = await resolveTargetProject(runTargets.codebases, target.project);
+  if (!project.ok) return project;
   const item = await readTargetItem(runTargets.store, project.project, target.item);
   if (!item.ok) return item;
   return selectTargetRuns(item.runs, verb.applies, {

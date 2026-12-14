@@ -241,7 +241,15 @@ export async function resolveRunCodebase(
   assertRegistrationOptions(options, codebase, repoRoot);
 
   if (codebase) return { codebase, registered: false };
-  return registerRunCodebase(host, projectCwd, options);
+  const registered = await registerRunCodebase(host, projectCwd, options);
+  // From here the invocation's answer is the project it registered, so a later lookup (the
+  // item a start records its config on) finds it.
+  if (registered.codebase)
+    launchLookups.set(options, {
+      cwd,
+      found: Promise.resolve({ codebase: registered.codebase, repoRoot, cwd: projectCwd }),
+    });
+  return registered;
 }
 
 /**

@@ -17,10 +17,12 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
+import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
+import { itemConfigConformance } from './item-config-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -80,12 +82,14 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  eventWaitConformance,
   projectConformance,
   triggerConformance,
   runOperationsConformance,
   runResumeConformance,
   capacityConformance,
   isolationConformance,
+  itemConfigConformance,
   homeBackupConformance,
 ];
 
@@ -223,6 +227,10 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: {
+          store,
+          roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
+        itemConfig: {
           store,
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
         },
