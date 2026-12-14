@@ -1,6 +1,6 @@
 /**
- * How the attention operations (`workflow attention --ref`, `workflow answer --ref`,
- * `workflow withdraw --ref`, `workflow label --ref`) read as CLI text: each result, a refusal
+ * How the attention operations (`workflow attention --ref`, `workflow attention --wait`,
+ * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`) read as CLI text: each result, a refusal
  * of an item that takes no answer, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
@@ -17,6 +17,7 @@ import { servedHosts } from '../utils/install-hosts';
 import { retryLine } from '@archon/workflows/attention-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
+import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import type { OperationText, OperationTextStore } from './operator-operations';
 
 /** `settled` and `nothingStarted` in words, then what the settlement started. */
@@ -64,6 +65,19 @@ export const ATTENTION_OPERATION_TEXT: {
         ? `${result.ref} was already withdrawn; nothing changed.`
         : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`,
     refusal: refusalText,
+  },
+  attentionFeed: {
+    text: async result => {
+      const next = `Next cursor: ${result.cursor}`;
+      if (result.outcome === 'timeout') return `Nothing changed before the timeout.\n${next}`;
+      const unread = result.degraded?.length ?? 0;
+      return [
+        ...result.items.flatMap(item => attentionItemLines(item, 'brief')),
+        `${String(result.items.length)} new or changed, ${String(result.open.length)} open.${unread === 0 ? '' : ` ${String(unread)} paused run(s) could not be read; their items stay open.`}`,
+        next,
+      ].join('\n');
+    },
+    exitCode: result => (result.outcome === 'timeout' ? WAIT_DEADLINE_EXIT : 0),
   },
   label: {
     text: async result => {

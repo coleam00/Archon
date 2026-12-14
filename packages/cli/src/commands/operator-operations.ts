@@ -3,12 +3,16 @@
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
- * the host's own work after a write (`OperationHostStep`). How a result reads as text is
- * optional per operation; without it, text mode prints the result.
+ * the host's own part (`OperationHost`): an input default from where it runs, and its work
+ * after a write. How a result reads as text is optional per operation; without it, text mode
+ * prints the result.
  */
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import {
+  attentionProjectForCwd,
+  operatorAttentionQueue,
+} from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
@@ -21,6 +25,7 @@ import {
   type CliFlagKind,
   type CliInputFlag,
   type DepsOf,
+  type InputOf,
   type OperationTable,
   type Refusal,
   type RefusalOf,
@@ -63,6 +68,8 @@ export interface OperationText<Op extends AnyOperation> {
   text(result: ResultOf<Op>, store: OperationTextStore): Promise<string>;
   /** A refusal's text, when it says more than `Error: <message>`. */
   refusal?(refusal: RefusalOf<Op>): string;
+  /** The exit code of a result, when one is not 0, such as a wait whose deadline came first. */
+  exitCode?(result: ResultOf<Op>): number;
 }
 
 /** The text of whichever operations of `T` have one. */
@@ -77,9 +84,19 @@ export type OperationHostStep<Op extends AnyOperation> = (
   result: ResultOf<Op>
 ) => Promise<{ fields: Record<string, unknown>; text: string }>;
 
-/** The host steps of whichever operations of `T` have one. */
-export type OperationHostSteps<T extends OperationTable> = {
-  [N in keyof T]?: OperationHostStep<T[N]>;
+/**
+ * This host's part in one operation: `input` fills a default the host knows and core does
+ * not, such as the working directory's project, into the parsed input; `after` is its work
+ * after the write.
+ */
+export interface OperationHost<Op extends AnyOperation> {
+  input?(input: InputOf<Op>): Promise<InputOf<Op>>;
+  after?: OperationHostStep<Op>;
+}
+
+/** The host's part in whichever operations of `T` have one. */
+export type OperationHosts<T extends OperationTable> = {
+  [N in keyof T]?: OperationHost<T[N]>;
 };
 
 /** What an operation command reads and writes through: the table's deps, and the store its text reads. */
@@ -87,7 +104,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
 };
 
-const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
+export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
@@ -182,7 +199,7 @@ async function printRefusal<R extends Refusal>(
 async function execute<Op extends AnyOperation>(
   operation: Op,
   text: OperationText<Op> | undefined,
-  step: OperationHostStep<Op> | undefined,
+  host: OperationHost<Op> | undefined,
   deps: DepsOf<Op>,
   store: OperationTextStore,
   flags: OperationFlags,
@@ -209,10 +226,11 @@ async function execute<Op extends AnyOperation>(
   const parsed = parseOperationInput<Op['input']>(operation, raw);
   if (!parsed.ok) return printRefusal(parsed.refusal, json, text?.refusal);
   const actor = cliActor(string(flags.as), env);
-  const outcome = await runOperation(operation, deps, parsed.input, actor, 'cli');
+  const input = (await host?.input?.(parsed.input)) ?? parsed.input;
+  const outcome = await runOperation(operation, deps, input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
-  await printResult(outcome.result, await step?.(outcome.result), json, text, store);
-  return 0;
+  await printResult(outcome.result, await host?.after?.(outcome.result), json, text, store);
+  return text?.exitCode?.(outcome.result) ?? 0;
 }
 
 /** Print an operation's result, and after it what the host step did, if it ran. */
@@ -234,8 +252,8 @@ async function printResult<Op extends AnyOperation>(
 }
 
 /**
- * Run operation `name` of `table` from the CLI: 0 when it did what was asked, 2 for a typed
- * refusal, 1 for a usage error. A failure throws to the CLI's error handler.
+ * Run operation `name` of `table` from the CLI: 0 when it did what was asked (or the code its
+ * text gives the result), 2 for a typed refusal, 1 for a usage error. A failure throws to the CLI's error handler.
  */
 export async function runOperationCommand<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -245,13 +263,13 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
   texts: OperationTexts<T> = {},
-  steps: OperationHostSteps<T> = {}
+  hosts: OperationHosts<T> = {}
 ): Promise<number> {
   const operation = table[name];
   return execute(
     operation,
     texts[name],
-    steps[name],
+    hosts[name],
     depsOf(table, deps, name),
     deps.store,
     flags,
@@ -261,15 +279,26 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 }
 
 /**
- * What the CLI host does after an operator write. A signal recorded on a wait is continued
- * here at once, as a wake pass would, so a CLI-only install needs no waker for it.
+ * The CLI host's part in the operator operations. A signal recorded on a wait is continued
+ * here at once, as a wake pass would, so a CLI-only install needs no waker for it. The
+ * attention feed, given no `--project` or `--all`, reads the working directory's project,
+ * as the attention list does; core takes its scope only from its input.
  */
-function hostSteps(host: WorkflowHost): OperationHostSteps<OperatorOperations> {
+function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
-    'wait-signal': async result => {
-      const { continueSignaledWait } = await import('./workflow-continuations');
-      const { continuation, text } = await continueSignaledWait(host, result.ref, result.runId);
-      return { fields: { continuation }, text };
+    'wait-signal': {
+      after: async result => {
+        const { continueSignaledWait } = await import('./workflow-continuations');
+        const { continuation, text } = await continueSignaledWait(host, result.ref, result.runId);
+        return { fields: { continuation }, text };
+      },
+    },
+    attentionFeed: {
+      input: async input => {
+        if (input.project !== undefined || input.all === true) return input;
+        const project = await attentionProjectForCwd(host.records.codebases, cwd);
+        return { ...input, project: project.codebaseId ?? project.key };
+      },
     },
   };
 }
@@ -311,16 +340,20 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps> {
   return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
 }
 
-/** Operator operation `name` from the CLI, over the CLI's workflow host. */
+/**
+ * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
+ * the command runs in, the process's own unless `--cwd` names another.
+ */
 export async function operatorOperationCommand(
   host: WorkflowHost,
   name: OperatorOperationName,
   flags: OperationFlags,
   json: boolean | undefined,
-  forgeTrustedEnv: NodeJS.ProcessEnv
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  cwd: string = process.cwd()
 ): Promise<number> {
   const deps = {
-    queue: attentionQueueSource(host.deps.store, host.records.isolation),
+    queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
     projects: {
       codebases: host.records.codebases,
@@ -368,6 +401,6 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    hostSteps(host)
+    cliHosts(host, cwd)
   );
 }

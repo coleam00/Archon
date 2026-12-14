@@ -1770,6 +1770,8 @@ archon workflow attention --notices --since 24h --json             # the notices
 archon workflow attention --notices --since 24h --count-by label:kind
 archon workflow attention --watch --protocol --json                # the full sync protocol, for programs
 archon workflow attention --watch --protocol --json --after <cursor>  # resume it
+archon workflow attention --wait --json --all                    # every open item now, with a cursor
+archon workflow attention --wait --after <cursor> --json --all   # block until something changed since it
 ```
 
 The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a codebase id, a codebase name, or a project key such as `@cwd/scratch-<digest>`; copy the exact key from `items[].project.key` in `archon workflow attention --all --json`. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
@@ -1879,10 +1881,44 @@ cannot start or an output write fails for another reason, `4` when the store can
 install did not issue or the stream's own position (with `--json`, the last line is
 `{"type":"error","error":"cursor_invalid","needs":"look"}`; rerun without `--after`).
 
+#### Waiting for a change
+
+**`--wait`** answers once and exits, for an agent that acts when a command returns (a
+background command whose exit wakes it, or a command in an outer loop). Without `--after` it
+prints every open item in scope at once. With `--after <cursor>` it reads the queue every two
+seconds until the items differ from what the cursor describes, then prints one batch:
+
+```json
+{ "ok": true, "outcome": "changed", "cursor": "af1.…", "items": [ … ], "open": ["<ref>", …] }
+```
+
+`items` are the items new or changed since the cursor: a new ask, or any change to an open
+item, a label, its priority or what it asks, delivers it again. `open` is every ref still
+open, so a ref of the cursor missing from it closed; the caller keeps no list of its own.
+`degraded` is added as for the list when a row does not read; an item whose run stops reading
+stays in `open` and is never reported closed, and a degraded row alone does not end a wait.
+Pass the next `cursor` to the next call. When `--timeout <seconds>` (0 to 240, default 240)
+passes first, it prints `{ "ok": true, "outcome": "timeout", "cursor": "…" }` and exits `3`.
+Every kind is covered, also those that open with no event (`stalled`, `usage_limit`,
+`owner_lost`, `no_waker`).
+
+The cursor is opaque and stores nothing: it is a short digest of each item handed out,
+signed with this install's credential key (`TOKEN_ENCRYPTION_KEY`, or `ARCHON_HOME/credential-key`), so any process of the install takes it, and one with another key refuses it. A cursor
+from another install, an altered one, or text that is no cursor is refused `cursor_invalid`
+(exit `2`); start again without `--after`. At worst a cursor delivers an item again. Scope and
+`--label k=v` work as for the list: the current project by default, `--project <id|name|key>`
+for another, `--all` for the whole install. Pass the same scope on every call: the cursor
+does not record it, so a call in another scope sees the difference as changes and closes.
+`--chat-project-id` is refused. It cannot be combined with `--watch` or the list's other
+flags. `--data-file <path|->` takes the same input as JSON, `{ after?, timeout?, project?,
+all?, label? }`; given neither `project` nor `all`, the working directory's project is filled
+in as for the flags. Over HTTP it is `POST /api/attention/feed`, where no `project` means the
+whole install, as for the list's route.
+
 HTTP: `GET /api/runs/attention` takes `project`, `all`, `label` (repeated), `sort` and
 `countBy` (`project` or `label:<key>`; it counts open items, so not `answerer`), and returns `items` beside the console's `runs`, or `{ counts }`. A server has
 no working directory, so without `project` it covers the whole install.
-`GET /api/attention/item?ref=<ref>` reads one item by its ref.
+`GET /api/attention/item?ref=<ref>` reads one item by its ref. `POST /api/attention/feed` waits for a change, as `--wait` does.
 
 ### `workflow notice`
 

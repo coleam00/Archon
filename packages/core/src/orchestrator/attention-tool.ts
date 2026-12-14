@@ -1,7 +1,7 @@
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
-import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
-import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
+import { readAttentionList, type AttentionQueueItem } from '@archon/workflows/attention-queue';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
 import {
   attentionItemWithoutRunLines,
@@ -9,7 +9,6 @@ import {
   runFailedLines,
   stalledLines,
 } from '@archon/workflows/attention-text';
-import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
   visibleAttentionItem,
@@ -166,8 +165,11 @@ async function scopeFor(ctx: AttentionToolContext, project: string): Promise<Att
 
 async function listItems(ctx: AttentionToolContext, project: string): Promise<string> {
   const scope = await scopeFor(ctx, project);
-  const { values, degraded } = splitAttentionRead(await listAttentionQueue(ctx.queue));
-  const open = selectAttentionQueue(values, { scope, labels: {}, order: { by: 'age' } });
+  const { items: open, degraded } = await readAttentionList(ctx.queue, {
+    scope,
+    labels: {},
+    order: { by: 'age' },
+  });
   const items: AttentionQueueItem[] = [];
   const withheld = { nothing_holds: 0, not_permitted: 0 };
   for (const item of open) {

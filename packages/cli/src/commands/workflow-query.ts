@@ -37,6 +37,7 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
@@ -164,7 +165,7 @@ export async function workflowWaitCommand(
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
-  return result.kind === 'deadline' ? 3 : 0;
+  return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
 }
 
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
