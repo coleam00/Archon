@@ -716,6 +716,54 @@ describe('reading an item', () => {
     );
   });
 
+  test('the run config recorded on the item reads as its label, keys and who set it when, never its sealed layer', async () => {
+    const recorded = {
+      config: {
+        version: 1 as const,
+        ciphertext: 'sealed-layer',
+        source: { kind: 'cli' as const, label: 'claude.yaml' },
+        keys: ['aliases.reviewer'],
+      },
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      fromRun: null,
+    };
+    const read = (record: Awaited<ReturnType<ItemReadSource['store']['getItemRunConfig']>>) =>
+      readItem(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getItemRunConfig: async id => (id === item.id ? record : null),
+          },
+        },
+        item.projectKey,
+        item.key
+      );
+    const configured = await read(recorded);
+    expect(configured?.runConfig).toEqual({
+      source: { kind: 'cli', label: 'claude.yaml' },
+      keys: ['aliases.reviewer'],
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      fromRun: null,
+    });
+    expect(JSON.stringify(configured)).not.toContain('sealed-layer');
+    const unreadable = await read({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+    expect(unreadable?.runConfig).toBeNull();
+    expect(unreadable?.degraded).toContainEqual({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+  });
+
   test('an unknown key reads as null, an item with no runs as empty but for its rulings', async () => {
     expect(await readItem(source, item.projectKey, 'issue-8')).toBeNull();
     const empty: ItemReadSource = {
