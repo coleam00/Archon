@@ -1068,12 +1068,12 @@ describe('isolation cleanup native schedule', () => {
       runCommand: recorder().runCommand,
     };
     const installed = await installNativeSchedule(generated(alias), runtime);
-    // The job records ARCHON_HOME as spelled at install, not the home's real path.
+    // The job records the ARCHON_HOME it is given, not the home's real path: a symlink stays.
     expect(await readFile(join(units, `${scheduleLabel(id)}.service`), 'utf8')).toContain(
       `Environment="ARCHON_HOME=${alias}"`
     );
     const files = await readdir(units);
-    // So another spelling is a different job: refused, naming the installed spelling and the
+    // So the symlink's target is a different job: refused, naming the installed home and the
     // commands that replace it, and never a second job.
     // Another interval as well: the timer file differs before the service that records the
     // home, and the refusal still names the installed home.

@@ -709,8 +709,8 @@ test('the wake and cleanup jobs start in the resolved home, whatever its spellin
       expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
     });
     expect(install.mock.calls.map(([config]) => config.workingDirectory)).toEqual([home, home]);
-    // The job still records ARCHON_HOME as spelled.
-    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
+    // The job records the resolved home, as every process on the install reads it.
+    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([home, home]);
   } finally {
     await removeTempTree(root);
   }
