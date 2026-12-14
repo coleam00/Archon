@@ -51,10 +51,11 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      'Initial repository registration only; omit to follow the remote default. Use --base for a run override.',
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
+      { command: 'project', subcommand: 'set' },
     ],
   },
   {

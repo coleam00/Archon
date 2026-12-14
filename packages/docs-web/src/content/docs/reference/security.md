@@ -219,3 +219,7 @@ Existing users keep their admin role on upgrade. Existing multi-user installs st
 ### Worktree cleanup
 
 Cleaning up worktrees, by age (`POST /api/isolation/cleanup/stale`) or merged (`POST /api/isolation/cleanup/merged`), reaches every project in the install, so it has no starter: only the local operator or an admin may run it. Anyone else is refused with 403 `not_permitted` before anything is read or removed. The CLI and the cleanup timer that `archon isolation cleanup schedule install` installs act as the operator. Listing worktrees (`GET /api/isolation/environments`) changes nothing and is open.
+
+## Who can change a project
+
+A project has no starter, so changing its base branch or removing it follows the column for a run with no recorded starter: only the local operator or an admin may. This holds for [`archon project set`](/reference/cli/#project-set) and [`project remove`](/reference/cli/#project-remove), `POST /api/projects/base-branch` and `POST /api/projects/remove`, and chat's `/remove-project`. Anyone else is refused before the project is read, and nothing changes: HTTP answers 403 with the refusal `not_permitted`, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP.
