@@ -1982,18 +1982,25 @@ Called from inside a workflow node, a ruling or a withdrawal records the node's 
 
 A stage whose binding takes the item's answers as an input
 ([`{ "item": "answers" }`](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered))
-receives them when its start is caused, fixed in the start. So a start already waiting on the
-item when you record or withdraw a ruling runs without that change. The result names each one:
-every start waiting on the item, queued or not yet prepared, that a trigger receipt caused before
-the ruling (or the withdrawal). A start you queued by hand is not listed: it takes no item answers.
-The report changes no start. A queued one is stopped with
-[`archon trigger withdraw <request-id>`](#trigger); nothing withdraws one not yet prepared, but a
-[hold](#hold) on the item (`archon hold set --project <p> --item <key>`) keeps it from starting.
-A start whose trigger file changes before it runs is built again from the item as it then
-stands, and a stage that reads the item live through `item()` sees the change either way.
+receives them when its start is caused, fixed in the start. So the change does not reach a
+start already waiting on the item, queued or not yet prepared, and the result names each one:
+
+- `ruling record` lists every start a trigger receipt caused before the ruling. It runs without
+  the ruling.
+- `ruling withdraw` lists every start a trigger receipt caused after the ruling was recorded and
+  before it was withdrawn. It runs with the withdrawn ruling still in its inputs. A start caused
+  before the ruling never had it, so it is not listed.
+
+A start you queued by hand is not listed: it takes no item answers. The report changes no start.
+A queued one is stopped with [`archon trigger withdraw <request-id>`](#trigger); nothing
+withdraws one not yet prepared, but a [hold](#hold) on the item
+(`archon hold set --project <p> --item <key>`) keeps it from starting. A start whose trigger file
+changes before it runs is built again from the item as it then stands, so it carries the change
+even when it is listed: the report reads when the start was caused, which a rebuild does not
+move. A stage that reads the item live through `item()` sees the change either way.
 
 The text output names the ruling, then each such start with how to stop it, or says that no
-start waiting on the item was caused before it. Under `--json` both print
+start waiting on the item was caused before the ruling (for a withdrawal, while it stood). Under `--json` both print
 `{ "ok": true, "ruling", "item": { "projectKey", "key" }, "unreached": [...] }`, `ruling` as
 the item read lists it. Each `unreached` entry is
 `{ "phase": "queued", "requestId", "workflow", "receivedAt" }` or

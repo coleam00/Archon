@@ -6,14 +6,16 @@
  * A ruling is a decision recorded without a question being asked. A stage that takes the
  * item's answers as a binding input (`{item: answers}`) receives them when its start is
  * caused, frozen into the start's intent. So a start already waiting on the item when a ruling
- * is recorded or withdrawn runs without that change, and the result names each such start
- * (`unreached`). The operations change no start: the report is for the operator to act on.
+ * is recorded runs without it, and one caused while the ruling stood still carries it after it
+ * is withdrawn. The result names each such start (`unreached`). The operations change no
+ * start: the report is for the operator to act on.
  */
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import {
   ItemRulingNotFoundError,
   ItemRulingWithdrawnError,
   itemRulingSchema,
+  type ItemRuling,
   type ItemRulingWritten,
 } from '@archon/workflows/schemas/item-ruling';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -83,9 +85,11 @@ export const rulingWithdrawRefusals = refusalSet({
 });
 
 /**
- * A start waiting on the item that a receipt caused before the ruling was recorded, or
- * withdrawn. Its inputs were fixed then, so a stage that takes the item's answers as a binding
- * input (`{item: answers}`) runs without the change, unless its trigger file changes first,
+ * A start waiting on the item whose inputs the change does not reach: for a record, one a
+ * receipt caused before the ruling, so it runs without it; for a withdrawal, one caused after
+ * the ruling was recorded and before it was withdrawn, so it runs with the withdrawn ruling.
+ * Its inputs were fixed when it was caused, so a stage that takes the item's answers as a
+ * binding input (`{item: answers}`) runs on them, unless its trigger file changes first,
  * which rebuilds it from the item as it then stands. A stage that reads the item live
  * (`item()` in `archon:script`) sees the change. A queued start is stopped with
  * `archon trigger withdraw <requestId>`. Nothing withdraws an unprepared one: a hold on the
@@ -114,19 +118,26 @@ export const rulingResultSchema = z.object({
   /** The ruling as recorded, withdrawn or not. */
   ruling: itemRulingSchema,
   item: z.object({ projectKey: z.string(), key: z.string() }),
-  /** Every start waiting on the item that was caused before the change; empty when none. */
+  /** Every start waiting on the item whose inputs the change does not reach; empty when none. */
   unreached: z.array(unreachedStartSchema),
 });
 
 /**
- * The starts of `starts` a receipt caused before `at`. A start no receipt caused (a hand start)
+ * The starts of `starts` the ruling's latest change does not reach. While it stands, those a
+ * receipt caused before it was recorded; once withdrawn, those caused while it stood, which
+ * hold it, since one caused before it never had it. A start no receipt caused (a hand start)
  * maps no item answers when it is caused, so it is never one.
  */
-function unreachedBy(starts: readonly ItemStart[], at: string): UnreachedStart[] {
-  const before = Date.parse(at);
+function unreachedBy(starts: readonly ItemStart[], ruling: ItemRuling): UnreachedStart[] {
+  const [from, until] =
+    ruling.withdrawn === null
+      ? [Number.NEGATIVE_INFINITY, Date.parse(ruling.at)]
+      : [Date.parse(ruling.at), Date.parse(ruling.withdrawn.at)];
   const unreached: UnreachedStart[] = [];
   for (const start of starts) {
-    if (start.receivedAt === null || Date.parse(start.receivedAt) >= before) continue;
+    if (start.receivedAt === null) continue;
+    const caused = Date.parse(start.receivedAt);
+    if (caused < from || caused >= until) continue;
     const { workflow, receivedAt } = start;
     unreached.push(
       start.phase === 'queued'
@@ -146,15 +157,14 @@ function unreachedBy(starts: readonly ItemStart[], at: string): UnreachedStart[]
 /** The result of a ruling write: the ruling, its item, and what waits on the item unreached. */
 async function rulingResult(
   store: RulingDeps['rulings']['store'],
-  { ruling, item }: ItemRulingWritten,
-  at: string
+  { ruling, item }: ItemRulingWritten
 ): Promise<z.infer<typeof rulingResultSchema>> {
   // Read after the write, so a start caused meanwhile is either listed or carries the change.
   const starts = await store.listItemStarts(item.id);
   return {
     ruling,
     item: { projectKey: item.projectKey, key: item.key },
-    unreached: unreachedBy(starts, at),
+    unreached: unreachedBy(starts, ruling),
   };
 }
 
@@ -178,7 +188,7 @@ const rulingRecord = operation(operatorDeclarations.rulingRecord, {
       text: input.text,
       ...(await itemAct(store, actor, via)),
     });
-    return { ok: true, result: await rulingResult(store, written, written.ruling.at) };
+    return { ok: true, result: await rulingResult(store, written) };
   },
 });
 
@@ -205,10 +215,7 @@ const rulingWithdraw = operation(operatorDeclarations.rulingWithdraw, {
         return rulingWithdrawRefusals.refuse({ code: 'already_withdrawn', message: error.message });
       throw error;
     }
-    // A withdrawn ruling's record carries when it was withdrawn.
-    const at = written.ruling.withdrawn?.at;
-    if (at === undefined) throw new Error(`Ruling '${input.ruling}' does not read as withdrawn.`);
-    return { ok: true, result: await rulingResult(store, written, at) };
+    return { ok: true, result: await rulingResult(store, written) };
   },
 });
 
