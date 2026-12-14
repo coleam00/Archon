@@ -39,6 +39,11 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import {
+  itemRunConfigDegradedSchema,
+  itemRunConfigView,
+  itemRunConfigViewSchema,
+} from './schemas/item-run-config';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
@@ -225,12 +230,15 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * not be read: one of the item's own runs, a paused run the queue could not read (`run_unreadable`,
  * by `runId`), a ruling (`ruling_unreadable`, by `rulingId`), a link (`link_unreadable`, by
  * `linkId`), or the merge (`merge_unreadable`), or where the item lands (`landing_unresolved`), or
- * a held start naming its key that could not be placed in a project (`held_start_unplaced`). The
+ * its run config, or a held start naming its key that could not be placed in a project
+ * (`held_start_unplaced`). The
  * rest still reads. `merged` is the merge the forge reported for the item's change, recorded once;
  * null while none is recorded or when its row could not be read. `landing` is the branch a fresh
  * run on the item is cut from and proposes against, and where it came from: the item's own record,
  * or the nearest item it is `part_of`. Null when neither records one, or when it cannot be
  * resolved. The read does not check that the branch is on the remote; a run does when it starts.
+ * `runConfig` is the run config the item carries (`schemas/item-run-config.ts`), null while it
+ * records none or its row does not read (`run_config_unreadable`).
  * `priority` says the item's queued starts go ahead of ordinary ones (`schemas/item-priority.ts`):
  * its own, or from the items it is `part_of`; null when it has none. `ended` is the operator's end
  * of the item while it holds (`schemas/item-end.ts`): the item is at rest until a run on it starts
@@ -262,6 +270,7 @@ export const windowItemSchema = z.object({
   links: z.array(itemReadLinkSchema),
   merged: itemMergeSchema.nullable(),
   landing: resolvedItemLandingSchema.nullable(),
+  runConfig: itemRunConfigViewSchema.nullable(),
   priority: itemPrioritySchema.nullable(),
   ended: itemEndSchema.nullable(),
   workOrder: workOrderSchema.nullable(),
@@ -273,6 +282,7 @@ export const windowItemSchema = z.object({
       itemMergeDegradedSchema,
       itemLinkDegradedSchema,
       itemLandingUnresolvedSchema,
+      itemRunConfigDegradedSchema,
       itemEndDegradedSchema,
       workOrderMemberUnreadableSchema,
       heldStartUnplacedSchema,
@@ -307,6 +317,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'
+      | 'getItemRunConfig'
       | 'getItemPriority'
       | 'getHoldingItemEnd'
       | 'listItemLinks'
@@ -558,6 +569,7 @@ async function readItemFacts(
   const links = linkReads.flatMap(read => ('type' in read ? [] : [readLink(itemId, read)]));
   const unreadableMerge: ItemMergeDegraded[] = merge !== null && 'type' in merge ? [merge] : [];
   const landing = await readLanding(source, item);
+  const runConfig = await source.store.getItemRunConfig(itemId);
   // An unreadable end is reported, not thrown.
   const unreadableEnd = end !== null && 'type' in end ? [end] : [];
   const workOrder = await readWorkOrder(source.store, item, linkReads);
@@ -566,6 +578,7 @@ async function readItemFacts(
     links,
     merged: merge !== null && !('type' in merge) ? merge : null,
     landing: landing.landing,
+    runConfig: runConfig !== null && !('type' in runConfig) ? itemRunConfigView(runConfig) : null,
     priority: await source.store.getItemPriority(itemId),
     ended: end !== null && !('type' in end) ? end : null,
     workOrder: workOrder.workOrder,
@@ -575,6 +588,7 @@ async function readItemFacts(
       ...unreadableMerge,
       ...unreadableLinks,
       ...landing.degraded,
+      ...(runConfig !== null && 'type' in runConfig ? [runConfig] : []),
       ...unreadableEnd,
       ...workOrder.degraded,
     ],

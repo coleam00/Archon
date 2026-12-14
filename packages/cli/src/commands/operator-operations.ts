@@ -43,6 +43,7 @@ import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
+import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -72,6 +73,7 @@ const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
+  ...ITEM_CONFIG_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -237,6 +239,10 @@ export async function operatorOperationCommand(
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
+      store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
+    itemConfig: {
       store: host.deps.store,
       roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
     },

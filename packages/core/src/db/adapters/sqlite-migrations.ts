@@ -226,6 +226,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_install_hold_set_id_columns_failed',
     apply: addInstallHoldSetIdColumns,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_run_configs_failed',
+    apply: addItemRunConfigs,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
 
@@ -678,6 +684,39 @@ function addItemColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_receipt ON remote_agent_resource_start_requests(receipt_id, binding_id)'
   );
+}
+
+// The run config an item carries; see migrations/000_combined.sql. Created here and not in
+// createSchema(), so this step knows the table is new and copies each item's config from its
+// latest run once, as the Postgres schema does. A later open finds the table and copies
+// nothing, so nothing changes an item's config by itself.
+function addItemRunConfigs(db: Database): void {
+  if (
+    prepareGet(
+      db,
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'remote_agent_item_run_configs'"
+    )
+  )
+    return;
+  db.run(`CREATE TABLE remote_agent_item_run_configs (
+    item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
+    run_config TEXT NOT NULL,
+    by_declared TEXT,
+    by_user_id TEXT,
+    via TEXT NOT NULL,
+    from_run_id TEXT,
+    from_node_path TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  // The latest run in the item's run order (start, then rowid), and only when its metadata
+  // reads and names a run config.
+  db.run(`INSERT INTO remote_agent_item_run_configs (item_id, run_config, via, created_at)
+    SELECT item_id, metadata -> '$.run_config', 'upgrade', started_at
+      FROM (SELECT r.item_id, r.metadata, r.started_at,
+                   ROW_NUMBER() OVER (PARTITION BY r.item_id ORDER BY r.started_at DESC, r.rowid DESC) AS n
+              FROM remote_agent_workflow_runs r WHERE r.item_id IS NOT NULL)
+     WHERE n = 1
+       AND CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.run_config') END IS NOT NULL`);
 }
 
 // The outcome a run completed with (#5660); see migrations/000_combined.sql.

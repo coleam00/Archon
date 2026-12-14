@@ -44,6 +44,7 @@ function read(key: string, runs: WindowItemRun[], mergedAt: string | null): Wind
     answers: [],
     links: [],
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,

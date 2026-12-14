@@ -74,6 +74,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     links: [],
     merged: null,
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,

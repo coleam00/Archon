@@ -226,6 +226,7 @@ const source: ItemReadSource = {
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
     getItemLanding: async id => (id === item.id ? landing : null),
+    getItemRunConfig: async () => null,
     getItemPriority: async () => null,
     getHoldingItemEnd: async () => null,
     listItemLinks: async id => (id === item.id ? links : []),
@@ -742,6 +743,7 @@ describe('reading an item', () => {
       answers: rulings,
       merged: merge,
       landing: { branch: 'feat/order-1', from: { kind: 'own' } },
+      runConfig: null,
       priority: null,
       links: [],
       ended: null,
@@ -1157,6 +1159,7 @@ describe('reading a work order', () => {
           listItemRulings: async () => [],
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getHoldingItemEnd: async id => (facts.ended?.includes(id) ? end : null),
           listItemLinks: async id => linksOf(id),
           ...facts.store,
@@ -1317,6 +1320,7 @@ describe('placing an item through its links', () => {
           },
           listItemRulings: async () => [],
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getHoldingItemEnd: async id =>
             facts.ended?.includes(id)

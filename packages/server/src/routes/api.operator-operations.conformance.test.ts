@@ -56,6 +56,7 @@ const REFUSAL_STATUS = {
   destination_inside_home: 400,
   destination_missing: 404,
   config_refused: 409,
+  config_invalid: 400,
   backup_missing: 404,
   backup_unreadable: 400,
   backup_incomplete: 409,

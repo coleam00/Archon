@@ -27,7 +27,7 @@ export interface PackBindingsOptions {
   out?: string;
   /**
    * The default run config of the written bindings' starts (`launch.configSource`). A start
-   * on an item whose latest run recorded a config carries that one instead.
+   * on an item that records a config runs on that one instead.
    */
   config?: string;
   /** Where the pack's workflows are discovered when it does not live in the checkout. */

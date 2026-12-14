@@ -360,6 +360,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_item_landings`** - The branch an item's change lands on (`archon workflow landing`)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `branch`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
+- **`remote_agent_item_run_configs`** - The [run config](/reference/cli/#workflow-config) an item carries: a fresh start on the item that names no config runs on it (`archon workflow config`, or a start that names a config)
+  - One row per item: `item_id` is the primary key, and recording again replaces the row. A run keeps the config it started with; only a later start reads the row
+  - `run_config` is the layer sealed as a run's `metadata.run_config` is (JSONB on PostgreSQL, text on SQLite), so env values are never stored in plaintext
+  - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at` record who set it, as for rulings
+  - The table is created once, and that upgrade copies each item's config from its latest run (`via` `upgrade`, `created_at` that run's start). A later schema apply copies nothing. A binary that predates the table never reads it
 - **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon workflow change`, or an applied `archon forge pr.create` on a run with the item)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `change` (the forge's identity of the change, never parsed), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`

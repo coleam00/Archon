@@ -2749,6 +2749,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/items/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set the run config one item, or every open item of a project, runs on from its next start */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetItemConfigBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetItemConfigResponse'];
+          };
+        };
+        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change the config items run on */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description No project, or no item in it, matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/capacity': {
     parameters: {
       query?: never;
@@ -9926,6 +10011,98 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    SetItemConfigResponse: {
+      items: {
+        item: {
+          projectKey: string;
+          key: string;
+        };
+        runConfig: {
+          source: {
+            /** @enum {string} */
+            kind: 'cli' | 'http';
+            label: string;
+          };
+          keys: string[];
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        keeps: {
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+          queued: {
+            requestId: string;
+            workflow: string | null;
+          }[];
+          preparing: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }[];
+        };
+      }[];
+      unread: {
+        key: string;
+      }[];
+    };
+    ItemConfigRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemConfigRefusal'];
+    };
+    ItemConfigRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetItemConfigBody: {
+      project: string;
+      item?: string;
+      config: string;
+    };
     ListCapacityResponse: {
       resources: {
         resource: string;
@@ -11000,6 +11177,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -11089,6 +11289,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */
@@ -11821,6 +12028,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -11910,6 +12140,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */

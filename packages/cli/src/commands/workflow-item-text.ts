@@ -23,6 +23,7 @@ import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schema
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { handOffIncompleteLines } from '@archon/workflows/attention-text';
+import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
@@ -31,6 +32,12 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 function minute(at: string): string {
   const time = new Date(at);
   return Number.isNaN(time.getTime()) ? at : `${time.toISOString().slice(0, 16)}Z`;
+}
+
+/** The run config an item carries: its file, the keys it sets, and who set it when. */
+export function runConfigText(config: ItemRunConfigView): string {
+  const keys = config.keys.length === 0 ? 'no keys' : config.keys.join(', ');
+  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by)}`;
 }
 
 /** What an answer chose and said, with who said it. */
@@ -392,8 +399,8 @@ function dependsOnLines(read: WindowItem): string[] {
 }
 
 /**
- * The facts under the item's name: its end, its merge, its work order, what it depends on
- * and the branch it lands on.
+ * The facts under the item's name: its end, its merge, its work order, what it depends on,
+ * the branch it lands on and the run config it carries.
  */
 function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
@@ -409,10 +416,15 @@ function itemFactLines(read: WindowItem): string[] {
   lines.push(...workOrderLines(read), ...dependsOnLines(read));
   if (read.landing !== null)
     lines.push(`Lands on: ${read.landing.branch} (${landingSourceText(read.landing)})`);
+  if (read.runConfig !== null) lines.push(`Run config: ${runConfigText(read.runConfig)}`);
   if (read.priority !== null) lines.push(`Priority: ${prioritySourceText(read.priority)}`);
   if (read.holds.length > 0) lines.push(`Held: new starts wait for ${describeHolds(read.holds)}`);
   for (const report of read.degraded)
     if (report.reason === 'landing_unresolved') lines.push(`Lands on: unknown. ${report.message}`);
+    else if (report.reason === 'run_config_unreadable')
+      lines.push(
+        'Run config: unknown. Its record does not read, so a start on the item is refused; set it again with `archon workflow config`.'
+      );
   return lines;
 }
 

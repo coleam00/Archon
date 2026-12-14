@@ -19,6 +19,7 @@ import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
+import { itemConfigConformance } from './item-config-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -66,6 +67,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runOperationsConformance,
   capacityConformance,
   isolationConformance,
+  itemConfigConformance,
   homeBackupConformance,
 ];
 
@@ -185,6 +187,10 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: {
+          store,
+          roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
+        itemConfig: {
           store,
           roleOf: async userId => (await records.users.getUserById(userId))?.role,
         },
