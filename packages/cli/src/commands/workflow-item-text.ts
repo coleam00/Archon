@@ -25,6 +25,7 @@ import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 /** A recorded time to the minute, or the stored text when it does not parse. */
 function minute(at: string): string {
@@ -79,7 +80,7 @@ function heldBehindLines(verb: string, held: ItemHeldBehind): string[] {
   ];
   if (held.owner === 'unreachable')
     lines.push(
-      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with archon workflow resume ${held.runId}, or end it with archon workflow abandon ${held.runId}.`
+      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with archon workflow resume ${held.runId}, or end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', held.runId)}.`
     );
   return lines;
 }
@@ -164,7 +165,9 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
       )
     );
   if (run.handOffIncomplete)
-    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
+    lines.push(
+      ...handOffIncompleteLines(run.id, run.handOffIncomplete).map(line => `            ${line}`)
+    );
   return lines;
 }
 

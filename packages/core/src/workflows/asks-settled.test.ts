@@ -89,7 +89,11 @@ async function prepareWith(files: Record<string, unknown>) {
     projectKeyOf: async cwd => (cwd === PROJECT_CWD ? ITEM.projectKey : 'acme/other'),
     now: () => new Date('2026-11-16T10:00:00.000Z'),
   });
-  return { directory, build: await prepare('ask-1') };
+  const settle = await prepare('ask-1');
+  // The receipts a settlement writes; what it records on the stop is the settling write's.
+  const build =
+    settle && ((...read: Parameters<typeof settle>) => settle(...read).receipts.slice());
+  return { directory, build };
 }
 
 describe('asks-settled starts', () => {
@@ -136,7 +140,7 @@ describe('asks-settled starts', () => {
     const elsewhere = await prepareWith({
       'build.json': trigger({ decisions: { answers: true } }, '/srv/other'),
     });
-    expect(elsewhere.build).toBeUndefined();
+    expect(elsewhere.build?.(SETTLED, null, NO_ITEM_ROWS)).toEqual([]);
   });
 
   describe('with option', () => {

@@ -8,19 +8,23 @@
  * serves them so the Web UI shows the same text and the same next step.
  */
 import { formatAge } from '@archon/paths/duration';
-import type {
-  AttentionQueueItem,
-  RefusedStartQueueItem,
-  RunAttentionQueueItem,
-} from './attention-queue';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
+import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import { stoppedItemRef } from './attention-item-refs';
+import {
+  CLI_WORKFLOW_SURFACE,
+  spellRunCommand,
+  spellWorkflowCommand,
+  type WorkflowCommandSurface,
+} from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import { waitAboutText } from './schemas/item-wait';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
 import {
   checkoutRelease,
+  type BindingRefusal,
   type BindingRefusalReason,
   type CheckoutHeld,
+  refusalRecordsStart,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -148,21 +152,33 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
-    retryLine(start.receiptId),
+    // Every stopped refusal recorded its start unless it was made while mapping its inputs.
+    ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
 }
 
 /**
- * The command that starts a refused start again from its receipt, as its binding would: one
- * spelling for attention and the CLI's refused-again message.
+ * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
+ * (and its binding when the receipt refused several), or a stopped item whose hand-off is
+ * incomplete, by its ref. One spelling for attention, the causing stage's output and the
+ * operation's own messages.
  */
-export function retryCommand(receiptId: string, bindingId?: string): string {
-  return `archon trigger retry ${receiptId}${bindingId === undefined ? '' : ` ${bindingId}`}`;
+export function retryCommand(
+  target: { receipt: string; binding?: string } | { ref: string }
+): string {
+  if ('ref' in target) return `archon trigger retry --ref ${target.ref}`;
+  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}`;
 }
 
-function retryLine(receiptId: string): string {
-  return `once that is fixed, start it again as its binding would: ${retryCommand(receiptId)}`;
+/**
+ * The offer to retry a refused start, for one whose start was recorded
+ * (`refusedStartRetryable`): every surface that offers it says this, and none claims more.
+ * Whether a run-caused start's trigger file is unchanged is the retry's to check, so the
+ * offer names that condition rather than asserting it.
+ */
+export function retryLine(receiptId: string, bindingId: string | undefined): string {
+  return `once that is fixed, start it again from its recorded start: ${retryCommand({ receipt: receiptId, ...(bindingId === undefined ? {} : { binding: bindingId }) })} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
 /**
@@ -199,7 +215,7 @@ function refusalReasonText({
 }
 
 /** What clears a refusal, for the reasons whose fix the text can name. */
-function refusalFixLines({
+export function refusalFixLines({
   reason,
   fileSetting,
   binding,
@@ -245,7 +261,7 @@ function stopCauseLines(item: StoppedItem): string[] {
       `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
       // Only a start a run caused is refused onto its stop, so retry accepts every one; a
       // stop recorded before the limit named its receipt has none to name.
-      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId)]),
+      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId, limit.bindingId)]),
     ];
   // A refused start says only what was refused: others the end caused may have started.
   if (refused !== undefined)
@@ -289,7 +305,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
-    ...handOffIncompleteLines(item.handOffIncomplete ?? []),
+    ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
   ];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
@@ -311,15 +327,19 @@ function stoppedLines(item: StoppedItem): string[] {
 }
 
 /**
- * The trigger files that did not read when a run completed and may have been bindings of its
- * end: a start may be missing. Each file, why, and its fix, then how to start what is missing.
+ * The trigger files that did not read when run `runId` completed and may have been bindings of
+ * its end: a start may be missing. Each file, why, and its fix, then the retry that hands the
+ * run's end on to them once they read.
  */
-export function handOffIncompleteLines(files: readonly TriggerFileReport[]): string[] {
+export function handOffIncompleteLines(
+  runId: string,
+  files: readonly TriggerFileReport[]
+): string[] {
   if (files.length === 0) return [];
   return [
     `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
     ...unreadTriggerFileLines(files),
-    'once fixed, start a missing stage on the item by hand or run this workflow again on it',
+    `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
   ];
 }
 
@@ -366,7 +386,7 @@ function failedLines(
     return [
       failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-      `check what it did, then resume it with ${command(`resume ${runId}`)}, or abandon it with ${command(`abandon ${runId}`)}`,
+      `check what it did, then resume it with ${command(`resume ${runId}`)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
@@ -391,7 +411,7 @@ export function runFailedLines({
   restart,
   resumable,
 }: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
-  const abandon = `abandon it: ${command(`abandon ${runId}`)}`;
+  const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item === undefined
@@ -478,14 +498,14 @@ export function runAttentionLines(
         ...lines,
         `Needs attention: ${oneLine(attention.message)}`,
         ...pauseAnswerLines(surface, attention),
-        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'usage_limit':
       return [
         ...lines,
         `Waiting out a provider usage or rate limit at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
         `Retry sooner: ${cmd(`resume ${run.id}`)}`,
-        `Stop it: ${cmd(`abandon ${run.id}`)}`,
+        `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
     case 'blocked_on_children':
       return [...lines, ...childBlockLines(attention)];
@@ -494,7 +514,7 @@ export function runAttentionLines(
         ...lines,
         `Needs a look: ${attention.detail}`,
         `Resume: ${cmd(`resume ${run.id}`)}`,
-        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
       ];
   }
 }
@@ -547,15 +567,15 @@ function refusedStartItemLines(
           `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
           `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
         ]
-      : [`${what}: ${startRefusalText(item.start)}`];
+      : [`${what}: ${bindingRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
   lines.push(...refusalFixLines(item.start));
   lines.push(
     item.start.retryable
-      ? retryLine(receiptId)
-      : 'archon trigger retry does not apply: no recorded run caused it, so nothing records the inputs to rebuild it from'
+      ? retryLine(receiptId, bindingId)
+      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
@@ -570,11 +590,16 @@ function refusedStartItemLines(
   return lines;
 }
 
-/** Why the start was refused: the holder its refusal names, else `refusalReasonText`. */
-function startRefusalText(start: RefusedStartQueueItem['start']): string {
-  return start.checkoutHeld === undefined
-    ? refusalReasonText(start)
-    : checkoutHeldText(start.checkoutHeld);
+/**
+ * Why a binding's start was refused, from its recorded refusal: the holder it names, else
+ * `refusalReasonText`. Attention and a retry refused again both say it.
+ */
+export function bindingRefusalText(
+  refusal: Pick<BindingRefusal, 'reason' | 'fileSetting' | 'binding' | 'checkoutHeld'>
+): string {
+  return refusal.checkoutHeld === undefined
+    ? refusalReasonText(refusal)
+    : checkoutHeldText(refusal.checkoutHeld);
 }
 
 /**

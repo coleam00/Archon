@@ -97,8 +97,8 @@ describe('CLIAdapter', () => {
 
   describe('formatWorkflowCommand', () => {
     it('spells workflow commands as archon CLI subcommands', () => {
-      expect(adapter.formatWorkflowCommand('abandon abc12345')).toBe(
-        'archon workflow abandon abc12345'
+      expect(adapter.formatWorkflowCommand('abandon --run abc12345')).toBe(
+        'archon workflow abandon --run abc12345'
       );
     });
 
