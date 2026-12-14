@@ -14,6 +14,7 @@ import { queuedItemRoleSchema } from './item-role';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './binding-refusal';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
@@ -515,6 +516,12 @@ const sourceReceiptAcceptanceBaseSchema = z
   .object({
     receipt: sourceReceiptInputSchema,
     reason: z.string().optional(),
+    /**
+     * How the source brings this event back (`SourceRefusalRoute`), recorded on each binding
+     * rejected before its start was recorded: by the source while mapping the event, or by the
+     * engine while resolving its wake.
+     */
+    route: sourceRefusalRouteSchema.optional(),
     evaluatedBindings: z
       .array(
         z

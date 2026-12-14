@@ -8999,6 +8999,22 @@ export interface components {
           reason: string;
           fix: string;
         };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            };
         reasonText: string;
         causedBy?: {
           runId: string;
@@ -9609,6 +9625,22 @@ export interface components {
               reason: string;
               fix: string;
             };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
           };
           bindingRevision: string | null;
           snapshot: boolean;

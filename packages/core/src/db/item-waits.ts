@@ -492,6 +492,8 @@ export async function resolveWakes(
   const [first, ...more] = bindings;
   return sourceReceiptAcceptanceSchema.parse({
     receipt: acceptance.receipt,
+    // A wake rejected here records the route that brings the event back, as the source's are.
+    ...(acceptance.route === undefined ? {} : { route: acceptance.route }),
     evaluatedBindings: evaluated,
     ...(first === undefined
       ? // On the receipt as well as its bindings, so `trigger list` shows why nothing started.

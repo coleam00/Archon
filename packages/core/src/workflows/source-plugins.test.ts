@@ -886,7 +886,16 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
       hasDeliveryReceipt: async (_source: string, deliveryId: string) => receipts.has(deliveryId),
       getReceipt: async (id: string) => {
         const found = [...receipts.values()].find(receipt => receipt.receipt.id === id);
-        return found ? { occurredAt: found.receipt.occurredAt } : null;
+        return found
+          ? {
+              ...found.receipt,
+              itemKey: null,
+              retries: null,
+              outcome: found.outcome,
+              reason: null,
+              bindings: [],
+            }
+          : null;
       },
     },
   };
