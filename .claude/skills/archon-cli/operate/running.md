@@ -216,6 +216,8 @@ archon workflow resume --run <run-id>
 archon workflow resume --project <project> --item <key>   # the item's one failed or paused run
 ```
 
+`--run` takes the run's full id, from any directory: the short ids `workflow runs`
+prints are refused as `unknown_run`, so read the id from `archon workflow runs --json`.
 Resume always hands the run to a background process and returns once that process
 has claimed it, before completion. Follow it with `archon workflow logs <run-id>
 --follow` or `archon workflow wait <run-id>`; your attention stream reports the
