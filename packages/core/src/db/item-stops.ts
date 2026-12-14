@@ -34,6 +34,7 @@ import {
   normalizeWorkflowRun,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
 
@@ -168,7 +169,7 @@ export function stoppedItemRunsSql(
                           AND (i.moved_on_at > r.started_at
                             OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
        -- Anything still moving the item, from this run or an earlier one, holds the stop back:
-       -- an open ask, an open wait, or a step that is pending, running or paused.
+       -- an open ask, an open wait, or a live step.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
@@ -176,7 +177,7 @@ export function stoppedItemRunsSql(
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs p
          WHERE p.item_id = r.item_id AND ${stepRun('p')}
-           AND p.status IN ('pending', 'running', 'paused'))))
+           AND ${liveRunCondition('p')})))
      ORDER BY r.started_at, r.${tie}`;
 }
 

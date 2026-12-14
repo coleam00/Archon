@@ -552,7 +552,7 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 - \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a sub-run with no owner of its own stops at its root's next status check when the root's owner answers; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`
 
-When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`manage-run\` skill has the full reference if it is loaded.`;
+When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
 }
 
 /** Build cacheable chat context with the selected launch and run-management transport. */

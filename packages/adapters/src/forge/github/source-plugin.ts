@@ -126,6 +126,7 @@ function evaluateBinding(
   };
 }
 
+/** A delivery's starts, and the bindings it starts none for, each with why. */
 function evaluateBindings(
   configuredBindings: z.infer<typeof githubSourceBindingSchema>[],
   event: ForgeEvent
@@ -767,6 +768,8 @@ async function labelAcceptance(
         bindings: [],
       },
     };
+  // Each add is its own event, so only removing and adding the label again brings it back.
+  const route = { kind: 'readd_label', label } as const;
   // A refused add is recorded once, as a webhook delivery's refusal is: its receipt names
   // the refused binding and why, so it is not read and reported again on every pass.
   if ('skipped' in evaluated)
@@ -778,11 +781,12 @@ async function labelAcceptance(
         reason: 'the binding rejects the event',
         bindings: [],
         evaluatedBindings: [evaluated.skipped],
+        route,
       },
     };
   return {
     kind: 'accepted',
-    acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start] },
+    acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start], route },
   };
 }
 
@@ -890,6 +894,10 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
         acceptance: {
           receipt,
           evaluatedBindings,
+          // GitHub redelivers a delivery under its id, which maps the event again.
+          ...(delivery.deliveryId === null
+            ? {}
+            : { route: { kind: 'redeliver', deliveryId: delivery.deliveryId } }),
           ...(first
             ? { outcome: 'matched', bindings: [first, ...rest] }
             : { outcome: 'unmatched', bindings: [] }),

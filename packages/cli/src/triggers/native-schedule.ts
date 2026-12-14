@@ -348,7 +348,8 @@ class DifferentConfiguration extends Error {
 
 /**
  * The refusal of a job that differs from the installed one, often because PATH changed or
- * ARCHON_HOME is spelled another way. `installedHome` is what the installed job recorded.
+ * ARCHON_HOME resolves to another path, such as a symlink and the home it points at.
+ * `installedHome` is what the installed job recorded.
  */
 function differentConfiguration(
   path: string,
@@ -361,7 +362,7 @@ function differentConfiguration(
       : `It was installed with ARCHON_HOME ${installedHome}; this install would record ${job.archonHome}. `;
   return new Error(
     `Refusing to replace an existing native schedule with different configuration: ${path}. ${homes}` +
-      "The job records the installing shell's PATH and ARCHON_HOME as spelled, so a different PATH, another spelling of ARCHON_HOME or an upgrade changes it. " +
+      "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH, an ARCHON_HOME that resolves to another path (a symlink rather than its target) or an upgrade changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. " +
       `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`) from the shell whose PATH and ARCHON_HOME the job should use.`
   );
 }
@@ -651,8 +652,8 @@ export async function listNativeSchedules(
   const platform = options.platform ?? process.platform;
   const backend = backendFor(platform, archonHome, options);
   if (!backend) return [];
-  // A job records ARCHON_HOME as spelled when it was installed, so another spelling of the
-  // same home (a trailing slash, a symlink) is the same install: compare identities, not text.
+  // A job records ARCHON_HOME as resolved when it was installed (earlier releases recorded it as spelled), so
+  // another path to the same home (a symlink) is the same install: compare identities, not text.
   const home = archonHomeIdentity(archonHome);
   const installed: InstalledSchedule[] = [];
   for (const entry of await backend.installed())

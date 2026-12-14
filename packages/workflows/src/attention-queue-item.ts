@@ -274,7 +274,8 @@ const refusedStartItemSchema = z
       causedBy: refusalCauseSchema.optional(),
       /**
        * `archon trigger retry` can start it again: it recorded the start it would have made
-       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped.
+       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
+       * for one its source refused while mapping its event, `route` names what starts it.
        */
       retryable: z.boolean(),
     }),

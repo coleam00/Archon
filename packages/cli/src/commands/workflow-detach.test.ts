@@ -1694,7 +1694,7 @@ describe('buildDetachedRunCmd', () => {
 
 describe('resolveDetachedRunEncryptionEnv', () => {
   it('pins the resolved home, relative or carried, before the child changes cwd', () => {
-    expect(resolveDetachedRunEncryptionEnv({}, '/parent/repo')).toEqual({
+    expect(resolveDetachedRunEncryptionEnv({})).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
       ARCHON_HOME: testHome,
       ARCHON_DOCKER: '',
@@ -1704,13 +1704,13 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       ARCHON_INSTALL_HOME: '',
     });
     expect(
-      resolveDetachedRunEncryptionEnv(
-        { TOKEN_ENCRYPTION_KEY: 'install-key', ARCHON_HOME: './relative-home' },
-        '/parent/repo'
-      )
+      resolveDetachedRunEncryptionEnv({
+        TOKEN_ENCRYPTION_KEY: 'install-key',
+        ARCHON_HOME: './relative-home',
+      })
     ).toEqual({
       TOKEN_ENCRYPTION_KEY: 'install-key',
-      ARCHON_HOME: resolve('/parent/repo', 'relative-home'),
+      ARCHON_HOME: resolve('relative-home'),
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',
       HOME: '',
@@ -1719,29 +1719,25 @@ describe('resolveDetachedRunEncryptionEnv', () => {
     });
     const installHome = resolve('/install-home');
     expect(
-      resolveDetachedRunEncryptionEnv(
-        { ARCHON_HOME: '', ARCHON_INSTALL_HOME: installHome },
-        '/parent'
-      ).ARCHON_HOME
+      resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: installHome })
+        .ARCHON_HOME
     ).toBe(installHome);
-    expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' }, '/parent')).toEqual(
-      {
-        TOKEN_ENCRYPTION_KEY: '',
-        ARCHON_HOME: join(homedir(), '.archon-custom'),
-        ARCHON_DOCKER: '',
-        WORKSPACE_PATH: '',
-        HOME: '',
-        USERPROFILE: '',
-        ARCHON_INSTALL_HOME: '',
-      }
-    );
-    const dockerHandoff = resolveDetachedRunEncryptionEnv(
-      { ARCHON_DOCKER: 'true', ARCHON_HOME: '/ignored-custom-home' },
-      '/parent'
-    );
+    expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' })).toEqual({
+      TOKEN_ENCRYPTION_KEY: '',
+      ARCHON_HOME: join(homedir(), '.archon-custom'),
+      ARCHON_DOCKER: '',
+      WORKSPACE_PATH: '',
+      HOME: '',
+      USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
+    });
+    const dockerHandoff = resolveDetachedRunEncryptionEnv({
+      ARCHON_DOCKER: 'true',
+      ARCHON_HOME: '/ignored-custom-home',
+    });
     expect(dockerHandoff).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
-      ARCHON_HOME: resolve('/.archon'),
+      ARCHON_HOME: '/.archon',
       ARCHON_DOCKER: 'true',
       WORKSPACE_PATH: '',
       HOME: '',

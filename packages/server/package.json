@@ -117,6 +117,9 @@
       "src/services/resource-start-hosting.integration.test.ts"
     ],
     [
+      "src/services/webhook-redelivery.integration.test.ts"
+    ],
+    [
       "src/services/setup-shutdown.integration.test.ts"
     ],
     [

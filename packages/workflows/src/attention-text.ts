@@ -25,6 +25,8 @@ import {
   type BindingRefusalReason,
   type CheckoutHeld,
   refusalRecordsStart,
+  type RefusalRoute,
+  refusalRoute,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -141,7 +143,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
   start_limit: 'it reached its start limit',
-  rejected_by_source: 'its source rejected the event',
+  rejected_by_source: 'the event was rejected before a start was recorded',
 };
 
 /**
@@ -179,6 +181,30 @@ export function retryCommand(
  */
 export function retryLine(receiptId: string, bindingId: string | undefined): string {
   return `once that is fixed, start it again from its recorded start: ${retryCommand({ receipt: receiptId, ...(bindingId === undefined ? {} : { binding: bindingId }) })} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
+}
+
+/**
+ * What starts a refused start again when `archon trigger retry` cannot (`refusalRoute`): one
+ * text for attention and the retry's refusal. A source's route names only what works: the
+ * event delivered again, never a fire, which reads no source's binding. The refusal it follows
+ * names what to fix: a binding's mapping, or the project or open waits its wake resolves in.
+ */
+export function refusalRouteLine(route: RefusalRoute): string {
+  // A process reads the sources file once, when it starts.
+  const mapped =
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names (a change to the sources file applies once the process that loads it restarts: `archon serve`, or `archon workflow wake --watch` for an observed label), then";
+  switch (route.kind) {
+    case 'redeliver':
+      return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
+    case 'resend':
+      return `${mapped} resend message ${route.messageId} from its sender, which maps it for this binding again`;
+    case 'readd_label':
+      return `${mapped} remove label '${route.label}' and add it again: each add is its own event`;
+    case 'source':
+      return `${mapped} let its source deliver the event again`;
+    case 'cause':
+      return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
+  }
 }
 
 /**
@@ -608,7 +634,7 @@ function refusedStartItemLines(
   lines.push(
     item.start.retryable
       ? retryLine(receiptId, bindingId)
-      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+      : `archon trigger retry does not apply: ${refusalRouteLine(refusalRoute(item.start))}`
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.

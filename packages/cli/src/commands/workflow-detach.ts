@@ -9,7 +9,7 @@ import {
   captureDetachedInstallContext,
   type DetachedInstallContext,
 } from '@archon/paths';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as archonPaths from '@archon/paths';
@@ -31,7 +31,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from '../utils/workflow-exit-code';
-import { DETACHED_LAUNCH_TOKEN_ENV, DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
+import { DETACHED_LAUNCH_TOKEN_ENV, detachedChildEnv } from '../utils/detached-run-control';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
 import {
   destinationCorrelationId,
@@ -180,14 +180,13 @@ export function buildDetachedRunCmd(
 
 /** Freeze the install key context before a detached child changes cwd. */
 export function resolveDetachedRunEncryptionEnv(
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd()
+  env: NodeJS.ProcessEnv = process.env
 ): DetachedInstallContext {
   return {
     ...captureDetachedInstallContext(env),
     // The home the engine resolves, so an owner launched from an agent's shell (ARCHON_HOME
     // blank, the home in ARCHON_INSTALL_HOME) still runs with the install's ARCHON_HOME.
-    ARCHON_HOME: resolve(cwd, getArchonHome(env)),
+    ARCHON_HOME: getArchonHome(env),
   };
 }
 
@@ -349,11 +348,7 @@ async function spawnDetachedOwner<T>(
     const child = spawn(cmd[0], cmd.slice(1), {
       cwd,
       env: {
-        ...process.env,
-        // The engine's home, as workflow-host and spawn-admitted give their owners: an owner
-        // launched from an agent's shell would otherwise inherit its blank ARCHON_HOME.
-        ARCHON_HOME: resolve(getArchonHome()),
-        [DETACHED_RUN_OWNER_ENV]: '1',
+        ...detachedChildEnv(true),
         ...env,
       },
       stdio: [
