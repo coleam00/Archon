@@ -105,14 +105,14 @@ export function RecentRunRow({
         ) : null}
         {run.userMessage !== '' ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={run.userMessage}
           >
             {run.userMessage}
           </span>
         ) : run.startOrigin != null ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={run.startOrigin.text}
           >
             {run.startOrigin.text}
@@ -121,7 +121,7 @@ export function RecentRunRow({
         {/* The reason's first line; the whole reason is in the title and on the run's page. */}
         {ending !== null ? (
           <span
-            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            className="min-w-0 flex-1 truncate text-console-13 text-text-tertiary"
             title={ending.reason}
           >
             {ending.reason.split('\n', 1)[0]}
