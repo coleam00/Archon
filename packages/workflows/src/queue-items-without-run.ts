@@ -32,7 +32,7 @@ import {
   usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
-import { refusalText } from './attention-text';
+import { refusalReasonText, stopCause } from './attention-text';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   queueItemOf,
@@ -291,6 +291,7 @@ export async function stoppedQueueItem(
   };
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
+  const cause = stopCause(stopped);
   return {
     kind: 'stopped',
     ref: stoppedItemRef(run.id),
@@ -301,12 +302,9 @@ export async function stoppedQueueItem(
     labels: {},
     pausedAt: stopped.refused?.at(-1)?.refusedAt ?? run.completed_at?.toISOString() ?? null,
     stoppedIn: { runId: run.id, workflow: run.workflow_name, outcome: run.completed_outcome },
-    summary: stopped.summary,
-    ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
-    ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
-    ...(stopped.handOffIncomplete === undefined
-      ? {}
-      : { handOffIncomplete: stopped.handOffIncomplete }),
+    // Its summary, and the limit, refused starts and unread files it recorded, when set.
+    ...stopped,
+    ...(cause === undefined ? {} : { cause }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownOutcomes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     checkout: codebase?.default_cwd ?? null,
@@ -689,7 +687,7 @@ export async function refusedStartItems(
         itemKey,
         // The refusal as its row records it: its reason and the detail that goes with it.
         ...refusal,
-        reasonText: refusalText(refusal.reason),
+        reasonText: refusalReasonText(refusal),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
         retryable: start.retryable,
       },

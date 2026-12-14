@@ -1476,68 +1476,7 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    /** Delete a codebase and clean up associated resources */
-    delete: {
-      parameters: {
-        query?: {
-          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed. */
-          force?: 'true' | 'false';
-        };
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteCodebaseResponse'];
-          };
-        };
-        /** @description Invalid force value: only "true" or "false" is accepted */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    delete?: never;
     options?: never;
     head?: never;
     /**
@@ -2202,7 +2141,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['AnswerAttentionItemBody'];
         };
@@ -2296,7 +2235,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['WithdrawAttentionItemBody'];
         };
@@ -2373,6 +2312,187 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/projects/base-branch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set a registered project's base branch, or let it follow the remote default */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetProjectBaseBranchBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetProjectBaseBranchResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/remove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a project: its worktrees, its registration, and its managed clone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RemoveProjectBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RemoveProjectResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/triggers/retry': {
     parameters: {
       query?: never;
@@ -2390,7 +2510,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['TriggerRetryBody'];
         };
@@ -2484,7 +2604,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['CancelRunBody'];
         };
@@ -2578,7 +2698,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['AbandonRunBody'];
         };
@@ -2672,7 +2792,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['PauseRunBody'];
         };
@@ -2831,7 +2951,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['SetCapacityBody'];
         };
@@ -2871,6 +2991,212 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['CapacityRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/environments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List every project's active worktrees and the container environments */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ListIsolationEnvironmentsResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/cleanup/stale': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove eligible worktrees inactive for a number of days, and containers created that long ago */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CleanupStaleEnvironmentsBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CleanupStaleEnvironmentsResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/cleanup/merged': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CleanupMergedWorktreesBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CleanupMergedWorktreesResponse'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
         /** @description Server error */
@@ -2983,7 +3309,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['BackupHomeBody'];
         };
@@ -3068,7 +3394,7 @@ export interface paths {
         path?: never;
         cookie?: never;
       };
-      requestBody?: {
+      requestBody: {
         content: {
           'application/json': components['schemas']['RestoreHomeBody'];
         };
@@ -6664,9 +6990,6 @@ export interface components {
     RenameCodebaseBody: {
       name: string;
     };
-    DeleteCodebaseResponse: {
-      success: boolean;
-    };
     CodebaseEnvVarsResponse: {
       keys: string[];
     };
@@ -8563,6 +8886,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      cause?: string;
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
@@ -9073,6 +9397,82 @@ export interface components {
     };
     WithdrawAttentionItemBody: {
       ref: string;
+    };
+    SetProjectBaseBranchResponse: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
+    ProjectRefusalError: {
+      error: string;
+      refusal: components['schemas']['ProjectRefusal'];
+    };
+    ProjectRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'ambiguous_project';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_not_found';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code:
+            | 'checkouts_held'
+            | 'clone_holds_other_checkouts'
+            | 'clone_path_unreadable'
+            | 'active_containers'
+            | 'active_worktrees'
+            | 'registration_changed'
+            | 'worktree_cleanup_failed'
+            | 'workspace_retained';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetProjectBaseBranchBody: {
+      project: string;
+      baseBranch?: string;
+      /** @enum {boolean} */
+      clearBaseBranch?: true;
+    };
+    RemoveProjectResponse: {
+      removed: {
+        id: string;
+        name: string;
+      };
+    };
+    RemoveProjectBody: {
+      project: string;
+      /** @enum {boolean} */
+      force?: true;
     };
     TriggerRetryResponse:
       | {
@@ -9816,6 +10216,239 @@ export interface components {
     SetCapacityBody: {
       resource: string;
       limit: number;
+    };
+    ListIsolationEnvironmentsResponse: {
+      projects: {
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+        environments: {
+          id: string;
+          branchName: string;
+          workflowId: string;
+          workflowType: string;
+          workingPath: string;
+          createdByPlatform: string | null;
+          daysSinceActivity: number;
+          cleanupSkipReason?: string;
+        }[];
+      }[];
+      totalEnvironments: number;
+      containers: {
+        envId: string;
+        codebaseName: string;
+        workingPath: string;
+        ageDays: number;
+        runId: string | null;
+        runStatus:
+          | ('pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused')
+          | 'lookup-failed'
+          | unknown;
+      }[];
+    };
+    IsolationRefusalError: {
+      error: string;
+      refusal: components['schemas']['IsolationRefusal'];
+    };
+    IsolationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CleanupStaleEnvironmentsResponse: {
+      days: number;
+      projects: {
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+        repositoryGone?: {
+          reason: string;
+          release: {
+            /** @enum {string} */
+            operation: 'cleanupMerged';
+            input: {
+              /** @enum {boolean} */
+              releaseGone: true;
+            };
+          };
+          environments: {
+            branchName: string;
+            workingPath: string;
+          }[];
+        };
+        ghostsReconciled: number;
+        unknownPlatform: {
+          branchName: string;
+          reason: string;
+        }[];
+        worktrees: (
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'cleaned';
+              released?: {
+                runId: string;
+                /** @enum {string} */
+                reason: 'merged' | 'PR closed' | 'stale';
+              };
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'skipped';
+              reason: string;
+            }
+          | {
+              envId: string;
+              codebaseId: string;
+              branchName: string;
+              workingPath: string;
+              warnings: string[];
+              /** @enum {string} */
+              outcome: 'failed';
+              reason: string;
+            }
+        )[];
+        containers: {
+          removed: string[];
+          skipped: {
+            id: string;
+            reason: string;
+          }[];
+          errors: {
+            id: string;
+            error: string;
+          }[];
+        };
+        error?: string;
+      }[];
+      totals: {
+        cleaned: number;
+        skipped: number;
+        failed: number;
+        notChecked: number;
+      };
+    };
+    CleanupStaleEnvironmentsBody: {
+      days: number;
+    };
+    CleanupMergedWorktreesResponse: {
+      projects: ({
+        codebaseId: string;
+        repositoryUrl: string | null;
+        path: string;
+      } & (
+        | {
+            /** @enum {string} */
+            kind: 'swept';
+            result: {
+              errors: {
+                branchName: string;
+                error: string;
+              }[];
+              removed: string[];
+              warnings: {
+                branchName: string;
+                message: string;
+              }[];
+              skipped: {
+                branchName: string;
+                reason: string;
+              }[];
+              releasedFailedRuns: {
+                runId: string;
+                /** @enum {string} */
+                reason: 'merged' | 'PR closed' | 'stale';
+                branchName: string;
+              }[];
+            };
+          }
+        | {
+            reason: string;
+            release: {
+              /** @enum {string} */
+              operation: 'cleanupMerged';
+              input: {
+                /** @enum {boolean} */
+                releaseGone: true;
+              };
+            };
+            environments: {
+              branchName: string;
+              workingPath: string;
+            }[];
+            /** @enum {string} */
+            kind: 'repository-gone';
+            /** @enum {boolean} */
+            released: false;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'repository-gone';
+            /** @enum {boolean} */
+            released: true;
+            releases: (
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'released';
+                  /** @enum {string} */
+                  directory: 'removed' | 'already-gone' | 'kept-outside-base';
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'held';
+                  reason: string;
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'refused';
+                  reason: string;
+                }
+              | {
+                  branchName: string;
+                  workingPath: string;
+                  /** @enum {string} */
+                  kind: 'failed';
+                  error: string;
+                }
+            )[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'failed';
+            error: string;
+          }
+      ))[];
+      totals: {
+        cleaned: number;
+        skipped: number;
+        failed: number;
+        notChecked: number;
+      };
+    };
+    CleanupMergedWorktreesBody: {
+      includeClosed?: boolean;
+      releaseGone?: boolean;
     };
     BackupHomeResponse: {
       path: string;

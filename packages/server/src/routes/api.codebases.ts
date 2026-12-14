@@ -10,11 +10,6 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as envVarDb from '@archon/core/db/env-vars';
 import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
-import {
-  deleteProject,
-  projectRemovalRefusalOf,
-  type ProjectRemovalRefusal,
-} from '@archon/core/operations/project-delete';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
 import {
   inspectLocalProject,
@@ -28,7 +23,6 @@ import {
   apiError,
   getLog,
   getValidatedBody,
-  getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
@@ -41,8 +35,6 @@ import {
   renameCodebaseBodySchema,
   inspectBaseBranchBodySchema,
   inspectBaseBranchResponseSchema,
-  deleteCodebaseQuerySchema,
-  deleteCodebaseResponseSchema,
   codebaseEnvVarsResponseSchema,
   setEnvVarBodySchema,
   codebaseEnvVarParamsSchema,
@@ -153,42 +145,6 @@ const renameCodebaseRoute = createRoute({
     500: jsonError('Server error'),
   },
 });
-
-const deleteCodebaseRoute = createRoute({
-  method: 'delete',
-  path: '/api/codebases/{id}',
-  tags: ['Codebases'],
-  summary: 'Delete a codebase and clean up associated resources',
-  request: { params: codebaseIdParamsSchema, query: deleteCodebaseQuerySchema },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: deleteCodebaseResponseSchema } },
-      description: 'Deleted',
-    },
-    400: jsonError('Invalid force value: only "true" or "false" is accepted'),
-    404: jsonError('Not found'),
-    409: jsonError(
-      "The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved"
-    ),
-    500: jsonError('Server error'),
-  },
-});
-
-/**
- * HTTP's status for each removal refusal; chat shows only the message. 409: the request
- * conflicts with the project's current state and a retry can succeed. 500: a worktree or
- * the managed clone could not be removed from disk.
- */
-const PROJECT_REMOVAL_REFUSAL_STATUS = {
-  checkouts_held: 409,
-  clone_holds_other_checkouts: 409,
-  clone_path_unreadable: 409,
-  active_containers: 409,
-  active_worktrees: 409,
-  registration_changed: 409,
-  worktree_cleanup_failed: 500,
-  workspace_retained: 500,
-} as const satisfies Record<ProjectRemovalRefusal['kind'], 409 | 500>;
 
 const listEnvVarsRoute = createRoute({
   method: 'get',
@@ -420,26 +376,6 @@ export function registerCodebaseRoutes(
       }
       getLog().error({ err: error, codebaseId: id }, 'rename_codebase_failed');
       return apiError(c, 500, 'Failed to rename codebase');
-    }
-  });
-
-  // DELETE /api/codebases/:id - Delete a project and clean up
-  registerOpenApiRoute(deleteCodebaseRoute, async c => {
-    const id = c.req.param('id') ?? '';
-    const { force } = getValidatedQuery(c, deleteCodebaseQuerySchema);
-    try {
-      const codebase = await codebaseDb.getCodebase(id);
-      if (!codebase) {
-        return apiError(c, 404, 'Codebase not found');
-      }
-      await deleteProject(codebase, { force: force === 'true' });
-      return c.json({ success: true });
-    } catch (error) {
-      const refusal = projectRemovalRefusalOf(error);
-      if (refusal)
-        return apiError(c, PROJECT_REMOVAL_REFUSAL_STATUS[refusal.kind], refusal.message);
-      getLog().error({ err: error }, 'delete_codebase_failed');
-      return apiError(c, 500, 'Failed to delete codebase');
     }
   });
 

@@ -821,6 +821,9 @@ describe('stopped items over HTTP', () => {
         expect.stringContaining('archon workflow run --supersedes run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
+        expect.stringContaining('archon trigger retry --receipt receipt-1')
+      );
+      expect(lines['stopped:run-refused']).toContainEqual(
         expect.stringContaining('archon trigger inspect receipt-1')
       );
     } finally {
@@ -1107,6 +1110,39 @@ test('a linked refused start keeps the run that caused it in the body and its li
     expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
       expect.stringContaining('caused by the end of run run-member (stage-a)')
+    );
+  } finally {
+    mockListStoredRefusedStarts.mockImplementation(async () => []);
+    mockListAttentionQueueRows.mockReset();
+  }
+});
+
+test("a refused start's reasonText names the file setting it could not use, not only the code", async () => {
+  mockListStoredRefusedStarts.mockImplementation(async () => [
+    {
+      receiptId: 'receipt-8',
+      bindingId: 'review-on-plan',
+      hostId: 'host',
+      workflow: 'review',
+      cwd: null,
+      itemKey: 'order-2',
+      refusal: {
+        reason: 'file_setting_missing',
+        fileSetting: { setting: 'rubric', path: '/x/rubric.md', origin: 'project' },
+      },
+      refusedAt: '2026-12-01T10:00:00.000Z',
+      causedBy: null,
+      retryable: true,
+    },
+  ]);
+  mockListAttentionQueueRows.mockImplementation(async () => []);
+  try {
+    const response = await makeApp().app.request('/api/runs/attention');
+    const { items } = runsNeedingAttentionResponseSchema.parse(await response.json());
+    const [refused] = items;
+    if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
+    expect(refused.start.reasonText).toBe(
+      "pack file setting 'rubric' names /x/rubric.md, which does not exist or is not a file (value from the project's pack settings file)"
     );
   } finally {
     mockListStoredRefusedStarts.mockImplementation(async () => []);

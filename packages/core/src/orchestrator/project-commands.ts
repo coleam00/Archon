@@ -11,6 +11,9 @@ import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
+import { mayChangeProjects, PROJECT_CHANGE_FORBIDDEN } from '../operations/project-operations';
+import { UserLookupFailedError, type RunActor } from '../operations/run-authorization';
+import * as userDb from '../db/users';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
   decideLocalProject,
@@ -187,12 +190,19 @@ export async function handleUpdateProject(message: string): Promise<string> {
 
 /**
  * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
- * refusing while something holds one of them.
+ * refusing while something holds one of them. Only the operator or an admin may, as for
+ * `archon project remove` (`mayChangeProjects`).
  */
-export async function handleRemoveProject(message: string): Promise<string> {
+export async function handleRemoveProject(message: string, actor: RunActor): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /remove-project <id|name>';
+  }
+  try {
+    if (!(await mayChangeProjects(userDb, actor))) return PROJECT_CHANGE_FORBIDDEN;
+  } catch (error) {
+    if (error instanceof UserLookupFailedError) return error.message;
+    throw error;
   }
 
   const projectName = args[0];
@@ -268,7 +278,7 @@ export async function handleSetProject(
   // conversation from its worktree WITHOUT destroying it — the worktree may
   // hold uncommitted work and the user may switch back (project-switch is not
   // terminal, unlike conversation-closed). The env row stays active until
-  // `archon isolation cleanup` or the periodic isolation cleanup reaps it; we
+  // `archon isolation cleanup --days <n>|--merged` or the periodic isolation cleanup reaps it; we
   // surface that to the user below instead of tearing it down.
   const detachedWorktree = conversation.isolation_env_id !== null;
   await db.selectConversationProject(conversation.id, codebase.id, 'clear');
@@ -288,7 +298,7 @@ export async function handleSetProject(
     // Cleanup tools that operate on the environments table directly are the
     // remedies: this conversation no longer names the worktree.
     reply +=
-      '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup` or from the project’s Environments list in the web UI.';
+      '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup --days <n>` once it is stale, `archon isolation cleanup --merged` once it is merged, or from the project’s Environments list in the web UI.';
   }
   return reply;
 }

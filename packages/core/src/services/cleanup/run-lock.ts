@@ -19,6 +19,7 @@ import type { RepoPath } from '@archon/git';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
+import type { FailedRunReleaseReason, ReleasedFailedRun } from './reports';
 
 /**
  * What a cleanup sweep has established about an environment's outcome. A failed
@@ -32,13 +33,6 @@ export type CleanupSettlement =
   | { kind: 'pr-closed' }
   | { kind: 'stale'; staleDays: number; remoteTips: RemoteTipsReader }
   | { kind: 'on-remote'; remoteTips: RemoteTipsReader };
-
-export type FailedRunReleaseReason = 'merged' | 'PR closed' | 'stale';
-
-export interface ReleasedFailedRun {
-  runId: string;
-  reason: FailedRunReleaseReason;
-}
 
 /**
  * `free` and `released` carry the settlement's release of a failed run, which the removal
